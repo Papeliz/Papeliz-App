@@ -159,6 +159,9 @@ export const papelizDefaultAssistantProviderId = papelizAssistantProviderPresets
 // them until they allow it; a desktop app, outside the browser, could offer them.
 export const papelizBrowserBlockedAssistantProviderIds: readonly string[] = ['ollama-cloud', 'opencode-zen', 'opencode-go']
 
+// Providers whose answers carry what each request cost, which Usage counts before any price.
+export const papelizRequestCostReportingAssistantProviderIds: readonly string[] = ['openrouter']
+
 // The providers settings offers: Muse Spark on Meta first, then every provider a web page can reach,
 // those on this computer and Custom. A hidden one stays defined, so
 // settings saved for it still open, and it stays listed while it is the one chosen.
