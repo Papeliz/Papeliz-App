@@ -40,7 +40,7 @@ const papelizVaultGitFolderName = '.git'
 
 // A file a change of kind carries: every file Sync carries (the notes and files outside hidden folders,
 // `.papeliz/` and `.csessions/`), and everything in the vault's `.trash/` but a `.git/` folder in it.
-// Other apps' hidden folders (`.git/`, `.obsidian/`, ...) and hidden files stay as they are.
+// Other apps' hidden folders (`.git/` and the like) and hidden files stay as they are.
 export function isVaultFileRelativePathCarriedByVaultEncryption(vaultFileRelativePath: string): boolean {
   if (isVaultFileRelativePathSyncable(vaultFileRelativePath)) return true
   const vaultPathSegments = splitVaultRelativePath(vaultFileRelativePath)
