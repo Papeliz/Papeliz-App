@@ -108,7 +108,7 @@ test('a vault picture drags smaller, shows its width in MD Code, and undoes in o
   await dragPictureHandle(page, vaultPictureWidget, -150, 250)
   await expect.poll(() => readShownPictureWidth(vaultPictureWidget)).toBe(250)
   await expect(vaultPictureHandle).toHaveAttribute('aria-valuetext', '250 pixels wide')
-  // The press never moved the cursor into the picture's Markdown: the picture still shows.
+  // The picture stays drawn, without its Markdown.
   await expect(page.locator(editableMdView)).not.toContainText('![Blue box')
 
   await setNoteViewMode(page, 'md-code')
@@ -155,10 +155,12 @@ test('an embed steps smaller and larger with the keys, within the note’s colum
   await page.keyboard.press('Home')
   await expect.poll(() => readShownPictureWidth(embedPictureWidget)).toBe(48)
   // On a picture this small the handle sits outside its corner, so a click on the picture still
-  // reaches it and shows its Markdown.
+  // reaches it: the note takes the keyboard's focus from the handle, and the picture stays drawn.
   await expect(embedPictureHandle).toHaveAttribute('data-papeliz-picture-resize-handle-outside', 'true')
   await embedPictureWidget.locator('img.papeliz-md-view-picture').click()
-  await expect(page.locator(editableMdView)).toContainText('![[blue.png|48]]')
+  await expect(page.locator(editableMdView)).toBeFocused()
+  await expect(embedPictureWidget.locator('img.papeliz-md-view-picture')).toBeVisible()
+  await expect(page.locator(editableMdView)).not.toContainText('![[blue.png')
 
   await setNoteViewMode(page, 'md-code')
   await expect(page.locator('.cm-content').first()).toContainText('![[blue.png|48]]')

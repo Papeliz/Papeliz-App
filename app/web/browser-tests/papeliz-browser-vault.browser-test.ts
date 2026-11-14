@@ -92,7 +92,7 @@ test('a new browser vault keeps its notes across a reload', async ({ page }) => 
   await page.keyboard.press('Enter')
   await page.locator('.cm-content').click()
   await page.keyboard.type('# Garden\n\nKale and beans.')
-  // Off the cursor's line, the heading shows drawn, without its `#`.
+  // The heading shows drawn, without its `#`.
   await expect(page.locator('.papeliz-md-view .cm-line.cm-papeliz-md-view-heading-1')).toHaveText('Garden')
   await expect(page.locator('footer')).toContainText('Saved in browser')
   await page.reload()

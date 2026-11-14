@@ -122,7 +122,7 @@ async function expectYouTubeLoadsOnlyAfterPlay(page: Page, mediaTestNetwork: Med
 test('the editable MD View shows vault and web pictures, a picture inside a link, a video, and YouTube only after play', async ({ page }) => {
   const mediaTestNetwork = await answerMediaTestNetwork(page)
   await openMediaTestNote(page)
-  // Off the cursor's lines, every picture shows.
+  // Every picture shows.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   const editableMdView = '.papeliz-md-view .cm-content'
 
@@ -158,12 +158,15 @@ test('the editable MD View shows vault and web pictures, a picture inside a link
   expect(mediaLineHeightGaps.length).toBeGreaterThanOrEqual(5)
   for (const mediaLineHeightGap of mediaLineHeightGaps) expect(mediaLineHeightGap).toBeLessThan(2)
 
-  // Ctrl+click on the linked picture opens the link; a plain click shows its Markdown to edit.
+  // Ctrl+click on the linked picture opens the link; a plain click puts the cursor beside it, and the
+  // picture stays drawn, without its Markdown.
   const linkedPictureElement = page.locator(`${editableMdView} .cm-papeliz-md-view-media[data-papeliz-link-href="${pictureInLinkHref}"] img`)
   await linkedPictureElement.click({ modifiers: ['ControlOrMeta'] })
   expect(await page.evaluate(() => (window as unknown as { papelizTestOpenedWindowUrls: string[] }).papelizTestOpenedWindowUrls)).toEqual([pictureInLinkHref])
   await linkedPictureElement.click()
-  await expect(page.locator(editableMdView)).toContainText(`[![Dot in a link](Pictures/dot.png)](${pictureInLinkHref})`)
+  await expect(page.locator(editableMdView)).toBeFocused()
+  await expect(linkedPictureElement).toBeVisible()
+  await expect(page.locator(editableMdView)).not.toContainText('![Dot in a link]')
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
 
   await expectYouTubeLoadsOnlyAfterPlay(page, mediaTestNetwork, editableMdView)

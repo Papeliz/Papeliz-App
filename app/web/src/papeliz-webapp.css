@@ -1500,6 +1500,49 @@ label:has(> input[type='search']:focus-visible) {
   text-align: right;
 }
 
+/* The cell being typed in (papeliz-md-view-table-cell-editor.ts): a blue ring, and its small editor
+   set exactly like the cell's own text. */
+.papeliz-md-view .cm-papeliz-md-view-table .cm-papeliz-md-view-table-cell-editing {
+  box-shadow: inset 0 0 0 2px var(--color-papeliz-blue);
+  background: var(--color-papeliz-surface);
+}
+
+.papeliz-note-editor .papeliz-md-view .cm-papeliz-md-view-table .cm-papeliz-md-view-table-cell-editor {
+  display: block;
+  /* As tall as its text, not as tall as the note's own editor. */
+  min-height: 0;
+  background: transparent;
+  text-align: inherit;
+}
+
+.papeliz-md-view .cm-papeliz-md-view-table .cm-papeliz-md-view-table-cell-editor.cm-focused {
+  outline: none;
+}
+
+.papeliz-md-view .cm-papeliz-md-view-table .cm-papeliz-md-view-table-cell-editor .cm-scroller {
+  overflow: visible;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.papeliz-md-view .cm-papeliz-md-view-table .cm-papeliz-md-view-table-cell-editor .cm-content {
+  min-height: 1lh;
+  padding: 0;
+  white-space: pre-wrap;
+}
+
+.papeliz-md-view .cm-papeliz-md-view-table .cm-papeliz-md-view-table-cell-editor .cm-line {
+  padding: 0;
+}
+
+/* A diagram reached with Tab shows it has the keyboard; Enter opens its Edit window. */
+.papeliz-md-view .cm-papeliz-md-view-mermaid-block:focus-visible {
+  outline: 2px solid var(--color-papeliz-blue);
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
 /* ```mermaid diagrams, in the editable MD View and on the locked page. */
 .papeliz-mermaid-diagram {
   overflow-x: auto;
@@ -1529,7 +1572,8 @@ label:has(> input[type='search']:focus-visible) {
 
 .papeliz-md-view .cm-papeliz-md-view-mermaid-block {
   padding: 6px 0 16px;
-  cursor: text;
+  /* A click opens the diagram's Edit window. */
+  cursor: pointer;
 }
 
 .papeliz-md-view-article .papeliz-mermaid-diagram {

@@ -1,7 +1,19 @@
+import { completionStatus } from '@codemirror/autocomplete'
 import { isolateHistory } from '@codemirror/commands'
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
-import { Prec, StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state'
-import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import {
+  EditorSelection,
+  EditorState,
+  findClusterBreak,
+  Prec,
+  StateEffect,
+  StateField,
+  type Extension,
+  type Line,
+  type Range,
+  type SelectionRange,
+} from '@codemirror/state'
+import { Decoration, Direction, EditorView, keymap, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { createElement } from 'react'
 import { createRoot, type Root as ReactRoot } from 'react-dom/client'
@@ -26,10 +38,38 @@ import { PapelizMdViewResizablePicture } from './papeliz-md-view-resizable-pictu
 import { readPapelizMdViewActiveVaultNoteRelativePath } from './papeliz-md-view-vault-media-files'
 import { mountPapelizMermaidDiagram, unmountPapelizMermaidDiagram } from './papeliz-md-view-mermaid-diagrams'
 import { findPapelizMdViewRenderedBlocks } from './papeliz-md-view-rendered-blocks'
+import { convertPapelizClipboardHtmlToMarkdown, writePapelizMarkdownToClipboard, writePapelizMdViewCopyToClipboardEvent } from './papeliz-md-view-clipboard'
+import { openPapelizMdViewDiagramEditWindow } from './papeliz-md-view-diagram-edit-window'
+import {
+  closePapelizMdViewTableCellEditor,
+  focusActivePapelizMdViewTableCellEditor,
+  isPapelizMdViewTableCellEditorIn,
+  openPapelizMdViewTableCellAt,
+  openPapelizMdViewTableCellEditor,
+  readActivePapelizMdViewTableCellAddress,
+  readPapelizMdViewTableInNote,
+  readPapelizMdViewTableOfElement,
+  replacePapelizMdViewTableText,
+  syncPapelizMdViewTableCellEditorFromNote,
+  type PapelizMdViewTableCellAddress,
+  type PapelizMdViewTableCellEditorHost,
+} from './papeliz-md-view-table-cell-editor'
+import { openPapelizMdViewTableCellMenu, type PapelizMdViewTableCellMenuAction } from './papeliz-md-view-table-cell-menu'
+import {
+  countPapelizMarkdownTableColumns,
+  deletePapelizMarkdownTableColumn,
+  deletePapelizMarkdownTableRow,
+  insertPapelizMarkdownTableColumn,
+  insertPapelizMarkdownTableRow,
+  papelizMarkdownTableFirstBodyLineIndex,
+  papelizMarkdownTableHeaderLineIndex,
+  readPapelizMarkdownTableColumnAlignmentAt,
+  setPapelizMarkdownTableColumnAlignment,
+} from './papeliz-md-view-table-edits'
 import {
   collectPapelizMdViewTableWikilinkTargets,
+  parsePapelizMdViewInlineMarkdown,
   readPapelizMdViewTableModel,
-  splitPapelizMarkdownTableRow,
   type PapelizMdViewInlineContent,
   type PapelizMdViewTableModel,
 } from './papeliz-md-view-table-model'
@@ -38,8 +78,11 @@ type PapelizMdViewSyntaxNode = ReturnType<ReturnType<typeof syntaxTree>['resolve
 
 // MD View: the note shown rendered, and still editable. It is the same Markdown text as MD Code,
 // drawn with decorations: marks such as `#`, `**` and `[[ ]]` are hidden and the result styled,
-// except on the lines the cursor is on, where the raw Markdown shows so it can be edited. Nothing
-// is converted, so the file stays exactly the Markdown that was typed.
+// wherever the cursor is and whatever is selected. Each hidden mark is one unit: the cursor steps
+// over it, and Backspace and Delete take the text beside it, never half a mark. The raw Markdown
+// shows in MD Code. Tables, diagrams and the properties, which can't be typed into as drawn, show
+// their Markdown while the cursor is in them. Nothing is converted, so the file stays exactly the
+// Markdown that was typed.
 
 export interface PapelizMdViewWikilinkHandlers {
   isWikilinkTargetResolved: (wikilinkTargetNoteName: string) => boolean
@@ -299,9 +342,9 @@ function renderPapelizMdViewMediaWidgetContent(mediaWidgetMount: PapelizMdViewMe
 }
 
 // A picture, video or YouTube poster in place of its Markdown, drawn by the same component as the
-// locked page (papeliz-md-view-media.tsx). A plain click puts the cursor there, which shows the
-// Markdown to edit; a video's controls and the YouTube poster take their own clicks; Ctrl+click on
-// a picture inside a web link opens the link. A picture has a handle to resize it
+// locked page (papeliz-md-view-media.tsx). A plain click puts the cursor beside it, and the picture
+// stays drawn; a video's controls and the YouTube poster take their own clicks; Ctrl+click on a
+// picture inside a web link opens the link. A picture has a handle to resize it
 // (papeliz-md-view-resizable-picture.tsx), whose presses never move the cursor.
 class PapelizMdViewMediaWidget extends WidgetType {
   constructor(readonly mediaWidgetContent: PapelizMdViewMediaWidgetContent) {
@@ -370,9 +413,12 @@ class PapelizMdViewMediaWidget extends WidgetType {
 
 interface PapelizMdViewDecorationSets {
   mdViewDecorations: DecorationSet
-  // The hidden tags of colored text: always hidden in MD View, and atomic, so the cursor and
-  // Backspace pass over a whole tag instead of breaking it.
-  colorTagHiddenDecorations: DecorationSet
+  // Every hidden mark and every widget drawn in place of Markdown, as atomic ranges, so the cursor
+  // passes over each one whole instead of stopping inside it.
+  atomicMarkdownDecorations: DecorationSet
+  // The hidden marks inside a line (`**`, `` ` ``, a link's `](address)`, a colored text's tags), which
+  // Backspace and Delete step over to reach the text beside them.
+  inlineHiddenMarkDecorations: DecorationSet
 }
 
 // The note's frontmatter as property chips, as on the locked MD View page. A click on them puts the
@@ -411,15 +457,6 @@ class PapelizMdViewFrontmatterPropertiesWidget extends WidgetType {
   override ignoreEvent(): boolean {
     return false
   }
-}
-
-// Puts the cursor on a line of a drawn block, so the block shows its Markdown to be edited there.
-function placeCursorInRenderedBlock(editorView: EditorView, renderedBlockElement: HTMLElement, blockLineIndex: number, cursorOffsetInLine: (blockLineText: string) => number): void {
-  const noteDocument = editorView.state.doc
-  const firstBlockLine = noteDocument.lineAt(editorView.posAtDOM(renderedBlockElement))
-  const cursorLine = noteDocument.line(Math.min(firstBlockLine.number + blockLineIndex, noteDocument.lines))
-  editorView.dispatch({ selection: { anchor: cursorLine.from + Math.min(cursorOffsetInLine(cursorLine.text), cursorLine.length) }, userEvent: 'select.pointer' })
-  editorView.focus()
 }
 
 function appendPapelizMdViewInlineContents(
@@ -476,14 +513,34 @@ function appendPapelizMdViewInlineContents(
   }
 }
 
-// A GitHub-flavored table drawn as a real table. A click in it puts the cursor in the clicked cell's
-// Markdown; a wikilink in a cell opens its note, and Ctrl+click opens a web link.
+// Draws one table cell's inline Markdown in place, its wikilinks marked found or not.
+function renderPapelizMdViewTableCellContents(
+  tableCellElement: HTMLElement,
+  tableCellContents: readonly PapelizMdViewInlineContent[],
+  resolvedWikilinkTargetNoteNames: ReadonlySet<string>,
+  wikilinkHandlers: { current: PapelizMdViewWikilinkHandlers },
+): void {
+  tableCellElement.replaceChildren()
+  appendPapelizMdViewInlineContents(tableCellElement, tableCellContents, resolvedWikilinkTargetNoteNames, wikilinkHandlers)
+}
+
+function readTableCellAddressOfElement(pressedElement: Element): PapelizMdViewTableCellAddress | null {
+  const pressedCellElement = pressedElement.closest<HTMLElement>('th, td')
+  const pressedRowElement = pressedCellElement?.closest<HTMLElement>('tr')
+  if (pressedCellElement === null || pressedRowElement === null || pressedRowElement === undefined) return null
+  return { tableLineIndex: Number(pressedRowElement.dataset['papelizTableLineIndex'] ?? 0), tableColumnIndex: Number(pressedCellElement.dataset['papelizTableColumnIndex'] ?? 0) }
+}
+
+// A GitHub-flavored table drawn as a real table, and typed into cell by cell: a click opens the
+// clicked cell (papeliz-md-view-table-cell-editor.ts) and a right-click its menu. The Markdown never
+// shows. A wikilink in a cell opens its note, and Ctrl+click opens a web link.
 class PapelizMdViewTableWidget extends WidgetType {
   constructor(
     readonly tableMarkdownText: string,
     readonly tableModel: PapelizMdViewTableModel,
     readonly resolvedWikilinkTargetNoteNames: ReadonlySet<string>,
     readonly wikilinkHandlers: { current: PapelizMdViewWikilinkHandlers },
+    readonly tableCellEditorHost: PapelizMdViewTableCellEditorHost,
   ) {
     super()
   }
@@ -494,6 +551,43 @@ class PapelizMdViewTableWidget extends WidgetType {
       otherWidget.resolvedWikilinkTargetNoteNames.size === this.resolvedWikilinkTargetNoteNames.size &&
       [...otherWidget.resolvedWikilinkTargetNoteNames].every((wikilinkTargetNoteName) => this.resolvedWikilinkTargetNoteNames.has(wikilinkTargetNoteName))
     )
+  }
+
+  private readTableRows(): PapelizMdViewInlineContent[][][] {
+    return [this.tableModel.tableHeaderCells, ...this.tableModel.tableBodyRows]
+  }
+
+  // While a cell is being typed in, the table keeps its element and the open cell; the other cells
+  // are drawn again from the note, in case Undo or the Assistant changed them.
+  override updateDOM(tableBlockElement: HTMLElement): boolean {
+    const activeTableCellAddress = readActivePapelizMdViewTableCellAddress(tableBlockElement)
+    if (activeTableCellAddress === null) return false
+    const tableRows = this.readTableRows()
+    const tableRowElements = [...tableBlockElement.querySelectorAll<HTMLElement>('tr')]
+    const isSameShape =
+      tableRowElements.length === tableRows.length && tableRowElements.every((tableRowElement, tableRowIndex) => tableRowElement.children.length === (tableRows[tableRowIndex]?.length ?? -1))
+    if (!isSameShape) {
+      closePapelizMdViewTableCellEditor()
+      return false
+    }
+    tableRowElements.forEach((tableRowElement, tableRowIndex) => {
+      const tableRowCells = tableRows[tableRowIndex] ?? []
+      ;[...tableRowElement.children].forEach((tableCellElement, tableColumnIndex) => {
+        if (!(tableCellElement instanceof HTMLElement)) return
+        const tableColumnAlignment = this.tableModel.tableColumnAlignments[tableColumnIndex]
+        if (tableColumnAlignment === null || tableColumnAlignment === undefined) delete tableCellElement.dataset['papelizTableColumnAlignment']
+        else tableCellElement.dataset['papelizTableColumnAlignment'] = tableColumnAlignment
+        const tableLineIndex = Number(tableRowElement.dataset['papelizTableLineIndex'] ?? 0)
+        if (tableLineIndex === activeTableCellAddress.tableLineIndex && tableColumnIndex === activeTableCellAddress.tableColumnIndex) return
+        renderPapelizMdViewTableCellContents(tableCellElement, tableRowCells[tableColumnIndex] ?? [], this.resolvedWikilinkTargetNoteNames, this.wikilinkHandlers)
+      })
+    })
+    syncPapelizMdViewTableCellEditorFromNote()
+    return true
+  }
+
+  override destroy(tableBlockElement: HTMLElement): void {
+    if (isPapelizMdViewTableCellEditorIn(tableBlockElement)) closePapelizMdViewTableCellEditor()
   }
 
   toDOM(editorView: EditorView): HTMLElement {
@@ -509,7 +603,7 @@ class PapelizMdViewTableWidget extends WidgetType {
         tableCellElement.dataset['papelizTableColumnIndex'] = String(tableColumnIndex)
         const tableColumnAlignment = this.tableModel.tableColumnAlignments[tableColumnIndex]
         if (tableColumnAlignment !== null && tableColumnAlignment !== undefined) tableCellElement.dataset['papelizTableColumnAlignment'] = tableColumnAlignment
-        appendPapelizMdViewInlineContents(tableCellElement, tableCellContents, this.resolvedWikilinkTargetNoteNames, this.wikilinkHandlers)
+        renderPapelizMdViewTableCellContents(tableCellElement, tableCellContents, this.resolvedWikilinkTargetNoteNames, this.wikilinkHandlers)
         tableRowElement.append(tableCellElement)
       })
       rowGroupElement.append(tableRowElement)
@@ -539,26 +633,154 @@ class PapelizMdViewTableWidget extends WidgetType {
       }
       // The scroll bar under a wide table scrolls it.
       if (pressedElement === tableBlockElement && mouseDownEvent.offsetY >= tableBlockElement.clientHeight) return
+      // A press inside the open cell is the cell editor's own.
+      if (pressedElement.closest('.cm-papeliz-md-view-table-cell-editor') !== null) return
       mouseDownEvent.preventDefault()
-      const pressedRowElement = pressedElement.closest<HTMLElement>('tr')
-      const pressedCellElement = pressedElement.closest<HTMLElement>('th, td')
-      const tableLineIndex = Number(pressedRowElement?.dataset['papelizTableLineIndex'] ?? 0)
-      const tableColumnIndex = pressedCellElement === null ? null : Number(pressedCellElement.dataset['papelizTableColumnIndex'])
-      placeCursorInRenderedBlock(editorView, tableBlockElement, tableLineIndex, (tableLineText) =>
-        tableColumnIndex === null ? tableLineText.length : (splitPapelizMarkdownTableRow(tableLineText)[tableColumnIndex]?.tableCellSourceTo ?? tableLineText.length),
-      )
+      const pressedCellAddress = readTableCellAddressOfElement(pressedElement)
+      if (pressedCellAddress === null) return
+      openPapelizMdViewTableCellEditor({
+        noteEditorView: editorView,
+        tableBlockElement,
+        tableCellAddress: pressedCellAddress,
+        tableCellEditorHost: this.tableCellEditorHost,
+        cursorPlacement: { pointerClientX: mouseDownEvent.clientX, pointerClientY: mouseDownEvent.clientY },
+      })
     })
     tableBlockElement.addEventListener('click', (clickEvent) => openPapelizMdViewWebLinkOnModifiedClick(clickEvent))
+    // Right-click on a cell: the table's menu. Shift+right-click keeps the browser's.
+    tableBlockElement.addEventListener('contextmenu', (contextMenuEvent) => {
+      if (contextMenuEvent.shiftKey || !(contextMenuEvent.target instanceof Element)) return
+      if (contextMenuEvent.target.closest('.cm-papeliz-md-view-table-cell-editor') !== null) return
+      const pressedCellAddress = readTableCellAddressOfElement(contextMenuEvent.target)
+      if (pressedCellAddress === null) return
+      contextMenuEvent.preventDefault()
+      this.tableCellEditorHost.openTableCellMenu(editorView, tableBlockElement, pressedCellAddress, contextMenuEvent.clientX, contextMenuEvent.clientY)
+    })
     return tableBlockElement
   }
 
-  // The table handles its own clicks (above).
+  // The table handles its own clicks and keys (above, and in its open cell).
   override ignoreEvent(): boolean {
     return true
   }
 }
 
-// A ```mermaid block drawn as its diagram. A click shows its source, with the cursor on its first line.
+// What a table cell's right-click menu does to the table, and the cell that is open after it.
+function runPapelizMdViewTableCellMenuAction(
+  noteEditorView: EditorView,
+  tableBlockElement: HTMLElement,
+  tableCellAddress: PapelizMdViewTableCellAddress,
+  tableCellMenuAction: PapelizMdViewTableCellMenuAction,
+  tableCellEditorHost: PapelizMdViewTableCellEditorHost,
+): void {
+  const tableInNote = readPapelizMdViewTableOfElement(noteEditorView, tableBlockElement)
+  if (tableInNote === null) return
+  const { tableMarkdownText } = tableInNote
+  const { tableLineIndex, tableColumnIndex } = tableCellAddress
+  const tableColumnCount = countPapelizMarkdownTableColumns(tableMarkdownText)
+  const reopenCell = (reopenedCellAddress: PapelizMdViewTableCellAddress) =>
+    openPapelizMdViewTableCellAt(noteEditorView, tableInNote.tableFrom, reopenedCellAddress, tableCellEditorHost, 'end')
+
+  if (tableCellMenuAction === 'copy-table') {
+    void writePapelizMarkdownToClipboard(tableMarkdownText)
+    reopenCell(tableCellAddress)
+    return
+  }
+  closePapelizMdViewTableCellEditor()
+  if (tableCellMenuAction === 'delete-table') {
+    const noteDocument = noteEditorView.state.doc
+    const deletedTo = tableInNote.tableLastLineNumber < noteDocument.lines ? noteDocument.line(tableInNote.tableLastLineNumber + 1).from : tableInNote.tableTo
+    noteEditorView.dispatch({ changes: { from: tableInNote.tableFrom, to: deletedTo }, selection: { anchor: tableInNote.tableFrom }, scrollIntoView: true, userEvent: 'delete.table' })
+    noteEditorView.focus()
+    return
+  }
+  const firstBodyLineIndex = papelizMarkdownTableFirstBodyLineIndex
+  let changedTableMarkdownText: string | null = null
+  let nextCellAddress: PapelizMdViewTableCellAddress = tableCellAddress
+  switch (tableCellMenuAction) {
+    case 'insert-row-above':
+      changedTableMarkdownText = insertPapelizMarkdownTableRow(tableMarkdownText, tableLineIndex)
+      break
+    case 'insert-row-below': {
+      const insertedLineIndex = tableLineIndex < firstBodyLineIndex ? firstBodyLineIndex : tableLineIndex + 1
+      changedTableMarkdownText = insertPapelizMarkdownTableRow(tableMarkdownText, insertedLineIndex)
+      nextCellAddress = { tableLineIndex: insertedLineIndex, tableColumnIndex }
+      break
+    }
+    case 'insert-column-left':
+      changedTableMarkdownText = insertPapelizMarkdownTableColumn(tableMarkdownText, tableColumnIndex)
+      break
+    case 'insert-column-right':
+      changedTableMarkdownText = insertPapelizMarkdownTableColumn(tableMarkdownText, tableColumnIndex + 1)
+      nextCellAddress = { tableLineIndex, tableColumnIndex: tableColumnIndex + 1 }
+      break
+    case 'align-column-left':
+    case 'align-column-center':
+    case 'align-column-right':
+      changedTableMarkdownText = setPapelizMarkdownTableColumnAlignment(
+        tableMarkdownText,
+        tableColumnIndex,
+        tableCellMenuAction === 'align-column-center' ? 'center' : tableCellMenuAction === 'align-column-right' ? 'right' : null,
+      )
+      break
+    case 'delete-row': {
+      changedTableMarkdownText = deletePapelizMarkdownTableRow(tableMarkdownText, tableLineIndex)
+      const remainingLineCount = (changedTableMarkdownText ?? tableMarkdownText).split('\n').length
+      nextCellAddress = { tableLineIndex: remainingLineCount > firstBodyLineIndex ? Math.min(tableLineIndex, remainingLineCount - 1) : 0, tableColumnIndex }
+      break
+    }
+    case 'delete-column':
+      changedTableMarkdownText = deletePapelizMarkdownTableColumn(tableMarkdownText, tableColumnIndex)
+      nextCellAddress = { tableLineIndex, tableColumnIndex: Math.min(tableColumnIndex, tableColumnCount - 2) }
+      break
+  }
+  if (changedTableMarkdownText !== null) replacePapelizMdViewTableText(noteEditorView, tableInNote, changedTableMarkdownText, 'input.table')
+  reopenCell(nextCellAddress)
+}
+
+function openPapelizMdViewTableCellMenuFor(
+  noteEditorView: EditorView,
+  tableBlockElement: HTMLElement,
+  tableCellAddress: PapelizMdViewTableCellAddress,
+  menuAnchorLeft: number,
+  menuAnchorTop: number,
+  tableCellEditorHost: PapelizMdViewTableCellEditorHost,
+): void {
+  const tableInNote = readPapelizMdViewTableOfElement(noteEditorView, tableBlockElement)
+  if (tableInNote === null || noteEditorView.state.readOnly) return
+  openPapelizMdViewTableCellMenu({
+    menuAnchorLeft,
+    menuAnchorTop,
+    isHeaderRowCell: tableCellAddress.tableLineIndex === papelizMarkdownTableHeaderLineIndex,
+    canDeleteColumn: countPapelizMarkdownTableColumns(tableInNote.tableMarkdownText) > 1,
+    currentColumnAlignment: readPapelizMarkdownTableColumnAlignmentAt(tableInNote.tableMarkdownText, tableCellAddress.tableColumnIndex),
+    onTableCellMenuAction: (tableCellMenuAction) => runPapelizMdViewTableCellMenuAction(noteEditorView, tableBlockElement, tableCellAddress, tableCellMenuAction, tableCellEditorHost),
+    onTableCellMenuClose: (isActionChosen) => {
+      if (!isActionChosen && !focusActivePapelizMdViewTableCellEditor()) noteEditorView.focus()
+    },
+  })
+}
+
+// Puts a diagram's new Mermaid text into its ```mermaid block, as one step for Undo.
+function replacePapelizMdViewMermaidDiagramSource(editorView: EditorView, diagramFrom: number, mermaidDiagramSource: string): void {
+  const editorState = editorView.state
+  const diagramFirstLine = editorState.doc.lineAt(Math.min(diagramFrom, editorState.doc.length))
+  for (let topLevelNode = syntaxTree(editorState).topNode.firstChild; topLevelNode !== null; topLevelNode = topLevelNode.nextSibling) {
+    if (topLevelNode.from > diagramFirstLine.to) return
+    if (topLevelNode.name !== 'FencedCode' || editorState.doc.lineAt(topLevelNode.from).number !== diagramFirstLine.number) continue
+    const diagramText = mermaidDiagramSource.replace(/\s+$/, '')
+    const codeTextNode = topLevelNode.getChild('CodeText')
+    const diagramChange =
+      codeTextNode === null
+        ? { from: diagramFirstLine.to, insert: `${editorState.lineBreak}${diagramText}` }
+        : { from: codeTextNode.from, to: codeTextNode.to, insert: diagramText }
+    editorView.dispatch({ changes: diagramChange, userEvent: 'input.diagram', annotations: isolateHistory.of('full') })
+    return
+  }
+}
+
+// A ```mermaid block drawn as its diagram. A click, or Enter while it has focus, opens its Edit window
+// (papeliz-md-view-diagram-edit-window.tsx); the note shows the drawing throughout.
 class PapelizMdViewMermaidDiagramWidget extends WidgetType {
   constructor(readonly mermaidDiagramSource: string) {
     super()
@@ -572,10 +794,27 @@ class PapelizMdViewMermaidDiagramWidget extends WidgetType {
     const mermaidDiagramElement = document.createElement('div')
     mermaidDiagramElement.className = 'cm-papeliz-md-view-mermaid-block papeliz-mermaid-diagram'
     mermaidDiagramElement.title = 'Click to edit the diagram'
+    mermaidDiagramElement.tabIndex = 0
+    mermaidDiagramElement.setAttribute('role', 'button')
+    mermaidDiagramElement.setAttribute('aria-label', 'Edit Diagram')
+    const openDiagramEditWindow = () => {
+      if (editorView.state.readOnly) return
+      const diagramFrom = editorView.posAtDOM(mermaidDiagramElement)
+      openPapelizMdViewDiagramEditWindow({
+        initialMermaidDiagramSource: this.mermaidDiagramSource,
+        onDiagramEditDone: (changedMermaidDiagramSource) => replacePapelizMdViewMermaidDiagramSource(editorView, diagramFrom, changedMermaidDiagramSource),
+        focusAfterClose: () => editorView.focus(),
+      })
+    }
     mermaidDiagramElement.addEventListener('mousedown', (mouseDownEvent) => {
       if (mouseDownEvent.button !== 0) return
       mouseDownEvent.preventDefault()
-      placeCursorInRenderedBlock(editorView, mermaidDiagramElement, 1, (diagramLineText) => diagramLineText.length)
+      openDiagramEditWindow()
+    })
+    mermaidDiagramElement.addEventListener('keydown', (keyboardEvent) => {
+      if (keyboardEvent.key !== 'Enter' && keyboardEvent.key !== ' ') return
+      keyboardEvent.preventDefault()
+      openDiagramEditWindow()
     })
     // A drawn diagram is taller than its placeholder: the editor measures it again.
     mountPapelizMermaidDiagram(mermaidDiagramElement, this.mermaidDiagramSource, () => editorView.requestMeasure())
@@ -591,9 +830,9 @@ class PapelizMdViewMermaidDiagramWidget extends WidgetType {
   }
 }
 
-// Whether the editor has focus, kept in the state so the block widgets (the frontmatter's chips,
-// tables and diagrams: block decorations, which only a state field may provide) can show the raw
-// text while the cursor is in them.
+// Whether the editor has focus, kept in the state so the frontmatter's chips (a block decoration,
+// which only a state field may provide, like the tables and diagrams) can show the raw text while the
+// cursor is in them.
 const setPapelizMdViewEditorFocused = StateEffect.define<boolean>()
 
 interface PapelizMdViewBlockWidgetsState {
@@ -634,10 +873,12 @@ function buildPapelizMdViewBlockWidgetDecorations(
   editorState: EditorState,
   isMdViewEditorFocused: boolean,
   wikilinkHandlers: { current: PapelizMdViewWikilinkHandlers },
+  tableCellEditorHost: PapelizMdViewTableCellEditorHost,
 ): DecorationSet {
   const noteDocument = editorState.doc
   const blockWidgetRanges: Range<Decoration>[] = []
-  // The cursor in a block shows its raw Markdown, to be edited.
+  // The cursor in the properties shows their raw text, to be edited. Tables and diagrams always stay
+  // drawn: a table is typed into cell by cell, a diagram has its Edit window.
   const isCursorInBlock = (blockLineFrom: number, blockLineTo: number) =>
     isMdViewEditorFocused && editorState.selection.ranges.some((selectionRange) => selectionRange.from <= blockLineTo && selectionRange.to >= blockLineFrom)
 
@@ -647,7 +888,6 @@ function buildPapelizMdViewBlockWidgetDecorations(
   for (const renderedBlock of findPapelizMdViewRenderedBlocks(syntaxTree(editorState), (textFrom, textTo) => editorState.sliceDoc(textFrom, textTo))) {
     const blockLineFrom = noteDocument.lineAt(renderedBlock.renderedBlockFrom).from
     const blockLineTo = noteDocument.lineAt(renderedBlock.renderedBlockTo).to
-    if (isCursorInBlock(blockLineFrom, blockLineTo)) continue
     if (renderedBlock.renderedBlockKind === 'mermaid-diagram') {
       blockWidgetRanges.push(
         Decoration.replace({ widget: new PapelizMdViewMermaidDiagramWidget(renderedBlock.mermaidDiagramSource), block: true }).range(blockLineFrom, blockLineTo),
@@ -664,7 +904,7 @@ function buildPapelizMdViewBlockWidgetDecorations(
     )
     blockWidgetRanges.push(
       Decoration.replace({
-        widget: new PapelizMdViewTableWidget(tableMarkdownText, tableModel, resolvedWikilinkTargetNoteNames, wikilinkHandlers),
+        widget: new PapelizMdViewTableWidget(tableMarkdownText, tableModel, resolvedWikilinkTargetNoteNames, wikilinkHandlers, tableCellEditorHost),
         block: true,
       }).range(blockLineFrom, blockLineTo),
     )
@@ -672,35 +912,54 @@ function buildPapelizMdViewBlockWidgetDecorations(
   return Decoration.set(blockWidgetRanges, true)
 }
 
-// Up and Down step into a drawn block (properties, a table, a diagram) instead of over it, so it
-// shows its Markdown with the cursor on its first line (Down) or its last line (Up).
-function moveCursorIntoRenderedBlock(editorView: EditorView, blockWidgetsField: StateField<PapelizMdViewBlockWidgetsState>, isMovingDown: boolean): boolean {
+// The drawn tables and diagrams, which the cursor passes over whole (the properties it may enter).
+function readDrawnTableAndDiagramBlocks(blockWidgetDecorations: DecorationSet): DecorationSet {
+  return blockWidgetDecorations.update({ filter: (_blockFrom, _blockTo, blockDecoration) => !(blockDecoration.spec.widget instanceof PapelizMdViewFrontmatterPropertiesWidget) })
+}
+
+// Up and Down step into a drawn block instead of over it: into a table's first or last row, opening
+// its first cell, or into the properties, which then show their text. A diagram is stepped over.
+function moveCursorIntoRenderedBlock(
+  editorView: EditorView,
+  blockWidgetsField: StateField<PapelizMdViewBlockWidgetsState>,
+  isMovingDown: boolean,
+  tableCellEditorHost: PapelizMdViewTableCellEditorHost,
+): boolean {
   const editorState = editorView.state
   const mainSelection = editorState.selection.main
   if (editorState.selection.ranges.length > 1 || !mainSelection.empty) return false
   const cursorLine = editorState.doc.lineAt(mainSelection.head)
   const defaultCursorTarget = editorView.moveVertically(mainSelection, isMovingDown).head
   if (isMovingDown ? defaultCursorTarget <= cursorLine.to : defaultCursorTarget >= cursorLine.from) return false
-  let enteredBlockCursorPosition: number | null = null
+  const passedBlocks: Array<{ blockFrom: number; blockTo: number; blockWidget: unknown }> = []
   editorState.field(blockWidgetsField).blockWidgetDecorations.between(
     isMovingDown ? cursorLine.to + 1 : defaultCursorTarget,
     isMovingDown ? defaultCursorTarget : cursorLine.from - 1,
-    (blockFrom, blockTo) => {
-      // The nearest block: the first one below, or the last one above.
-      if (isMovingDown && blockFrom > cursorLine.to) enteredBlockCursorPosition ??= blockFrom
-      if (!isMovingDown && blockTo < cursorLine.from) enteredBlockCursorPosition = editorState.doc.lineAt(blockTo).from
+    (blockFrom, blockTo, blockDecoration) => {
+      if (isMovingDown ? blockFrom > cursorLine.to : blockTo < cursorLine.from) passedBlocks.push({ blockFrom, blockTo, blockWidget: blockDecoration.spec.widget })
     },
   )
-  if (enteredBlockCursorPosition === null) return false
-  editorView.dispatch({ selection: { anchor: enteredBlockCursorPosition }, scrollIntoView: true, userEvent: 'select' })
+  // The nearest block: the first one below, or the last one above.
+  const enteredBlock = isMovingDown ? passedBlocks[0] : passedBlocks[passedBlocks.length - 1]
+  if (enteredBlock === undefined) return false
+  const { blockFrom, blockTo, blockWidget } = enteredBlock
+  if (blockWidget instanceof PapelizMdViewMermaidDiagramWidget) return false
+  if (blockWidget instanceof PapelizMdViewTableWidget) {
+    const tableInNote = readPapelizMdViewTableInNote(editorState, blockFrom)
+    if (tableInNote === null) return false
+    const enteredLineIndex = isMovingDown ? papelizMarkdownTableHeaderLineIndex : tableInNote.tableLastLineNumber - tableInNote.tableFirstLineNumber
+    openPapelizMdViewTableCellAt(editorView, tableInNote.tableFrom, { tableLineIndex: enteredLineIndex, tableColumnIndex: 0 }, tableCellEditorHost, 'start')
+    return true
+  }
+  editorView.dispatch({ selection: { anchor: isMovingDown ? blockFrom : editorState.doc.lineAt(blockTo).from }, scrollIntoView: true, userEvent: 'select' })
   return true
 }
 
-function createPapelizMdViewBlockWidgetsField(wikilinkHandlers: { current: PapelizMdViewWikilinkHandlers }) {
+function createPapelizMdViewBlockWidgetsField(wikilinkHandlers: { current: PapelizMdViewWikilinkHandlers }, tableCellEditorHost: PapelizMdViewTableCellEditorHost) {
   return StateField.define<PapelizMdViewBlockWidgetsState>({
     create: (editorState) => ({
       isMdViewEditorFocused: false,
-      blockWidgetDecorations: buildPapelizMdViewBlockWidgetDecorations(editorState, false, wikilinkHandlers),
+      blockWidgetDecorations: buildPapelizMdViewBlockWidgetDecorations(editorState, false, wikilinkHandlers, tableCellEditorHost),
     }),
     update: (blockWidgetsState, transaction) => {
       let isMdViewEditorFocused = blockWidgetsState.isMdViewEditorFocused
@@ -717,7 +976,7 @@ function createPapelizMdViewBlockWidgetsField(wikilinkHandlers: { current: Papel
       }
       return {
         isMdViewEditorFocused,
-        blockWidgetDecorations: buildPapelizMdViewBlockWidgetDecorations(transaction.state, isMdViewEditorFocused, wikilinkHandlers),
+        blockWidgetDecorations: buildPapelizMdViewBlockWidgetDecorations(transaction.state, isMdViewEditorFocused, wikilinkHandlers, tableCellEditorHost),
       }
     },
     provide: (blockWidgetsField) => EditorView.decorations.from(blockWidgetsField, (blockWidgetsState) => blockWidgetsState.blockWidgetDecorations),
@@ -728,33 +987,34 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
   const editorState: EditorState = editorView.state
   const noteDocument = editorState.doc
   const mdViewDecorationRanges: Range<Decoration>[] = []
-  const colorTagHiddenRanges: Range<Decoration>[] = []
+  const atomicMarkdownRanges: Range<Decoration>[] = []
+  const inlineHiddenMarkRanges: Range<Decoration>[] = []
   const isEditorFocused = editorView.hasFocus
   const selectionRanges = editorState.selection.ranges
 
-  // The cursor reveals the raw Markdown of the lines it is on, and of the inline element it touches.
-  const focusedLineNumbers = new Set<number>()
-  if (isEditorFocused) {
-    for (const selectionRange of selectionRanges) {
-      const firstSelectedLineNumber = noteDocument.lineAt(selectionRange.from).number
-      const lastSelectedLineNumber = noteDocument.lineAt(selectionRange.to).number
-      for (let selectedLineNumber = firstSelectedLineNumber; selectedLineNumber <= lastSelectedLineNumber; selectedLineNumber += 1) {
-        focusedLineNumbers.add(selectedLineNumber)
-      }
-    }
-  }
-  const isLineFocused = (documentPosition: number) => focusedLineNumbers.has(noteDocument.lineAt(documentPosition).number)
+  // Only a `#tag` reacts to the cursor: the one being edited takes clicks like any text.
   const touchesSelection = (rangeFrom: number, rangeTo: number) =>
     isEditorFocused && selectionRanges.some((selectionRange) => selectionRange.from <= rangeTo && selectionRange.to >= rangeFrom)
   const isOnOneLine = (rangeFrom: number, rangeTo: number) => noteDocument.lineAt(rangeFrom).number === noteDocument.lineAt(rangeTo).number
 
   const hideMarkdown = (hiddenFrom: number, hiddenTo: number) => {
-    if (hiddenTo > hiddenFrom && isOnOneLine(hiddenFrom, hiddenTo)) mdViewDecorationRanges.push(Decoration.replace({}).range(hiddenFrom, hiddenTo))
+    if (hiddenTo <= hiddenFrom || !isOnOneLine(hiddenFrom, hiddenTo)) return
+    const hiddenMarkdownRange = Decoration.replace({}).range(hiddenFrom, hiddenTo)
+    mdViewDecorationRanges.push(hiddenMarkdownRange)
+    atomicMarkdownRanges.push(hiddenMarkdownRange)
+  }
+  const hideInlineMarkdown = (hiddenFrom: number, hiddenTo: number) => {
+    if (hiddenTo <= hiddenFrom || !isOnOneLine(hiddenFrom, hiddenTo)) return
+    const hiddenMarkdownRange = Decoration.replace({}).range(hiddenFrom, hiddenTo)
+    mdViewDecorationRanges.push(hiddenMarkdownRange)
+    atomicMarkdownRanges.push(hiddenMarkdownRange)
+    inlineHiddenMarkRanges.push(hiddenMarkdownRange)
   }
   const replaceWithWidget = (replacedFrom: number, replacedTo: number, replacingWidget: WidgetType) => {
-    if (replacedTo > replacedFrom && isOnOneLine(replacedFrom, replacedTo)) {
-      mdViewDecorationRanges.push(Decoration.replace({ widget: replacingWidget }).range(replacedFrom, replacedTo))
-    }
+    if (replacedTo <= replacedFrom || !isOnOneLine(replacedFrom, replacedTo)) return
+    const replacedMarkdownRange = Decoration.replace({ widget: replacingWidget }).range(replacedFrom, replacedTo)
+    mdViewDecorationRanges.push(replacedMarkdownRange)
+    atomicMarkdownRanges.push(replacedMarkdownRange)
   }
   const markText = (markedFrom: number, markedTo: number, markClassName: string, markAttributes?: Record<string, string>) => {
     if (markedTo > markedFrom) mdViewDecorationRanges.push(Decoration.mark({ class: markClassName, attributes: markAttributes }).range(markedFrom, markedTo))
@@ -796,10 +1056,11 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
 
       switch (syntaxNodeName) {
         case 'HeaderMark': {
-          if (!syntaxNode.parent?.name.startsWith('ATXHeading') || isLineFocused(nodeFrom)) return
-          const headingLine = noteDocument.lineAt(nodeFrom)
-          if (nodeFrom === headingLine.from) hideMarkdown(nodeFrom, nodeTo + followingSpaceLength(nodeTo))
-          else hideMarkdown(editorState.sliceDoc(nodeFrom - 1, nodeFrom) === ' ' ? nodeFrom - 1 : nodeFrom, nodeTo)
+          const headingNode = syntaxNode.parent
+          if (!headingNode?.name.startsWith('ATXHeading')) return
+          // The opening `#`s go with the space after them; closing ones with the space before.
+          if (nodeFrom === headingNode.from) hideMarkdown(nodeFrom, nodeTo + followingSpaceLength(nodeTo))
+          else hideInlineMarkdown(editorState.sliceDoc(nodeFrom - 1, nodeFrom) === ' ' ? nodeFrom - 1 : nodeFrom, nodeTo)
           return
         }
         case 'Emphasis':
@@ -807,10 +1068,9 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
         case 'Strikethrough':
         case 'InlineCode': {
           if (syntaxNodeName === 'InlineCode') markText(nodeFrom, nodeTo, 'cm-papeliz-md-view-inline-code')
-          if (touchesSelection(nodeFrom, nodeTo)) return
           for (let childNode = syntaxNode.firstChild; childNode !== null; childNode = childNode.nextSibling) {
             if (childNode.name === 'EmphasisMark' || childNode.name === 'StrikethroughMark' || childNode.name === 'CodeMark') {
-              hideMarkdown(childNode.from, childNode.to)
+              hideInlineMarkdown(childNode.from, childNode.to)
             }
           }
           return
@@ -824,9 +1084,9 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
           const linkHref = editorState.sliceDoc(linkUrlNode.from, linkUrlNode.to)
           const linkWebHref = /^(https?:|mailto:)/i.test(linkHref) ? linkHref : null
           const linkTextAttributes = linkWebHref === null ? undefined : { 'data-papeliz-link-href': linkWebHref, title: `${linkWebHref} (Ctrl+click to open)` }
-          // A picture inside a link (`[![alt](picture.png)](https://…)`) shows as the picture, off the
-          // cursor's line; Ctrl+click on it opens the link.
-          const linkImageNodes = isLineFocused(nodeFrom) ? [] : syntaxNode.getChildren('Image')
+          // A picture inside a link (`[![alt](picture.png)](https://…)`) shows as the picture;
+          // Ctrl+click on it opens the link.
+          const linkImageNodes = syntaxNode.getChildren('Image')
           const linkImageWidgets = linkImageNodes.flatMap((linkImageNode) => {
             const linkImage = readPapelizMdViewImageSyntax(linkImageNode, readNoteText)
             return linkImage === null ? [] : [{ linkImageNode, linkImage }]
@@ -843,19 +1103,18 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
               linkTextFrom = linkImageNode.to
             }
             markText(linkTextFrom, closingTextLinkMark.from, 'cm-papeliz-md-view-link', linkTextAttributes)
-            hideMarkdown(openingLinkMark.from, openingLinkMark.to)
-            hideMarkdown(closingTextLinkMark.from, nodeTo)
+            hideInlineMarkdown(openingLinkMark.from, openingLinkMark.to)
+            hideInlineMarkdown(closingTextLinkMark.from, nodeTo)
             return false
           }
           markText(openingLinkMark.to, closingTextLinkMark.from, 'cm-papeliz-md-view-link', linkTextAttributes)
-          if (touchesSelection(nodeFrom, nodeTo)) return
-          hideMarkdown(openingLinkMark.from, openingLinkMark.to)
-          hideMarkdown(closingTextLinkMark.from, nodeTo)
-          return false
+          hideInlineMarkdown(openingLinkMark.from, openingLinkMark.to)
+          hideInlineMarkdown(closingTextLinkMark.from, nodeTo)
+          // On into the link's text, so `**bold**` there is drawn too.
+          return
         }
         case 'Image': {
-          // `![alt](picture.png)`: the picture, video or YouTube poster, except on the cursor's line.
-          if (isLineFocused(nodeFrom)) return false
+          // `![alt](picture.png)`: the picture, video or YouTube poster.
           // `![[picture.png]]` and `![[clip.mp4|480]]`, which the Markdown parser reads as a picture
           // with no address, show the vault file. Any other embed keeps its Markdown.
           const wikilinkEmbed = readPapelizMdViewWikilinkEmbedSyntax(readNoteText(nodeFrom, nodeTo))
@@ -873,8 +1132,8 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
           return false
         }
         case 'Paragraph': {
-          // A YouTube link alone on its line is a poster, except on the cursor's line.
-          if (isLineFocused(nodeFrom) || !isOnOneLine(nodeFrom, nodeTo)) return
+          // A YouTube link alone on its line is a poster.
+          if (!isOnOneLine(nodeFrom, nodeTo)) return
           const loneYouTubeLink = readPapelizMdViewLoneYouTubeLinkSyntax(syntaxNode, readNoteText)
           if (loneYouTubeLink === null) return
           replaceWithWidget(
@@ -893,7 +1152,6 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
           return false
         }
         case 'PapelizWikilink': {
-          if (touchesSelection(nodeFrom, nodeTo)) return false
           const wikilinkParts = parsePapelizWikilinkInnerText(editorState.sliceDoc(nodeFrom + 2, nodeTo - 2))
           replaceWithWidget(
             nodeFrom,
@@ -910,7 +1168,7 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
         case 'TaskMarker': {
           const isTaskChecked = /x/i.test(editorState.sliceDoc(nodeFrom, nodeTo))
           if (isTaskChecked) markText(nodeTo, noteDocument.lineAt(nodeFrom).to, 'cm-papeliz-md-view-task-done')
-          if (!touchesSelection(nodeFrom, nodeTo)) replaceWithWidget(nodeFrom, nodeTo, new PapelizMdViewTaskCheckboxWidget(isTaskChecked))
+          replaceWithWidget(nodeFrom, nodeTo, new PapelizMdViewTaskCheckboxWidget(isTaskChecked))
           return
         }
         case 'ListMark': {
@@ -925,7 +1183,7 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
               attributes: { style: `--papeliz-list-hanging-indent: ${listItemIndentInEm.toFixed(2)}em` },
             }).range(listItemLine.from),
           )
-          if (isLineFocused(nodeFrom) || syntaxNode.parent?.parent?.name !== 'BulletList') return
+          if (syntaxNode.parent?.parent?.name !== 'BulletList') return
           if (syntaxNode.nextSibling?.name === 'Task') hideMarkdown(nodeFrom, nodeTo + followingSpaceLength(nodeTo))
           else replaceWithWidget(nodeFrom, nodeTo, new PapelizMdViewTextWidget('•', 'cm-papeliz-md-view-bullet'))
           return
@@ -947,7 +1205,6 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
             ...(papelizCalloutColor === undefined ? {} : { 'data-papeliz-callout-color': papelizCalloutHexColor ?? papelizCalloutColor }),
             ...(papelizCalloutHexColor === null || !papelizCalloutColor?.startsWith('#') ? {} : { style: `--papeliz-callout-custom-color: ${papelizCalloutHexColor}` }),
           })
-          if (isLineFocused(nodeFrom)) return
           const calloutKindStart = quoteFirstLine.from + (calloutFirstLineMatch[1] ?? '').length
           const calloutTitleText = calloutFirstLineMatch[4] ?? ''
           const calloutTitleStart = quoteFirstLine.to - calloutTitleText.length
@@ -962,8 +1219,8 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
         }
         case 'HTMLTag': {
           // `<span style="color: …; font-size: …">words</span>` draws the words in that color and
-          // size, and `<u>words</u>` underlines them. MD View never shows the tags, even on the
-          // cursor's line; MD Code shows the Markdown as it is.
+          // size, and `<u>words</u>` underlines them. MD View never shows the tags; MD Code shows the
+          // Markdown as it is.
           const htmlTagText = noteDocument.sliceString(nodeFrom, nodeTo)
           if (htmlTagText.toLowerCase() === papelizUnderlineOpenTag) {
             const underlineLine = noteDocument.lineAt(nodeFrom)
@@ -971,14 +1228,8 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
             if (underlineCloseTagIndex === -1) return
             const underlineCloseTagFrom = underlineLine.from + underlineCloseTagIndex
             markText(nodeTo, underlineCloseTagFrom, 'cm-papeliz-md-view-underlined-text')
-            for (const [tagFrom, tagTo] of [
-              [nodeFrom, nodeTo],
-              [underlineCloseTagFrom, underlineCloseTagFrom + papelizUnderlineCloseTag.length],
-            ] as const) {
-              const hiddenTagDecoration = Decoration.replace({}).range(tagFrom, tagTo)
-              mdViewDecorationRanges.push(hiddenTagDecoration)
-              colorTagHiddenRanges.push(hiddenTagDecoration)
-            }
+            hideInlineMarkdown(nodeFrom, nodeTo)
+            hideInlineMarkdown(underlineCloseTagFrom, underlineCloseTagFrom + papelizUnderlineCloseTag.length)
             return
           }
           const textStyle = matchPapelizTextStyleOpenTag(htmlTagText)
@@ -988,22 +1239,20 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
           if (closeTagIndex === -1) return
           const closeTagFrom = tagLine.from + closeTagIndex
           markText(nodeTo, closeTagFrom, 'cm-papeliz-md-view-styled-text', { style: describePapelizTextStyleCss(textStyle) })
-          for (const [tagFrom, tagTo] of [
-            [nodeFrom, nodeTo],
-            [closeTagFrom, closeTagFrom + '</span>'.length],
-          ] as const) {
-            const hiddenTagDecoration = Decoration.replace({}).range(tagFrom, tagTo)
-            mdViewDecorationRanges.push(hiddenTagDecoration)
-            colorTagHiddenRanges.push(hiddenTagDecoration)
-          }
+          hideInlineMarkdown(nodeFrom, nodeTo)
+          hideInlineMarkdown(closeTagFrom, closeTagFrom + '</span>'.length)
+          return
+        }
+        case 'Escape': {
+          // `\*` shows as `*`: the backslash that keeps it a plain character is hidden.
+          hideInlineMarkdown(nodeFrom, nodeFrom + 1)
           return
         }
         case 'QuoteMark': {
-          if (!isLineFocused(nodeFrom)) hideMarkdown(nodeFrom, nodeTo + followingSpaceLength(nodeTo))
+          hideMarkdown(nodeFrom, nodeTo + followingSpaceLength(nodeTo))
           return
         }
         case 'HorizontalRule': {
-          if (isLineFocused(nodeFrom)) return
           decorateLines(nodeFrom, nodeFrom, 'cm-papeliz-md-view-rule-line')
           hideMarkdown(nodeFrom, nodeTo)
           return
@@ -1046,7 +1295,11 @@ function buildPapelizMdViewDecorations(editorView: EditorView, wikilinkHandlers:
     }
   }
 
-  return { mdViewDecorations: Decoration.set(mdViewDecorationRanges, true), colorTagHiddenDecorations: Decoration.set(colorTagHiddenRanges, true) }
+  return {
+    mdViewDecorations: Decoration.set(mdViewDecorationRanges, true),
+    atomicMarkdownDecorations: Decoration.set(atomicMarkdownRanges, true),
+    inlineHiddenMarkDecorations: Decoration.set(inlineHiddenMarkRanges, true),
+  }
 }
 
 // The `#tag` the cursor is in or just after, unless it sits in code, a link or the frontmatter.
@@ -1076,16 +1329,475 @@ function findWikilinkTargetAtCursor(editorState: EditorState): string | null {
   return null
 }
 
-export function createPapelizMdViewPresentation(wikilinkHandlers: { current: PapelizMdViewWikilinkHandlers }): Extension {
+// A piece of Markdown that starts a line and that MD View draws as a bullet, a checkbox or nothing,
+// with the space after it.
+interface PapelizMdViewLinePrefixUnit {
+  prefixUnitFrom: number
+  prefixUnitTo: number
+}
+
+interface PapelizMdViewLinePrefix {
+  linePrefixUnits: readonly PapelizMdViewLinePrefixUnit[]
+  // Where the line's own text starts. An empty cursor never stops before it.
+  linePrefixTo: number
+}
+
+const papelizMdViewLinePrefixSkippedNodeNames = new Set(['FencedCode', 'CodeBlock', 'PapelizFrontmatter', 'Table', 'HTMLBlock'])
+
+// The hidden Markdown that starts a line: quote marks, a bullet, a task box, a heading's opening `#`s,
+// a callout's `[!kind]` and a rule. Only an unbroken run from the line's first character counts, so a
+// task box after `1.` stays an ordinary drawn piece.
+function readPapelizMdViewLinePrefix(editorState: EditorState, noteLine: Line): PapelizMdViewLinePrefix | null {
+  const prefixUnits: PapelizMdViewLinePrefixUnit[] = []
+  const withFollowingSpace = (markTo: number) => markTo + (editorState.sliceDoc(markTo, markTo + 1) === ' ' ? 1 : 0)
+  const isOnNoteLine = (documentPosition: number) => documentPosition >= noteLine.from && documentPosition <= noteLine.to
+  syntaxTree(editorState).iterate({
+    from: noteLine.from,
+    to: noteLine.to,
+    enter: (syntaxNodeRef) => {
+      const { name: syntaxNodeName, from: nodeFrom, to: nodeTo } = syntaxNodeRef
+      if (papelizMdViewLinePrefixSkippedNodeNames.has(syntaxNodeName)) return false
+      const syntaxNode: PapelizMdViewSyntaxNode = syntaxNodeRef.node
+      switch (syntaxNodeName) {
+        case 'QuoteMark':
+        case 'TaskMarker':
+          if (isOnNoteLine(nodeFrom)) prefixUnits.push({ prefixUnitFrom: nodeFrom, prefixUnitTo: withFollowingSpace(nodeTo) })
+          return
+        case 'ListMark':
+          if (isOnNoteLine(nodeFrom) && syntaxNode.parent?.parent?.name === 'BulletList') {
+            prefixUnits.push({ prefixUnitFrom: nodeFrom, prefixUnitTo: withFollowingSpace(nodeTo) })
+          }
+          return
+        case 'HeaderMark':
+          if (isOnNoteLine(nodeFrom) && syntaxNode.parent?.name.startsWith('ATXHeading') && nodeFrom === syntaxNode.parent.from) {
+            prefixUnits.push({ prefixUnitFrom: nodeFrom, prefixUnitTo: withFollowingSpace(nodeTo) })
+          }
+          return
+        case 'HorizontalRule':
+          if (isOnNoteLine(nodeFrom)) prefixUnits.push({ prefixUnitFrom: nodeFrom, prefixUnitTo: nodeTo })
+          return false
+        case 'Blockquote': {
+          if (syntaxNode.parent?.name === 'Blockquote' || editorState.doc.lineAt(nodeFrom).number !== noteLine.number) return
+          const calloutFirstLineMatch = papelizCalloutFirstLinePattern.exec(noteLine.text)
+          if (calloutFirstLineMatch === null) return
+          const calloutTitleText = calloutFirstLineMatch[4] ?? ''
+          prefixUnits.push({
+            prefixUnitFrom: noteLine.from + (calloutFirstLineMatch[1] ?? '').length,
+            prefixUnitTo: calloutTitleText.trim().length > 0 ? noteLine.to - calloutTitleText.length : noteLine.to,
+          })
+          return
+        }
+        default:
+          return
+      }
+    },
+  })
+  prefixUnits.sort((firstUnit, secondUnit) => firstUnit.prefixUnitFrom - secondUnit.prefixUnitFrom)
+  const linePrefixUnits: PapelizMdViewLinePrefixUnit[] = []
+  let linePrefixTo = noteLine.from + (noteLine.text.length - noteLine.text.trimStart().length)
+  for (const prefixUnit of prefixUnits) {
+    if (prefixUnit.prefixUnitFrom < linePrefixTo) continue
+    if (prefixUnit.prefixUnitFrom > linePrefixTo) break
+    linePrefixUnits.push(prefixUnit)
+    linePrefixTo = prefixUnit.prefixUnitTo
+  }
+  return linePrefixUnits.length === 0 ? null : { linePrefixUnits, linePrefixTo }
+}
+
+// An empty cursor inside a line's prefix moves on to where the line's text starts, so typing never
+// lands before the hidden Markdown and breaks it. A selection keeps its ends.
+function moveCursorPastPapelizMdViewLinePrefix(editorState: EditorState, selectionRange: SelectionRange): SelectionRange {
+  if (!selectionRange.empty) return selectionRange
+  const linePrefix = readPapelizMdViewLinePrefix(editorState, editorState.doc.lineAt(selectionRange.head))
+  if (linePrefix === null || selectionRange.head >= linePrefix.linePrefixTo) return selectionRange
+  return EditorSelection.cursor(linePrefix.linePrefixTo)
+}
+
+function moveCursorsPastPapelizMdViewLinePrefixes(editorState: EditorState, editorSelection: EditorSelection): EditorSelection | null {
+  const movedRanges = editorSelection.ranges.map((selectionRange) => moveCursorPastPapelizMdViewLinePrefix(editorState, selectionRange))
+  if (movedRanges.every((movedRange, rangeIndex) => movedRange === editorSelection.ranges[rangeIndex])) return null
+  return EditorSelection.create(movedRanges, editorSelection.mainIndex)
+}
+
+// Clicks, arrows, Home and Up and Down all go through here. Typing and other changes place the cursor
+// themselves.
+const papelizMdViewCursorPastLinePrefixFilter = EditorState.transactionFilter.of((transaction) => {
+  if (transaction.selection === undefined || transaction.docChanged) return transaction
+  const movedSelection = moveCursorsPastPapelizMdViewLinePrefixes(transaction.startState, transaction.selection)
+  return movedSelection === null ? transaction : [transaction, { selection: movedSelection }]
+})
+
+// Left from where a line's text starts goes to the end of the line above, past the hidden prefix.
+function moveCursorLeftPastPapelizMdViewLinePrefix(editorView: EditorView): boolean {
+  const editorState = editorView.state
+  const mainSelection = editorState.selection.main
+  if (editorState.selection.ranges.length > 1 || !mainSelection.empty) return false
+  const cursorLine = editorState.doc.lineAt(mainSelection.head)
+  const linePrefix = readPapelizMdViewLinePrefix(editorState, cursorLine)
+  if (linePrefix === null || mainSelection.head !== linePrefix.linePrefixTo) return false
+  if (cursorLine.number > 1) editorView.dispatch({ selection: { anchor: cursorLine.from - 1 }, scrollIntoView: true, userEvent: 'select' })
+  return true
+}
+
+// Left and Right move one character of what shows. The hidden marks beside the cursor are stepped
+// over first, so the cursor never stops twice in one place at the edge of a bold word or a link.
+function moveCursorByShownCharacter(editorView: EditorView, markdownDecorations: PapelizMdViewDecorationSets | null, isMovingRight: boolean): boolean {
+  const editorState = editorView.state
+  const mainSelection = editorState.selection.main
+  if (markdownDecorations === null || editorState.selection.ranges.length > 1 || !mainSelection.empty) return false
+  if (editorView.textDirectionAt(mainSelection.head) !== Direction.LTR) return false
+  const visibleTextPosition = stepOverInlineHiddenMarks(markdownDecorations.inlineHiddenMarkDecorations, mainSelection.head, !isMovingRight)
+  if (!isMovingRight) {
+    const cursorLine = editorState.doc.lineAt(mainSelection.head)
+    const linePrefix = readPapelizMdViewLinePrefix(editorState, cursorLine)
+    if (linePrefix !== null && visibleTextPosition === linePrefix.linePrefixTo) {
+      if (cursorLine.number > 1) editorView.dispatch({ selection: { anchor: cursorLine.from - 1 }, scrollIntoView: true, userEvent: 'select' })
+      return true
+    }
+  }
+  if (visibleTextPosition === mainSelection.head) return false
+  editorView.dispatch({
+    selection: editorView.moveByChar(EditorSelection.cursor(visibleTextPosition), isMovingRight),
+    scrollIntoView: true,
+    userEvent: 'select',
+  })
+  return true
+}
+
+// The inline elements a deletion may empty. An emptied one goes whole, so its marks never stay
+// behind as text.
+const papelizMdViewInlineElementNodeNames = new Set(['Emphasis', 'StrongEmphasis', 'Strikethrough', 'InlineCode', 'Link'])
+
+function readPapelizMdViewInlineElementTextRange(inlineElementNode: PapelizMdViewSyntaxNode): { elementTextFrom: number; elementTextTo: number } | null {
+  if (inlineElementNode.name === 'Link') {
+    const [openingLinkMark, closingTextLinkMark] = inlineElementNode.getChildren('LinkMark')
+    return openingLinkMark === undefined || closingTextLinkMark === undefined ? null : { elementTextFrom: openingLinkMark.to, elementTextTo: closingTextLinkMark.from }
+  }
+  const openingMark = inlineElementNode.firstChild
+  const closingMark = inlineElementNode.lastChild
+  if (openingMark === null || closingMark === null || openingMark.from === closingMark.from) return null
+  return { elementTextFrom: openingMark.to, elementTextTo: closingMark.from }
+}
+
+interface PapelizMdViewDeletion {
+  deletionFrom: number
+  deletionTo: number
+}
+
+function widenDeletionOverEmptiedInlineElements(editorState: EditorState, deletion: PapelizMdViewDeletion): PapelizMdViewDeletion {
+  let { deletionFrom, deletionTo } = deletion
+  for (let syntaxNode: PapelizMdViewSyntaxNode | null = syntaxTree(editorState).resolveInner(deletionFrom, 1); syntaxNode !== null; syntaxNode = syntaxNode.parent) {
+    // An escaped character goes with its hidden backslash.
+    if (syntaxNode.name === 'Escape' && syntaxNode.from <= deletionFrom && syntaxNode.to >= deletionTo) {
+      deletionFrom = syntaxNode.from
+      deletionTo = syntaxNode.to
+      continue
+    }
+    if (!papelizMdViewInlineElementNodeNames.has(syntaxNode.name)) continue
+    const elementTextRange = readPapelizMdViewInlineElementTextRange(syntaxNode)
+    if (elementTextRange?.elementTextFrom !== deletionFrom || elementTextRange.elementTextTo !== deletionTo) continue
+    deletionFrom = syntaxNode.from
+    deletionTo = syntaxNode.to
+  }
+  return { deletionFrom, deletionTo }
+}
+
+// The hidden range of `hiddenRanges` that ends at `documentPosition` (`isEnding`) or starts there.
+function findHiddenRangeAt(hiddenRanges: DecorationSet, documentPosition: number, isEnding: boolean): { hiddenFrom: number; hiddenTo: number } | null {
+  let foundHiddenRange: { hiddenFrom: number; hiddenTo: number } | null = null
+  hiddenRanges.between(documentPosition, documentPosition, (hiddenFrom, hiddenTo) => {
+    if (hiddenTo <= hiddenFrom || (isEnding ? hiddenTo !== documentPosition : hiddenFrom !== documentPosition)) return
+    foundHiddenRange = { hiddenFrom, hiddenTo }
+    return false
+  })
+  return foundHiddenRange
+}
+
+// Past the hidden marks beside the cursor (`**` after bold text, a link's `](address)`), to the
+// visible text the cursor sits next to.
+function stepOverInlineHiddenMarks(inlineHiddenMarkDecorations: DecorationSet, cursorPosition: number, isStepBackward: boolean): number {
+  let visibleTextPosition = cursorPosition
+  for (;;) {
+    const hiddenMark = findHiddenRangeAt(inlineHiddenMarkDecorations, visibleTextPosition, isStepBackward)
+    if (hiddenMark === null) return visibleTextPosition
+    visibleTextPosition = isStepBackward ? hiddenMark.hiddenFrom : hiddenMark.hiddenTo
+  }
+}
+
+function applyPapelizMdViewDeletion(editorView: EditorView, deletion: PapelizMdViewDeletion, cursorAfterDeletion: number, isDeletingBackward: boolean): boolean {
+  editorView.dispatch({
+    changes: { from: deletion.deletionFrom, to: deletion.deletionTo },
+    selection: { anchor: cursorAfterDeletion },
+    scrollIntoView: true,
+    userEvent: isDeletingBackward ? 'delete.backward' : 'delete.forward',
+  })
+  return true
+}
+
+// Backspace deletes what shows before the cursor: a character (with its hidden marks around it when
+// that empties a bold word or a link), a whole wikilink or picture, or, where a line's text starts,
+// the last piece of its prefix, so a heading becomes text and a task a bullet.
+function deleteBackwardInPapelizMdView(editorView: EditorView, markdownDecorations: PapelizMdViewDecorationSets | null): boolean {
+  const editorState = editorView.state
+  const mainSelection = editorState.selection.main
+  if (markdownDecorations === null || editorState.readOnly || editorState.selection.ranges.length > 1 || !mainSelection.empty) return false
+  const cursorPosition = mainSelection.head
+  const cursorLine = editorState.doc.lineAt(cursorPosition)
+  const visibleTextEnd = stepOverInlineHiddenMarks(markdownDecorations.inlineHiddenMarkDecorations, cursorPosition, true)
+  const hasSteppedOverMarks = visibleTextEnd !== cursorPosition
+
+  const linePrefix = readPapelizMdViewLinePrefix(editorState, cursorLine)
+  if (linePrefix !== null && visibleTextEnd === linePrefix.linePrefixTo) {
+    const lastPrefixUnit = linePrefix.linePrefixUnits[linePrefix.linePrefixUnits.length - 1]!
+    const deletedLength = lastPrefixUnit.prefixUnitTo - lastPrefixUnit.prefixUnitFrom
+    return applyPapelizMdViewDeletion(
+      editorView,
+      { deletionFrom: lastPrefixUnit.prefixUnitFrom, deletionTo: lastPrefixUnit.prefixUnitTo },
+      cursorPosition - deletedLength,
+      true,
+    )
+  }
+  if (visibleTextEnd === cursorLine.from) {
+    if (!hasSteppedOverMarks) return false
+    if (cursorLine.number === 1) return true
+    return applyPapelizMdViewDeletion(editorView, { deletionFrom: visibleTextEnd - 1, deletionTo: visibleTextEnd }, visibleTextEnd - 1, true)
+  }
+  const drawnWidget = findHiddenRangeAt(markdownDecorations.atomicMarkdownDecorations, visibleTextEnd, true)
+  if (drawnWidget !== null) {
+    if (!hasSteppedOverMarks) return false
+    return applyPapelizMdViewDeletion(editorView, { deletionFrom: drawnWidget.hiddenFrom, deletionTo: visibleTextEnd }, drawnWidget.hiddenFrom, true)
+  }
+  const characterFrom = cursorLine.from + findClusterBreak(cursorLine.text, visibleTextEnd - cursorLine.from, false)
+  const deletion = widenDeletionOverEmptiedInlineElements(editorState, { deletionFrom: characterFrom, deletionTo: visibleTextEnd })
+  if (!hasSteppedOverMarks && deletion.deletionFrom === characterFrom && deletion.deletionTo === visibleTextEnd) return false
+  // The cursor stays inside a bold word or a link whose last character went, so typing carries on in it.
+  return applyPapelizMdViewDeletion(editorView, deletion, deletion.deletionFrom, true)
+}
+
+// Delete takes what shows after the cursor; at a line's end it joins the next line's text, without
+// its prefix.
+function deleteForwardInPapelizMdView(editorView: EditorView, markdownDecorations: PapelizMdViewDecorationSets | null): boolean {
+  const editorState = editorView.state
+  const mainSelection = editorState.selection.main
+  if (markdownDecorations === null || editorState.readOnly || editorState.selection.ranges.length > 1 || !mainSelection.empty) return false
+  const cursorPosition = mainSelection.head
+  const cursorLine = editorState.doc.lineAt(cursorPosition)
+  const visibleTextStart = stepOverInlineHiddenMarks(markdownDecorations.inlineHiddenMarkDecorations, cursorPosition, false)
+  const hasSteppedOverMarks = visibleTextStart !== cursorPosition
+
+  if (visibleTextStart === cursorLine.to) {
+    if (cursorLine.number === editorState.doc.lines) return hasSteppedOverMarks
+    const nextLine = editorState.doc.line(cursorLine.number + 1)
+    const nextLinePrefix = readPapelizMdViewLinePrefix(editorState, nextLine)
+    if (nextLinePrefix === null && !hasSteppedOverMarks) return false
+    return applyPapelizMdViewDeletion(editorView, { deletionFrom: visibleTextStart, deletionTo: nextLinePrefix?.linePrefixTo ?? nextLine.from }, cursorPosition, false)
+  }
+  const drawnWidget = findHiddenRangeAt(markdownDecorations.atomicMarkdownDecorations, visibleTextStart, false)
+  if (drawnWidget !== null) {
+    if (!hasSteppedOverMarks) return false
+    return applyPapelizMdViewDeletion(editorView, { deletionFrom: visibleTextStart, deletionTo: drawnWidget.hiddenTo }, cursorPosition, false)
+  }
+  const characterTo = cursorLine.from + findClusterBreak(cursorLine.text, visibleTextStart - cursorLine.from, true)
+  const deletion = widenDeletionOverEmptiedInlineElements(editorState, { deletionFrom: visibleTextStart, deletionTo: characterTo })
+  if (!hasSteppedOverMarks && deletion.deletionFrom === visibleTextStart && deletion.deletionTo === characterTo) return false
+  return applyPapelizMdViewDeletion(editorView, deletion, Math.min(cursorPosition, deletion.deletionFrom), false)
+}
+
+// Enter where a heading's text starts moves the whole heading down a line, instead of leaving an
+// empty heading above its text.
+function insertLineAbovePapelizMdViewHeading(editorView: EditorView): boolean {
+  const editorState = editorView.state
+  const mainSelection = editorState.selection.main
+  if (editorState.readOnly || editorState.selection.ranges.length > 1 || !mainSelection.empty || completionStatus(editorState) !== null) return false
+  const cursorLine = editorState.doc.lineAt(mainSelection.head)
+  const linePrefix = readPapelizMdViewLinePrefix(editorState, cursorLine)
+  if (linePrefix === null || linePrefix.linePrefixUnits.length !== 1 || mainSelection.head !== linePrefix.linePrefixTo || mainSelection.head === cursorLine.to) return false
+  const onlyPrefixUnit = linePrefix.linePrefixUnits[0]!
+  if (!/^#{1,6}\s*$/.test(editorState.sliceDoc(onlyPrefixUnit.prefixUnitFrom, onlyPrefixUnit.prefixUnitTo))) return false
+  editorView.dispatch({
+    changes: { from: cursorLine.from, insert: editorState.lineBreak },
+    selection: { anchor: mainSelection.head + editorState.lineBreak.length },
+    scrollIntoView: true,
+    userEvent: 'input',
+  })
+  return true
+}
+
+// Coming from MD Code, or opening a note, the cursor may sit before a line's hidden Markdown: it
+// moves on to the line's text.
+function placePapelizMdViewCursorsPastLinePrefixes(editorView: EditorView): void {
+  const movedSelection = moveCursorsPastPapelizMdViewLinePrefixes(editorView.state, editorView.state.selection)
+  if (movedSelection !== null) editorView.dispatch({ selection: movedSelection })
+}
+
+// Backspace and Delete beside a drawn table or diagram never pull a line of text into its Markdown.
+// An empty line beside it goes; Backspace just after a table, or Delete just before one, steps into
+// its nearest cell; otherwise nothing changes.
+function deleteBesideDrawnBlock(
+  editorView: EditorView,
+  drawnBlocks: DecorationSet,
+  isDeletingBackward: boolean,
+  tableCellEditorHost: PapelizMdViewTableCellEditorHost,
+): boolean {
+  const editorState = editorView.state
+  const mainSelection = editorState.selection.main
+  if (editorState.readOnly || editorState.selection.ranges.length > 1 || !mainSelection.empty) return false
+  const noteDocument = editorState.doc
+  const cursorPosition = mainSelection.head
+  const cursorLine = noteDocument.lineAt(cursorPosition)
+  const openTableCellAt = (blockFrom: number, isLastCell: boolean): boolean => {
+    const tableInNote = readPapelizMdViewTableInNote(editorState, blockFrom)
+    if (tableInNote === null) return true
+    const tableLastLineIndex = tableInNote.tableLastLineNumber - tableInNote.tableFirstLineNumber
+    const tableLastColumnIndex = Math.max(0, countPapelizMarkdownTableColumns(tableInNote.tableMarkdownText) - 1)
+    openPapelizMdViewTableCellAt(
+      editorView,
+      tableInNote.tableFrom,
+      isLastCell ? { tableLineIndex: tableLastLineIndex, tableColumnIndex: tableLastColumnIndex } : { tableLineIndex: 0, tableColumnIndex: 0 },
+      tableCellEditorHost,
+      isLastCell ? 'end' : 'start',
+    )
+    return true
+  }
+  const removeEmptyLine = (removedFrom: number, removedTo: number, cursorAfterRemoval: number): boolean => {
+    editorView.dispatch({ changes: { from: removedFrom, to: removedTo }, selection: { anchor: cursorAfterRemoval }, scrollIntoView: true, userEvent: isDeletingBackward ? 'delete.backward' : 'delete.forward' })
+    return true
+  }
+
+  if (isDeletingBackward) {
+    const blockStartingHere = findHiddenRangeAt(drawnBlocks, cursorPosition, false)
+    if (blockStartingHere !== null) {
+      const lineAbove = cursorLine.number > 1 ? noteDocument.line(cursorLine.number - 1) : null
+      return lineAbove !== null && lineAbove.length === 0 ? removeEmptyLine(lineAbove.from, lineAbove.to + 1, lineAbove.from) : true
+    }
+    const blockEndingHere = findHiddenRangeAt(drawnBlocks, cursorPosition, true)
+    if (blockEndingHere !== null) return openTableCellAt(blockEndingHere.hiddenFrom, true)
+    if (cursorPosition !== cursorLine.from || cursorLine.number === 1) return false
+    const blockAbove = findHiddenRangeAt(drawnBlocks, cursorLine.from - 1, true)
+    if (blockAbove === null) return false
+    if (cursorLine.length === 0) return cursorLine.number < noteDocument.lines ? removeEmptyLine(cursorLine.from, cursorLine.to + 1, cursorLine.from) : true
+    return openTableCellAt(blockAbove.hiddenFrom, true)
+  }
+  const blockEndingHere = findHiddenRangeAt(drawnBlocks, cursorPosition, true)
+  if (blockEndingHere !== null) {
+    const lineBelow = cursorLine.number < noteDocument.lines ? noteDocument.line(cursorLine.number + 1) : null
+    return lineBelow !== null && lineBelow.length === 0 ? removeEmptyLine(cursorPosition, cursorPosition + 1, cursorPosition) : true
+  }
+  const blockStartingHere = findHiddenRangeAt(drawnBlocks, cursorPosition, false)
+  if (blockStartingHere !== null) return openTableCellAt(blockStartingHere.hiddenFrom, false)
+  if (cursorPosition !== cursorLine.to || cursorLine.number === noteDocument.lines) return false
+  const blockBelow = findHiddenRangeAt(drawnBlocks, cursorLine.to + 1, false)
+  if (blockBelow === null) return false
+  if (cursorLine.length === 0) return cursorLine.number > 1 ? removeEmptyLine(cursorLine.from - 1, cursorLine.to, cursorLine.from - 1) : true
+  return true
+}
+
+// Text typed or pasted where a drawn table or diagram starts or ends goes on a line of its own, above
+// or below it, with a blank line between: a line straight under a table would be read as its row.
+function insertTextBesideDrawnBlock(editorView: EditorView, drawnBlocks: DecorationSet, insertFrom: number, insertTo: number, insertedText: string, userEvent: string): boolean {
+  if (insertFrom !== insertTo) return false
+  const blankLineBreak = editorView.state.lineBreak.repeat(2)
+  if (findHiddenRangeAt(drawnBlocks, insertFrom, false) !== null) {
+    editorView.dispatch({ changes: { from: insertFrom, insert: `${insertedText}${blankLineBreak}` }, selection: { anchor: insertFrom + insertedText.length }, scrollIntoView: true, userEvent })
+    return true
+  }
+  if (findHiddenRangeAt(drawnBlocks, insertFrom, true) !== null) {
+    editorView.dispatch({
+      changes: { from: insertFrom, insert: `${blankLineBreak}${insertedText}` },
+      selection: { anchor: insertFrom + blankLineBreak.length + insertedText.length },
+      scrollIntoView: true,
+      userEvent,
+    })
+    return true
+  }
+  // The empty line straight under a table: a blank line stays between them.
+  const insertLine = editorView.state.doc.lineAt(insertFrom)
+  const blockAboveInsertLine = insertLine.length === 0 && insertLine.number > 1 ? findHiddenRangeAt(drawnBlocks, insertLine.from - 1, true) : null
+  if (blockAboveInsertLine !== null && readPapelizMdViewTableInNote(editorView.state, blockAboveInsertLine.hiddenFrom) !== null) {
+    const lineBreak = editorView.state.lineBreak
+    editorView.dispatch({
+      changes: { from: insertFrom, insert: `${lineBreak}${insertedText}` },
+      selection: { anchor: insertFrom + lineBreak.length + insertedText.length },
+      scrollIntoView: true,
+      userEvent,
+    })
+    return true
+  }
+  return false
+}
+
+// Pasted Markdown that holds blocks (a table, a list, a heading) starts and ends on lines of its own,
+// with a blank line between it and the text around it.
+function insertPastedMarkdownInPapelizMdView(editorView: EditorView, pastedMarkdown: string, drawnBlocks: DecorationSet): void {
+  const editorState = editorView.state
+  const mainSelection = editorState.selection.main
+  const lineBreak = editorState.lineBreak
+  const isBlockMarkdown = pastedMarkdown.includes('\n') || /^(#{1,6} |[-*+] |\d+[.)] |> |```|~~~|\|)/.test(pastedMarkdown)
+  let insertedMarkdown = pastedMarkdown.replace(/\n/g, lineBreak)
+  if (isBlockMarkdown) {
+    const startLine = editorState.doc.lineAt(mainSelection.from)
+    const endLine = editorState.doc.lineAt(mainSelection.to)
+    const textBefore = editorState.sliceDoc(startLine.from, mainSelection.from)
+    const textAfter = editorState.sliceDoc(mainSelection.to, endLine.to)
+    const lineAboveText = startLine.number > 1 ? editorState.doc.line(startLine.number - 1).text : ''
+    if (textBefore.trim() !== '' || findHiddenRangeAt(drawnBlocks, mainSelection.from, true) !== null) insertedMarkdown = `${lineBreak}${lineBreak}${insertedMarkdown}`
+    else if (lineAboveText.trim() !== '') insertedMarkdown = `${lineBreak}${insertedMarkdown}`
+    if (textAfter.trim() !== '' || findHiddenRangeAt(drawnBlocks, mainSelection.to, false) !== null) insertedMarkdown = `${insertedMarkdown}${lineBreak}${lineBreak}`
+  } else if (insertTextBesideDrawnBlock(editorView, drawnBlocks, mainSelection.from, mainSelection.to, insertedMarkdown, 'input.paste')) {
+    return
+  }
+  editorView.dispatch(editorState.replaceSelection(insertedMarkdown), { userEvent: 'input.paste', scrollIntoView: true })
+}
+
+// Ctrl+C and Ctrl+X: the selection's Markdown and its formatted copy (papeliz-md-view-clipboard.ts).
+// With nothing selected the editor's own copy of the whole line runs.
+function copyPapelizMdViewSelection(clipboardEvent: ClipboardEvent, editorView: EditorView, isCutting: boolean): boolean {
+  const editorState = editorView.state
+  const selectedRanges = editorState.selection.ranges.filter((selectionRange) => !selectionRange.empty)
+  if (selectedRanges.length === 0) return false
+  const selectedMarkdown = selectedRanges.map((selectionRange) => editorState.sliceDoc(selectionRange.from, selectionRange.to)).join(editorState.lineBreak)
+  if (!writePapelizMdViewCopyToClipboardEvent(clipboardEvent, selectedMarkdown)) return false
+  if (isCutting && !editorState.readOnly) editorView.dispatch(editorState.replaceSelection(''), { userEvent: 'delete.cut', scrollIntoView: true })
+  return true
+}
+
+export interface PapelizMdViewPresentationOptions {
+  // A table cell's own small editor (papeliz-md-view-table-cell-editor.ts): one line of inline
+  // Markdown, where a paste stays plain text.
+  isTableCellPresentation?: boolean
+}
+
+export function createPapelizMdViewPresentation(
+  wikilinkHandlers: { current: PapelizMdViewWikilinkHandlers },
+  presentationOptions: PapelizMdViewPresentationOptions = {},
+): Extension {
+  const isTableCellPresentation = presentationOptions.isTableCellPresentation === true
+  const tableCellEditorHost: PapelizMdViewTableCellEditorHost = {
+    createTableCellPresentation: () => createPapelizMdViewPresentation(wikilinkHandlers, { isTableCellPresentation: true }),
+    renderTableCellContents: (tableCellElement, tableCellText) => {
+      const tableCellContents = parsePapelizMdViewInlineMarkdown(tableCellText)
+      const resolvedWikilinkTargetNoteNames = new Set(
+        collectPapelizMdViewTableWikilinkTargets({ tableColumnAlignments: [], tableHeaderCells: [tableCellContents], tableBodyRows: [] }).filter((wikilinkTargetNoteName) =>
+          wikilinkHandlers.current.isWikilinkTargetResolved(wikilinkTargetNoteName),
+        ),
+      )
+      renderPapelizMdViewTableCellContents(tableCellElement, tableCellContents, resolvedWikilinkTargetNoteNames, wikilinkHandlers)
+    },
+    openTableCellMenu: (noteEditorView, tableBlockElement, tableCellAddress, menuAnchorLeft, menuAnchorTop) =>
+      openPapelizMdViewTableCellMenuFor(noteEditorView, tableBlockElement, tableCellAddress, menuAnchorLeft, menuAnchorTop, tableCellEditorHost),
+  }
   const papelizMdViewDecorationsPlugin = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet
-      colorTagHiddenDecorations: DecorationSet
+      markdownDecorationSets: PapelizMdViewDecorationSets
 
       constructor(editorView: EditorView) {
-        const mdViewDecorationSets = buildPapelizMdViewDecorations(editorView, wikilinkHandlers)
-        this.decorations = mdViewDecorationSets.mdViewDecorations
-        this.colorTagHiddenDecorations = mdViewDecorationSets.colorTagHiddenDecorations
+        this.markdownDecorationSets = buildPapelizMdViewDecorations(editorView, wikilinkHandlers)
+        this.decorations = this.markdownDecorationSets.mdViewDecorations
+        // After this update, once the editor can take another.
+        queueMicrotask(() => {
+          if (editorView.plugin(papelizMdViewDecorationsPlugin) !== null) placePapelizMdViewCursorsPastLinePrefixes(editorView)
+        })
       }
 
       update(viewUpdate: ViewUpdate) {
@@ -1096,15 +1808,16 @@ export function createPapelizMdViewPresentation(wikilinkHandlers: { current: Pap
           viewUpdate.focusChanged ||
           syntaxTree(viewUpdate.startState) !== syntaxTree(viewUpdate.state)
         ) {
-          const mdViewDecorationSets = buildPapelizMdViewDecorations(viewUpdate.view, wikilinkHandlers)
-          this.decorations = mdViewDecorationSets.mdViewDecorations
-          this.colorTagHiddenDecorations = mdViewDecorationSets.colorTagHiddenDecorations
+          this.markdownDecorationSets = buildPapelizMdViewDecorations(viewUpdate.view, wikilinkHandlers)
+          this.decorations = this.markdownDecorationSets.mdViewDecorations
         }
       }
     },
     { decorations: (decorationsPlugin) => decorationsPlugin.decorations },
   )
-  const papelizMdViewBlockWidgetsField = createPapelizMdViewBlockWidgetsField(wikilinkHandlers)
+  const papelizMdViewBlockWidgetsField = createPapelizMdViewBlockWidgetsField(wikilinkHandlers, tableCellEditorHost)
+  const readMarkdownDecorationSets = (editorView: EditorView) => editorView.plugin(papelizMdViewDecorationsPlugin)?.markdownDecorationSets ?? null
+  const readDrawnBlocks = (editorState: EditorState) => readDrawnTableAndDiagramBlocks(editorState.field(papelizMdViewBlockWidgetsField).blockWidgetDecorations)
 
   return [
     syntaxHighlighting(papelizMdViewHighlightStyle),
@@ -1113,7 +1826,34 @@ export function createPapelizMdViewPresentation(wikilinkHandlers: { current: Pap
     papelizMdViewDecorationsPlugin,
     papelizMdViewBlockWidgetsField,
     EditorView.focusChangeEffect.of((_editorState, isFocusing) => setPapelizMdViewEditorFocused.of(isFocusing)),
-    EditorView.atomicRanges.of((editorView) => editorView.plugin(papelizMdViewDecorationsPlugin)?.colorTagHiddenDecorations ?? Decoration.none),
+    EditorView.atomicRanges.of((editorView) => readMarkdownDecorationSets(editorView)?.atomicMarkdownDecorations ?? Decoration.none),
+    // Tables and diagrams are passed over whole by the cursor.
+    EditorView.atomicRanges.of((editorView) => readDrawnBlocks(editorView.state)),
+    papelizMdViewCursorPastLinePrefixFilter,
+    EditorView.inputHandler.of((editorView, insertFrom, insertTo, insertedText) =>
+      insertTextBesideDrawnBlock(editorView, readDrawnBlocks(editorView.state), insertFrom, insertTo, insertedText, 'input.type'),
+    ),
+    // Ahead of the Markdown keymap's own Backspace and Enter, which would show or split hidden marks.
+    Prec.highest(
+      keymap.of([
+        {
+          key: 'Backspace',
+          run: (editorView) =>
+            deleteBesideDrawnBlock(editorView, readDrawnBlocks(editorView.state), true, tableCellEditorHost) ||
+            deleteBackwardInPapelizMdView(editorView, readMarkdownDecorationSets(editorView)),
+        },
+        {
+          key: 'Delete',
+          run: (editorView) =>
+            deleteBesideDrawnBlock(editorView, readDrawnBlocks(editorView.state), false, tableCellEditorHost) ||
+            deleteForwardInPapelizMdView(editorView, readMarkdownDecorationSets(editorView)),
+        },
+        { key: 'Enter', run: insertLineAbovePapelizMdViewHeading },
+        { key: 'ArrowLeft', run: (editorView) => moveCursorByShownCharacter(editorView, readMarkdownDecorationSets(editorView), false) },
+        { key: 'ArrowRight', run: (editorView) => moveCursorByShownCharacter(editorView, readMarkdownDecorationSets(editorView), true) },
+        { key: 'Mod-ArrowLeft', mac: 'Alt-ArrowLeft', run: moveCursorLeftPastPapelizMdViewLinePrefix },
+      ]),
+    ),
     // Ctrl+Enter opens the `[[wikilink]]` under the cursor, or searches the vault for the `#tag`
     // there; Up and Down step into drawn blocks.
     Prec.high(
@@ -1133,8 +1873,8 @@ export function createPapelizMdViewPresentation(wikilinkHandlers: { current: Pap
             return true
           },
         },
-        { key: 'ArrowDown', run: (editorView) => moveCursorIntoRenderedBlock(editorView, papelizMdViewBlockWidgetsField, true) },
-        { key: 'ArrowUp', run: (editorView) => moveCursorIntoRenderedBlock(editorView, papelizMdViewBlockWidgetsField, false) },
+        { key: 'ArrowDown', run: (editorView) => moveCursorIntoRenderedBlock(editorView, papelizMdViewBlockWidgetsField, true, tableCellEditorHost) },
+        { key: 'ArrowUp', run: (editorView) => moveCursorIntoRenderedBlock(editorView, papelizMdViewBlockWidgetsField, false, tableCellEditorHost) },
       ]),
     ),
     EditorView.domEventHandlers({
@@ -1145,6 +1885,27 @@ export function createPapelizMdViewPresentation(wikilinkHandlers: { current: Pap
         return true
       },
       click: (clickEvent) => openPapelizMdViewWebLinkOnModifiedClick(clickEvent) || searchPapelizMdViewTagOnClick(clickEvent),
+      copy: (clipboardEvent, editorView) => copyPapelizMdViewSelection(clipboardEvent, editorView, false),
+      cut: (clipboardEvent, editorView) => copyPapelizMdViewSelection(clipboardEvent, editorView, true),
+      // Formatted text from outside comes in as Markdown; in a table cell a paste stays plain text.
+      paste: (clipboardEvent, editorView) => {
+        if (editorView.state.readOnly || clipboardEvent.clipboardData === null) return false
+        const clipboardHtml = isTableCellPresentation ? '' : clipboardEvent.clipboardData.getData('text/html')
+        const convertedMarkdown = clipboardHtml === '' ? null : convertPapelizClipboardHtmlToMarkdown(clipboardHtml)
+        const drawnBlocks = readDrawnBlocks(editorView.state)
+        if (convertedMarkdown !== null) {
+          clipboardEvent.preventDefault()
+          insertPastedMarkdownInPapelizMdView(editorView, convertedMarkdown, drawnBlocks)
+          return true
+        }
+        const mainSelection = editorView.state.selection.main
+        const clipboardText = clipboardEvent.clipboardData.getData('text/plain')
+        if (clipboardText === '' || editorView.state.selection.ranges.length > 1) return false
+        if (findHiddenRangeAt(drawnBlocks, mainSelection.from, false) === null && findHiddenRangeAt(drawnBlocks, mainSelection.from, true) === null) return false
+        clipboardEvent.preventDefault()
+        insertPastedMarkdownInPapelizMdView(editorView, clipboardText.replace(/\r\n?/g, '\n'), drawnBlocks)
+        return true
+      },
     }),
   ]
 }

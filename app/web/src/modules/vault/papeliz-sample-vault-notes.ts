@@ -52,7 +52,7 @@ tags: [guide, view]
 ---
 # Writing in MD View
 
-MD View shows the note rendered — headings, lists, tables, task lists, code blocks and callouts — and you can still write in it. The Markdown of the line you're on shows up so you can edit it, and hides again when you move on.
+MD View shows the note rendered — headings, lists, tables, task lists, code blocks and callouts — and you can still write in it. The Markdown stays hidden while you write, so the note always looks the way it reads. Switch to **MD Code** to see or change the Markdown itself.
 
 ## What it understands
 
@@ -64,23 +64,25 @@ MD View shows the note rendered — headings, lists, tables, task lists, code bl
 
 ## Tables and diagrams
 
+Click a table's cell and type. Tab moves to the next cell, and a right-click on a cell adds or removes rows and columns. Click a diagram to change it in its Edit window.
+
 | You write | MD View shows |
 | --- | --- |
-| A table like this one | A real table, until you click into it |
+| A table like this one | A real table you type in |
 | A \`mermaid\` code block | The **diagram** it describes |
 
 \`\`\`mermaid
 flowchart LR
-  A[Write a block] --> B{Cursor inside it?}
-  B -- Yes --> C[Edit its Markdown]
-  B -- No --> D[See it drawn]
+  A[Click the diagram] --> B[Edit Diagram]
+  B -- Done --> C[The note's diagram changes]
+  B -- Cancel --> D[Nothing changes]
 \`\`\`
 
 ## Try it
 
 - [x] Open the sample vault
 - [ ] Tick this box with a click
-- [ ] Put the cursor inside a link, then press \`Ctrl+Enter\` to open it
+- [ ] Put the cursor right after a link, then press \`Ctrl+Enter\` to open it
 
 > [!note] The lock
 > With the lock on, MD View becomes a clean page for reading, and nothing can change by accident. Properties at the top of a note show as chips there.
