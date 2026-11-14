@@ -46,6 +46,7 @@ import {
   isPapelizMdViewTableCellEditorIn,
   openPapelizMdViewTableCellAt,
   openPapelizMdViewTableCellEditor,
+  papelizMdViewTableCellEditorHostFacet,
   readActivePapelizMdViewTableCellAddress,
   readPapelizMdViewTableInNote,
   readPapelizMdViewTableOfElement,
@@ -1825,6 +1826,7 @@ export function createPapelizMdViewPresentation(
     EditorView.editorAttributes.of({ class: 'papeliz-md-view' }),
     papelizMdViewDecorationsPlugin,
     papelizMdViewBlockWidgetsField,
+    isTableCellPresentation ? [] : papelizMdViewTableCellEditorHostFacet.of(tableCellEditorHost),
     EditorView.focusChangeEffect.of((_editorState, isFocusing) => setPapelizMdViewEditorFocused.of(isFocusing)),
     EditorView.atomicRanges.of((editorView) => readMarkdownDecorationSets(editorView)?.atomicMarkdownDecorations ?? Decoration.none),
     // Tables and diagrams are passed over whole by the cursor.

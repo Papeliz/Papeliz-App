@@ -5,9 +5,14 @@ import { mountPapelizMermaidDiagram, unmountPapelizMermaidDiagram } from './pape
 
 // A diagram's Edit window in MD View: its Mermaid text beside a live drawing (one above the other on
 // a phone). The note keeps the diagram it had until Done, so a half-typed diagram never shows there;
-// Cancel or Esc leaves the note as it was.
+// Cancel or Esc leaves the note as it was. The same window adds a new diagram from the note's Insert
+// row, starting from a small flowchart; Add Diagram puts it in, Cancel adds nothing.
+
+// 'edit-diagram' changes a diagram in the note; 'add-diagram' puts a new one in.
+export type PapelizMdViewDiagramEditWindowPurpose = 'edit-diagram' | 'add-diagram'
 
 interface PapelizMdViewDiagramEditWindowProps {
+  diagramEditWindowPurpose: PapelizMdViewDiagramEditWindowPurpose
   initialMermaidDiagramSource: string
   onDiagramEditDone: (mermaidDiagramSource: string) => void
   onDiagramEditClose: () => void
@@ -16,7 +21,8 @@ interface PapelizMdViewDiagramEditWindowProps {
 // The drawing waits for a short pause in typing, so it isn't redrawn on every key.
 const papelizDiagramPreviewDrawDelayMilliseconds = 250
 
-function PapelizMdViewDiagramEditWindow({ initialMermaidDiagramSource, onDiagramEditDone, onDiagramEditClose }: PapelizMdViewDiagramEditWindowProps) {
+function PapelizMdViewDiagramEditWindow({ diagramEditWindowPurpose, initialMermaidDiagramSource, onDiagramEditDone, onDiagramEditClose }: PapelizMdViewDiagramEditWindowProps) {
+  const isAddingDiagram = diagramEditWindowPurpose === 'add-diagram'
   const diagramEditDialogRef = useRef<HTMLDialogElement>(null)
   const diagramTextAreaRef = useRef<HTMLTextAreaElement>(null)
   const diagramPreviewRef = useRef<HTMLDivElement>(null)
@@ -45,7 +51,8 @@ function PapelizMdViewDiagramEditWindow({ initialMermaidDiagramSource, onDiagram
   }, [])
 
   const finishDiagramEdit = () => {
-    if (mermaidDiagramSource !== initialMermaidDiagramSource) onDiagramEditDone(mermaidDiagramSource)
+    // A new diagram goes in as it stands, changed or not; an edited one only when it changed.
+    if (isAddingDiagram ? mermaidDiagramSource.trim().length > 0 : mermaidDiagramSource !== initialMermaidDiagramSource) onDiagramEditDone(mermaidDiagramSource)
     onDiagramEditClose()
   }
 
@@ -81,7 +88,7 @@ function PapelizMdViewDiagramEditWindow({ initialMermaidDiagramSource, onDiagram
       <div className="flex min-h-0 flex-1 flex-col p-5 sm:p-6">
         <div className="flex items-baseline justify-between gap-3">
           <h2 id="papeliz-diagram-edit-window-title" className="text-lg font-semibold">
-            Edit Diagram
+            {isAddingDiagram ? 'Add Diagram' : 'Edit Diagram'}
           </h2>
           <span className="text-xs text-papeliz-ink-subtle">Mermaid</span>
         </div>
@@ -111,7 +118,7 @@ function PapelizMdViewDiagramEditWindow({ initialMermaidDiagramSource, onDiagram
             Cancel
           </PapelizPillButton>
           <PapelizPillButton pillButtonVariant="dialog-confirm" className="min-w-28" onClick={finishDiagramEdit}>
-            Done
+            {isAddingDiagram ? 'Add Diagram' : 'Done'}
           </PapelizPillButton>
         </div>
       </div>
@@ -119,9 +126,11 @@ function PapelizMdViewDiagramEditWindow({ initialMermaidDiagramSource, onDiagram
   )
 }
 
-// Opens the window over the page. `onDiagramEditDone` runs only when the text changed and Done was
-// pressed; focus goes back to `focusAfterClose` either way.
+// Opens the window over the page. When editing, `onDiagramEditDone` runs only when the text changed
+// and Done was pressed; when adding, whenever Add Diagram is pressed with some text. Focus goes back
+// to `focusAfterClose` either way.
 export function openPapelizMdViewDiagramEditWindow(diagramEditRequest: {
+  diagramEditWindowPurpose?: PapelizMdViewDiagramEditWindowPurpose
   initialMermaidDiagramSource: string
   onDiagramEditDone: (mermaidDiagramSource: string) => void
   focusAfterClose: () => void
@@ -142,6 +151,7 @@ export function openPapelizMdViewDiagramEditWindow(diagramEditRequest: {
   }
   diagramEditRoot.render(
     <PapelizMdViewDiagramEditWindow
+      diagramEditWindowPurpose={diagramEditRequest.diagramEditWindowPurpose ?? 'edit-diagram'}
       initialMermaidDiagramSource={diagramEditRequest.initialMermaidDiagramSource}
       onDiagramEditDone={diagramEditRequest.onDiagramEditDone}
       onDiagramEditClose={closeDiagramEditWindow}

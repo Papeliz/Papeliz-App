@@ -1,7 +1,7 @@
 import { defaultKeymap, isolateHistory, redo, undo } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { syntaxTree } from '@codemirror/language'
-import { EditorState, Prec, Transaction, type Extension } from '@codemirror/state'
+import { EditorState, Facet, Prec, Transaction, type Extension } from '@codemirror/state'
 import { drawSelection, EditorView, keymap } from '@codemirror/view'
 import type { MarkdownConfig } from '@lezer/markdown'
 import { papelizNoteEditorWikilinkSyntax } from '../note-editor/papeliz-note-editor-markdown-syntax'
@@ -241,6 +241,25 @@ function leaveTableForNote(activeTableCellEditor: PapelizMdViewActiveTableCellEd
   if (tableInNote.tableFirstLineNumber > 1) {
     noteEditorView.dispatch({ selection: { anchor: noteDocument.line(tableInNote.tableFirstLineNumber - 1).to }, scrollIntoView: true, userEvent: 'select' })
   }
+  return true
+}
+
+// The note's MD View gives its table cell host here, so code outside MD View (the note's Insert row)
+// can open a cell of a table it just put in. A note in MD Code has none.
+export const papelizMdViewTableCellEditorHostFacet = Facet.define<PapelizMdViewTableCellEditorHost, PapelizMdViewTableCellEditorHost | null>({
+  combine: (tableCellEditorHosts) => tableCellEditorHosts[0] ?? null,
+})
+
+// Opens a cell of a table drawn in MD View; false when the note isn't in MD View or the table isn't drawn.
+export function openPapelizMdViewTableCellFromOutside(
+  noteEditorView: EditorView,
+  tableFrom: number,
+  tableCellAddress: PapelizMdViewTableCellAddress,
+  cursorPlacement: PapelizMdViewTableCellCursorPlacement,
+): boolean {
+  const tableCellEditorHost = noteEditorView.state.facet(papelizMdViewTableCellEditorHostFacet)
+  if (tableCellEditorHost === null || findPapelizMdViewTableBlockElement(noteEditorView, tableFrom) === null) return false
+  openPapelizMdViewTableCellAt(noteEditorView, tableFrom, tableCellAddress, tableCellEditorHost, cursorPlacement)
   return true
 }
 

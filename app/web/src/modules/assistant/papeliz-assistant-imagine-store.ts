@@ -16,11 +16,10 @@ import {
   buildPapelizMediaFileBaseName,
   buildPapelizPictureLinkMarkdown,
   buildPapelizVaultFileLinkPathFromNote,
-  insertPapelizBlockAfterCursorLine,
   pickPapelizFreeMediaFileRelativePath,
   writePapelizMediaFileToVault,
-  type PapelizNoteTextInsertion,
 } from './papeliz-assistant-media-vault-files'
+import { insertPapelizBlockAfterCursorLine, type PapelizNoteTextInsertion } from '../note-editor/papeliz-note-insert-blocks'
 import { readPapelizActiveNoteCursorTextOffset, readPapelizCurrentVaultNoteText } from './papeliz-assistant-media-note-text'
 import { describePapelizAssistantMediaProblem } from './papeliz-assistant-media-problem-words'
 import { findPapelizAssistantProviderPreset } from './papeliz-assistant-provider-presets'

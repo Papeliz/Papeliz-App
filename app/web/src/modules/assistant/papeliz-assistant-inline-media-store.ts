@@ -27,7 +27,7 @@ import {
   type PapelizNotePictureLink,
 } from './papeliz-assistant-note-picture-links'
 import { describePapelizAssistantMediaProblem } from './papeliz-assistant-media-problem-words'
-import { insertPapelizBlockAfterCursorLine } from './papeliz-assistant-media-vault-files'
+import { insertPapelizBlockAfterCursorLine } from '../note-editor/papeliz-note-insert-blocks'
 import { takePapelizPendingInlineMediaAction, type PapelizInlineMediaAction } from './papeliz-assistant-inline-media-request'
 import { getActivePapelizAssistantProviderConnection } from './papeliz-assistant-provider-settings-store'
 import { PapelizAssistantProviderError, streamPapelizChatCompletion } from './papeliz-openai-compatible-client'

@@ -1,6 +1,6 @@
 import { redo, redoDepth, selectAll, undo, undoDepth } from '@codemirror/commands'
-import { ChangeSet } from '@codemirror/state'
-import type { EditorView } from '@codemirror/view'
+import { ChangeSet, EditorSelection } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
 import {
   CircleCheck,
   ClipboardPaste,
@@ -19,18 +19,23 @@ import {
   Scissors,
   SeparatorHorizontal,
   Sparkles,
+  SquareCode,
   StickyNote,
+  Table,
   TextQuote,
   TextSelect,
   TriangleAlert,
   Type,
   Undo2,
   Ban,
+  Workflow,
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { listPapelizInlineAssistantHereMenuEntries, openPapelizInlineAssistantHere } from '../assistant/papeliz-assistant-inline-edit-extension'
+import { openPapelizMdViewDiagramEditWindow } from '../md-view/papeliz-md-view-diagram-edit-window'
+import { openPapelizMdViewTableCellFromOutside, papelizMdViewTableCellEditorHostFacet } from '../md-view/papeliz-md-view-table-cell-editor'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizColorPicker } from '../ui/papeliz-color-picker'
 import { subscribeToPapelizWindowWidthChange } from '../ui/papeliz-window-width-change'
@@ -43,7 +48,14 @@ import {
   papelizNoteCalloutColors,
   type PapelizNoteCalloutKind,
 } from './papeliz-note-callout-cards'
-import { findPapelizInlineMarkdownFormatWrap, type PapelizInlineMarkdownFormat } from './papeliz-note-inline-formatting'
+import { findPapelizInlineMarkdownFormatWrap, type PapelizInlineMarkdownFormat, type PapelizInlineMarkdownTextChange } from './papeliz-note-inline-formatting'
+import {
+  insertPapelizNoteCodeBlock,
+  insertPapelizNoteMermaidDiagram,
+  insertPapelizNoteTable,
+  papelizNoteInsertedTableMarkdown,
+  papelizNoteStarterMermaidFlowchartSource,
+} from './papeliz-note-insert-blocks'
 import {
   findPapelizLineMarkdownFormatOfSelection,
   insertPapelizNoteDivider,
@@ -102,6 +114,15 @@ const papelizCalloutMenuButtons: ReadonlyArray<{ calloutKind: PapelizNoteCallout
   { calloutKind: 'warning', calloutLabel: 'Warning Card', CalloutIcon: TriangleAlert, calloutToneClassName: 'bg-papeliz-warning text-papeliz-warning-ink' },
   { calloutKind: 'danger', calloutLabel: 'Danger Card', CalloutIcon: OctagonAlert, calloutToneClassName: 'bg-papeliz-diff-removed text-papeliz-diff-removed-ink' },
   { calloutKind: 'quote', calloutLabel: 'Quote Card', CalloutIcon: Quote, calloutToneClassName: 'bg-papeliz-surface-gray text-papeliz-ink-muted' },
+]
+
+// The Insert row, below Cards: each block goes in on lines of its own after the cursor's line.
+type PapelizNoteInsertBlockKind = 'table' | 'code-block' | 'diagram'
+
+const papelizInsertMenuButtons: ReadonlyArray<{ insertBlockKind: PapelizNoteInsertBlockKind; insertLabel: string; InsertIcon: LucideIcon }> = [
+  { insertBlockKind: 'table', insertLabel: 'Table', InsertIcon: Table },
+  { insertBlockKind: 'code-block', insertLabel: 'Code Block', InsertIcon: SquareCode },
+  { insertBlockKind: 'diagram', insertLabel: 'Diagram', InsertIcon: Workflow },
 ]
 
 const papelizNoteContextMenuViewportMargin = 8
@@ -198,6 +219,59 @@ function runCalloutCardRemoval(noteEditorView: EditorView): void {
   })
 }
 
+function toEditorTextChange(textChange: PapelizInlineMarkdownTextChange) {
+  return { from: textChange.changeFrom, to: textChange.changeTo, insert: textChange.insertedText }
+}
+
+// A new table after the cursor's line. In MD View its first header cell opens for typing; in MD Code
+// the cursor goes into that cell.
+function runInsertTable(noteEditorView: EditorView): void {
+  const editorState = noteEditorView.state
+  const tableInsertion = insertPapelizNoteTable(editorState.doc.toString(), editorState.selection.main.head)
+  const isNoteInMdView = editorState.facet(papelizMdViewTableCellEditorHostFacet) !== null
+  const insertedTableRange = EditorSelection.range(tableInsertion.insertedBlockFrom, tableInsertion.insertedBlockFrom + papelizNoteInsertedTableMarkdown.length)
+  noteEditorView.dispatch({
+    changes: toEditorTextChange(tableInsertion.blockTextChange),
+    // In MD View the drawn table is passed over whole, so the note's own cursor stays on its line.
+    selection: isNoteInMdView ? undefined : { anchor: tableInsertion.cursorPositionAfterInsertion },
+    effects: EditorView.scrollIntoView(insertedTableRange, { y: 'nearest' }),
+    userEvent: 'input.table',
+  })
+  if (isNoteInMdView) openPapelizMdViewTableCellFromOutside(noteEditorView, tableInsertion.insertedBlockFrom, { tableLineIndex: 0, tableColumnIndex: 0 }, 'start')
+}
+
+function runInsertCodeBlock(noteEditorView: EditorView): void {
+  const mainSelection = noteEditorView.state.selection.main
+  const codeBlockInsertion = insertPapelizNoteCodeBlock(noteEditorView.state.doc.toString(), mainSelection.from, mainSelection.to)
+  noteEditorView.dispatch({
+    changes: codeBlockInsertion.codeBlockTextChanges.map(toEditorTextChange),
+    selection: { anchor: codeBlockInsertion.selectionAnchorAfterInsertion, head: codeBlockInsertion.selectionHeadAfterInsertion },
+    userEvent: 'input.code-block',
+    scrollIntoView: true,
+  })
+}
+
+// The diagram window opens with a small flowchart; Add Diagram puts it in after the cursor's line,
+// Cancel adds nothing.
+function openAddDiagramWindow(noteEditorView: EditorView): void {
+  openPapelizMdViewDiagramEditWindow({
+    diagramEditWindowPurpose: 'add-diagram',
+    initialMermaidDiagramSource: papelizNoteStarterMermaidFlowchartSource,
+    onDiagramEditDone: (mermaidDiagramSource) => {
+      const editorState = noteEditorView.state
+      if (editorState.readOnly) return
+      const diagramInsertion = insertPapelizNoteMermaidDiagram(editorState.doc.toString(), editorState.selection.main.head, mermaidDiagramSource)
+      noteEditorView.dispatch({
+        changes: toEditorTextChange(diagramInsertion.blockTextChange),
+        selection: { anchor: diagramInsertion.cursorPositionAfterInsertion },
+        userEvent: 'input.diagram',
+        scrollIntoView: true,
+      })
+    },
+    focusAfterClose: () => noteEditorView.focus(),
+  })
+}
+
 interface PapelizNoteContextMenuItemProps {
   menuItemLabel: string
   MenuItemIcon: LucideIcon
@@ -263,8 +337,9 @@ function PapelizNoteContextMenuDivider() {
 }
 
 // The note's context menu, its only formatting menu: inline formats, line formats (headings,
-// lists, checklist, quote), callout cards, the Assistant, the clipboard, and Undo/Redo. Arrow keys move through every button; Esc
-// or a click elsewhere closes it and puts the cursor back in the note.
+// lists, checklist, quote), callout cards, Insert (a table, a code block, a diagram), the Assistant,
+// the clipboard, and Undo/Redo. Arrow keys move through every button; Esc or a click elsewhere closes
+// it and puts the cursor back in the note.
 export function PapelizNoteContextMenu({
   noteEditorView,
   menuAnchorLeft,
@@ -640,6 +715,35 @@ export function PapelizNoteContextMenu({
               />
             </div>
           )}
+          <p className="px-2.5 pt-2 pb-1 text-[11.5px] font-semibold text-papeliz-ink-subtle">Insert</p>
+          <div role="group" aria-label="Insert" className="flex items-center gap-2 px-1.5">
+            {papelizInsertMenuButtons.map(({ insertBlockKind, insertLabel, InsertIcon }) => {
+              const insertButtonTitle = insertBlockKind === 'code-block' && hasSelectedText ? 'Code Block around the selected lines' : insertLabel
+              return (
+                <button
+                  key={insertBlockKind}
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  aria-label={insertButtonTitle}
+                  title={insertButtonTitle}
+                  data-papeliz-note-context-menu-item=""
+                  onClick={() => {
+                    onNoteContextMenuClose()
+                    noteEditorView.focus()
+                    // Each takes the keyboard where it needs it: a table's open cell, the code block's
+                    // cursor in the note, or the diagram window.
+                    if (insertBlockKind === 'table') runInsertTable(noteEditorView)
+                    if (insertBlockKind === 'code-block') runInsertCodeBlock(noteEditorView)
+                    if (insertBlockKind === 'diagram') openAddDiagramWindow(noteEditorView)
+                  }}
+                  className="grid size-[32px] place-items-center rounded-lg bg-papeliz-surface-gray text-papeliz-ink transition-[filter,transform] hover:brightness-95 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-papeliz-blue"
+                >
+                  <InsertIcon className="size-4" aria-hidden="true" />
+                </button>
+              )
+            })}
+          </div>
         </>
       )}
       <PapelizNoteContextMenuDivider />

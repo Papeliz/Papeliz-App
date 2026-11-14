@@ -56,38 +56,6 @@ export function buildPapelizPictureLinkMarkdown(pictureAltText: string, pictureL
   return `![${cleanedPictureAltText}](${writtenPictureLinkPath})`
 }
 
-export interface PapelizNoteTextInsertion {
-  insertedAtTextOffset: number
-  insertedNoteText: string
-  editedVaultNoteText: string
-}
-
-// Where a note's front matter (the `---` block of properties at its top) ends, or 0 when it has none.
-export function findPapelizNoteFrontMatterEndOffset(vaultNoteText: string): number {
-  const openingLineMatch = /^---[ \t]*\r?\n/.exec(vaultNoteText)
-  if (openingLineMatch === null) return 0
-  const closingLinePattern = /^(?:---|\.\.\.)[ \t]*$/gm
-  closingLinePattern.lastIndex = openingLineMatch[0].length
-  const closingLineMatch = closingLinePattern.exec(vaultNoteText)
-  return closingLineMatch === null ? 0 : closingLineMatch.index + closingLineMatch[0].length
-}
-
-// A block (a picture link, say) put on lines of its own: after the line the cursor is on, with a blank
-// line before and after it, so it never splits a sentence, and never inside the front matter. No cursor
-// puts it at the end of the note.
-export function insertPapelizBlockAfterCursorLine(vaultNoteText: string, cursorTextOffset: number | null, insertedBlockText: string): PapelizNoteTextInsertion {
-  const clampedCursorOffset = cursorTextOffset === null ? vaultNoteText.length : Math.max(0, Math.min(cursorTextOffset, vaultNoteText.length))
-  const cursorLineEndOffset = vaultNoteText.indexOf('\n', clampedCursorOffset)
-  const insertedAtTextOffset = Math.max(cursorLineEndOffset === -1 ? vaultNoteText.length : cursorLineEndOffset, findPapelizNoteFrontMatterEndOffset(vaultNoteText))
-  const textBeforeInsertion = vaultNoteText.slice(0, insertedAtTextOffset)
-  const textAfterInsertion = vaultNoteText.slice(insertedAtTextOffset)
-  const separatorBefore = textBeforeInsertion.length === 0 || textBeforeInsertion.endsWith('\n\n') ? '' : textBeforeInsertion.endsWith('\n') ? '\n' : '\n\n'
-  // The text after starts at the cursor line's own line break, which ends the block's line.
-  const separatorAfter = textAfterInsertion.length === 0 ? '\n' : textAfterInsertion.startsWith('\n\n') ? '' : '\n'
-  const insertedNoteText = `${separatorBefore}${insertedBlockText}${separatorAfter}`
-  return { insertedAtTextOffset, insertedNoteText, editedVaultNoteText: `${textBeforeInsertion}${insertedNoteText}${textAfterInsertion}` }
-}
-
 function readOpenVault() {
   const openVault = usePapelizWorkspaceStore.getState().openVault
   if (openVault === null) throw new PapelizVaultOperationError('No Vault Open')

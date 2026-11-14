@@ -1474,6 +1474,16 @@ label:has(> input[type='search']:focus-visible) {
   border-bottom: 1px solid var(--color-papeliz-line);
 }
 
+/* An empty cell (in a table just put in, say) keeps a line's height and a cell's width, so the table
+   reads as a table and each cell is easy to click into. */
+.papeliz-md-view .cm-papeliz-md-view-table :is(th, td):empty {
+  min-width: 6em;
+}
+
+.papeliz-md-view .cm-papeliz-md-view-table :is(th, td):empty::before {
+  content: '\200b';
+}
+
 .papeliz-md-view .cm-papeliz-md-view-table tbody tr:last-child td,
 .papeliz-md-view .cm-papeliz-md-view-table thead:last-child th {
   border-bottom: 0;
@@ -2098,6 +2108,13 @@ label:has(> input[type='search']:focus-visible) {
   margin: 0 0 22px;
   padding: 0;
   list-style: none;
+}
+
+/* The editor measures a block widget by its own box. Holding the properties row's bottom margin inside
+   that box keeps the editor's line positions true, so a click in blank space below it lands on the
+   line under the pointer. */
+.papeliz-md-view .cm-papeliz-md-view-frontmatter-properties {
+  display: flow-root;
 }
 
 .papeliz-md-view-article .papeliz-md-view-property,
