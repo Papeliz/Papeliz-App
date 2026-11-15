@@ -19,7 +19,7 @@ import {
   resolvePapelizAssistantMediaModelWhenLoaded,
   usePapelizAssistantMediaModelChoicesStore,
 } from './papeliz-assistant-media-model-choices-store'
-import { buildPapelizVaultFileLinkPathFromNote } from './papeliz-assistant-media-vault-files'
+import { buildPapelizVaultFileLinkPathFromNote } from '../note-editor/papeliz-note-attachment-files'
 import {
   findPapelizNotePictureLinkAround,
   readPapelizNotePictureForProvider,

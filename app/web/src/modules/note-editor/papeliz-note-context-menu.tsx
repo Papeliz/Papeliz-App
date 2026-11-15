@@ -8,6 +8,7 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  ImagePlay,
   Link,
   List,
   ListOrdered,
@@ -40,6 +41,7 @@ import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizColorPicker } from '../ui/papeliz-color-picker'
 import { subscribeToPapelizWindowWidthChange } from '../ui/papeliz-window-width-change'
 import { describePapelizKeyBindingShortcut, usePapelizKeyBindingsStore, type PapelizKeyBindingActionId } from '../workspace/papeliz-key-bindings-store'
+import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import {
   changePapelizNoteCalloutCard,
   findPapelizNoteCalloutCard,
@@ -51,6 +53,7 @@ import {
 import { findPapelizInlineMarkdownFormatWrap, type PapelizInlineMarkdownFormat, type PapelizInlineMarkdownTextChange } from './papeliz-note-inline-formatting'
 import {
   insertPapelizNoteCodeBlock,
+  insertPapelizNoteMediaBlock,
   insertPapelizNoteMermaidDiagram,
   insertPapelizNoteTable,
   papelizNoteInsertedTableMarkdown,
@@ -62,6 +65,7 @@ import {
   togglePapelizLineMarkdownFormat,
   type PapelizLineMarkdownFormat,
 } from './papeliz-note-line-formatting'
+import { openPapelizNoteMediaWindow } from './papeliz-note-media-window'
 import { runPapelizInlineMarkdownFormat } from './papeliz-note-formatting-commands'
 import {
   applyPapelizTextStyle,
@@ -117,12 +121,13 @@ const papelizCalloutMenuButtons: ReadonlyArray<{ calloutKind: PapelizNoteCallout
 ]
 
 // The Insert row, below Cards: each block goes in on lines of its own after the cursor's line.
-type PapelizNoteInsertBlockKind = 'table' | 'code-block' | 'diagram'
+type PapelizNoteInsertBlockKind = 'table' | 'code-block' | 'diagram' | 'media'
 
 const papelizInsertMenuButtons: ReadonlyArray<{ insertBlockKind: PapelizNoteInsertBlockKind; insertLabel: string; InsertIcon: LucideIcon }> = [
   { insertBlockKind: 'table', insertLabel: 'Table', InsertIcon: Table },
   { insertBlockKind: 'code-block', insertLabel: 'Code Block', InsertIcon: SquareCode },
   { insertBlockKind: 'diagram', insertLabel: 'Diagram', InsertIcon: Workflow },
+  { insertBlockKind: 'media', insertLabel: 'Media', InsertIcon: ImagePlay },
 ]
 
 const papelizNoteContextMenuViewportMargin = 8
@@ -272,6 +277,25 @@ function openAddDiagramWindow(noteEditorView: EditorView): void {
   })
 }
 
+// The Media window: what its Add button names goes in after the cursor's line, as one step for Undo.
+function openAddMediaWindow(noteEditorView: EditorView): void {
+  openPapelizNoteMediaWindow({
+    fromVaultNoteRelativePath: usePapelizWorkspaceStore.getState().activeVaultNoteRelativePath,
+    onMediaBlockAdd: (mediaBlockMarkdown) => {
+      const editorState = noteEditorView.state
+      if (editorState.readOnly) return
+      const mediaInsertion = insertPapelizNoteMediaBlock(editorState.doc.toString(), editorState.selection.main.head, mediaBlockMarkdown)
+      noteEditorView.dispatch({
+        changes: toEditorTextChange(mediaInsertion.blockTextChange),
+        selection: { anchor: mediaInsertion.cursorPositionAfterInsertion },
+        userEvent: 'input.media',
+        scrollIntoView: true,
+      })
+    },
+    focusAfterClose: () => noteEditorView.focus(),
+  })
+}
+
 interface PapelizNoteContextMenuItemProps {
   menuItemLabel: string
   MenuItemIcon: LucideIcon
@@ -337,7 +361,7 @@ function PapelizNoteContextMenuDivider() {
 }
 
 // The note's context menu, its only formatting menu: inline formats, line formats (headings,
-// lists, checklist, quote), callout cards, Insert (a table, a code block, a diagram), the Assistant,
+// lists, checklist, quote), callout cards, Insert (a table, a code block, a diagram, media), the Assistant,
 // the clipboard, and Undo/Redo. Arrow keys move through every button; Esc or a click elsewhere closes
 // it and puts the cursor back in the note.
 export function PapelizNoteContextMenu({
@@ -732,10 +756,11 @@ export function PapelizNoteContextMenu({
                     onNoteContextMenuClose()
                     noteEditorView.focus()
                     // Each takes the keyboard where it needs it: a table's open cell, the code block's
-                    // cursor in the note, or the diagram window.
+                    // cursor in the note, the diagram window or the Media window.
                     if (insertBlockKind === 'table') runInsertTable(noteEditorView)
                     if (insertBlockKind === 'code-block') runInsertCodeBlock(noteEditorView)
                     if (insertBlockKind === 'diagram') openAddDiagramWindow(noteEditorView)
+                    if (insertBlockKind === 'media') openAddMediaWindow(noteEditorView)
                   }}
                   className="grid size-[32px] place-items-center rounded-lg bg-papeliz-surface-gray text-papeliz-ink transition-[filter,transform] hover:brightness-95 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-papeliz-blue"
                 >

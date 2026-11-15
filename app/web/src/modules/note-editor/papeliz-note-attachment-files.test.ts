@@ -4,9 +4,9 @@ import {
   buildPapelizPictureLinkMarkdown,
   buildPapelizVaultFileLinkPathFromNote,
   slugifyPapelizMediaFileWords,
-} from './papeliz-assistant-media-vault-files'
+} from './papeliz-note-attachment-files'
 
-describe('Imagine and Transcribe files in the vault', () => {
+describe('Pictures and recordings saved in the vault', () => {
   it('names a file by its kind, time and words', () => {
     expect(slugifyPapelizMediaFileWords('A red fox, in the snow! Café')).toBe('a-red-fox-in-the-snow-cafe')
     expect(buildPapelizMediaFileBaseName('imagine', new Date(2026, 10, 3, 6, 12), 'A red fox in snow')).toBe('imagine-2026-11-03-0612-a-red-fox-in-snow')

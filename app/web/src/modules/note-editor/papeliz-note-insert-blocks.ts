@@ -115,6 +115,19 @@ export function insertPapelizNoteCodeBlock(noteText: string, selectionFrom: numb
 // What a new diagram's window starts with: a small flowchart to change, in Mermaid.
 export const papelizNoteStarterMermaidFlowchartSource = ['flowchart TD', '  A[Start] --> B{A choice}', '  B -->|Yes| C[One way]', '  B -->|No| D[Another way]'].join('\n')
 
+// Pictures from the Media window after the cursor's line, as one block; the cursor goes to the line
+// after them.
+export function insertPapelizNoteMediaBlock(noteText: string, cursorTextOffset: number, mediaBlockMarkdown: string): PapelizNoteBlockInsertion {
+  const noteTextInsertion = insertPapelizBlockAfterCursorLine(noteText, cursorTextOffset, mediaBlockMarkdown)
+  const { insertedBlockFrom, insertedBlockTo } = locateInsertedBlock(noteTextInsertion, mediaBlockMarkdown)
+  return {
+    blockTextChange: { changeFrom: noteTextInsertion.insertedAtTextOffset, changeTo: noteTextInsertion.insertedAtTextOffset, insertedText: noteTextInsertion.insertedNoteText },
+    insertedBlockFrom,
+    // A line break always follows the block, so the line after it exists.
+    cursorPositionAfterInsertion: insertedBlockTo + 1,
+  }
+}
+
 // A diagram as a ```mermaid block after the cursor's line; the cursor goes to the line after it.
 export function insertPapelizNoteMermaidDiagram(noteText: string, cursorTextOffset: number, mermaidDiagramSource: string): PapelizNoteBlockInsertion {
   const mermaidDiagramBlockText = `\`\`\`mermaid\n${mermaidDiagramSource.replace(/\s+$/, '')}\n\`\`\``

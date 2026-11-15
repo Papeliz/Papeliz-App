@@ -18,7 +18,7 @@ import {
   buildPapelizVaultFileLinkPathFromNote,
   pickPapelizFreeMediaFileRelativePath,
   writePapelizMediaFileToVault,
-} from './papeliz-assistant-media-vault-files'
+} from '../note-editor/papeliz-note-attachment-files'
 import { insertPapelizBlockAfterCursorLine, type PapelizNoteTextInsertion } from '../note-editor/papeliz-note-insert-blocks'
 import { readPapelizActiveNoteCursorTextOffset, readPapelizCurrentVaultNoteText } from './papeliz-assistant-media-note-text'
 import { describePapelizAssistantMediaProblem } from './papeliz-assistant-media-problem-words'
