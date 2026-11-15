@@ -1637,6 +1637,49 @@ label:has(> input[type='search']:focus-visible) {
   border-radius: 0 0 14px 14px;
 }
 
+/* The diagram window's flowchart drawing (papeliz-md-view-flowchart-drawing-editor.tsx): boxes and arrows
+   are picked with a click, and the picked one is drawn heavier. Mermaid styles its shapes by the
+   drawing's id, so these rules need !important to win. */
+.papeliz-flowchart-drawing-canvas [data-papeliz-flowchart-box-id],
+.papeliz-flowchart-drawing-canvas [data-papeliz-flowchart-arrow-index] {
+  cursor: pointer;
+}
+
+.papeliz-flowchart-drawing-canvas[data-papeliz-flowchart-arrow-drawing='true'] {
+  cursor: crosshair;
+}
+
+.papeliz-flowchart-drawing-canvas .papeliz-mermaid-diagram svg {
+  margin-inline: auto;
+}
+
+/* A wide unseen line over each arrow, so a thin arrow is easy to click. */
+.papeliz-flowchart-drawing-canvas .papeliz-flowchart-arrow-hit-area {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16px;
+  pointer-events: stroke;
+}
+
+.papeliz-flowchart-drawing-canvas g.node:hover :is(rect, polygon, circle, ellipse, path) {
+  stroke-width: 2px !important;
+}
+
+.papeliz-flowchart-drawing-canvas g.node.papeliz-flowchart-picked :is(rect, polygon, circle, ellipse, path) {
+  stroke: var(--color-papeliz-blue) !important;
+  stroke-width: 3px !important;
+}
+
+.papeliz-flowchart-drawing-canvas path.papeliz-flowchart-picked {
+  stroke: var(--color-papeliz-blue) !important;
+  stroke-width: 3px !important;
+}
+
+.papeliz-flowchart-drawing-canvas g.edgeLabel.papeliz-flowchart-picked .labelBkg {
+  outline: 2px solid var(--color-papeliz-blue);
+  border-radius: 4px;
+}
+
 .papeliz-md-view .cm-line.cm-papeliz-md-view-rule-line {
   background: linear-gradient(var(--color-papeliz-line), var(--color-papeliz-line)) center / 100% 1px no-repeat;
 }

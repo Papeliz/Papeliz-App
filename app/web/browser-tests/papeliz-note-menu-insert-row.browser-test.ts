@@ -74,13 +74,14 @@ test('Insert, Diagram: the window starts from a flowchart; Cancel adds nothing, 
 
   await pressInsertButton(page, 'Diagram')
   const addDiagramWindow = page.getByRole('dialog', { name: 'Add Diagram' })
+  await addDiagramWindow.getByRole('button', { name: 'Text', exact: true }).click()
   await expect(addDiagramWindow.getByRole('textbox', { name: 'Diagram text' })).toHaveValue(/^flowchart TD/)
   await addDiagramWindow.getByRole('button', { name: 'Cancel' }).click()
   await expect(addDiagramWindow).toHaveCount(0)
   await expect(diagramBlocks).toHaveCount(diagramCountBefore)
 
   await pressInsertButton(page, 'Diagram')
-  await expect(addDiagramWindow.getByRole('region', { name: 'Preview' }).locator('svg')).toBeVisible()
+  await expect(addDiagramWindow.getByRole('region', { name: 'Drawing' }).locator('svg')).toBeVisible()
   await addDiagramWindow.getByRole('button', { name: 'Add Diagram' }).click()
   await expect(addDiagramWindow).toHaveCount(0)
   await expect(diagramBlocks).toHaveCount(diagramCountBefore + 1)

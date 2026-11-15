@@ -19,7 +19,7 @@ import {
 type PapelizMermaidApi = (typeof import('mermaid'))['default']
 type PapelizShownTheme = 'light' | 'dark'
 
-type PapelizMermaidDrawResult = { mermaidDiagramSvgText: string } | { mermaidDiagramErrorMessage: string }
+export type PapelizMermaidDrawResult = { mermaidDiagramSvgText: string } | { mermaidDiagramErrorMessage: string }
 
 let papelizMermaidApiPromise: Promise<PapelizMermaidApi> | null = null
 // Mermaid's settings are global, so diagrams are drawn one at a time, each with its theme set first.
@@ -580,7 +580,14 @@ function drawPapelizMermaidDiagramSvg(mermaidDiagramSource: string, shownTheme: 
   })
 }
 
-function showPapelizMermaidDrawResult(diagramElement: HTMLElement, mermaidDiagramSource: string, drawResult: PapelizMermaidDrawResult): void {
+// A drawing for the diagram window's flowchart editor, in the theme the app shows. The editor puts it on
+// the page itself (showPapelizMermaidDrawResult), so it can mark the boxes and arrows a click picks.
+export function drawPapelizMermaidDiagramForEditor(mermaidDiagramSource: string): Promise<PapelizMermaidDrawResult> {
+  if (mermaidDiagramSource.trim().length === 0) return Promise.resolve({ mermaidDiagramErrorMessage: 'the diagram is empty.' })
+  return drawPapelizMermaidDiagramSvg(mermaidDiagramSource, readShownPapelizTheme())
+}
+
+export function showPapelizMermaidDrawResult(diagramElement: HTMLElement, mermaidDiagramSource: string, drawResult: PapelizMermaidDrawResult): void {
   if ('mermaidDiagramSvgText' in drawResult) {
     diagramElement.classList.remove('papeliz-mermaid-diagram-has-error')
     // Mermaid's own output in strict mode: labels are sanitized and nothing in it runs.

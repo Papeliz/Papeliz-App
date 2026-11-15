@@ -67,6 +67,8 @@ test('a diagram opens its Edit window: Done changes the note, Cancel leaves it a
 
   await sampleDiagram.click()
   const diagramEditWindow = page.getByRole('dialog', { name: 'Edit Diagram' })
+  // A flowchart opens on its drawing; Text shows its Mermaid text.
+  await diagramEditWindow.getByRole('button', { name: 'Text', exact: true }).click()
   const diagramText = diagramEditWindow.getByRole('textbox', { name: 'Diagram text' })
   await expect(diagramText).toHaveValue(/^flowchart LR/)
   await diagramText.press('ControlOrMeta+End')
@@ -79,6 +81,7 @@ test('a diagram opens its Edit window: Done changes the note, Cancel leaves it a
   await expect(sampleDiagram).toContainText('Back to the note')
 
   await sampleDiagram.click()
+  await diagramEditWindow.getByRole('button', { name: 'Text', exact: true }).click()
   await diagramText.press('ControlOrMeta+End')
   await diagramText.pressSequentially('\n  E --> F[Never saved]')
   await page.keyboard.press('Escape')
