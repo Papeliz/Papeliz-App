@@ -230,7 +230,7 @@ describe('the fake engine, as Turn on Sync and the Sync page drive it', () => {
     const lockedLocalVault = readFakeLocalVault(papelizSyncFakeEngine, 'vault-work')
     expect(lockedLocalVault).toMatchObject({ syncVaultEncryptionKind: 'end-to-end', syncVaultLockState: 'locked', syncVaultStatus: { syncStatusKind: 'locked' } })
     const papelizSyncVaultId = lockedLocalVault?.papelizSyncVaultId ?? ''
-    expect(await papelizSyncFakeEngine.listSyncFileVersions('vault-work', 'Plan.md')).toMatchObject({ syncActionFailureKind: 'locked' })
+    expect(await papelizSyncFakeEngine.listSyncNoteVersions('vault-work', 'Plan.md')).toMatchObject({ syncActionFailureKind: 'locked' })
     // The account's other End-to-end vault has a name of its own, apart from the new device's vaults.
     const listedOutcome = await papelizSyncFakeEngine.listSyncedVaultsOnAccount()
     expect(listedOutcome.syncActionOutcome === 'done' && listedOutcome.syncActionDoneValue.map((accountVault) => [accountVault.syncVaultName, accountVault.syncVaultLockState])).toEqual([
@@ -643,54 +643,181 @@ describe('deleting old versions to free storage', () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'on' })
     attachTestVaultToFakeEngine(papelizSyncFakeEngine, 'vault-a', 'Field Notes')
     const readFakeStorageUsed = () => papelizSyncFakeEngine.getSyncEngineSnapshot().syncAccount?.syncStorageUsedByteLength ?? 0
-    const listVersionNumbers = async () => {
-      const listedOutcome = await papelizSyncFakeEngine.listSyncFileVersions('vault-a', 'Garden.md')
-      return listedOutcome.syncActionOutcome === 'done' ? listedOutcome.syncActionDoneValue.map((fileVersion) => fileVersion.syncFileVersion) : []
+    const listNoteVersions = async () => {
+      const listedOutcome = await papelizSyncFakeEngine.listSyncNoteVersions('vault-a', 'Garden.md')
+      return listedOutcome.syncActionOutcome === 'done' ? listedOutcome.syncActionDoneValue : []
     }
+    const [newestNoteVersion, middleNoteVersion, oldestNoteVersion] = await listNoteVersions()
+    if (newestNoteVersion === undefined || middleNoteVersion === undefined || oldestNoteVersion === undefined) throw new Error('The fake lists three versions of a note')
     const storageBefore = readFakeStorageUsed()
-    expect(await papelizSyncFakeEngine.deleteSyncFileVersion('vault-a', 'Garden.md', 2)).toEqual({
+    expect(await papelizSyncFakeEngine.deleteSyncNoteOldVersion('vault-a', 'Garden.md', middleNoteVersion.papelizSyncVaultVersionId)).toEqual({
       syncActionOutcome: 'done',
       syncActionDoneValue: { syncOldVersionCount: 1, syncFreedStoredByteLength: 2048 },
     })
-    expect(await listVersionNumbers()).toEqual([3, 1])
+    expect((await listNoteVersions()).map((noteVersion) => noteVersion.papelizSyncVaultVersionId)).toEqual([
+      newestNoteVersion.papelizSyncVaultVersionId,
+      oldestNoteVersion.papelizSyncVaultVersionId,
+    ])
     expect(readFakeStorageUsed()).toBe(storageBefore - 2048)
-    expect(await papelizSyncFakeEngine.deleteSyncFileVersion('vault-a', 'Garden.md', 3)).toMatchObject({ syncActionOutcome: 'failed', syncActionFailureKind: 'not-found' })
-    expect(await papelizSyncFakeEngine.deleteSyncFileOldVersions('vault-a', 'Garden.md')).toEqual({
+    expect(await papelizSyncFakeEngine.deleteSyncNoteOldVersion('vault-a', 'Garden.md', newestNoteVersion.papelizSyncVaultVersionId)).toMatchObject({
+      syncActionOutcome: 'failed',
+      syncActionFailureKind: 'not-found',
+    })
+    expect(await papelizSyncFakeEngine.deleteSyncNoteOldVersions('vault-a', 'Garden.md')).toEqual({
       syncActionOutcome: 'done',
       syncActionDoneValue: { syncOldVersionCount: 1, syncFreedStoredByteLength: 1024 },
     })
-    expect(await listVersionNumbers()).toEqual([3])
+    expect((await listNoteVersions()).map((noteVersion) => noteVersion.papelizSyncVaultVersionId)).toEqual([newestNoteVersion.papelizSyncVaultVersionId])
   })
 
-  it('reads what Free Up Space frees for each age, frees it, and clears the storage-full state', async () => {
+  it("restores a note's old version as its newest, in a new version of the vault from this device", async () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'on' })
+    attachTestVaultToFakeEngine(papelizSyncFakeEngine, 'vault-a', 'Field Notes')
+    const papelizSyncVaultId = readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.papelizSyncVaultId ?? ''
+    const listedOutcome = await papelizSyncFakeEngine.listSyncNoteVersions('vault-a', 'Garden.md')
+    const oldestNoteVersion = listedOutcome.syncActionOutcome === 'done' ? listedOutcome.syncActionDoneValue.at(-1) : undefined
+    if (oldestNoteVersion === undefined) throw new Error('The fake lists versions of a note')
+    const oldestTextOutcome = await papelizSyncFakeEngine.readSyncNoteVersionBytes('vault-a', 'Garden.md', oldestNoteVersion.papelizSyncVaultVersionId)
+    expect(oldestTextOutcome.syncActionOutcome === 'done' && new TextDecoder().decode(oldestTextOutcome.syncActionDoneValue)).toMatch(/^This note as it was on /)
+    expect(await papelizSyncFakeEngine.restoreSyncNoteVersion('vault-a', 'Garden.md', oldestNoteVersion.papelizSyncVaultVersionId)).toMatchObject({ syncActionOutcome: 'done' })
+    const relistedOutcome = await papelizSyncFakeEngine.listSyncNoteVersions('vault-a', 'Garden.md')
+    expect(relistedOutcome.syncActionOutcome === 'done' && relistedOutcome.syncActionDoneValue).toHaveLength(4)
+    const vaultHistoryOutcome = await papelizSyncFakeEngine.listSyncVaultHistoryVersions(papelizSyncVaultId)
+    expect(vaultHistoryOutcome.syncActionOutcome === 'done' && vaultHistoryOutcome.syncActionDoneValue[0]).toMatchObject({
+      isSyncVaultVersionFromThisDevice: true,
+      syncVaultVersionChangedFileCount: 1,
+      syncVaultVersionRestoredFromSavedAt: null,
+    })
+  })
+
+  it('reads what Free Up Space frees before a date, frees it, and clears the storage-full state', async () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'over-storage' })
     attachTestVaultToFakeEngine(papelizSyncFakeEngine, 'vault-a', 'Field Notes')
     const syncAccount = papelizSyncFakeEngine.getSyncEngineSnapshot().syncAccount
     const papelizSyncVaultId = readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.papelizSyncVaultId ?? ''
     expect(syncAccount?.syncStorageUsedByteLength).toBe(syncAccount?.syncVisiblePlanLimits?.syncStorageByteLimit)
     expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.syncVaultStatus).toMatchObject({ syncStatusKind: 'waiting', syncWaitingReason: 'over-storage' })
-    const readSpace = async (syncOldVersionsOlderThanDayCount: number | null) => {
-      const spaceOutcome = await papelizSyncFakeEngine.readSyncVaultOldVersionSpace(papelizSyncVaultId, syncOldVersionsOlderThanDayCount)
+    const listVaultHistory = async () => {
+      const listedOutcome = await papelizSyncFakeEngine.listSyncVaultHistoryVersions(papelizSyncVaultId)
+      return listedOutcome.syncActionOutcome === 'done' ? listedOutcome.syncActionDoneValue : []
+    }
+    const readSpace = async (syncVaultHistoryDeletedBeforeTime: number | null) => {
+      const spaceOutcome = await papelizSyncFakeEngine.readSyncVaultHistorySpace(papelizSyncVaultId, syncVaultHistoryDeletedBeforeTime)
       return spaceOutcome.syncActionOutcome === 'done' ? spaceOutcome.syncActionDoneValue : null
     }
-    expect(await readSpace(365)).toEqual({ syncOldVersionCount: 31, syncFreedStoredByteLength: 2.2e6 })
-    expect(await readSpace(30)).toEqual({ syncOldVersionCount: 260, syncFreedStoredByteLength: 21.3e6 })
-    expect(await papelizSyncFakeEngine.deleteSyncVaultOldVersions(papelizSyncVaultId, 30)).toEqual({
-      syncActionOutcome: 'done',
-      syncActionDoneValue: { syncOldVersionCount: 260, syncFreedStoredByteLength: 21.3e6 },
-    })
+    const thirtyDaysBefore = Date.now() - 30 * 24 * 60 * 60_000
+    const vaultHistoryBefore = await listVaultHistory()
+    const olderVersionCount = vaultHistoryBefore.slice(1).filter((vaultHistoryVersion) => vaultHistoryVersion.syncVaultVersionSavedAt < thirtyDaysBefore).length
+    expect(olderVersionCount).toBeGreaterThan(0)
+    const spaceBefore = await readSpace(thirtyDaysBefore)
+    expect(spaceBefore?.syncDeletedVaultVersionCount).toBe(olderVersionCount)
+    expect(spaceBefore?.syncFreedStoredByteLength).toBeGreaterThan(0)
+    expect(await papelizSyncFakeEngine.deleteSyncVaultHistory(papelizSyncVaultId, thirtyDaysBefore)).toEqual({ syncActionOutcome: 'done', syncActionDoneValue: spaceBefore })
     // Storage is under the limit again, so the page no longer says it's full.
     const syncAccountAfter = papelizSyncFakeEngine.getSyncEngineSnapshot().syncAccount
     expect((syncAccountAfter?.syncStorageUsedByteLength ?? 0) < (syncAccountAfter?.syncVisiblePlanLimits?.syncStorageByteLimit ?? 0)).toBe(true)
     expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.syncVaultStatus.syncStatusKind).toBe('synced')
-    // What is left: nothing older than 30 days, and the newer ones for All.
-    expect(await readSpace(90)).toEqual({ syncOldVersionCount: 0, syncFreedStoredByteLength: 0 })
-    expect(await readSpace(null)).toEqual({ syncOldVersionCount: 152, syncFreedStoredByteLength: 38.4e6 - 21.3e6 })
+    // What is left: nothing older than the date, and every newer one but the newest for All.
+    const vaultHistoryAfter = await listVaultHistory()
+    expect(vaultHistoryAfter.every((vaultHistoryVersion) => vaultHistoryVersion.syncVaultVersionSavedAt >= thirtyDaysBefore)).toBe(true)
+    expect((await readSpace(thirtyDaysBefore))?.syncDeletedVaultVersionCount).toBe(0)
+    expect((await readSpace(null))?.syncDeletedVaultVersionCount).toBe(vaultHistoryAfter.length - 1)
+    expect(await papelizSyncFakeEngine.deleteSyncVaultHistory(papelizSyncVaultId, null)).toMatchObject({ syncActionOutcome: 'done' })
+    expect(await listVaultHistory()).toHaveLength(1)
   })
 
   it('needs a signed-in device', async () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'signed-out' })
-    expect(await papelizSyncFakeEngine.readSyncVaultOldVersionSpace('pzvault_dddddddddddddddddddddddddd', null)).toMatchObject({ syncActionFailureKind: 'signed-out' })
+    expect(await papelizSyncFakeEngine.readSyncVaultHistorySpace('pzvault_dddddddddddddddddddddddddd', null)).toMatchObject({ syncActionFailureKind: 'signed-out' })
+    expect(await papelizSyncFakeEngine.listSyncVaultHistoryVersions('pzvault_dddddddddddddddddddddddddd')).toMatchObject({ syncActionFailureKind: 'signed-out' })
+  })
+})
+
+describe('a vault’s version history', () => {
+  it('lists the kept versions newest first, within the plan’s history, and restores an old one as a new newest version', async () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'on' })
+    attachTestVaultToFakeEngine(papelizSyncFakeEngine, 'vault-a', 'Field Notes')
+    const papelizSyncVaultId = readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.papelizSyncVaultId ?? ''
+    const listVaultHistory = async () => {
+      const listedOutcome = await papelizSyncFakeEngine.listSyncVaultHistoryVersions(papelizSyncVaultId)
+      return listedOutcome.syncActionOutcome === 'done' ? listedOutcome.syncActionDoneValue : []
+    }
+    const vaultHistoryBefore = await listVaultHistory()
+    const savedTimes = vaultHistoryBefore.map((vaultHistoryVersion) => vaultHistoryVersion.syncVaultVersionSavedAt)
+    expect(savedTimes).toEqual([...savedTimes].sort((earlierTime, laterTime) => laterTime - earlierTime))
+    // Plus keeps 12 months.
+    expect(Math.min(...savedTimes)).toBeGreaterThanOrEqual(Date.now() - 360 * 24 * 60 * 60_000)
+    const [newestVaultVersion, , restoredVaultVersion] = vaultHistoryBefore
+    if (newestVaultVersion === undefined || restoredVaultVersion === undefined) throw new Error('The fake lists a vault’s versions')
+    // The newest is the vault as it is: nothing to put back.
+    expect(await papelizSyncFakeEngine.restoreSyncVaultHistoryVersion(papelizSyncVaultId, newestVaultVersion.papelizSyncVaultVersionId)).toMatchObject({ syncActionOutcome: 'done' })
+    expect(await listVaultHistory()).toHaveLength(vaultHistoryBefore.length)
+    expect(await papelizSyncFakeEngine.restoreSyncVaultHistoryVersion(papelizSyncVaultId, restoredVaultVersion.papelizSyncVaultVersionId)).toMatchObject({ syncActionOutcome: 'done' })
+    const vaultHistoryAfter = await listVaultHistory()
+    expect(vaultHistoryAfter).toHaveLength(vaultHistoryBefore.length + 1)
+    expect(vaultHistoryAfter[0]).toMatchObject({ isSyncVaultVersionFromThisDevice: true, syncVaultVersionRestoredFromSavedAt: restoredVaultVersion.syncVaultVersionSavedAt })
+    // The vault as it was before the restore is still there to restore.
+    expect(vaultHistoryAfter[1]?.papelizSyncVaultVersionId).toBe(newestVaultVersion.papelizSyncVaultVersionId)
+    expect(await papelizSyncFakeEngine.restoreSyncVaultHistoryVersion(papelizSyncVaultId, 'pzver_not_kept')).toMatchObject({ syncActionFailureKind: 'not-found' })
+  })
+
+  it('lists a vault that isn’t on this device, and can’t restore a locked one or once the subscription ended', async () => {
+    const lockedFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'locked' })
+    const travelJournalSyncVaultId = 'pzvault_gggggggggggggggggggggggggg'
+    const lockedHistoryOutcome = await lockedFakeEngine.listSyncVaultHistoryVersions(travelJournalSyncVaultId)
+    const lockedVaultHistory = lockedHistoryOutcome.syncActionOutcome === 'done' ? lockedHistoryOutcome.syncActionDoneValue : []
+    // Locked here, so what each sync changed can't be read.
+    expect(lockedVaultHistory.every((vaultHistoryVersion) => vaultHistoryVersion.syncVaultVersionChangedFileCount === null)).toBe(true)
+    expect(await lockedFakeEngine.restoreSyncVaultHistoryVersion(travelJournalSyncVaultId, lockedVaultHistory[1]?.papelizSyncVaultVersionId ?? '')).toMatchObject({ syncActionFailureKind: 'locked' })
+
+    const endedFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'subscription-ended' })
+    attachTestVaultToFakeEngine(endedFakeEngine, 'vault-a', 'Field Notes')
+    const endedSyncVaultId = readFakeLocalVault(endedFakeEngine, 'vault-a')?.papelizSyncVaultId ?? ''
+    const endedHistoryOutcome = await endedFakeEngine.listSyncVaultHistoryVersions(endedSyncVaultId)
+    const endedVaultVersionId = endedHistoryOutcome.syncActionOutcome === 'done' ? (endedHistoryOutcome.syncActionDoneValue[1]?.papelizSyncVaultVersionId ?? '') : ''
+    expect(await endedFakeEngine.restoreSyncVaultHistoryVersion(endedSyncVaultId, endedVaultVersionId)).toMatchObject({ syncActionFailureKind: 'read-only' })
+  })
+})
+
+describe('the sync mode and Sync Now', () => {
+  it('starts automatic, waits for Sync Now when only pressed, and sends what waited as one version', async () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'on' })
+    attachTestVaultToFakeEngine(papelizSyncFakeEngine, 'vault-a', 'Field Notes')
+    const papelizSyncVaultId = readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.papelizSyncVaultId ?? ''
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')).toMatchObject({ syncVaultSyncMode: 'automatic', syncVaultStatus: { syncStatusKind: 'synced' } })
+    expect(await papelizSyncFakeEngine.setSyncVaultSyncMode('vault-a', 'when-pressed')).toMatchObject({ syncActionOutcome: 'done' })
+    papelizSyncFakeEngine.reportSyncVaultFileSaved('vault-a', 'Garden.md')
+    papelizSyncFakeEngine.reportSyncVaultFileSaved('vault-a', 'Plan.md')
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')).toMatchObject({
+      syncVaultSyncMode: 'when-pressed',
+      syncVaultStatus: { syncStatusKind: 'waiting', syncWaitingReason: 'waiting-for-sync-now', syncWaitingFileCount: 2 },
+    })
+    expect(await papelizSyncFakeEngine.syncVaultNow('vault-a')).toMatchObject({ syncActionOutcome: 'done' })
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.syncVaultStatus.syncStatusKind).toBe('synced')
+    const vaultHistoryOutcome = await papelizSyncFakeEngine.listSyncVaultHistoryVersions(papelizSyncVaultId)
+    expect(vaultHistoryOutcome.syncActionOutcome === 'done' && vaultHistoryOutcome.syncActionDoneValue[0]).toMatchObject({
+      isSyncVaultVersionFromThisDevice: true,
+      syncVaultVersionChangedFileCount: 2,
+    })
+    // Back to automatic: what waits goes at once.
+    papelizSyncFakeEngine.reportSyncVaultFileSaved('vault-a', 'Garden.md')
+    expect(await papelizSyncFakeEngine.setSyncVaultSyncMode('vault-a', 'automatic')).toMatchObject({ syncActionOutcome: 'done' })
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')).toMatchObject({ syncVaultSyncMode: 'automatic', syncVaultStatus: { syncStatusKind: 'synced' } })
+  })
+
+  it('starts `only-when-pressed` with three changes waiting, and `syncing-soon` waiting past the hidden limit even after Sync Now', async () => {
+    const onlyWhenPressedFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'only-when-pressed' })
+    attachTestVaultToFakeEngine(onlyWhenPressedFakeEngine, 'vault-a', 'Field Notes')
+    expect(readFakeLocalVault(onlyWhenPressedFakeEngine, 'vault-a')).toMatchObject({
+      syncVaultSyncMode: 'when-pressed',
+      syncVaultStatus: { syncStatusKind: 'waiting', syncWaitingReason: 'waiting-for-sync-now', syncWaitingFileCount: 3 },
+    })
+
+    const syncingSoonFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'syncing-soon' })
+    attachTestVaultToFakeEngine(syncingSoonFakeEngine, 'vault-a', 'Field Notes')
+    expect(readFakeLocalVault(syncingSoonFakeEngine, 'vault-a')?.syncVaultStatus).toMatchObject({ syncStatusKind: 'waiting', syncWaitingReason: 'limit-reached' })
+    expect(await syncingSoonFakeEngine.syncVaultNow('vault-a')).toMatchObject({ syncActionOutcome: 'done' })
+    expect(readFakeLocalVault(syncingSoonFakeEngine, 'vault-a')?.syncVaultStatus).toMatchObject({ syncStatusKind: 'waiting', syncWaitingReason: 'limit-reached' })
   })
 })
 

@@ -11,11 +11,12 @@ import { turnPapelizSyncOnForNewVaultWhenWaiting } from './papeliz-sync-new-vaul
 import { describePapelizSyncActionFailureNow, describePapelizSyncStatusForStatusBar } from './papeliz-sync-screen-words'
 import { requestPapelizSettingsGearSyncPage } from './papeliz-sync-settings-gear-request-store'
 import { papelizSyncStatusIcons } from './papeliz-sync-status-icons'
+import { PapelizSyncNowButton } from './papeliz-sync-vault-sync-mode-and-sync-now'
 import { reportPapelizSyncVaultFileSaved, reportPapelizSyncVaultNoteLeft, sendWaitingPapelizSyncChangesNow } from './papeliz-sync-workspace-reports'
 
 // Sync in the workspace's status bar: the open vault's sync state beside the note's save state (A:
-// an icon and a word, the icon alone below 640 px), and the connection between the workspace and
-// the engine. Nothing shows, and nothing of Sync loads, until this device has used Sync.
+// an icon and a word, the icon alone below 640 px) with Sync Now beside it, and the connection between
+// the workspace and the engine. Nothing shows, and nothing of Sync loads, until this device has used Sync.
 
 // Sync's dialogs load with the rest of Sync's screens, only once the engine has.
 const PapelizSyncDialogHost = lazy(() => import('./papeliz-sync-dialog-host').then((syncDialogHostModule) => ({ default: syncDialogHostModule.PapelizSyncDialogHost })))
@@ -23,8 +24,9 @@ const PapelizSyncDialogHost = lazy(() => import('./papeliz-sync-dialog-host').th
 export function PapelizSyncStatusBarIndicator({ papelizVaultId }: { papelizVaultId: string }) {
   const syncEngineReading = usePapelizSyncEngineSnapshot()
   const syncClockTime = usePapelizSyncClockTime()
+  const openVaultDisplayName = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault?.papelizVaultDisplayName ?? '')
   const openVaultSyncReading = syncEngineReading?.syncEngineSnapshot.syncLocalVaults.find((syncLocalVault) => syncLocalVault.papelizVaultId === papelizVaultId)
-  if (openVaultSyncReading === undefined) return null
+  if (openVaultSyncReading === undefined || syncEngineReading === null) return null
   const syncStatusDescription = describePapelizSyncStatusForStatusBar(
     openVaultSyncReading.syncVaultStatus,
     openVaultSyncReading.syncVaultTransferProgress?.syncTransferredFileCount ?? null,
@@ -34,23 +36,48 @@ export function PapelizSyncStatusBarIndicator({ papelizVaultId }: { papelizVault
   const SyncStatusIcon = papelizSyncStatusIcons[syncStatusDescription.syncStatusIconKind]
   // Files missing here open their dialog; every other state opens the Sync page.
   const isMissingFilesStatus = openVaultSyncReading.syncVaultStatus.syncStatusKind === 'files-missing'
+  // Sync Now, in either sync mode, wherever a press can sync or fetch: not while paused here, locked,
+  // offline, ended or with files missing; waiting while the account is paused or a first transfer runs.
+  const openVaultSyncStatus = openVaultSyncReading.syncVaultStatus
+  const isSyncNowShown =
+    openVaultSyncStatus.syncStatusKind === 'synced' ||
+    openVaultSyncStatus.syncStatusKind === 'syncing' ||
+    openVaultSyncStatus.syncStatusKind === 'to-settle' ||
+    openVaultSyncStatus.syncStatusKind === 'waiting'
+  const isSyncNowWaiting = openVaultSyncReading.syncVaultTransferProgress !== null || syncEngineReading.syncEngineSnapshot.syncAccount?.isSyncAccountPaused === true
+  const { papelizSyncEngine } = syncEngineReading
   return (
-    <button
-      type="button"
-      title={syncStatusDescription.syncStatusTitle}
-      aria-label={`${syncStatusDescription.syncStatusWord}. ${isMissingFilesStatus ? 'Choose what to do' : 'Open Sync settings'}`}
-      onClick={isMissingFilesStatus ? () => showPapelizSyncMissingFiles(papelizVaultId) : requestPapelizSettingsGearSyncPage}
-      className={joinPapelizClassNames(
-        'flex flex-none items-center gap-1.5 rounded-full underline-offset-2 hover:underline focus-visible:outline-white',
-        syncStatusDescription.isSyncStatusAttention && 'font-semibold text-white underline',
+    <>
+      <button
+        type="button"
+        title={syncStatusDescription.syncStatusTitle}
+        aria-label={`${syncStatusDescription.syncStatusWord}. ${isMissingFilesStatus ? 'Choose what to do' : 'Open Sync settings'}`}
+        onClick={isMissingFilesStatus ? () => showPapelizSyncMissingFiles(papelizVaultId) : requestPapelizSettingsGearSyncPage}
+        className={joinPapelizClassNames(
+          'flex flex-none items-center gap-1.5 rounded-full underline-offset-2 hover:underline focus-visible:outline-white',
+          syncStatusDescription.isSyncStatusAttention && 'font-semibold text-white underline',
+        )}
+      >
+        <SyncStatusIcon
+          className={joinPapelizClassNames('size-[13px] flex-none', syncStatusDescription.syncStatusIconKind === 'syncing' && 'animate-spin [animation-duration:2s]')}
+          aria-hidden="true"
+        />
+        <span className="max-sm:hidden">{syncStatusDescription.syncStatusWord}</span>
+      </button>
+      {isSyncNowShown && (
+        <PapelizSyncNowButton
+          papelizVaultDisplayName={openVaultDisplayName}
+          isVaultSyncing={openVaultSyncStatus.syncStatusKind === 'syncing'}
+          isSyncNowDisabled={isSyncNowWaiting}
+          syncNowButtonPlace="status-bar"
+          className="-ml-1"
+          onSyncNowPress={async () => {
+            const syncNowOutcome = await papelizSyncEngine.syncVaultNow(papelizVaultId)
+            return syncNowOutcome.syncActionOutcome === 'failed' ? describePapelizSyncActionFailureNow(syncNowOutcome) : null
+          }}
+        />
       )}
-    >
-      <SyncStatusIcon
-        className={joinPapelizClassNames('size-[13px] flex-none', syncStatusDescription.syncStatusIconKind === 'syncing' && 'animate-spin [animation-duration:2s]')}
-        aria-hidden="true"
-      />
-      <span className="max-sm:hidden">{syncStatusDescription.syncStatusWord}</span>
-    </button>
+    </>
   )
 }
 

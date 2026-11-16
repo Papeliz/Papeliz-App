@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links'
 import { PapelizSyncPlanCard } from './papeliz-sync-plan-offers'
 import { isPapelizSyncSyncedVaultsPageFooterShown, PapelizSyncSyncedVaultsSignInStep } from './papeliz-sync-synced-vaults-page'
+import { PapelizSyncVaultSyncModeRow } from './papeliz-sync-vault-sync-mode-and-sync-now'
 
 // The start page's Synced Vaults before sign-in, the links a blocked sign-in tab leaves, and a plan card on
 // the Plans tab, as markup.
@@ -78,5 +79,16 @@ describe('a plan card', () => {
     expect(planCardMarkup).toContain('aria-label="About Plus"')
     expect(planCardMarkup).toContain('Plus plan. 100 GB of storage. 20 synced vaults. Unlimited devices.')
     expect(planCardMarkup).toContain('>20 Vaults · Version History</p>')
+  })
+})
+
+describe('a synced vault’s sync mode', () => {
+  it('draws the switch on for automatic and off for only when pressed, with the vault in its label', () => {
+    const renderSyncModeRow = (syncVaultSyncMode: 'automatic' | 'when-pressed') =>
+      renderToStaticMarkup(createElement(PapelizSyncVaultSyncModeRow, { papelizVaultDisplayName: 'Work', syncVaultSyncMode, onSyncVaultSyncModeChoose: async () => null }))
+    expect(renderSyncModeRow('automatic')).toContain('aria-checked="true"')
+    expect(renderSyncModeRow('automatic')).toContain('aria-label="Sync “Work” automatically"')
+    expect(renderSyncModeRow('when-pressed')).toContain('aria-checked="false"')
+    expect(renderSyncModeRow('when-pressed')).toContain('Only when you press Sync Now.')
   })
 })

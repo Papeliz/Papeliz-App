@@ -10,11 +10,10 @@ import type {
   PapelizSyncActionOutcome,
   PapelizSyncEngine,
   PapelizSyncEngineSnapshot,
-  PapelizSyncOldVersionDeletionReading,
+  PapelizSyncVaultHistoryDeletionReading,
   PapelizSyncWhatSyncsChoices,
 } from './papeliz-sync-engine-contract'
 import { PapelizSyncEngineGate } from './papeliz-sync-engine-gate'
-import { PapelizSyncFreeUpSpaceDialog } from './papeliz-sync-free-up-space-dialog'
 import {
   cancelPapelizSyncSignIn,
   canPapelizSyncAccountSync,
@@ -48,10 +47,10 @@ import {
   describePapelizSyncDay,
   describePapelizSyncFileCount,
   describePapelizSyncMissingFilesNotice,
-  describePapelizSyncOldVersionDeletion,
   describePapelizSyncStatusForStatusBar,
   describePapelizSyncStoragePlaceLine,
   describePapelizSyncTimeAgo,
+  describePapelizSyncVaultHistoryDeletion,
   formatPapelizSyncByteSize,
   papelizSyncMissingFilesDialogWords,
   papelizSyncVaultEncryptionKindDisplayNames,
@@ -63,10 +62,14 @@ import { usePapelizSyncClockTime } from './papeliz-sync-clock'
 import { getVaultNoteTitle } from '../vault/papeliz-vault-relative-paths'
 import { usePapelizSyncSettingsGearRequestStore } from './papeliz-sync-settings-gear-request-store'
 import { readPapelizSyncVaultOtherEncryptionKind } from './papeliz-sync-vault-encryption-change'
+import { PapelizSyncVaultHistoryDialog } from './papeliz-sync-vault-history-dialog'
+import { PapelizSyncVaultHistoryFreeUpSpaceDialog } from './papeliz-sync-vault-history-free-up-space-dialog'
+import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-sync-vault-sync-mode-and-sync-now'
 
 // The gear's Sync page, in two tabs. Plans: Free and the paid plans, with Sign In, Choose or Current
-// Plan. Settings: signed out, Sign In; signed in on Free or a plan, this vault's switch (turning it on
-// opens Turn on Sync, which asks Standard or End-to-end), the synced vaults with their kinds, what
+// Plan. Settings: signed out, Sign In; signed in on Free or a plan, the open vault's status with Sync
+// Now, this vault's switch (turning it on opens Turn on Sync, which asks Standard or End-to-end) and
+// whether it syncs automatically, the synced vaults with their kinds and Version History, what
 // syncs, storage with Free Up Space, Old versions and Pause on this device, with what to do when storage is
 // full (Free Up Space, and Change Plan or See Plans), a payment failed, the subscription ended or an
 // End-to-end vault is locked here. It opens on Settings once signed in, on Plans otherwise, or when a plan
@@ -196,8 +199,10 @@ function PapelizSyncOnState({
   const [isVaultSwitchBusy, setIsVaultSwitchBusy] = useState(false)
   const [accountVaultsOutcome, setAccountVaultsOutcome] = useState<PapelizSyncActionOutcome<PapelizSyncAccountVaultReading[]> | null>(null)
   const [accountVaultDialogRequest, setAccountVaultDialogRequest] = useState<PapelizSyncAccountVaultDialogRequest | null>(null)
-  const [isFreeUpSpaceDialogShown, setIsFreeUpSpaceDialogShown] = useState(false)
-  const [freeUpSpaceOutcome, setFreeUpSpaceOutcome] = useState<PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading> | null>(null)
+  // Free Up Space starts on the open vault's, or on the vault whose Version History opened it.
+  const [freeUpSpaceDialogRequest, setFreeUpSpaceDialogRequest] = useState<{ initialPapelizSyncVaultId: string | null } | null>(null)
+  const [freeUpSpaceOutcome, setFreeUpSpaceOutcome] = useState<PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading> | null>(null)
+  const [vaultHistoryPapelizSyncVaultId, setVaultHistoryPapelizSyncVaultId] = useState<string | null>(null)
   const currentTime = usePapelizSyncClockTime()
   const isOpenVaultSyncable = openVault !== null && openVault.papelizVaultAdapter.papelizVaultKind !== 'sample-vault-in-memory'
   const openVaultSyncReading = openVault === null ? undefined : syncEngineSnapshot.syncLocalVaults.find((syncLocalVault) => syncLocalVault.papelizVaultId === openVault.papelizVaultId)
@@ -264,33 +269,62 @@ function PapelizSyncOnState({
   // Deleting old versions is a change to the synced copy, so a read-only or paused account can't.
   const accountVaultsForFreeUpSpace = accountVaultsOutcome?.syncActionOutcome === 'done' ? accountVaultsOutcome.syncActionDoneValue : []
   const isFreeUpSpaceOffered = !isReadOnly && !syncAccount.isSyncAccountPaused && accountVaultsForFreeUpSpace.length > 0
-  const openFreeUpSpaceDialog = () => {
+  const openFreeUpSpaceDialog = (initialPapelizSyncVaultId: string | null) => {
     setFreeUpSpaceOutcome(null)
-    setIsFreeUpSpaceDialogShown(true)
+    setFreeUpSpaceDialogRequest({ initialPapelizSyncVaultId })
   }
   const freeUpSpaceButton = (
-    <PapelizPillButton pillButtonVariant="line" pillButtonSize="small" onClick={openFreeUpSpaceDialog}>
+    <PapelizPillButton pillButtonVariant="line" pillButtonSize="small" onClick={() => openFreeUpSpaceDialog(openVaultSyncedVaultId)}>
       Free Up Space
     </PapelizPillButton>
   )
+  const vaultHistoryAccountVault = accountVaultsForFreeUpSpace.find((accountVault) => accountVault.papelizSyncVaultId === vaultHistoryPapelizSyncVaultId)
+  // Restoring or deleting history changes the synced copy, as Free Up Space does.
+  const canSyncedCopyChange = !isReadOnly && !syncAccount.isSyncAccountPaused
+  // Sync Now waits while the vault can't sync here: paused, locked, offline, ended, or mid-transfer.
+  const openVaultStatusKind = openVaultSyncReading?.syncVaultStatus.syncStatusKind
+  const isSyncNowUnavailable =
+    !canSyncedCopyChange ||
+    syncEngineSnapshot.isSyncPausedOnThisDevice ||
+    isOpenVaultTransferUnderway ||
+    openVaultStatusKind === 'offline' ||
+    openVaultStatusKind === 'locked' ||
+    openVaultStatusKind === 'signed-out' ||
+    openVaultStatusKind === 'subscription-ended' ||
+    openVaultStatusKind === 'paused-on-this-device'
 
   return (
     <div>
-      {openVaultStatusDescription !== null && OpenVaultStatusIcon !== null ? (
-        <p className="flex items-center gap-1.5 text-[12.5px]" title={openVaultStatusDescription.syncStatusTitle}>
-          <OpenVaultStatusIcon
-            className={joinPapelizClassNames(
-              'size-4 flex-none',
-              openVaultStatusDescription.syncStatusIconKind === 'synced' ? 'text-papeliz-ok' : openVaultStatusDescription.isSyncStatusAttention ? 'text-papeliz-warning-ink' : 'text-papeliz-ink-muted',
-              openVaultStatusDescription.syncStatusIconKind === 'syncing' && 'animate-spin [animation-duration:2s]',
+      {openVaultStatusDescription !== null && OpenVaultStatusIcon !== null && openVault !== null ? (
+        // The status on the left, its time under it once synced, and Sync Now on the right.
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          <div className="min-w-0 flex-1" title={openVaultStatusDescription.syncStatusTitle}>
+            <p className="flex items-center gap-1.5 text-[12.5px]">
+              <OpenVaultStatusIcon
+                className={joinPapelizClassNames(
+                  'size-4 flex-none',
+                  openVaultStatusDescription.syncStatusIconKind === 'synced' ? 'text-papeliz-ok' : openVaultStatusDescription.isSyncStatusAttention ? 'text-papeliz-warning-ink' : 'text-papeliz-ink-muted',
+                  openVaultStatusDescription.syncStatusIconKind === 'syncing' && 'animate-spin [animation-duration:2s]',
+                )}
+                aria-hidden="true"
+              />
+              <span className="font-semibold">{openVaultStatusDescription.syncStatusIconKind === 'synced' ? 'Up to date' : openVaultStatusDescription.syncStatusWord}</span>
+            </p>
+            {openVaultSyncReading?.syncVaultStatus.syncStatusKind === 'synced' && openVaultSyncReading.syncVaultStatus.syncLastSyncedAt !== null && (
+              <PapelizSyncPageSmallText className="pl-[22px]">Synced {describePapelizSyncTimeAgo(openVaultSyncReading.syncVaultStatus.syncLastSyncedAt, currentTime)}</PapelizSyncPageSmallText>
             )}
-            aria-hidden="true"
+          </div>
+          <PapelizSyncNowButton
+            papelizVaultDisplayName={openVault.papelizVaultDisplayName}
+            isVaultSyncing={openVaultStatusKind === 'syncing'}
+            isSyncNowDisabled={isSyncNowUnavailable}
+            syncNowButtonPlace="sync-page"
+            onSyncNowPress={async () => {
+              const syncNowOutcome = await papelizSyncEngine.syncVaultNow(openVault.papelizVaultId)
+              return syncNowOutcome.syncActionOutcome === 'failed' ? describePapelizSyncActionFailureNow(syncNowOutcome) : null
+            }}
           />
-          <span className="font-semibold">{openVaultStatusDescription.syncStatusIconKind === 'synced' ? 'Up to date' : openVaultStatusDescription.syncStatusWord}</span>
-          {openVaultSyncReading?.syncVaultStatus.syncStatusKind === 'synced' && openVaultSyncReading.syncVaultStatus.syncLastSyncedAt !== null && (
-            <span className="text-papeliz-ink-subtle">· {describePapelizSyncTimeAgo(openVaultSyncReading.syncVaultStatus.syncLastSyncedAt, currentTime)}</span>
-          )}
-        </p>
+        </div>
       ) : null}
       <PapelizSyncPageSmallText className="mt-0.5">{describePapelizSyncStoragePlaceLine(syncAccount.papelizSyncStoragePlace)}</PapelizSyncPageSmallText>
 
@@ -451,6 +485,17 @@ function PapelizSyncOnState({
             </PapelizPillButton>
           </div>
         )}
+        {openVaultSyncReading !== undefined && openVault !== null && (
+          <PapelizSyncVaultSyncModeRow
+            papelizVaultDisplayName={openVault.papelizVaultDisplayName}
+            syncVaultSyncMode={openVaultSyncReading.syncVaultSyncMode}
+            isSyncModeRowDisabled={isReadOnly}
+            onSyncVaultSyncModeChoose={async (chosenSyncVaultSyncMode) => {
+              const syncModeOutcome = await papelizSyncEngine.setSyncVaultSyncMode(openVault.papelizVaultId, chosenSyncVaultSyncMode)
+              return syncModeOutcome.syncActionOutcome === 'failed' ? describePapelizSyncActionFailureNow(syncModeOutcome) : null
+            }}
+          />
+        )}
         {openVaultSyncReading?.syncVaultTransferProgress != null && (
           <div className="px-3 py-2.5">
             <PapelizSyncTransferReadout
@@ -476,7 +521,27 @@ function PapelizSyncOnState({
         onAccountVaultsReadAgain={() => setAccountVaultsReadCount((readCount) => readCount + 1)}
         accountVaultDialogRequest={accountVaultDialogRequest}
         onAccountVaultDialogRequest={setAccountVaultDialogRequest}
+        onAccountVaultHistoryOpen={(accountVault) => setVaultHistoryPapelizSyncVaultId(accountVault.papelizSyncVaultId)}
       />
+      {vaultHistoryAccountVault !== undefined && (
+        <PapelizSyncVaultHistoryDialog
+          key={vaultHistoryAccountVault.papelizSyncVaultId}
+          syncVaultName={vaultHistoryAccountVault.syncVaultName}
+          readVaultHistoryVersions={() => papelizSyncEngine.listSyncVaultHistoryVersions(vaultHistoryAccountVault.papelizSyncVaultId)}
+          restoreVaultHistoryVersion={(papelizSyncVaultVersionId) => papelizSyncEngine.restoreSyncVaultHistoryVersion(vaultHistoryAccountVault.papelizSyncVaultId, papelizSyncVaultVersionId)}
+          isVaultRestoreAllowed={canSyncedCopyChange}
+          onVaultFreeUpSpaceOpen={
+            isFreeUpSpaceOffered
+              ? () => {
+                  setVaultHistoryPapelizSyncVaultId(null)
+                  openFreeUpSpaceDialog(vaultHistoryAccountVault.papelizSyncVaultId)
+                }
+              : undefined
+          }
+          onVaultHistoryClose={() => setVaultHistoryPapelizSyncVaultId(null)}
+          isSyncDialogDrawnInPlace
+        />
+      )}
 
       <PapelizSyncPageLabel>What Syncs</PapelizSyncPageLabel>
       <PapelizSyncPageBox>
@@ -514,24 +579,25 @@ function PapelizSyncOnState({
           {isFreeUpSpaceOffered && <div className="mt-2">{freeUpSpaceButton}</div>}
           {freeUpSpaceOutcome !== null &&
             (freeUpSpaceOutcome.syncActionOutcome === 'done' ? (
-              <PapelizSyncPageSmallText className="mt-1.5">{describePapelizSyncOldVersionDeletion(freeUpSpaceOutcome.syncActionDoneValue)}</PapelizSyncPageSmallText>
+              <PapelizSyncPageSmallText className="mt-1.5">{describePapelizSyncVaultHistoryDeletion(freeUpSpaceOutcome.syncActionDoneValue)}</PapelizSyncPageSmallText>
             ) : (
               <PapelizSyncFailureLine className="mt-1.5">{describePapelizSyncActionFailureNow(freeUpSpaceOutcome)}</PapelizSyncFailureLine>
             ))}
         </>
       )}
-      {isFreeUpSpaceDialogShown && (
-        <PapelizSyncFreeUpSpaceDialog
-          papelizSyncEngine={papelizSyncEngine}
+      {freeUpSpaceDialogRequest !== null && (
+        <PapelizSyncVaultHistoryFreeUpSpaceDialog
           accountVaults={accountVaultsForFreeUpSpace}
-          initialPapelizSyncVaultId={openVaultSyncedVaultId}
+          initialPapelizSyncVaultId={freeUpSpaceDialogRequest.initialPapelizSyncVaultId}
+          readVaultHistorySpace={(papelizSyncVaultId, syncVaultHistoryDeletedBeforeTime) => papelizSyncEngine.readSyncVaultHistorySpace(papelizSyncVaultId, syncVaultHistoryDeletedBeforeTime)}
+          deleteVaultHistory={(papelizSyncVaultId, syncVaultHistoryDeletedBeforeTime) => papelizSyncEngine.deleteSyncVaultHistory(papelizSyncVaultId, syncVaultHistoryDeletedBeforeTime)}
           onFreeUpSpaceDone={(doneFreeUpSpaceOutcome) => {
-            setIsFreeUpSpaceDialogShown(false)
+            setFreeUpSpaceDialogRequest(null)
             setFreeUpSpaceOutcome(doneFreeUpSpaceOutcome)
             // Each vault's size changed with it.
             setAccountVaultsReadCount((readCount) => readCount + 1)
           }}
-          onFreeUpSpaceCancel={() => setIsFreeUpSpaceDialogShown(false)}
+          onFreeUpSpaceCancel={() => setFreeUpSpaceDialogRequest(null)}
         />
       )}
 

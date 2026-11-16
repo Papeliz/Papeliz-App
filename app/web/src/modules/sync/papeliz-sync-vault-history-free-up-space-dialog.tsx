@@ -2,17 +2,16 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizListboxSelect } from '../ui/papeliz-listbox-select'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
-import type { PapelizSyncAccountVaultReading, PapelizSyncActionOutcome } from './papeliz-sync-engine-contract'
-import type { PapelizSyncVaultHistoryDeletionReading } from './papeliz-sync-engine-contract-additions'
+import type { PapelizSyncAccountVaultReading, PapelizSyncActionOutcome, PapelizSyncVaultHistoryDeletionReading } from './papeliz-sync-engine-contract'
 import {
+  describePapelizSyncActionFailureNow,
   describePapelizSyncVaultHistorySpace,
   papelizSyncVaultHistoryAgeChoices,
   papelizSyncVaultHistoryFreeUpSpaceWords,
   readPapelizSyncVaultHistoryDeletedBeforeTime,
   type PapelizSyncVaultHistoryAgeChoice,
-} from './papeliz-sync-history-and-sync-mode-screen-words'
-import { PapelizSyncFailureLine, PapelizSyncLoadingLine } from './papeliz-sync-page-parts'
-import { describePapelizSyncActionFailureNow } from './papeliz-sync-screen-words'
+} from './papeliz-sync-screen-words'
+import { PapelizSyncEscapeKeyBoundary, PapelizSyncFailureLine, PapelizSyncLoadingLine } from './papeliz-sync-page-parts'
 
 // Free Up Space: deletes one synced vault's old versions saved before a date (30 days, 90 days or a
 // year ago, each named by its date), or all of them, after showing what that frees. The vault as it is
@@ -84,60 +83,73 @@ export function PapelizSyncVaultHistoryFreeUpSpaceDialog({
   const isNothingToDelete = chosenVaultHistorySpaceOutcome?.syncActionOutcome !== 'done' || chosenVaultHistorySpaceOutcome.syncActionDoneValue.syncDeletedVaultVersionCount === 0
 
   return (
-    <PapelizConfirmDialog
-      confirmDialogTitle={papelizSyncVaultHistoryFreeUpSpaceWords.freeUpSpaceTitle}
-      confirmDialogBody={
-        <>
-          <p>{papelizSyncVaultHistoryFreeUpSpaceWords.freeUpSpaceIntro}</p>
-          {accountVaults.length > 1 && (
-            <>
-              <label id={`${vaultFieldId}-label`} htmlFor={vaultFieldId} className="mt-4 mb-1.5 block text-[13px] font-medium text-papeliz-ink">
-                {papelizSyncVaultHistoryFreeUpSpaceWords.vaultFieldLabel}
-              </label>
-              <PapelizListboxSelect
-                listboxSelectTriggerId={vaultFieldId}
-                listboxSelectLabelId={`${vaultFieldId}-label`}
-                listboxSelectOptions={accountVaults.map((accountVault) => ({ listboxOptionValue: accountVault.papelizSyncVaultId, listboxOptionLabel: accountVault.syncVaultName }))}
-                chosenListboxOptionValue={chosenPapelizSyncVaultId}
-                isListboxSelectDisabled={isFreeUpSpaceRunning}
-                onListboxOptionChoose={setChosenPapelizSyncVaultId}
-              />
-            </>
-          )}
-          <p className="mt-4 mb-1.5 text-[13px] font-medium text-papeliz-ink">{papelizSyncVaultHistoryFreeUpSpaceWords.ageChoiceGroupTitle}</p>
-          <PapelizSlidingChoiceGroup<PapelizSyncVaultHistoryAgeChoice>
-            slidingChoiceGroupLabel={papelizSyncVaultHistoryFreeUpSpaceWords.ageChoiceGroupLabel}
-            slidingChoiceGroupRole="radiogroup"
-            slidingChoices={papelizSyncVaultHistoryAgeChoices.map((vaultHistoryAgeChoice) => ({
-              slidingChoiceValue: vaultHistoryAgeChoice.vaultHistoryAgeChoice,
-              slidingChoiceContent: vaultHistoryAgeChoice.vaultHistoryAgeChoiceLabel,
-            }))}
-            chosenSlidingChoiceValue={chosenVaultHistoryAgeChoice}
-            onSlidingChoiceSelect={(vaultHistoryAgeChoice) => {
-              if (!isFreeUpSpaceRunning) setChosenVaultHistoryAgeChoice(vaultHistoryAgeChoice)
-            }}
-          />
-          <div className="mt-3 min-h-[2.9em] text-[13px] leading-[1.45]" aria-live="polite">
-            {chosenVaultHistorySpaceOutcome === undefined ? (
-              <PapelizSyncLoadingLine>{papelizSyncVaultHistoryFreeUpSpaceWords.readingWords}</PapelizSyncLoadingLine>
-            ) : chosenVaultHistorySpaceOutcome.syncActionOutcome === 'failed' ? (
-              <PapelizSyncFailureLine>{describePapelizSyncActionFailureNow(chosenVaultHistorySpaceOutcome)}</PapelizSyncFailureLine>
-            ) : (
-              <p>
-                {describePapelizSyncVaultHistorySpace(chosenVaultHistorySpaceOutcome.syncActionDoneValue, chosenAccountVaultName, syncVaultHistoryDeletedBeforeTime, freeUpSpaceOpenedAt)}
-                {chosenVaultHistorySpaceOutcome.syncActionDoneValue.syncDeletedVaultVersionCount > 0 && ` ${papelizSyncVaultHistoryFreeUpSpaceWords.cannotBeUndoneLine}`}
-              </p>
-            )}
-          </div>
-        </>
-      }
-      confirmButtonLabel={isFreeUpSpaceRunning ? papelizSyncVaultHistoryFreeUpSpaceWords.runningButtonLabel : papelizSyncVaultHistoryFreeUpSpaceWords.confirmButtonLabel}
-      isConfirmActionDangerous
-      isConfirmButtonDisabled={isFreeUpSpaceRunning || isNothingToDelete}
-      onConfirm={() => void freeUpSpace()}
-      onCancel={() => {
+    <PapelizSyncEscapeKeyBoundary
+      onEscapeKey={() => {
         if (!isFreeUpSpaceRunning) onFreeUpSpaceCancel()
       }}
-    />
+    >
+      <PapelizConfirmDialog
+        confirmDialogTitle={papelizSyncVaultHistoryFreeUpSpaceWords.freeUpSpaceTitle}
+        confirmDialogBody={
+          <>
+            <p>{papelizSyncVaultHistoryFreeUpSpaceWords.freeUpSpaceIntro}</p>
+            {accountVaults.length > 1 && (
+              <>
+                <label id={`${vaultFieldId}-label`} htmlFor={vaultFieldId} className="mt-4 mb-1.5 block text-[13px] font-medium text-papeliz-ink">
+                  {papelizSyncVaultHistoryFreeUpSpaceWords.vaultFieldLabel}
+                </label>
+                <PapelizListboxSelect
+                  listboxSelectTriggerId={vaultFieldId}
+                  listboxSelectLabelId={`${vaultFieldId}-label`}
+                  listboxSelectOptions={accountVaults.map((accountVault) => ({ listboxOptionValue: accountVault.papelizSyncVaultId, listboxOptionLabel: accountVault.syncVaultName }))}
+                  chosenListboxOptionValue={chosenPapelizSyncVaultId}
+                  isListboxSelectDisabled={isFreeUpSpaceRunning}
+                  onListboxOptionChoose={setChosenPapelizSyncVaultId}
+                />
+              </>
+            )}
+            <p className="mt-4 mb-1.5 text-[13px] font-medium text-papeliz-ink">{papelizSyncVaultHistoryFreeUpSpaceWords.ageChoiceGroupTitle}</p>
+            <PapelizSlidingChoiceGroup<PapelizSyncVaultHistoryAgeChoice>
+              slidingChoiceGroupLabel={papelizSyncVaultHistoryFreeUpSpaceWords.ageChoiceGroupLabel}
+              slidingChoiceGroupRole="radiogroup"
+              slidingChoices={papelizSyncVaultHistoryAgeChoices.map((vaultHistoryAgeChoice) => ({
+                slidingChoiceValue: vaultHistoryAgeChoice.vaultHistoryAgeChoice,
+                // The short label below 640 px, where four long ones overflow the dialog.
+                slidingChoiceContent: (
+                  <>
+                    <span className="max-sm:hidden">{vaultHistoryAgeChoice.vaultHistoryAgeChoiceLabel}</span>
+                    <span className="sm:hidden">{vaultHistoryAgeChoice.vaultHistoryAgeChoiceShortLabel}</span>
+                  </>
+                ),
+                slidingChoiceTitle: vaultHistoryAgeChoice.vaultHistoryAgeChoiceLabel,
+              }))}
+              chosenSlidingChoiceValue={chosenVaultHistoryAgeChoice}
+              onSlidingChoiceSelect={(vaultHistoryAgeChoice) => {
+                if (!isFreeUpSpaceRunning) setChosenVaultHistoryAgeChoice(vaultHistoryAgeChoice)
+              }}
+            />
+            <div className="mt-3 min-h-[2.9em] text-[13px] leading-[1.45]" aria-live="polite">
+              {chosenVaultHistorySpaceOutcome === undefined ? (
+                <PapelizSyncLoadingLine>{papelizSyncVaultHistoryFreeUpSpaceWords.readingWords}</PapelizSyncLoadingLine>
+              ) : chosenVaultHistorySpaceOutcome.syncActionOutcome === 'failed' ? (
+                <PapelizSyncFailureLine>{describePapelizSyncActionFailureNow(chosenVaultHistorySpaceOutcome)}</PapelizSyncFailureLine>
+              ) : (
+                <p>
+                  {describePapelizSyncVaultHistorySpace(chosenVaultHistorySpaceOutcome.syncActionDoneValue, chosenAccountVaultName, syncVaultHistoryDeletedBeforeTime, freeUpSpaceOpenedAt)}
+                  {chosenVaultHistorySpaceOutcome.syncActionDoneValue.syncDeletedVaultVersionCount > 0 && ` ${papelizSyncVaultHistoryFreeUpSpaceWords.cannotBeUndoneLine}`}
+                </p>
+              )}
+            </div>
+          </>
+        }
+        confirmButtonLabel={isFreeUpSpaceRunning ? papelizSyncVaultHistoryFreeUpSpaceWords.runningButtonLabel : papelizSyncVaultHistoryFreeUpSpaceWords.confirmButtonLabel}
+        isConfirmActionDangerous
+        isConfirmButtonDisabled={isFreeUpSpaceRunning || isNothingToDelete}
+        onConfirm={() => void freeUpSpace()}
+        onCancel={() => {
+          if (!isFreeUpSpaceRunning) onFreeUpSpaceCancel()
+        }}
+      />
+    </PapelizSyncEscapeKeyBoundary>
   )
 }

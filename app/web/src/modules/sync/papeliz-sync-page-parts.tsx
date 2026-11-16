@@ -128,6 +128,23 @@ export function PapelizSyncPageNotice({ children, syncPageNoticeAction }: { chil
   )
 }
 
+// Around a confirm drawn inside the Settings gear: Esc closes only the confirm, not the gear or a
+// dialog under it. A key something inside already handled (an open list) is left alone.
+export function PapelizSyncEscapeKeyBoundary({ onEscapeKey, children }: { onEscapeKey: () => void; children: ReactNode }) {
+  return (
+    <div
+      onKeyDown={(keyboardEvent) => {
+        if (keyboardEvent.key !== 'Escape' || keyboardEvent.defaultPrevented) return
+        keyboardEvent.preventDefault()
+        keyboardEvent.stopPropagation()
+        onEscapeKey()
+      }}
+    >
+      {children}
+    </div>
+  )
+}
+
 // A wait in the gear's pages and Sync's dialogs: the small ring, and words whose "…" steps as dots.
 export function PapelizSyncLoadingLine({ children }: { children: ReactNode }) {
   return (

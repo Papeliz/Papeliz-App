@@ -1,11 +1,12 @@
 import { useEffect } from 'react'
+import { getVaultNoteTitle } from '../vault/papeliz-vault-relative-paths'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import { PapelizSyncChangeEncryptionDialog } from './papeliz-sync-change-encryption-dialog'
 import { usePapelizSyncEngineSnapshot } from './papeliz-sync-engine-store'
-import { followPapelizSyncSnapshotInFlows, usePapelizSyncFlowStore } from './papeliz-sync-flow-store'
+import { followPapelizSyncSnapshotInFlows, setPapelizSyncOldVersionsDialogShown, usePapelizSyncFlowStore } from './papeliz-sync-flow-store'
 import { PapelizSyncMissingFilesDialog } from './papeliz-sync-missing-files-dialog'
 import { PapelizSyncNoteClashDialog } from './papeliz-sync-note-clash-dialog'
-import { PapelizSyncOldVersionsDialog } from './papeliz-sync-old-versions-dialog'
+import { PapelizSyncNoteOldVersionsDialog } from './papeliz-sync-note-old-versions-dialog'
 import { PapelizSyncSetUpDialog } from './papeliz-sync-set-up-dialog'
 import { PapelizSyncSubscribeDialog } from './papeliz-sync-subscribe-dialog'
 
@@ -96,7 +97,18 @@ export function PapelizSyncDialogHost({ isSyncDialogDrawnInPlace }: PapelizSyncD
         <PapelizSyncNoteClashDialog key={shownSyncNoteClash.papelizSyncClashId} papelizSyncEngine={papelizSyncEngine} syncNoteClash={shownSyncNoteClash} />
       )}
       {isSyncOldVersionsDialogShown && openVaultId !== null && activeVaultNoteRelativePath !== null && (
-        <PapelizSyncOldVersionsDialog papelizSyncEngine={papelizSyncEngine} papelizVaultId={openVaultId} vaultNoteRelativePath={activeVaultNoteRelativePath} />
+        <PapelizSyncNoteOldVersionsDialog
+          key={`${openVaultId}
+${activeVaultNoteRelativePath}`}
+          vaultNoteTitle={getVaultNoteTitle(activeVaultNoteRelativePath)}
+          readNoteVersions={() => papelizSyncEngine.listSyncNoteVersions(openVaultId, activeVaultNoteRelativePath)}
+          readNoteVersionBytes={(papelizSyncVaultVersionId) => papelizSyncEngine.readSyncNoteVersionBytes(openVaultId, activeVaultNoteRelativePath, papelizSyncVaultVersionId)}
+          restoreNoteVersion={(papelizSyncVaultVersionId) => papelizSyncEngine.restoreSyncNoteVersion(openVaultId, activeVaultNoteRelativePath, papelizSyncVaultVersionId)}
+          deleteNoteOldVersion={(papelizSyncVaultVersionId) => papelizSyncEngine.deleteSyncNoteOldVersion(openVaultId, activeVaultNoteRelativePath, papelizSyncVaultVersionId)}
+          deleteNoteOldVersions={() => papelizSyncEngine.deleteSyncNoteOldVersions(openVaultId, activeVaultNoteRelativePath)}
+          onNoteOldVersionsClose={() => setPapelizSyncOldVersionsDialogShown(false)}
+          isSyncDialogDrawnInPlace={false}
+        />
       )}
     </>
   )

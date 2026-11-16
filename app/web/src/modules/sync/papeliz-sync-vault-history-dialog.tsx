@@ -5,18 +5,19 @@ import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { usePapelizSyncClockTime } from './papeliz-sync-clock'
-import type { PapelizSyncActionOutcome } from './papeliz-sync-engine-contract'
-import type { PapelizSyncVaultHistoryVersionReading } from './papeliz-sync-engine-contract-additions'
+import type { PapelizSyncActionOutcome, PapelizSyncVaultHistoryVersionReading } from './papeliz-sync-engine-contract'
 import {
+  describePapelizSyncActionFailure,
+  describePapelizSyncActionFailureNow,
+  describePapelizSyncClockTime,
   describePapelizSyncVaultHistoryVersionDetail,
   describePapelizSyncVaultRestoreConfirm,
   describePapelizSyncVaultRestoreDone,
   groupPapelizSyncVaultHistoryVersionsByDay,
   papelizSyncVaultHistoryWords,
   titlePapelizSyncVaultHistoryDialog,
-} from './papeliz-sync-history-and-sync-mode-screen-words'
-import { PapelizSyncDialogFrame, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncPageSmallText } from './papeliz-sync-page-parts'
-import { describePapelizSyncActionFailure, describePapelizSyncActionFailureNow, describePapelizSyncClockTime } from './papeliz-sync-screen-words'
+} from './papeliz-sync-screen-words'
+import { PapelizSyncDialogFrame, PapelizSyncEscapeKeyBoundary, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncPageSmallText } from './papeliz-sync-page-parts'
 
 // A synced vault's version history: every kept version of the whole vault, newest first, grouped by
 // the day it was saved. Restore puts the vault back as it was then, on every device, after a confirm
@@ -173,22 +174,28 @@ export function PapelizSyncVaultHistoryDialog({
           so a press in it is never a press outside the Settings gear. */}
       {vaultVersionToRestore !== null &&
         drawPapelizSyncVaultHistoryConfirmWhereDialogIs(
-          <PapelizConfirmDialog
-            confirmDialogTitle={papelizSyncVaultHistoryWords.restoreConfirmTitle}
-            confirmDialogBody={describePapelizSyncVaultRestoreConfirm(syncVaultName, vaultVersionToRestore.syncVaultVersionSavedAt, syncClockTime).map(
-              (vaultRestoreConfirmLine, vaultRestoreConfirmLineIndex) => (
-                <p key={vaultRestoreConfirmLine} className={vaultRestoreConfirmLineIndex === 0 ? undefined : 'mt-2'}>
-                  {vaultRestoreConfirmLine}
-                </p>
-              ),
-            )}
-            confirmButtonLabel={isVaultRestoreRunning ? papelizSyncVaultHistoryWords.restoreRunningButtonLabel : papelizSyncVaultHistoryWords.restoreConfirmButtonLabel}
-            isConfirmButtonDisabled={isVaultRestoreRunning}
-            onConfirm={() => void restoreConfirmedVaultVersion(vaultVersionToRestore)}
-            onCancel={() => {
+          <PapelizSyncEscapeKeyBoundary
+            onEscapeKey={() => {
               if (!isVaultRestoreRunning) setVaultVersionToRestore(null)
             }}
-          />,
+          >
+            <PapelizConfirmDialog
+              confirmDialogTitle={papelizSyncVaultHistoryWords.restoreConfirmTitle}
+              confirmDialogBody={describePapelizSyncVaultRestoreConfirm(syncVaultName, vaultVersionToRestore.syncVaultVersionSavedAt, syncClockTime).map(
+                (vaultRestoreConfirmLine, vaultRestoreConfirmLineIndex) => (
+                  <p key={vaultRestoreConfirmLine} className={vaultRestoreConfirmLineIndex === 0 ? undefined : 'mt-2'}>
+                    {vaultRestoreConfirmLine}
+                  </p>
+                ),
+              )}
+              confirmButtonLabel={isVaultRestoreRunning ? papelizSyncVaultHistoryWords.restoreRunningButtonLabel : papelizSyncVaultHistoryWords.restoreConfirmButtonLabel}
+              isConfirmButtonDisabled={isVaultRestoreRunning}
+              onConfirm={() => void restoreConfirmedVaultVersion(vaultVersionToRestore)}
+              onCancel={() => {
+                if (!isVaultRestoreRunning) setVaultVersionToRestore(null)
+              }}
+            />
+          </PapelizSyncEscapeKeyBoundary>,
           isSyncDialogDrawnInPlace,
         )}
     </>

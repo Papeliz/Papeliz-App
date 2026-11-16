@@ -1,33 +1,54 @@
 import { describe, expect, it } from 'vitest'
-import type { PapelizSyncStatusReading } from './papeliz-sync-engine-contract'
+import type { PapelizSyncStatusReading, PapelizSyncVaultHistoryVersionReading } from './papeliz-sync-engine-contract'
 import {
   countPapelizSyncPassphraseCharacters,
+  describePapelizSyncDay,
   describePapelizSyncFileCount,
   describePapelizSyncMissingFilesNotice,
+  describePapelizSyncNoteOldVersionDeleteConfirm,
+  describePapelizSyncNoteOldVersionDeletion,
+  describePapelizSyncNoteVersionDetail,
+  describePapelizSyncNotJustNowFailure,
   describePapelizSyncOldVersionCount,
-  describePapelizSyncOldVersionDeletion,
-  describePapelizSyncOldVersionSpace,
   describePapelizSyncPlanCardLine,
   describePapelizSyncPlanDetailLines,
   describePapelizSyncPlanPrice,
   describePapelizSyncStatusForStatusBar,
   describePapelizSyncStoragePlaceLine,
+  describePapelizSyncVaultHistoryDay,
+  describePapelizSyncVaultHistoryDeletion,
+  describePapelizSyncVaultHistorySpace,
+  describePapelizSyncVaultHistoryVersionDetail,
   describePapelizSyncVaultPassphraseChangedElsewhere,
+  describePapelizSyncVaultRestoreConfirm,
+  describePapelizSyncVaultRestoreDone,
+  describePapelizSyncWaitingForSyncNowTitle,
+  describePapelizSyncWaitingForSyncNowWord,
   formatPapelizSyncByteSize,
+  groupPapelizSyncVaultHistoryVersionsByDay,
   introducePapelizSyncMissingFilesDialog,
+  isPapelizSyncNotJustNowFailure,
   isPapelizSyncPassphraseLongEnough,
+  isPapelizSyncWaitingSyncingSoon,
   papelizSyncMissingFilesDialogWords,
-  papelizSyncOldVersionAgeChoices,
+  papelizSyncSyncingSoonTitle,
+  papelizSyncSyncingSoonWord,
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncVaultEncryptionKindReaderLines,
+  papelizSyncVaultHistoryAgeChoices,
+  papelizSyncVaultHistoryFreeUpSpaceWords,
+  papelizSyncVaultHistoryWords,
   papelizSyncVaultNameReadableLine,
   papelizSyncVaultPassphraseChangeCurrentAskedLine,
   papelizSyncVaultPassphraseChangeIntro,
   papelizSyncVaultPassphraseNotRecoverableLine,
+  papelizSyncVaultSyncModeWords,
   pickNearestPapelizSyncStoragePlace,
   ratePapelizSyncPassphraseStrength,
+  readPapelizSyncVaultHistoryDeletedBeforeTime,
   titlePapelizSyncMissingFilesDeleteConfirm,
   titlePapelizSyncMissingFilesDialog,
+  titlePapelizSyncVaultHistoryDialog,
 } from './papeliz-sync-screen-words'
 
 const testCurrentTime = new Date(2026, 9, 30, 15, 0).getTime()
@@ -188,8 +209,20 @@ describe('the status bar', () => {
   it('names why changes wait, and promises none are lost', () => {
     const waitingStatus = (syncWaitingReason: Extract<PapelizSyncStatusReading, { syncStatusKind: 'waiting' }>['syncWaitingReason'], syncResumesAt: number | null = null) =>
       describeStatus({ syncStatusKind: 'waiting', syncWaitingFileCount: 12, syncWaitingReason, syncResumesAt })
-    expect(waitingStatus('pacing-to-allowance').syncStatusWord).toBe('12 waiting')
-    expect(waitingStatus('limit-reached', testCurrentTime + 10 * 60_000).syncStatusWord).toMatch(/^Sync resumes /)
+    // Past a hidden limit it only syncs soon: no word says a limit was reached.
+    for (const hiddenLimitWaitingReason of ['pacing-to-allowance', 'limit-reached'] as const) {
+      expect(waitingStatus(hiddenLimitWaitingReason, testCurrentTime + 10 * 60_000)).toEqual({
+        syncStatusIconKind: 'waiting',
+        syncStatusWord: 'Syncing soon',
+        syncStatusTitle: 'Syncing soon. Your changes are saved on this device; none are lost.',
+        isSyncStatusAttention: false,
+      })
+    }
+    expect(waitingStatus('waiting-for-sync-now')).toMatchObject({
+      syncStatusWord: '12 to sync',
+      syncStatusTitle: '12 changes wait on this device until you press Sync Now.',
+      isSyncStatusAttention: false,
+    })
     expect(waitingStatus('over-storage')).toMatchObject({ syncStatusWord: 'Sync: storage full', isSyncStatusAttention: true })
     expect(waitingStatus('paused-for-maintenance')).toMatchObject({ syncStatusWord: 'Sync paused', isSyncStatusAttention: false })
     expect(waitingStatus('account-paused')).toMatchObject({ syncStatusWord: 'Sync paused', isSyncStatusAttention: true })
@@ -228,32 +261,199 @@ describe('the missing-files dialog', () => {
   })
 })
 
-describe('Free Up Space and deleting old versions', () => {
-  it('offers over 30 days, over 90 days, over a year and all, and says what each deletes and frees before it is confirmed', () => {
-    expect(papelizSyncOldVersionAgeChoices.map((ageChoice) => [ageChoice.oldVersionAgeChoiceLabel, ageChoice.syncOldVersionsOlderThanDayCount])).toEqual([
-      ['Over 30 Days', 30],
-      ['Over 90 Days', 90],
-      ['Over a Year', 365],
-      ['All', null],
+describe('counting old versions', () => {
+  it('says one old version or many', () => {
+    expect(describePapelizSyncOldVersionCount(1)).toBe('1 old version')
+    expect(describePapelizSyncOldVersionCount(260)).toBe('260 old versions')
+  })
+})
+
+// Pack sync's screens: the sync mode, waiting past a hidden limit, a vault's version history and its
+// restore, a note's old versions, and Free Up Space by date.
+
+const packSyncTestCurrentTime = new Date(2026, 10, 16, 15, 0).getTime()
+const testHourMilliseconds = 60 * 60_000
+const testDayMilliseconds = 24 * testHourMilliseconds
+
+function exampleVaultHistoryVersion(syncVaultVersionSavedAt: number, vaultHistoryVersionFields: Partial<PapelizSyncVaultHistoryVersionReading> = {}): PapelizSyncVaultHistoryVersionReading {
+  return {
+    papelizSyncVaultVersionId: `example-version-${syncVaultVersionSavedAt}`,
+    syncVaultVersionSavedAt,
+    syncVaultVersionDeviceName: 'Phone',
+    isSyncVaultVersionFromThisDevice: false,
+    syncVaultVersionChangedFileCount: 3,
+    syncVaultVersionRestoredFromSavedAt: null,
+    ...vaultHistoryVersionFields,
+  }
+}
+
+// Every sentence these screens can show, for the checks that cover all of them.
+function listEverySyncHistoryAndModeSentence(): string[] {
+  const exampleVersion = exampleVaultHistoryVersion(packSyncTestCurrentTime - 2 * testDayMilliseconds)
+  return [
+    ...Object.values(papelizSyncVaultSyncModeWords).flatMap((syncModeWord) => (typeof syncModeWord === 'string' ? [syncModeWord] : Object.values(syncModeWord))),
+    papelizSyncSyncingSoonWord,
+    papelizSyncSyncingSoonTitle,
+    describePapelizSyncWaitingForSyncNowWord(3),
+    describePapelizSyncWaitingForSyncNowTitle(3),
+    describePapelizSyncNotJustNowFailure(null, packSyncTestCurrentTime),
+    describePapelizSyncNotJustNowFailure(packSyncTestCurrentTime + 10 * 60_000, packSyncTestCurrentTime),
+    ...Object.values(papelizSyncVaultHistoryWords),
+    titlePapelizSyncVaultHistoryDialog('Work'),
+    describePapelizSyncVaultHistoryVersionDetail(exampleVersion, packSyncTestCurrentTime),
+    ...describePapelizSyncVaultRestoreConfirm('Work', exampleVersion.syncVaultVersionSavedAt, packSyncTestCurrentTime),
+    describePapelizSyncVaultRestoreDone('Work', exampleVersion.syncVaultVersionSavedAt, packSyncTestCurrentTime),
+    ...Object.values(papelizSyncVaultHistoryFreeUpSpaceWords),
+    describePapelizSyncVaultHistorySpace({ syncDeletedVaultVersionCount: 260, syncFreedStoredByteLength: 21.3e6 }, 'Work', packSyncTestCurrentTime - 30 * testDayMilliseconds, packSyncTestCurrentTime),
+    describePapelizSyncVaultHistoryDeletion({ syncDeletedVaultVersionCount: 260, syncFreedStoredByteLength: 21.3e6 }),
+    describePapelizSyncNoteOldVersionDeletion({ syncOldVersionCount: 2, syncFreedStoredByteLength: 3072 }),
+  ]
+}
+
+describe('Sync mode and Sync Now', () => {
+  it('names the switch Sync Automatically, and says when each mode syncs', () => {
+    expect(papelizSyncVaultSyncModeWords.syncModeSwitchTitle).toBe('Sync Automatically')
+    expect(papelizSyncVaultSyncModeWords.syncModeDetailLines.automatic).toContain('when you leave a note or close Papeliz')
+    expect(papelizSyncVaultSyncModeWords.syncModeDetailLines['when-pressed']).toMatch(/^Only when you press Sync Now\./)
+    expect(papelizSyncVaultSyncModeWords.syncNowButtonLabel).toBe('Sync Now')
+  })
+
+  it('counts the changes waiting for Sync Now', () => {
+    expect(describePapelizSyncWaitingForSyncNowWord(1)).toBe('1 to sync')
+    expect(describePapelizSyncWaitingForSyncNowWord(1482)).toBe('1,482 to sync')
+    expect(describePapelizSyncWaitingForSyncNowTitle(1)).toBe('1 change waits on this device until you press Sync Now.')
+    expect(describePapelizSyncWaitingForSyncNowTitle(4)).toBe('4 changes wait on this device until you press Sync Now.')
+  })
+})
+
+describe('Waiting past a hidden limit', () => {
+  it('reads both hidden-limit reasons as syncing soon, and no other reason', () => {
+    expect(isPapelizSyncWaitingSyncingSoon('pacing-to-allowance')).toBe(true)
+    expect(isPapelizSyncWaitingSyncingSoon('limit-reached')).toBe(true)
+    for (const otherWaitingReason of ['over-storage', 'paused-for-maintenance', 'account-paused', 'vault-file-list-full', 'waiting-for-sync-now'] as const) {
+      expect(isPapelizSyncWaitingSyncingSoon(otherWaitingReason)).toBe(false)
+    }
+    expect(papelizSyncSyncingSoonWord).toBe('Syncing soon')
+  })
+
+  it('says when to try again, never that a limit was reached', () => {
+    expect(isPapelizSyncNotJustNowFailure('limit-reached')).toBe(true)
+    expect(isPapelizSyncNotJustNowFailure('offline')).toBe(false)
+    expect(describePapelizSyncNotJustNowFailure(null, packSyncTestCurrentTime)).toBe('Not just now. Try again in a moment.')
+    expect(describePapelizSyncNotJustNowFailure(packSyncTestCurrentTime + 10 * 60_000, packSyncTestCurrentTime)).toMatch(/^Not just now\. Try again at .+\.$/)
+  })
+
+  it('never says limit, allowance or reached anywhere in these screens', () => {
+    for (const syncHistoryAndModeSentence of listEverySyncHistoryAndModeSentence()) {
+      expect(syncHistoryAndModeSentence).not.toMatch(/limit|allowance|reached/i)
+    }
+  })
+})
+
+describe('Vault version history', () => {
+  it('titles the dialog with the vault, and the restore confirm asks to bring the vault back as it was then', () => {
+    expect(titlePapelizSyncVaultHistoryDialog('Work')).toBe('Version History of “Work”')
+    expect(papelizSyncVaultHistoryWords.restoreConfirmTitle).toBe('Restore This Vault as It Was Then?')
+  })
+
+  it('groups the versions by day, newest first: Today, Yesterday, then dates', () => {
+    const vaultHistoryVersions = [
+      exampleVaultHistoryVersion(packSyncTestCurrentTime - 10 * 60_000),
+      exampleVaultHistoryVersion(packSyncTestCurrentTime - 2 * testHourMilliseconds),
+      exampleVaultHistoryVersion(packSyncTestCurrentTime - testDayMilliseconds),
+      exampleVaultHistoryVersion(packSyncTestCurrentTime - 3 * testDayMilliseconds),
+      exampleVaultHistoryVersion(packSyncTestCurrentTime - 400 * testDayMilliseconds),
+    ]
+    const vaultHistoryDayGroups = groupPapelizSyncVaultHistoryVersionsByDay(vaultHistoryVersions, packSyncTestCurrentTime)
+    expect(vaultHistoryDayGroups.map((vaultHistoryDayGroup) => vaultHistoryDayGroup.vaultHistoryDayLabel)).toEqual([
+      'Today',
+      'Yesterday',
+      describePapelizSyncVaultHistoryDay(packSyncTestCurrentTime - 3 * testDayMilliseconds, packSyncTestCurrentTime),
+      describePapelizSyncVaultHistoryDay(packSyncTestCurrentTime - 400 * testDayMilliseconds, packSyncTestCurrentTime),
     ])
-    expect(describePapelizSyncOldVersionSpace({ syncOldVersionCount: 260, syncFreedStoredByteLength: 21.3e6 }, 30)).toBe(
-      'Deletes 260 old versions saved more than 30 days ago and frees 21.3 MB.',
+    expect(vaultHistoryDayGroups[0]?.vaultHistoryDayVersions).toHaveLength(2)
+    expect(vaultHistoryDayGroups[3]?.vaultHistoryDayLabel).toBe(describePapelizSyncDay(packSyncTestCurrentTime - 400 * testDayMilliseconds, packSyncTestCurrentTime))
+  })
+
+  it('says where each version came from and what it changed, or what it restored', () => {
+    expect(describePapelizSyncVaultHistoryVersionDetail(exampleVaultHistoryVersion(packSyncTestCurrentTime), packSyncTestCurrentTime)).toBe('On Phone · 3 files changed')
+    expect(describePapelizSyncVaultHistoryVersionDetail(exampleVaultHistoryVersion(packSyncTestCurrentTime, { syncVaultVersionChangedFileCount: 1, syncVaultVersionDeviceName: null }), packSyncTestCurrentTime)).toBe(
+      'On a device · 1 file changed',
     )
-    expect(describePapelizSyncOldVersionSpace({ syncOldVersionCount: 1, syncFreedStoredByteLength: 2048 }, 365)).toBe('Deletes 1 old version saved more than a year ago and frees 2 KB.')
-    expect(describePapelizSyncOldVersionSpace({ syncOldVersionCount: 412, syncFreedStoredByteLength: 38.4e6 }, null)).toBe('Deletes all 412 old versions and frees 38.4 MB.')
-    expect(describePapelizSyncOldVersionSpace({ syncOldVersionCount: 0, syncFreedStoredByteLength: 0 }, 90)).toBe('There are no old versions saved more than 90 days ago to delete.')
-    // Contents another file still holds stay.
-    expect(describePapelizSyncOldVersionSpace({ syncOldVersionCount: 3, syncFreedStoredByteLength: 0 }, null)).toBe(
-      'Deletes all 3 old versions. Other files still hold the same contents, so this frees no storage.',
+    expect(describePapelizSyncVaultHistoryVersionDetail(exampleVaultHistoryVersion(packSyncTestCurrentTime, { syncVaultVersionChangedFileCount: null }), packSyncTestCurrentTime)).toBe('On Phone')
+    expect(
+      describePapelizSyncVaultHistoryVersionDetail(exampleVaultHistoryVersion(packSyncTestCurrentTime, { syncVaultVersionRestoredFromSavedAt: packSyncTestCurrentTime - 3 * testDayMilliseconds }), packSyncTestCurrentTime),
+    ).toMatch(/^Restored from .+ · On Phone$/)
+    expect(describePapelizSyncVaultHistoryVersionDetail(exampleVaultHistoryVersion(packSyncTestCurrentTime, { isSyncVaultVersionFromThisDevice: true }), packSyncTestCurrentTime)).toBe(
+      'On this device · 3 files changed',
     )
   })
 
-  it('says what a delete did', () => {
-    expect(describePapelizSyncOldVersionDeletion({ syncOldVersionCount: 260, syncFreedStoredByteLength: 21.3e6 })).toBe('Freed 21.3 MB: 260 old versions deleted.')
-    expect(describePapelizSyncOldVersionDeletion({ syncOldVersionCount: 0, syncFreedStoredByteLength: 0 })).toBe('There were no old versions to delete.')
-    expect(describePapelizSyncOldVersionDeletion({ syncOldVersionCount: 2, syncFreedStoredByteLength: 0 })).toBe(
-      'Deleted 2 old versions. Other files still hold the same contents, so no storage was freed.',
+  it('confirms a restore by saying what goes back, on every device, and that the vault as it is now is kept', () => {
+    const [vaultRestoreLine, vaultKeptLine] = describePapelizSyncVaultRestoreConfirm('Work', packSyncTestCurrentTime - 3 * testDayMilliseconds, packSyncTestCurrentTime)
+    expect(vaultRestoreLine).toMatch(/^Every file in “Work” goes back to how it was on .+ at .+, on every device\. Files added since then move to the trash\.$/)
+    expect(vaultKeptLine).toBe('The vault as it is now is kept in its history, so you can restore it too.')
+    expect(describePapelizSyncVaultRestoreConfirm('Work', packSyncTestCurrentTime - testHourMilliseconds, packSyncTestCurrentTime)[0]).toContain('how it was today at ')
+    expect(describePapelizSyncVaultRestoreDone('Work', packSyncTestCurrentTime - testHourMilliseconds, packSyncTestCurrentTime)).toMatch(/^Restored “Work” as it was today at .+\.$/)
+  })
+})
+
+describe('A note’s old versions', () => {
+  it('says where each version came from and its size', () => {
+    expect(describePapelizSyncNoteVersionDetail('Phone', false, 2048)).toBe('On Phone · 2 KB')
+    expect(describePapelizSyncNoteVersionDetail(null, false, 1024)).toBe('On a device · 1 KB')
+    expect(describePapelizSyncNoteVersionDetail('Phone', true, 0)).toBe('Deleted · 0 B')
+  })
+
+  it('confirms deleting one version or all of them, keeping the newest', () => {
+    expect(describePapelizSyncNoteOldVersionDeleteConfirm('one-version', packSyncTestCurrentTime - testHourMilliseconds, 2, 'Welcome', packSyncTestCurrentTime)).toMatch(
+      /^The version from .+ is deleted from Sync on every device\. The newest version stays/,
     )
-    expect(describePapelizSyncOldVersionCount(1)).toBe('1 old version')
+    expect(describePapelizSyncNoteOldVersionDeleteConfirm('every-old-version', null, 1, 'Welcome', packSyncTestCurrentTime)).toMatch(/^Its one old version is deleted/)
+    expect(describePapelizSyncNoteOldVersionDeleteConfirm('every-old-version', null, 2, 'Welcome', packSyncTestCurrentTime)).toMatch(/^All 2 old versions of “Welcome” are deleted/)
+  })
+
+  it('says what a delete freed, and that storage drops once Sync clears it', () => {
+    expect(describePapelizSyncNoteOldVersionDeletion({ syncOldVersionCount: 0, syncFreedStoredByteLength: 0 })).toBe('There were no old versions to delete.')
+    expect(describePapelizSyncNoteOldVersionDeletion({ syncOldVersionCount: 2, syncFreedStoredByteLength: 3072 })).toBe(
+      'Deleted 2 old versions, freeing 3.1 KB. Storage used goes down once Sync has cleared them.',
+    )
+    expect(describePapelizSyncNoteOldVersionDeletion({ syncOldVersionCount: 1, syncFreedStoredByteLength: 0 })).toMatch(/no storage was freed\.$/)
+  })
+})
+
+describe('Free Up Space by date', () => {
+  it('offers 30 days, 90 days, a year and all', () => {
+    expect(papelizSyncVaultHistoryAgeChoices.map((vaultHistoryAgeChoice) => vaultHistoryAgeChoice.vaultHistoryAgeChoiceLabel)).toEqual(['Over 30 Days', 'Over 90 Days', 'Over a Year', 'All'])
+  })
+
+  it('counts each choice’s date from the start of that day, and All has none', () => {
+    const thirtyDaysBefore = readPapelizSyncVaultHistoryDeletedBeforeTime(30, packSyncTestCurrentTime)
+    expect(thirtyDaysBefore).toBe(new Date(2026, 9, 17).getTime())
+    expect(readPapelizSyncVaultHistoryDeletedBeforeTime(30, packSyncTestCurrentTime + 5 * testHourMilliseconds)).toBe(thirtyDaysBefore)
+    expect(readPapelizSyncVaultHistoryDeletedBeforeTime(365, packSyncTestCurrentTime)).toBe(new Date(2025, 10, 16).getTime())
+    expect(readPapelizSyncVaultHistoryDeletedBeforeTime(null, packSyncTestCurrentTime)).toBeNull()
+  })
+
+  it('says what a choice deletes and frees, naming the vault and the date', () => {
+    const thirtyDaysBefore = readPapelizSyncVaultHistoryDeletedBeforeTime(30, packSyncTestCurrentTime)
+    const thirtyDaysBeforeDay = describePapelizSyncDay(thirtyDaysBefore ?? 0, packSyncTestCurrentTime)
+    expect(describePapelizSyncVaultHistorySpace({ syncDeletedVaultVersionCount: 260, syncFreedStoredByteLength: 21.3e6 }, 'Work', thirtyDaysBefore, packSyncTestCurrentTime)).toBe(
+      `Deletes 260 old versions of “Work” saved before ${thirtyDaysBeforeDay} and frees 21.3 MB.`,
+    )
+    expect(describePapelizSyncVaultHistorySpace({ syncDeletedVaultVersionCount: 412, syncFreedStoredByteLength: 38.4e6 }, 'Work', null, packSyncTestCurrentTime)).toBe(
+      'Deletes all 412 old versions of “Work” and frees 38.4 MB.',
+    )
+    expect(describePapelizSyncVaultHistorySpace({ syncDeletedVaultVersionCount: 0, syncFreedStoredByteLength: 0 }, 'Work', thirtyDaysBefore, packSyncTestCurrentTime)).toBe(
+      `“Work” has no old versions saved before ${thirtyDaysBeforeDay} to delete.`,
+    )
+    expect(describePapelizSyncVaultHistorySpace({ syncDeletedVaultVersionCount: 3, syncFreedStoredByteLength: 0 }, 'Work', null, packSyncTestCurrentTime)).toMatch(/frees no storage\.$/)
+  })
+
+  it('says what it deleted, and that storage drops once Sync clears it', () => {
+    expect(describePapelizSyncVaultHistoryDeletion({ syncDeletedVaultVersionCount: 260, syncFreedStoredByteLength: 21.3e6 })).toBe(
+      'Deleted 260 old versions, freeing 21.3 MB. Storage used goes down once Sync has cleared them.',
+    )
+    expect(describePapelizSyncVaultHistoryDeletion({ syncDeletedVaultVersionCount: 0, syncFreedStoredByteLength: 0 })).toBe('There were no old versions to delete.')
   })
 })

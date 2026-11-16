@@ -1,4 +1,4 @@
-import { KeyRound, Lock, LockOpen, Trash2, TriangleAlert } from 'lucide-react'
+import { History, KeyRound, Lock, LockOpen, Trash2, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
@@ -7,10 +7,16 @@ import type { PapelizSyncAccountVaultReading, PapelizSyncActionOutcome, PapelizS
 import { openPapelizSyncSetUpDialog } from './papeliz-sync-flow-store'
 import { PapelizSyncDetailPieces, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncPageBox, PapelizSyncPageLabel, PapelizSyncPageSmallText, PapelizSyncTextButton } from './papeliz-sync-page-parts'
 import { PapelizSyncPassphraseField } from './papeliz-sync-passphrase-fields'
-import { describePapelizSyncActionFailureNow, describePapelizSyncFileCount, formatPapelizSyncByteSize, papelizSyncVaultEncryptionKindDisplayNames } from './papeliz-sync-screen-words'
+import {
+  describePapelizSyncActionFailureNow,
+  describePapelizSyncFileCount,
+  formatPapelizSyncByteSize,
+  papelizSyncVaultEncryptionKindDisplayNames,
+  titlePapelizSyncVaultHistoryDialog,
+} from './papeliz-sync-screen-words'
 
 // The Sync page's "Synced vaults": every vault on the account, with its files, its size, its kind and
-// whether it's this vault or on this device, each with Remove from Sync ("Remove" rather than
+// whether it's this vault or on this device, each with its Version History and Remove from Sync ("Remove" rather than
 // "Delete", as on the account page). Removing takes the synced copy and its old versions off the account; every device keeps its files and
 // stops syncing that vault. The confirmation asks for the vault's name, as Delete in the Hidden list
 // does. Every End-to-end vault has Change passphrase, which also asks the current passphrase when
@@ -58,6 +64,8 @@ interface PapelizSyncSyncedVaultsSectionProps {
   onAccountVaultsReadAgain: () => void
   accountVaultDialogRequest: PapelizSyncAccountVaultDialogRequest | null
   onAccountVaultDialogRequest: (accountVaultDialogRequest: PapelizSyncAccountVaultDialogRequest | null) => void
+  // The page opens a vault's Version History, here or not.
+  onAccountVaultHistoryOpen: (accountVault: PapelizSyncAccountVaultReading) => void
 }
 
 export function PapelizSyncSyncedVaultsSection({
@@ -67,6 +75,7 @@ export function PapelizSyncSyncedVaultsSection({
   onAccountVaultsReadAgain,
   accountVaultDialogRequest,
   onAccountVaultDialogRequest,
+  onAccountVaultHistoryOpen,
 }: PapelizSyncSyncedVaultsSectionProps) {
   const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
   const [typedSyncVaultName, setTypedSyncVaultName] = useState('')
@@ -196,6 +205,16 @@ export function PapelizSyncSyncedVaultsSection({
                     <LockOpen className="size-3.5" aria-hidden="true" />
                   </button>
                 )}
+                <button
+                  type="button"
+                  aria-label={titlePapelizSyncVaultHistoryDialog(accountVaultName)}
+                  title={titlePapelizSyncVaultHistoryDialog(accountVaultName)}
+                  disabled={deletingPapelizSyncVaultId !== null}
+                  onClick={() => onAccountVaultHistoryOpen(accountVault)}
+                  className={`${papelizSyncVaultRowButtonClassName} hover:border-papeliz-blue-line hover:bg-papeliz-blue-soft hover:text-papeliz-blue`}
+                >
+                  <History className="size-3.5" aria-hidden="true" />
+                </button>
                 {canPapelizSyncVaultPassphraseChange(accountVault) && (
                   <button
                     type="button"

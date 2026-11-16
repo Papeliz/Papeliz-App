@@ -2,9 +2,9 @@ import { RefreshCw, Timer } from 'lucide-react'
 import { useState } from 'react'
 import { PapelizIconButton, PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
-import type { PapelizSyncVaultSyncMode } from './papeliz-sync-engine-contract-additions'
+import type { PapelizSyncVaultSyncMode } from './papeliz-sync-engine-contract'
 import { PapelizSyncFailureLine, PapelizSyncPageRow, PapelizSyncSwitch } from './papeliz-sync-page-parts'
-import { labelPapelizSyncNowButton, labelPapelizSyncVaultSyncModeSwitch, papelizSyncVaultSyncModeWords } from './papeliz-sync-history-and-sync-mode-screen-words'
+import { labelPapelizSyncNowButton, labelPapelizSyncVaultSyncModeSwitch, papelizSyncVaultSyncModeWords } from './papeliz-sync-screen-words'
 
 // A synced vault's sync mode and its Sync Now button. The mode is one switch in the vault's own rows on
 // the Sync page: on (the default) syncs automatically; off syncs only when Sync Now is pressed. Sync Now

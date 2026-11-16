@@ -9,12 +9,12 @@ import type {
   PapelizSyncEngineEvent,
   PapelizSyncEnginePlatform,
   PapelizSyncEngineSnapshot,
-  PapelizSyncFileVersionReading,
   PapelizSyncLinkedLocalVaultReading,
   PapelizSyncLocalVaultFiles,
   PapelizSyncLocalVaultReading,
   PapelizSyncNoteClashSummary,
   PapelizSyncNoteClashTexts,
+  PapelizSyncNoteVersionReading,
   PapelizSyncOldVersionDeletionReading,
   PapelizSyncOpenLocalVault,
   PapelizSyncPlanName,
@@ -27,7 +27,10 @@ import type {
   PapelizSyncSubscriptionState,
   PapelizSyncVaultEncryptionChoice,
   PapelizSyncVaultEncryptionKind,
+  PapelizSyncVaultHistoryDeletionReading,
+  PapelizSyncVaultHistoryVersionReading,
   PapelizSyncVaultLockState,
+  PapelizSyncVaultSyncMode,
   PapelizSyncVisiblePlanLimits,
   PapelizSyncWhatSyncsChoices,
 } from './papeliz-sync-engine-contract'
@@ -51,6 +54,11 @@ export type PapelizSyncFakeEngineScenario =
   | 'over-storage'
   | 'subscription-ended'
   | 'to-settle'
+  // The open vault syncs only when Sync Now is pressed, and has 3 changes waiting for it.
+  | 'only-when-pressed'
+  // The open vault waits past a hidden limit for a minute and a half, as if the plan's syncs were used
+  // up; the screens say only that it syncs soon.
+  | 'syncing-soon'
   // The open vault syncs, and most of its files went missing on this device while it was closed: its
   // status reads `files-missing` until Download them again or They were deleted.
   | 'files-missing'
@@ -72,6 +80,8 @@ export const papelizSyncFakeEngineScenarios: readonly PapelizSyncFakeEngineScena
   'over-storage',
   'subscription-ended',
   'to-settle',
+  'only-when-pressed',
+  'syncing-soon',
   'files-missing',
   'new-device',
   'download-stops',
@@ -94,6 +104,8 @@ const papelizSyncFakeEngineScenariosSyncingEveryOpenVault: ReadonlySet<PapelizSy
   'over-storage',
   'subscription-ended',
   'to-settle',
+  'only-when-pressed',
+  'syncing-soon',
   'files-missing',
 ])
 
@@ -147,22 +159,57 @@ const papelizSyncFakeEnginePlanLimits: Record<PapelizSyncPlanName, PapelizSyncVi
   },
 }
 
-// Every synced vault's old versions, by how long ago they were saved: those saved at least this many days
-// ago (0: all of them), with their count and the storage deleting them frees. Made up, the same for every
-// vault.
-const papelizSyncFakeEngineOldVersionSpaceByAgeDayCount: ReadonlyArray<{ syncOldVersionsOlderThanDayCount: number } & PapelizSyncOldVersionDeletionReading> = [
-  { syncOldVersionsOlderThanDayCount: 0, syncOldVersionCount: 412, syncFreedStoredByteLength: 38.4e6 },
-  { syncOldVersionsOlderThanDayCount: 30, syncOldVersionCount: 260, syncFreedStoredByteLength: 21.3e6 },
-  { syncOldVersionsOlderThanDayCount: 90, syncOldVersionCount: 140, syncFreedStoredByteLength: 9.6e6 },
-  { syncOldVersionsOlderThanDayCount: 365, syncOldVersionCount: 31, syncFreedStoredByteLength: 2.2e6 },
+// How long `syncing-soon` waits past the hidden limit.
+const papelizSyncFakeEngineSyncingSoonMilliseconds = 90_000
+// The changes `only-when-pressed` starts with, waiting for Sync Now.
+const papelizSyncFakeEngineWaitingForSyncNowFileCount = 3
+
+const papelizSyncFakeEngineHourMilliseconds = 60 * 60_000
+const papelizSyncFakeEngineDayMilliseconds = 24 * papelizSyncFakeEngineHourMilliseconds
+
+// A kept version of a vault as the fake holds it: the reading, and the storage deleting it frees.
+interface PapelizSyncFakeVaultHistoryVersion {
+  vaultHistoryVersion: PapelizSyncVaultHistoryVersionReading
+  fakeFreedStoredByteLength: number
+}
+
+// How long ago each of a vault's first kept versions was saved, newest first, as the thinning keeps
+// them: today's syncs, two a day for the week before, one every 3 days to two months, then one every
+// 23 days. The plan's history cuts the oldest off.
+const papelizSyncFakeEngineVaultHistoryAges: readonly number[] = [
+  6 * 60_000,
+  48 * 60_000,
+  3 * papelizSyncFakeEngineHourMilliseconds + 10 * 60_000,
+  6 * papelizSyncFakeEngineHourMilliseconds + 40 * 60_000,
+  ...[1, 2, 3, 4, 5, 6].flatMap((dayCount) => [
+    dayCount * papelizSyncFakeEngineDayMilliseconds + 2 * papelizSyncFakeEngineHourMilliseconds,
+    dayCount * papelizSyncFakeEngineDayMilliseconds + 7 * papelizSyncFakeEngineHourMilliseconds,
+  ]),
+  ...Array.from({ length: 18 }, (_unused, ageIndex) => (7 + 3 * ageIndex) * papelizSyncFakeEngineDayMilliseconds + 5 * papelizSyncFakeEngineHourMilliseconds),
+  ...Array.from({ length: 15 }, (_unused, ageIndex) => (64 + 23 * ageIndex) * papelizSyncFakeEngineDayMilliseconds + 3 * papelizSyncFakeEngineHourMilliseconds),
 ]
 
-function readPapelizSyncFakeEngineOldVersionSpace(syncOldVersionsOlderThanDayCount: number): PapelizSyncOldVersionDeletionReading {
-  const oldVersionSpace = [...papelizSyncFakeEngineOldVersionSpaceByAgeDayCount]
-    .reverse()
-    .find((oldVersionSpaceRow) => oldVersionSpaceRow.syncOldVersionsOlderThanDayCount <= syncOldVersionsOlderThanDayCount)
-  return { syncOldVersionCount: oldVersionSpace?.syncOldVersionCount ?? 0, syncFreedStoredByteLength: oldVersionSpace?.syncFreedStoredByteLength ?? 0 }
+const papelizSyncFakeEngineOtherDeviceNames: readonly string[] = ['Laptop', 'Phone', 'Desktop']
+
+// A synced vault's first kept versions, from when the fake started, so every read lists the same ones.
+// An End-to-end vault locked here can't say what each sync changed.
+function buildPapelizSyncFakeVaultHistoryVersions(papelizSyncVaultId: string, fakeEngineStartedAt: number, isChangedFileCountReadable: boolean): PapelizSyncFakeVaultHistoryVersion[] {
+  return papelizSyncFakeEngineVaultHistoryAges.map((vaultHistoryAge, vaultHistoryIndex) => ({
+    vaultHistoryVersion: {
+      papelizSyncVaultVersionId: `${papelizSyncVaultId}:v${papelizSyncFakeEngineVaultHistoryAges.length - vaultHistoryIndex}`,
+      syncVaultVersionSavedAt: fakeEngineStartedAt - vaultHistoryAge,
+      syncVaultVersionDeviceName: papelizSyncFakeEngineOtherDeviceNames[vaultHistoryIndex % papelizSyncFakeEngineOtherDeviceNames.length] ?? null,
+      isSyncVaultVersionFromThisDevice: false,
+      syncVaultVersionChangedFileCount: isChangedFileCountReadable ? ((vaultHistoryIndex * 7) % 9) + 1 : null,
+      syncVaultVersionRestoredFromSavedAt: null,
+    },
+    fakeFreedStoredByteLength: (((vaultHistoryIndex * 37) % 23) + 4) * 130_000,
+  }))
 }
+
+// A note's old versions as the fake holds them: which of the vault's first versions it changed in.
+const papelizSyncFakeEngineNoteVersionHistoryIndexes: readonly number[] = [0, 2, 5]
+const papelizSyncFakeEngineNoteVersionByteLengths: readonly number[] = [2048, 2048, 1024]
 
 export interface PapelizSyncFakeEngineOptions {
   fakeEngineScenario: PapelizSyncFakeEngineScenario
@@ -351,10 +398,23 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   // Files missing on this device, by the synced vault: held until Download them again or They were deleted.
   private readonly fakeMissingFileCountsBySyncVaultId = new Map<string, number>()
   private fakeRemovedDeviceIds = new Set<string>()
-  // Old versions deleted: each note's by its path, and each synced vault's by the age deleted down to (0:
-  // every old version).
-  private readonly fakeDeletedFileVersionsByRelativePath = new Map<string, Set<number>>()
-  private readonly fakeDeletedOldVersionAgeDayCountsBySyncVaultId = new Map<string, number>()
+  // Each attached vault's sync mode, and the changes waiting for Sync Now in `when-pressed` mode.
+  private readonly fakeSyncVaultSyncModesByVaultId = new Map<string, PapelizSyncVaultSyncMode>()
+  private readonly fakeWaitingForSyncNowFileCountsByVaultId = new Map<string, number>()
+  // When Sync Now last went, by its synced vault: it syncs even when nothing changed.
+  private readonly fakeSyncNowAtsBySyncVaultId = new Map<string, number>()
+  // `syncing-soon` waits past the hidden limit until then.
+  private readonly fakeSyncingSoonUntil: number
+  // Version history: when the fake started (its first versions count back from then), the versions
+  // added since (Sync Now, restores), newest first, and how far back Free Up Space deleted (Infinity:
+  // every version but the newest), each by its synced vault.
+  private readonly fakeEngineStartedAt: number
+  private readonly fakeAddedVaultHistoryVersionsBySyncVaultId = new Map<string, PapelizSyncFakeVaultHistoryVersion[]>()
+  private readonly fakeVaultHistoryDeletedBeforeTimesBySyncVaultId = new Map<string, number>()
+  private fakeAddedVaultHistoryVersionCount = 0
+  // A note's old versions: those deleted, and those a restore added, newest first, by vault and path.
+  private readonly fakeDeletedNoteVersionIdsByNoteKey = new Map<string, Set<string>>()
+  private readonly fakeAddedNoteVersionsByNoteKey = new Map<string, PapelizSyncNoteVersionReading[]>()
   private readonly fakeAccountOnlyVaults: PapelizSyncFakeAccountOnlyVault[]
   // A synced vault downloaded here, by its synced vault: the vault on this device that syncs with it.
   private readonly fakeDownloadedPapelizVaultIdsBySyncVaultId = new Map<string, string>()
@@ -376,6 +436,8 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     this.fakeOtherTabFinishMilliseconds = fakeOtherTabFinishMilliseconds
     this.fakeCurrentTime = fakeCurrentTime
     this.fakeEngineKeptStateStorage = fakeEngineKeptStateStorage
+    this.fakeEngineStartedAt = fakeCurrentTime()
+    this.fakeSyncingSoonUntil = this.fakeEngineStartedAt + papelizSyncFakeEngineSyncingSoonMilliseconds
     this.fakeAccountOnlyVaults = listPapelizSyncFakeAccountOnlyVaults(fakeEngineScenario)
     const isSignedIn = fakeEngineScenario !== 'signed-out' && fakeEngineScenario !== 'new-device'
     // Long enough ago that changing a passphrase, Start over and Delete account ask to sign in again.
@@ -550,8 +612,9 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     return this.fakeEngineSnapshot.syncSignIn.syncSignInKind === 'signed-in'
   }
 
-  // The status a vault shows once the fake syncs it, following the scenario.
-  private readFakeSteadySyncVaultStatus(papelizSyncVaultId: string): PapelizSyncStatusReading {
+  // The status a vault shows once the fake syncs it, following the scenario. The vault here is passed
+  // while it's being added, before the snapshot lists it.
+  private readFakeSteadySyncVaultStatus(papelizSyncVaultId: string, papelizVaultIdHere: string | null = null): PapelizSyncStatusReading {
     const currentTime = this.fakeCurrentTime()
     if (!this.isFakeSignedIn()) return { syncStatusKind: 'signed-out' }
     if (this.readFakeVaultLockState(papelizSyncVaultId) === 'locked') return { syncStatusKind: 'locked' }
@@ -573,15 +636,34 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     if (this.fakeEngineSnapshot.syncNoteClashesToSettle.length > 0) {
       return { syncStatusKind: 'to-settle', syncClashToSettleCount: this.fakeEngineSnapshot.syncNoteClashesToSettle.length }
     }
-    return { syncStatusKind: 'synced', syncLastSyncedAt: currentTime }
+    if (this.fakeEngineScenario === 'syncing-soon' && currentTime < this.fakeSyncingSoonUntil) {
+      return { syncStatusKind: 'waiting', syncWaitingFileCount: 2, syncWaitingReason: 'limit-reached', syncResumesAt: this.fakeSyncingSoonUntil }
+    }
+    const papelizVaultId =
+      papelizVaultIdHere ?? this.fakeEngineSnapshot.syncLocalVaults.find((syncLocalVault) => syncLocalVault.papelizSyncVaultId === papelizSyncVaultId)?.papelizVaultId
+    const waitingForSyncNowFileCount = papelizVaultId === undefined ? 0 : (this.fakeWaitingForSyncNowFileCountsByVaultId.get(papelizVaultId) ?? 0)
+    if (waitingForSyncNowFileCount > 0) {
+      return { syncStatusKind: 'waiting', syncWaitingFileCount: waitingForSyncNowFileCount, syncWaitingReason: 'waiting-for-sync-now', syncResumesAt: null }
+    }
+    return { syncStatusKind: 'synced', syncLastSyncedAt: this.readFakeLastSyncedAt(papelizSyncVaultId) ?? currentTime }
+  }
+
+  // When the vault last synced: its newest kept version, or a later Sync Now that had nothing to send.
+  private readFakeLastSyncedAt(papelizSyncVaultId: string): number | null {
+    const newestVersionSavedAt = this.listFakeVaultHistoryVersions(papelizSyncVaultId)[0]?.vaultHistoryVersion.syncVaultVersionSavedAt ?? null
+    const syncNowAt = this.fakeSyncNowAtsBySyncVaultId.get(papelizSyncVaultId) ?? null
+    if (newestVersionSavedAt === null || syncNowAt === null) return newestVersionSavedAt ?? syncNowAt
+    return Math.max(newestVersionSavedAt, syncNowAt)
   }
 
   private refreshFakeLocalVaultStatuses(): void {
     this.changeFakeSnapshot({
       syncLocalVaults: this.fakeEngineSnapshot.syncLocalVaults.map((syncLocalVault) => ({
         ...syncLocalVault,
+        syncVaultSyncMode: this.fakeSyncVaultSyncModesByVaultId.get(syncLocalVault.papelizVaultId) ?? 'automatic',
         syncVaultLockState: this.readFakeVaultLockState(syncLocalVault.papelizSyncVaultId),
-        syncVaultStatus: syncLocalVault.syncVaultTransferProgress === null ? this.readFakeSteadySyncVaultStatus(syncLocalVault.papelizSyncVaultId) : syncLocalVault.syncVaultStatus,
+        syncVaultStatus:
+          syncLocalVault.syncVaultTransferProgress === null ? this.readFakeSteadySyncVaultStatus(syncLocalVault.papelizSyncVaultId, syncLocalVault.papelizVaultId) : syncLocalVault.syncVaultStatus,
       })),
     })
   }
@@ -607,9 +689,10 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
       syncVaultLockState: this.readFakeVaultLockState(papelizSyncVaultId),
       syncVaultStatus:
         syncVaultTransferProgress === null
-          ? this.readFakeSteadySyncVaultStatus(papelizSyncVaultId)
+          ? this.readFakeSteadySyncVaultStatus(papelizSyncVaultId, papelizVaultId)
           : { syncStatusKind: 'syncing', syncingFileCount: syncVaultTransferProgress.syncTransferFileCount - syncVaultTransferProgress.syncTransferredFileCount },
       syncVaultTransferProgress,
+      syncVaultSyncMode: this.fakeSyncVaultSyncModesByVaultId.get(papelizVaultId) ?? 'automatic',
     }
     this.changeFakeSnapshot({
       syncLocalVaults: [...this.fakeEngineSnapshot.syncLocalVaults.filter((otherLocalVault) => otherLocalVault.papelizVaultId !== papelizVaultId), syncLocalVault],
@@ -955,7 +1038,15 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     if (isSyncedInScenario && attachedLocalVault === undefined) {
       if (this.fakeEngineScenario === 'locked') this.fakeVaultEncryptionKindsBySyncVaultId.set(this.readFakeSyncVaultIdForLocalVault(papelizVaultId), 'end-to-end')
       if (this.fakeEngineScenario === 'files-missing') this.fakeMissingFileCountsBySyncVaultId.set(this.readFakeSyncVaultIdForLocalVault(papelizVaultId), papelizSyncFakeEngineMissingFileCount)
+      if (this.fakeEngineScenario === 'only-when-pressed') {
+        this.fakeSyncVaultSyncModesByVaultId.set(papelizVaultId, 'when-pressed')
+        this.fakeWaitingForSyncNowFileCountsByVaultId.set(papelizVaultId, papelizSyncFakeEngineWaitingForSyncNowFileCount)
+      }
       this.addFakeLocalVault(papelizVaultId, null)
+      // In the dev server, the wait past the hidden limit ends by itself.
+      if (this.fakeEngineScenario === 'syncing-soon' && this.fakeCallDelayMilliseconds > 0) {
+        setTimeout(() => this.refreshFakeLocalVaultStatuses(), Math.max(0, this.fakeSyncingSoonUntil - this.fakeCurrentTime()) + 50)
+      }
       if (this.fakeEngineScenario === 'to-settle' && this.fakeEngineSnapshot.syncNoteClashesToSettle.length === 0) this.addFakeSyncNoteClash(papelizVaultId, 'Welcome.md')
     }
     // A download that stopped (offline, or locked or signed out and unlocked since) goes on when its
@@ -1163,9 +1254,14 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     return createFakeDoneOutcome(null)
   }
 
+  // A vault that syncs only when pressed counts the change toward Sync Now; an automatic one has
+  // nothing waiting in the fake.
   reportSyncVaultFileSaved(papelizVaultId: string, vaultFileRelativePath: string): void {
     this.fakeEngineCallNames.push('reportSyncVaultFileSaved')
     this.fakeReportedSyncVaultFileSaves.push({ papelizVaultId, vaultFileRelativePath })
+    if (this.fakeSyncVaultSyncModesByVaultId.get(papelizVaultId) !== 'when-pressed') return
+    this.fakeWaitingForSyncNowFileCountsByVaultId.set(papelizVaultId, (this.fakeWaitingForSyncNowFileCountsByVaultId.get(papelizVaultId) ?? 0) + 1)
+    this.refreshFakeLocalVaultStatuses()
   }
 
   reportSyncVaultNoteLeft(papelizVaultId: string, vaultNoteRelativePath: string): void {
@@ -1241,91 +1337,283 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     return papelizSyncVaultId !== undefined && this.fakeMissingFileCountsBySyncVaultId.has(papelizSyncVaultId) ? papelizSyncVaultId : null
   }
 
-  async listSyncFileVersions(papelizVaultId: string, vaultFileRelativePath: string): Promise<PapelizSyncActionOutcome<PapelizSyncFileVersionReading[]>> {
-    await this.waitForFakeCall('listSyncFileVersions')
-    const syncLocalVault = this.fakeEngineSnapshot.syncLocalVaults.find((otherLocalVault) => otherLocalVault.papelizVaultId === papelizVaultId)
-    if (syncLocalVault === undefined) return createFakeFailedOutcome('not-found')
-    if (syncLocalVault.syncVaultLockState === 'locked') return createFakeFailedOutcome('locked')
-    return createFakeDoneOutcome(this.listFakeFileVersions(vaultFileRelativePath))
-  }
+  // Sync mode and Sync Now ------------------------------------------------------------------------
 
-  // Version 3 is the newest; the old ones a delete took away are gone.
-  private listFakeFileVersions(vaultFileRelativePath: string): PapelizSyncFileVersionReading[] {
-    const currentTime = this.fakeCurrentTime()
-    const deletedFileVersions = this.fakeDeletedFileVersionsByRelativePath.get(vaultFileRelativePath)
-    const fakeFileVersions: PapelizSyncFileVersionReading[] = [
-      { syncFileVersion: 3, syncFileChangedAt: currentTime - 5 * 60_000, syncFileChangedOnDeviceName: null, syncFileStoredByteLength: 2048, isSyncFileDeletedInVersion: false },
-      { syncFileVersion: 2, syncFileChangedAt: currentTime - 3 * 60 * 60_000, syncFileChangedOnDeviceName: 'Phone', syncFileStoredByteLength: 2048, isSyncFileDeletedInVersion: false },
-      { syncFileVersion: 1, syncFileChangedAt: currentTime - 3 * 24 * 60 * 60_000, syncFileChangedOnDeviceName: 'Laptop', syncFileStoredByteLength: 1024, isSyncFileDeletedInVersion: false },
-    ]
-    return fakeFileVersions.filter((fakeFileVersion) => !deletedFileVersions?.has(fakeFileVersion.syncFileVersion))
-  }
-
-  async readSyncFileVersionBytes(_papelizVaultId: string, _vaultFileRelativePath: string, syncFileVersion: number): Promise<PapelizSyncActionOutcome<Uint8Array>> {
-    await this.waitForFakeCall('readSyncFileVersionBytes')
-    return createFakeDoneOutcome(new TextEncoder().encode(`Version ${syncFileVersion} of this note, from the fake engine.\n`))
-  }
-
-  async restoreSyncFileVersion(_papelizVaultId: string, _vaultFileRelativePath: string, _syncFileVersion: number): Promise<PapelizSyncActionOutcome> {
-    await this.waitForFakeCall('restoreSyncFileVersion')
+  async setSyncVaultSyncMode(papelizVaultId: string, syncVaultSyncMode: PapelizSyncVaultSyncMode): Promise<PapelizSyncActionOutcome> {
+    await this.waitForFakeCall('setSyncVaultSyncMode')
+    if (!this.fakeEngineSnapshot.syncLocalVaults.some((syncLocalVault) => syncLocalVault.papelizVaultId === papelizVaultId)) return createFakeFailedOutcome('not-found')
+    this.fakeSyncVaultSyncModesByVaultId.set(papelizVaultId, syncVaultSyncMode)
+    // Back to automatic: what waited for Sync Now goes now.
+    if (syncVaultSyncMode === 'automatic') this.sendFakeChangesWaitingForSyncNow(papelizVaultId)
+    this.refreshFakeLocalVaultStatuses()
     return createFakeDoneOutcome(null)
   }
 
-  async deleteSyncFileVersion(papelizVaultId: string, vaultFileRelativePath: string, syncFileVersion: number): Promise<PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading>> {
-    await this.waitForFakeCall('deleteSyncFileVersion')
-    return this.deleteFakeFileVersions(papelizVaultId, vaultFileRelativePath, syncFileVersion)
-  }
-
-  async deleteSyncFileOldVersions(papelizVaultId: string, vaultFileRelativePath: string): Promise<PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading>> {
-    await this.waitForFakeCall('deleteSyncFileOldVersions')
-    return this.deleteFakeFileVersions(papelizVaultId, vaultFileRelativePath, null)
-  }
-
-  async readSyncVaultOldVersionSpace(papelizSyncVaultId: string, syncOldVersionsOlderThanDayCount: number | null): Promise<PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading>> {
-    await this.waitForFakeCall('readSyncVaultOldVersionSpace')
+  // Shows Syncing for a moment in the dev server (at once in tests), then the steady status. Past the
+  // hidden limit in `syncing-soon` it's queued, and the status keeps saying it syncs soon.
+  async syncVaultNow(papelizVaultId: string): Promise<PapelizSyncActionOutcome> {
+    await this.waitForFakeCall('syncVaultNow')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
-    return createFakeDoneOutcome(this.readFakeVaultOldVersionSpace(papelizSyncVaultId, syncOldVersionsOlderThanDayCount ?? 0))
-  }
-
-  async deleteSyncVaultOldVersions(papelizSyncVaultId: string, syncOldVersionsOlderThanDayCount: number | null): Promise<PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading>> {
-    await this.waitForFakeCall('deleteSyncVaultOldVersions')
-    if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
-    const syncOldVersionsAgeDayCount = syncOldVersionsOlderThanDayCount ?? 0
-    const oldVersionDeletion = this.readFakeVaultOldVersionSpace(papelizSyncVaultId, syncOldVersionsAgeDayCount)
-    const deletedAgeDayCount = this.fakeDeletedOldVersionAgeDayCountsBySyncVaultId.get(papelizSyncVaultId)
-    if (deletedAgeDayCount === undefined || syncOldVersionsAgeDayCount < deletedAgeDayCount) this.fakeDeletedOldVersionAgeDayCountsBySyncVaultId.set(papelizSyncVaultId, syncOldVersionsAgeDayCount)
-    this.freeFakeStorage(oldVersionDeletion.syncFreedStoredByteLength)
-    return createFakeDoneOutcome(oldVersionDeletion)
-  }
-
-  // What deleting the old versions saved at least this many days ago frees now: none of those a delete
-  // already took.
-  private readFakeVaultOldVersionSpace(papelizSyncVaultId: string, syncOldVersionsAgeDayCount: number): PapelizSyncOldVersionDeletionReading {
-    const deletedAgeDayCount = this.fakeDeletedOldVersionAgeDayCountsBySyncVaultId.get(papelizSyncVaultId)
-    if (deletedAgeDayCount === undefined) return readPapelizSyncFakeEngineOldVersionSpace(syncOldVersionsAgeDayCount)
-    if (syncOldVersionsAgeDayCount >= deletedAgeDayCount) return { syncOldVersionCount: 0, syncFreedStoredByteLength: 0 }
-    const chosenOldVersionSpace = readPapelizSyncFakeEngineOldVersionSpace(syncOldVersionsAgeDayCount)
-    const deletedOldVersionSpace = readPapelizSyncFakeEngineOldVersionSpace(deletedAgeDayCount)
-    return {
-      syncOldVersionCount: chosenOldVersionSpace.syncOldVersionCount - deletedOldVersionSpace.syncOldVersionCount,
-      syncFreedStoredByteLength: chosenOldVersionSpace.syncFreedStoredByteLength - deletedOldVersionSpace.syncFreedStoredByteLength,
-    }
-  }
-
-  // One old version, or every one (null); the newest is never one of them.
-  private deleteFakeFileVersions(papelizVaultId: string, vaultFileRelativePath: string, syncFileVersion: number | null): PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading> {
     const syncLocalVault = this.fakeEngineSnapshot.syncLocalVaults.find((otherLocalVault) => otherLocalVault.papelizVaultId === papelizVaultId)
     if (syncLocalVault === undefined) return createFakeFailedOutcome('not-found')
     if (syncLocalVault.syncVaultLockState === 'locked') return createFakeFailedOutcome('locked')
-    const [newestFileVersion, ...oldFileVersions] = this.listFakeFileVersions(vaultFileRelativePath)
-    const deletedOldFileVersions = oldFileVersions.filter((oldFileVersion) => syncFileVersion === null || oldFileVersion.syncFileVersion === syncFileVersion)
-    if (newestFileVersion === undefined || (syncFileVersion !== null && deletedOldFileVersions.length === 0)) return createFakeFailedOutcome('not-found')
-    const deletedFileVersions = this.fakeDeletedFileVersionsByRelativePath.get(vaultFileRelativePath) ?? new Set<number>()
-    for (const deletedOldFileVersion of deletedOldFileVersions) deletedFileVersions.add(deletedOldFileVersion.syncFileVersion)
-    this.fakeDeletedFileVersionsByRelativePath.set(vaultFileRelativePath, deletedFileVersions)
-    const syncFreedStoredByteLength = deletedOldFileVersions.reduce((freedByteSum, deletedOldFileVersion) => freedByteSum + deletedOldFileVersion.syncFileStoredByteLength, 0)
+    if (this.fakeEngineSnapshot.syncAccount?.syncSubscriptionState === 'ended-read-only') return createFakeFailedOutcome('read-only')
+    if (syncLocalVault.syncVaultTransferProgress !== null) return createFakeDoneOutcome(null)
+    if (this.fakeEngineScenario === 'syncing-soon' && this.fakeCurrentTime() < this.fakeSyncingSoonUntil) return createFakeDoneOutcome(null)
+    const sentFileCount = this.sendFakeChangesWaitingForSyncNow(papelizVaultId)
+    this.fakeSyncNowAtsBySyncVaultId.set(syncLocalVault.papelizSyncVaultId, this.fakeCurrentTime())
+    if (this.fakeCallDelayMilliseconds === 0) {
+      this.refreshFakeLocalVaultStatuses()
+      return createFakeDoneOutcome(null)
+    }
+    this.setFakeSyncVaultStatus(papelizVaultId, { syncStatusKind: 'syncing', syncingFileCount: Math.max(1, sentFileCount) }, null)
+    setTimeout(() => this.refreshFakeLocalVaultStatuses(), 3 * this.fakeCallDelayMilliseconds)
+    return createFakeDoneOutcome(null)
+  }
+
+  // The changes waiting for Sync Now become one sync, kept as a version of the vault. Returns how many.
+  private sendFakeChangesWaitingForSyncNow(papelizVaultId: string): number {
+    const waitingForSyncNowFileCount = this.fakeWaitingForSyncNowFileCountsByVaultId.get(papelizVaultId) ?? 0
+    this.fakeWaitingForSyncNowFileCountsByVaultId.delete(papelizVaultId)
+    const papelizSyncVaultId = this.fakeEngineSnapshot.syncLocalVaults.find((syncLocalVault) => syncLocalVault.papelizVaultId === papelizVaultId)?.papelizSyncVaultId
+    if (papelizSyncVaultId !== undefined && waitingForSyncNowFileCount > 0) {
+      this.addFakeVaultHistoryVersion(papelizSyncVaultId, { syncVaultVersionChangedFileCount: waitingForSyncNowFileCount })
+    }
+    return waitingForSyncNowFileCount
+  }
+
+  // Version history -------------------------------------------------------------------------------
+
+  // Whether the account has this synced vault, here or not.
+  private hasFakeAccountVault(papelizSyncVaultId: string): boolean {
+    return (
+      this.fakeEngineSnapshot.syncLocalVaults.some((syncLocalVault) => syncLocalVault.papelizSyncVaultId === papelizSyncVaultId) ||
+      this.fakeAccountOnlyVaults.some((accountOnlyVault) => accountOnlyVault.papelizSyncVaultId === papelizSyncVaultId)
+    )
+  }
+
+  // The vault's kept versions, newest first: those added since the fake started, then its first ones
+  // within the plan's history, without those Free Up Space deleted. The newest always stays.
+  private listFakeVaultHistoryVersions(papelizSyncVaultId: string): PapelizSyncFakeVaultHistoryVersion[] {
+    const fakeSyncAccount = this.fakeEngineSnapshot.syncAccount
+    const historyDayCount = fakeSyncAccount?.syncVisiblePlanLimits?.syncNoteHistoryDayCount ?? papelizSyncFakeEnginePlanLimits.free.syncNoteHistoryDayCount
+    const oldestKeptAt = this.fakeCurrentTime() - historyDayCount * papelizSyncFakeEngineDayMilliseconds
+    const isChangedFileCountReadable = this.readFakeVaultLockState(papelizSyncVaultId) === 'unlocked'
+    const keptVaultHistoryVersions = [
+      ...(this.fakeAddedVaultHistoryVersionsBySyncVaultId.get(papelizSyncVaultId) ?? []),
+      ...buildPapelizSyncFakeVaultHistoryVersions(papelizSyncVaultId, this.fakeEngineStartedAt, isChangedFileCountReadable),
+    ].filter((fakeVaultHistoryVersion) => fakeVaultHistoryVersion.vaultHistoryVersion.syncVaultVersionSavedAt >= oldestKeptAt)
+    const deletedBeforeTime = this.fakeVaultHistoryDeletedBeforeTimesBySyncVaultId.get(papelizSyncVaultId)
+    if (deletedBeforeTime === undefined) return keptVaultHistoryVersions
+    return keptVaultHistoryVersions.filter(
+      (fakeVaultHistoryVersion, vaultHistoryIndex) => vaultHistoryIndex === 0 || fakeVaultHistoryVersion.vaultHistoryVersion.syncVaultVersionSavedAt >= deletedBeforeTime,
+    )
+  }
+
+  // A new newest version, synced from this device now.
+  private addFakeVaultHistoryVersion(papelizSyncVaultId: string, vaultHistoryVersionFields: Partial<PapelizSyncVaultHistoryVersionReading>): PapelizSyncVaultHistoryVersionReading {
+    this.fakeAddedVaultHistoryVersionCount += 1
+    const vaultHistoryVersion: PapelizSyncVaultHistoryVersionReading = {
+      papelizSyncVaultVersionId: `${papelizSyncVaultId}:added${this.fakeAddedVaultHistoryVersionCount}`,
+      syncVaultVersionSavedAt: this.fakeCurrentTime(),
+      syncVaultVersionDeviceName: this.fakeThisDeviceName,
+      isSyncVaultVersionFromThisDevice: true,
+      syncVaultVersionChangedFileCount: null,
+      syncVaultVersionRestoredFromSavedAt: null,
+      ...vaultHistoryVersionFields,
+    }
+    this.fakeAddedVaultHistoryVersionsBySyncVaultId.set(papelizSyncVaultId, [
+      { vaultHistoryVersion, fakeFreedStoredByteLength: 200_000 },
+      ...(this.fakeAddedVaultHistoryVersionsBySyncVaultId.get(papelizSyncVaultId) ?? []),
+    ])
+    return vaultHistoryVersion
+  }
+
+  async listSyncVaultHistoryVersions(papelizSyncVaultId: string): Promise<PapelizSyncActionOutcome<PapelizSyncVaultHistoryVersionReading[]>> {
+    await this.waitForFakeCall('listSyncVaultHistoryVersions')
+    if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (!this.hasFakeAccountVault(papelizSyncVaultId)) return createFakeFailedOutcome('not-found')
+    return createFakeDoneOutcome(this.listFakeVaultHistoryVersions(papelizSyncVaultId).map((fakeVaultHistoryVersion) => fakeVaultHistoryVersion.vaultHistoryVersion))
+  }
+
+  // The restore is a new newest version; a vault open here shows Syncing for a moment in the dev server.
+  async restoreSyncVaultHistoryVersion(papelizSyncVaultId: string, papelizSyncVaultVersionId: string): Promise<PapelizSyncActionOutcome> {
+    await this.waitForFakeCall('restoreSyncVaultHistoryVersion')
+    if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (!this.hasFakeAccountVault(papelizSyncVaultId)) return createFakeFailedOutcome('not-found')
+    if (this.fakeEngineSnapshot.syncAccount?.syncSubscriptionState === 'ended-read-only') return createFakeFailedOutcome('read-only')
+    if (this.readFakeVaultLockState(papelizSyncVaultId) === 'locked') return createFakeFailedOutcome('locked')
+    const fakeVaultHistoryVersions = this.listFakeVaultHistoryVersions(papelizSyncVaultId)
+    const restoredVersionIndex = fakeVaultHistoryVersions.findIndex(
+      (fakeVaultHistoryVersion) => fakeVaultHistoryVersion.vaultHistoryVersion.papelizSyncVaultVersionId === papelizSyncVaultVersionId,
+    )
+    const restoredVaultVersion = fakeVaultHistoryVersions[restoredVersionIndex]?.vaultHistoryVersion
+    if (restoredVaultVersion === undefined) return createFakeFailedOutcome('not-found')
+    // The newest is the vault as it is: nothing to put back.
+    if (restoredVersionIndex === 0) return createFakeDoneOutcome(null)
+    const papelizVaultId = this.fakeEngineSnapshot.syncLocalVaults.find((syncLocalVault) => syncLocalVault.papelizSyncVaultId === papelizSyncVaultId)?.papelizVaultId
+    if (papelizVaultId !== undefined) this.sendFakeChangesWaitingForSyncNow(papelizVaultId)
+    this.addFakeVaultHistoryVersion(papelizSyncVaultId, { syncVaultVersionRestoredFromSavedAt: restoredVaultVersion.syncVaultVersionSavedAt })
+    if (papelizVaultId === undefined || this.fakeCallDelayMilliseconds === 0) {
+      this.refreshFakeLocalVaultStatuses()
+      return createFakeDoneOutcome(null)
+    }
+    this.setFakeSyncVaultStatus(papelizVaultId, { syncStatusKind: 'syncing', syncingFileCount: 12 }, null)
+    setTimeout(() => this.refreshFakeLocalVaultStatuses(), 4 * this.fakeCallDelayMilliseconds)
+    return createFakeDoneOutcome(null)
+  }
+
+  // A note's old versions ---------------------------------------------------------------------------
+
+  private readFakeNoteKey(papelizVaultId: string, vaultNoteRelativePath: string): string {
+    return `${papelizVaultId}\n${vaultNoteRelativePath}`
+  }
+
+  // The attached vault a note is in, or why its versions can't be read.
+  private readFakeNoteVaultOutcome(papelizVaultId: string): PapelizSyncActionOutcome<PapelizSyncLocalVaultReading> {
+    if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    const syncLocalVault = this.fakeEngineSnapshot.syncLocalVaults.find((otherLocalVault) => otherLocalVault.papelizVaultId === papelizVaultId)
+    if (syncLocalVault === undefined) return createFakeFailedOutcome('not-found')
+    if (syncLocalVault.syncVaultLockState === 'locked') return createFakeFailedOutcome('locked')
+    return createFakeDoneOutcome(syncLocalVault)
+  }
+
+  // The note's versions, its current one first: those a restore added, then three of the vault's first
+  // versions it changed in, without those deleted.
+  private listFakeNoteVersions(syncLocalVault: PapelizSyncLocalVaultReading, vaultNoteRelativePath: string): PapelizSyncNoteVersionReading[] {
+    const fakeNoteKey = this.readFakeNoteKey(syncLocalVault.papelizVaultId, vaultNoteRelativePath)
+    const firstVaultHistoryVersions = buildPapelizSyncFakeVaultHistoryVersions(syncLocalVault.papelizSyncVaultId, this.fakeEngineStartedAt, true)
+    const firstNoteVersions = papelizSyncFakeEngineNoteVersionHistoryIndexes.flatMap((vaultHistoryIndex, noteVersionIndex): PapelizSyncNoteVersionReading[] => {
+      const vaultHistoryVersion = firstVaultHistoryVersions[vaultHistoryIndex]?.vaultHistoryVersion
+      if (vaultHistoryVersion === undefined) return []
+      return [
+        {
+          papelizSyncVaultVersionId: vaultHistoryVersion.papelizSyncVaultVersionId,
+          syncNoteVersionSavedAt: vaultHistoryVersion.syncVaultVersionSavedAt,
+          syncNoteVersionDeviceName: vaultHistoryVersion.syncVaultVersionDeviceName,
+          syncNoteVersionStoredByteLength: papelizSyncFakeEngineNoteVersionByteLengths[noteVersionIndex] ?? 1024,
+          isSyncNoteDeletedInVersion: false,
+        },
+      ]
+    })
+    const deletedNoteVersionIds = this.fakeDeletedNoteVersionIdsByNoteKey.get(fakeNoteKey)
+    return [...(this.fakeAddedNoteVersionsByNoteKey.get(fakeNoteKey) ?? []), ...firstNoteVersions].filter(
+      (noteVersion) => !deletedNoteVersionIds?.has(noteVersion.papelizSyncVaultVersionId),
+    )
+  }
+
+  async listSyncNoteVersions(papelizVaultId: string, vaultNoteRelativePath: string): Promise<PapelizSyncActionOutcome<PapelizSyncNoteVersionReading[]>> {
+    await this.waitForFakeCall('listSyncNoteVersions')
+    const noteVaultOutcome = this.readFakeNoteVaultOutcome(papelizVaultId)
+    if (noteVaultOutcome.syncActionOutcome === 'failed') return noteVaultOutcome
+    return createFakeDoneOutcome(this.listFakeNoteVersions(noteVaultOutcome.syncActionDoneValue, vaultNoteRelativePath))
+  }
+
+  async readSyncNoteVersionBytes(papelizVaultId: string, vaultNoteRelativePath: string, papelizSyncVaultVersionId: string): Promise<PapelizSyncActionOutcome<Uint8Array>> {
+    await this.waitForFakeCall('readSyncNoteVersionBytes')
+    const noteVaultOutcome = this.readFakeNoteVaultOutcome(papelizVaultId)
+    if (noteVaultOutcome.syncActionOutcome === 'failed') return noteVaultOutcome
+    const noteVersion = this.listFakeNoteVersions(noteVaultOutcome.syncActionDoneValue, vaultNoteRelativePath).find(
+      (listedNoteVersion) => listedNoteVersion.papelizSyncVaultVersionId === papelizSyncVaultVersionId,
+    )
+    if (noteVersion === undefined) return createFakeFailedOutcome('not-found')
+    return createFakeDoneOutcome(new TextEncoder().encode(`This note as it was on ${new Date(noteVersion.syncNoteVersionSavedAt).toLocaleString()}, from the fake engine.\n`))
+  }
+
+  // The restored text becomes the note's newest version, in a new version of the vault.
+  async restoreSyncNoteVersion(papelizVaultId: string, vaultNoteRelativePath: string, papelizSyncVaultVersionId: string): Promise<PapelizSyncActionOutcome> {
+    await this.waitForFakeCall('restoreSyncNoteVersion')
+    const noteVaultOutcome = this.readFakeNoteVaultOutcome(papelizVaultId)
+    if (noteVaultOutcome.syncActionOutcome === 'failed') return noteVaultOutcome
+    const syncLocalVault = noteVaultOutcome.syncActionDoneValue
+    const restoredNoteVersion = this.listFakeNoteVersions(syncLocalVault, vaultNoteRelativePath).find(
+      (listedNoteVersion) => listedNoteVersion.papelizSyncVaultVersionId === papelizSyncVaultVersionId,
+    )
+    if (restoredNoteVersion === undefined) return createFakeFailedOutcome('not-found')
+    const restoreVaultVersion = this.addFakeVaultHistoryVersion(syncLocalVault.papelizSyncVaultId, { syncVaultVersionChangedFileCount: 1 })
+    const fakeNoteKey = this.readFakeNoteKey(papelizVaultId, vaultNoteRelativePath)
+    this.fakeAddedNoteVersionsByNoteKey.set(fakeNoteKey, [
+      {
+        papelizSyncVaultVersionId: restoreVaultVersion.papelizSyncVaultVersionId,
+        syncNoteVersionSavedAt: restoreVaultVersion.syncVaultVersionSavedAt,
+        syncNoteVersionDeviceName: restoreVaultVersion.syncVaultVersionDeviceName,
+        syncNoteVersionStoredByteLength: restoredNoteVersion.syncNoteVersionStoredByteLength,
+        isSyncNoteDeletedInVersion: false,
+      },
+      ...(this.fakeAddedNoteVersionsByNoteKey.get(fakeNoteKey) ?? []),
+    ])
+    return createFakeDoneOutcome(null)
+  }
+
+  async deleteSyncNoteOldVersion(
+    papelizVaultId: string,
+    vaultNoteRelativePath: string,
+    papelizSyncVaultVersionId: string,
+  ): Promise<PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading>> {
+    await this.waitForFakeCall('deleteSyncNoteOldVersion')
+    return this.deleteFakeNoteOldVersions(papelizVaultId, vaultNoteRelativePath, papelizSyncVaultVersionId)
+  }
+
+  async deleteSyncNoteOldVersions(papelizVaultId: string, vaultNoteRelativePath: string): Promise<PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading>> {
+    await this.waitForFakeCall('deleteSyncNoteOldVersions')
+    return this.deleteFakeNoteOldVersions(papelizVaultId, vaultNoteRelativePath, null)
+  }
+
+  // One old version, or every one (null); the newest is never one of them.
+  private deleteFakeNoteOldVersions(
+    papelizVaultId: string,
+    vaultNoteRelativePath: string,
+    papelizSyncVaultVersionId: string | null,
+  ): PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading> {
+    const noteVaultOutcome = this.readFakeNoteVaultOutcome(papelizVaultId)
+    if (noteVaultOutcome.syncActionOutcome === 'failed') return noteVaultOutcome
+    const [newestNoteVersion, ...oldNoteVersions] = this.listFakeNoteVersions(noteVaultOutcome.syncActionDoneValue, vaultNoteRelativePath)
+    const deletedOldNoteVersions = oldNoteVersions.filter(
+      (oldNoteVersion) => papelizSyncVaultVersionId === null || oldNoteVersion.papelizSyncVaultVersionId === papelizSyncVaultVersionId,
+    )
+    if (newestNoteVersion === undefined || (papelizSyncVaultVersionId !== null && deletedOldNoteVersions.length === 0)) return createFakeFailedOutcome('not-found')
+    const fakeNoteKey = this.readFakeNoteKey(papelizVaultId, vaultNoteRelativePath)
+    const deletedNoteVersionIds = this.fakeDeletedNoteVersionIdsByNoteKey.get(fakeNoteKey) ?? new Set<string>()
+    for (const deletedOldNoteVersion of deletedOldNoteVersions) deletedNoteVersionIds.add(deletedOldNoteVersion.papelizSyncVaultVersionId)
+    this.fakeDeletedNoteVersionIdsByNoteKey.set(fakeNoteKey, deletedNoteVersionIds)
+    const syncFreedStoredByteLength = deletedOldNoteVersions.reduce((freedByteSum, deletedOldNoteVersion) => freedByteSum + deletedOldNoteVersion.syncNoteVersionStoredByteLength, 0)
     this.freeFakeStorage(syncFreedStoredByteLength)
-    return createFakeDoneOutcome({ syncOldVersionCount: deletedOldFileVersions.length, syncFreedStoredByteLength })
+    return createFakeDoneOutcome({ syncOldVersionCount: deletedOldNoteVersions.length, syncFreedStoredByteLength })
+  }
+
+  // Free Up Space -----------------------------------------------------------------------------------
+
+  // The kept versions saved before the time (every one but the newest when null), and what deleting
+  // them frees.
+  private readFakeVaultHistorySpace(papelizSyncVaultId: string, syncVaultHistoryDeletedBeforeTime: number | null): PapelizSyncVaultHistoryDeletionReading {
+    const deletedVaultHistoryVersions = this.listFakeVaultHistoryVersions(papelizSyncVaultId)
+      .slice(1)
+      .filter(
+        (fakeVaultHistoryVersion) => syncVaultHistoryDeletedBeforeTime === null || fakeVaultHistoryVersion.vaultHistoryVersion.syncVaultVersionSavedAt < syncVaultHistoryDeletedBeforeTime,
+      )
+    return {
+      syncDeletedVaultVersionCount: deletedVaultHistoryVersions.length,
+      syncFreedStoredByteLength: deletedVaultHistoryVersions.reduce((freedByteSum, fakeVaultHistoryVersion) => freedByteSum + fakeVaultHistoryVersion.fakeFreedStoredByteLength, 0),
+    }
+  }
+
+  async readSyncVaultHistorySpace(papelizSyncVaultId: string, syncVaultHistoryDeletedBeforeTime: number | null): Promise<PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading>> {
+    await this.waitForFakeCall('readSyncVaultHistorySpace')
+    if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (!this.hasFakeAccountVault(papelizSyncVaultId)) return createFakeFailedOutcome('not-found')
+    return createFakeDoneOutcome(this.readFakeVaultHistorySpace(papelizSyncVaultId, syncVaultHistoryDeletedBeforeTime))
+  }
+
+  async deleteSyncVaultHistory(papelizSyncVaultId: string, syncVaultHistoryDeletedBeforeTime: number | null): Promise<PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading>> {
+    await this.waitForFakeCall('deleteSyncVaultHistory')
+    if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (!this.hasFakeAccountVault(papelizSyncVaultId)) return createFakeFailedOutcome('not-found')
+    const vaultHistoryDeletion = this.readFakeVaultHistorySpace(papelizSyncVaultId, syncVaultHistoryDeletedBeforeTime)
+    const newDeletedBeforeTime = syncVaultHistoryDeletedBeforeTime ?? Number.POSITIVE_INFINITY
+    const earlierDeletedBeforeTime = this.fakeVaultHistoryDeletedBeforeTimesBySyncVaultId.get(papelizSyncVaultId) ?? Number.NEGATIVE_INFINITY
+    this.fakeVaultHistoryDeletedBeforeTimesBySyncVaultId.set(papelizSyncVaultId, Math.max(newDeletedBeforeTime, earlierDeletedBeforeTime))
+    this.freeFakeStorage(vaultHistoryDeletion.syncFreedStoredByteLength)
+    return createFakeDoneOutcome(vaultHistoryDeletion)
   }
 
   // Storage drops at once, as the engine reads the account again after a delete.

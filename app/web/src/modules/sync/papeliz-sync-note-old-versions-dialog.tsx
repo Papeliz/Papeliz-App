@@ -5,17 +5,18 @@ import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { usePapelizSyncClockTime } from './papeliz-sync-clock'
-import type { PapelizSyncActionOutcome, PapelizSyncOldVersionDeletionReading } from './papeliz-sync-engine-contract'
-import type { PapelizSyncNoteVersionReading } from './papeliz-sync-engine-contract-additions'
+import type { PapelizSyncActionOutcome, PapelizSyncNoteVersionReading, PapelizSyncOldVersionDeletionReading } from './papeliz-sync-engine-contract'
 import {
+  describePapelizSyncActionFailure,
+  describePapelizSyncActionFailureNow,
+  describePapelizSyncClockTime,
   describePapelizSyncNoteOldVersionDeleteConfirm,
   describePapelizSyncNoteOldVersionDeletion,
   describePapelizSyncNoteVersionDetail,
   papelizSyncNoteOldVersionsWords,
   titlePapelizSyncNoteOldVersionsDialog,
-} from './papeliz-sync-history-and-sync-mode-screen-words'
+} from './papeliz-sync-screen-words'
 import { PapelizSyncDialogFrame, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncPageSmallText } from './papeliz-sync-page-parts'
-import { describePapelizSyncActionFailure, describePapelizSyncActionFailureNow, describePapelizSyncClockTime } from './papeliz-sync-screen-words'
 
 // A note's old versions, newest first: each is the note as it was in one kept version of its vault.
 // Look at one, restore it, which makes it the newest version on every device, or delete it. Old versions
@@ -192,8 +193,9 @@ export function PapelizSyncNoteOldVersionsDialog({
                 const noteVersionClockTime = describePapelizSyncClockTime(noteVersion.syncNoteVersionSavedAt, syncClockTime)
                 return (
                   <li key={noteVersion.papelizSyncVaultVersionId} className="px-3 py-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="min-w-0 flex-1">
+                    {/* On a phone the buttons go under the time together, at the right, rather than squeezing it. */}
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <div className="min-w-[9rem] flex-1">
                         <p className="text-[13px] font-medium">
                           {noteVersionClockTime}
                           {noteVersionIndex === 0 && <span className="ml-1.5 text-[11.5px] font-semibold text-papeliz-blue">{papelizSyncNoteOldVersionsWords.newestVersionBadge}</span>}
@@ -202,33 +204,35 @@ export function PapelizSyncNoteOldVersionsDialog({
                           {describePapelizSyncNoteVersionDetail(noteVersion.syncNoteVersionDeviceName, noteVersion.isSyncNoteDeletedInVersion, noteVersion.syncNoteVersionStoredByteLength)}
                         </p>
                       </div>
-                      {!noteVersion.isSyncNoteDeletedInVersion && (
-                        <PapelizPillButton pillButtonVariant="gray" pillButtonSize="small" onClick={() => void showNoteVersionText(noteVersion.papelizSyncVaultVersionId)}>
-                          {papelizSyncNoteOldVersionsWords.lookButtonLabel}
-                        </PapelizPillButton>
-                      )}
-                      {noteVersionIndex > 0 && !noteVersion.isSyncNoteDeletedInVersion && (
-                        <PapelizPillButton
-                          pillButtonVariant="line"
-                          pillButtonSize="small"
-                          disabled={isNoteVersionActionRunning}
-                          onClick={() => void restoreChosenNoteVersion(noteVersion.papelizSyncVaultVersionId)}
-                        >
-                          {restoringVaultVersionId === noteVersion.papelizSyncVaultVersionId && <PapelizLoadingRing />}
-                          {restoredVaultVersionId === noteVersion.papelizSyncVaultVersionId ? papelizSyncNoteOldVersionsWords.restoredButtonLabel : papelizSyncNoteOldVersionsWords.restoreButtonLabel}
-                        </PapelizPillButton>
-                      )}
-                      {noteVersionIndex > 0 && (
-                        <PapelizPillButton
-                          pillButtonVariant="line"
-                          pillButtonSize="small"
-                          aria-label={`Delete the version from ${noteVersionClockTime}`}
-                          disabled={isNoteVersionActionRunning}
-                          onClick={() => setNoteOldVersionDeleteRequest({ noteOldVersionDeleteKind: 'one-version', deletedNoteVersion: noteVersion })}
-                        >
-                          {papelizSyncNoteOldVersionsWords.deleteButtonLabel}
-                        </PapelizPillButton>
-                      )}
+                      <div className="flex flex-none items-center gap-2">
+                        {!noteVersion.isSyncNoteDeletedInVersion && (
+                          <PapelizPillButton pillButtonVariant="gray" pillButtonSize="small" onClick={() => void showNoteVersionText(noteVersion.papelizSyncVaultVersionId)}>
+                            {papelizSyncNoteOldVersionsWords.lookButtonLabel}
+                          </PapelizPillButton>
+                        )}
+                        {noteVersionIndex > 0 && !noteVersion.isSyncNoteDeletedInVersion && (
+                          <PapelizPillButton
+                            pillButtonVariant="line"
+                            pillButtonSize="small"
+                            disabled={isNoteVersionActionRunning}
+                            onClick={() => void restoreChosenNoteVersion(noteVersion.papelizSyncVaultVersionId)}
+                          >
+                            {restoringVaultVersionId === noteVersion.papelizSyncVaultVersionId && <PapelizLoadingRing />}
+                            {restoredVaultVersionId === noteVersion.papelizSyncVaultVersionId ? papelizSyncNoteOldVersionsWords.restoredButtonLabel : papelizSyncNoteOldVersionsWords.restoreButtonLabel}
+                          </PapelizPillButton>
+                        )}
+                        {noteVersionIndex > 0 && (
+                          <PapelizPillButton
+                            pillButtonVariant="line"
+                            pillButtonSize="small"
+                            aria-label={`Delete the version from ${noteVersionClockTime}`}
+                            disabled={isNoteVersionActionRunning}
+                            onClick={() => setNoteOldVersionDeleteRequest({ noteOldVersionDeleteKind: 'one-version', deletedNoteVersion: noteVersion })}
+                          >
+                            {papelizSyncNoteOldVersionsWords.deleteButtonLabel}
+                          </PapelizPillButton>
+                        )}
+                      </div>
                     </div>
                     {shownNoteVersionText?.papelizSyncVaultVersionId === noteVersion.papelizSyncVaultVersionId &&
                       (shownNoteVersionText.shownNoteVersionFailureWords !== null ? (

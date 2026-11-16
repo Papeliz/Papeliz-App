@@ -8,6 +8,9 @@ import type {
   PapelizSyncStatusReading,
   PapelizSyncStoragePlace,
   PapelizSyncVaultEncryptionKind,
+  PapelizSyncVaultHistoryDeletionReading,
+  PapelizSyncVaultHistoryVersionReading,
+  PapelizSyncVaultSyncMode,
   PapelizSyncVisiblePlanLimits,
   PapelizSyncWaitingReason,
 } from './papeliz-sync-engine-contract'
@@ -133,47 +136,9 @@ export function describePapelizSyncFileCount(syncFileCount: number): string {
   return `${syncFileCount.toLocaleString('en-US')} ${syncFileCount === 1 ? 'file' : 'files'}`
 }
 
-// Free Up Space: which old versions to delete, by how long ago each was saved. The newest version of every
-// file always stays.
-export type PapelizSyncOldVersionAgeChoice = '30-days' | '90-days' | 'a-year' | 'all'
-
-export const papelizSyncOldVersionAgeChoices: ReadonlyArray<{
-  oldVersionAgeChoice: PapelizSyncOldVersionAgeChoice
-  oldVersionAgeChoiceLabel: string
-  syncOldVersionsOlderThanDayCount: number | null
-}> = [
-  { oldVersionAgeChoice: '30-days', oldVersionAgeChoiceLabel: 'Over 30 Days', syncOldVersionsOlderThanDayCount: 30 },
-  { oldVersionAgeChoice: '90-days', oldVersionAgeChoiceLabel: 'Over 90 Days', syncOldVersionsOlderThanDayCount: 90 },
-  { oldVersionAgeChoice: 'a-year', oldVersionAgeChoiceLabel: 'Over a Year', syncOldVersionsOlderThanDayCount: 365 },
-  { oldVersionAgeChoice: 'all', oldVersionAgeChoiceLabel: 'All', syncOldVersionsOlderThanDayCount: null },
-]
-
 // "1 old version", "260 old versions".
 export function describePapelizSyncOldVersionCount(syncOldVersionCount: number): string {
   return `${syncOldVersionCount.toLocaleString('en-US')} old ${syncOldVersionCount === 1 ? 'version' : 'versions'}`
-}
-
-function describePapelizSyncOldVersionAge(syncOldVersionsOlderThanDayCount: number | null): string {
-  if (syncOldVersionsOlderThanDayCount === null) return ''
-  return syncOldVersionsOlderThanDayCount === 365 ? ' saved more than a year ago' : ` saved more than ${syncOldVersionsOlderThanDayCount} days ago`
-}
-
-// What Free Up Space would do, before it is confirmed. Contents a kept file or version still holds stay,
-// so deleting such a version frees nothing.
-export function describePapelizSyncOldVersionSpace(oldVersionSpace: PapelizSyncOldVersionDeletionReading, syncOldVersionsOlderThanDayCount: number | null): string {
-  const oldVersionAge = describePapelizSyncOldVersionAge(syncOldVersionsOlderThanDayCount)
-  if (oldVersionSpace.syncOldVersionCount === 0) return `There are no old versions${oldVersionAge} to delete.`
-  const deletedOldVersions = `${syncOldVersionsOlderThanDayCount === null ? 'all ' : ''}${describePapelizSyncOldVersionCount(oldVersionSpace.syncOldVersionCount)}${oldVersionAge}`
-  if (oldVersionSpace.syncFreedStoredByteLength === 0) return `Deletes ${deletedOldVersions}. Other files still hold the same contents, so this frees no storage.`
-  return `Deletes ${deletedOldVersions} and frees ${formatPapelizSyncByteSize(oldVersionSpace.syncFreedStoredByteLength)}.`
-}
-
-// What a delete of old versions did.
-export function describePapelizSyncOldVersionDeletion(oldVersionDeletion: PapelizSyncOldVersionDeletionReading): string {
-  if (oldVersionDeletion.syncOldVersionCount === 0) return 'There were no old versions to delete.'
-  const deletedOldVersions = describePapelizSyncOldVersionCount(oldVersionDeletion.syncOldVersionCount)
-  if (oldVersionDeletion.syncFreedStoredByteLength === 0) return `Deleted ${deletedOldVersions}. Other files still hold the same contents, so no storage was freed.`
-  return `Freed ${formatPapelizSyncByteSize(oldVersionDeletion.syncFreedStoredByteLength)}: ${deletedOldVersions} deleted.`
 }
 
 // A plan card's one line: its synced vaults ("5 Vaults", "1 Vault") and Version History, which every
@@ -286,10 +251,9 @@ export function titlePapelizSyncMissingFilesDeleteConfirm(syncMissingFileCount: 
   return `Delete ${countWithNoun(syncMissingFileCount, 'File', 'Files')} from Sync?`
 }
 
-function describeSyncWaitingReason(syncWaitingReason: PapelizSyncWaitingReason, syncResumesAt: number | null, currentTime: number): string {
-  if (syncWaitingReason === 'pacing-to-allowance') return 'Sync is pacing itself to your plan’s allowance, so changes go up a little later.'
-  if (syncWaitingReason === 'limit-reached')
-    return syncResumesAt === null ? 'Your plan’s limit for now is reached.' : `Your plan’s limit for now is reached. Sync resumes at ${describePapelizSyncClockTime(syncResumesAt, currentTime)}.`
+// Why changes wait, for the reasons the status title explains; syncing soon and Sync Now have their
+// own titles.
+function describeSyncWaitingReason(syncWaitingReason: Exclude<PapelizSyncWaitingReason, 'pacing-to-allowance' | 'limit-reached' | 'waiting-for-sync-now'>): string {
   if (syncWaitingReason === 'over-storage') return 'Your Sync storage is full, so uploads are paused. Downloads go on.'
   if (syncWaitingReason === 'vault-file-list-full') return 'This vault’s file list is full, so new files and changes wait. Delete old versions to make room. Downloads go on.'
   if (syncWaitingReason === 'paused-for-maintenance') return 'Papeliz paused uploads for maintenance for a while.'
@@ -333,6 +297,18 @@ export function describePapelizSyncStatusForStatusBar(
         isSyncStatusAttention: false,
       }
     case 'waiting': {
+      const syncWaitingReason = syncVaultStatus.syncWaitingReason
+      if (syncWaitingReason === 'pacing-to-allowance' || syncWaitingReason === 'limit-reached') {
+        return { syncStatusIconKind: 'waiting', syncStatusWord: papelizSyncSyncingSoonWord, syncStatusTitle: papelizSyncSyncingSoonTitle, isSyncStatusAttention: false }
+      }
+      if (syncWaitingReason === 'waiting-for-sync-now') {
+        return {
+          syncStatusIconKind: 'waiting',
+          syncStatusWord: describePapelizSyncWaitingForSyncNowWord(syncVaultStatus.syncWaitingFileCount),
+          syncStatusTitle: describePapelizSyncWaitingForSyncNowTitle(syncVaultStatus.syncWaitingFileCount),
+          isSyncStatusAttention: false,
+        }
+      }
       const isWaitingForAttention =
         syncVaultStatus.syncWaitingReason === 'over-storage' || syncVaultStatus.syncWaitingReason === 'account-paused' || syncVaultStatus.syncWaitingReason === 'vault-file-list-full'
       const syncWaitingWord =
@@ -340,15 +316,11 @@ export function describePapelizSyncStatusForStatusBar(
           ? 'Sync: storage full'
           : syncVaultStatus.syncWaitingReason === 'vault-file-list-full'
             ? 'Sync: file list full'
-          : syncVaultStatus.syncWaitingReason === 'limit-reached' && syncVaultStatus.syncResumesAt !== null
-            ? `Sync resumes ${describePapelizSyncClockTime(syncVaultStatus.syncResumesAt, currentTime)}`
-            : syncVaultStatus.syncWaitingReason === 'paused-for-maintenance' || syncVaultStatus.syncWaitingReason === 'account-paused'
-              ? 'Sync paused'
-              : `${syncVaultStatus.syncWaitingFileCount.toLocaleString('en-US')} waiting`
+            : 'Sync paused'
       return {
         syncStatusIconKind: isWaitingForAttention ? 'attention' : 'waiting',
         syncStatusWord: syncWaitingWord,
-        syncStatusTitle: `${describeSyncWaitingReason(syncVaultStatus.syncWaitingReason, syncVaultStatus.syncResumesAt, currentTime)} ${savedHereLine}`,
+        syncStatusTitle: `${describeSyncWaitingReason(syncWaitingReason)} ${savedHereLine}`,
         isSyncStatusAttention: isWaitingForAttention,
       }
     }
@@ -411,7 +383,7 @@ const papelizSyncActionFailureWords: Record<PapelizSyncActionFailureKind, string
   locked: 'Enter this vault’s passphrase on this device first.',
   'subscription-required': 'This needs a Papeliz Sync subscription.',
   'read-only': 'Your subscription ended, so Sync can only be read.',
-  'limit-reached': 'Your plan’s limit is reached.',
+  'limit-reached': 'Not just now. Try again in a moment.',
   'wrong-passphrase': 'That passphrase doesn’t open this vault.',
   'passphrase-too-short': 'Use at least 12 characters.',
   'changed-elsewhere': 'Another device changed this first. Try again.',
@@ -421,6 +393,7 @@ const papelizSyncActionFailureWords: Record<PapelizSyncActionFailureKind, string
 }
 
 export function describePapelizSyncActionFailure(failedOutcome: Extract<PapelizSyncActionOutcome<unknown>, { syncActionOutcome: 'failed' }>, currentTime: number): string {
+  if (isPapelizSyncNotJustNowFailure(failedOutcome.syncActionFailureKind)) return describePapelizSyncNotJustNowFailure(failedOutcome.syncRetryAt, currentTime)
   const failureWords = papelizSyncActionFailureWords[failedOutcome.syncActionFailureKind]
   return failedOutcome.syncRetryAt === null ? failureWords : `${failureWords} Try again at ${describePapelizSyncClockTime(failedOutcome.syncRetryAt, currentTime)}.`
 }
@@ -455,3 +428,253 @@ export function ratePapelizSyncPassphraseStrength(syncPassphrase: string): 0 | 1
 }
 
 export const papelizSyncPassphraseStrengthWords = ['Too short. Use 12 characters or more.', 'Weak', 'Fair', 'Good', 'Strong'] as const
+
+// Pack sync's screens: the sync mode and Sync Now, waiting past a hidden limit, a vault's version
+// history and its restore, a note's old versions, and Free Up Space by date.
+
+// Sync mode: one switch per synced vault, on by default. Off, the vault syncs only when Sync Now is
+// pressed.
+export const papelizSyncVaultSyncModeWords = {
+  syncModeSwitchTitle: 'Sync Automatically',
+  syncModeDetailLines: {
+    automatic: 'Soon after each change, and when you leave a note or close Papeliz.',
+    'when-pressed': 'Only when you press Sync Now. Changes wait on this device until then.',
+  } satisfies Record<PapelizSyncVaultSyncMode, string>,
+  syncNowButtonLabel: 'Sync Now',
+  syncNowRunningButtonLabel: 'Syncing…',
+} as const
+
+export function labelPapelizSyncVaultSyncModeSwitch(papelizVaultDisplayName: string): string {
+  return `Sync “${papelizVaultDisplayName}” automatically`
+}
+
+export function labelPapelizSyncNowButton(papelizVaultDisplayName: string): string {
+  return `Sync “${papelizVaultDisplayName}” now`
+}
+
+// Past a hidden limit nothing says a limit was reached: the changes just sync soon. Both hidden-limit
+// reasons read the same.
+export function isPapelizSyncWaitingSyncingSoon(syncWaitingReason: PapelizSyncWaitingReason): boolean {
+  return syncWaitingReason === 'pacing-to-allowance' || syncWaitingReason === 'limit-reached'
+}
+
+export const papelizSyncSyncingSoonWord = 'Syncing soon'
+export const papelizSyncSyncingSoonTitle = 'Syncing soon. Your changes are saved on this device; none are lost.'
+
+// A vault in "only when pressed" mode with changes not sent yet: "3 to sync".
+export function describePapelizSyncWaitingForSyncNowWord(syncWaitingFileCount: number): string {
+  return `${syncWaitingFileCount.toLocaleString('en-US')} to sync`
+}
+
+export function describePapelizSyncWaitingForSyncNowTitle(syncWaitingFileCount: number): string {
+  return `${syncWaitingFileCount.toLocaleString('en-US')} ${syncWaitingFileCount === 1 ? 'change waits' : 'changes wait'} on this device until you press Sync Now.`
+}
+
+// The action failure words for a hidden limit: never "limit", just when to try again.
+export function describePapelizSyncNotJustNowFailure(syncRetryAt: number | null, currentTime: number): string {
+  return syncRetryAt === null ? 'Not just now. Try again in a moment.' : `Not just now. Try again at ${describePapelizSyncClockTime(syncRetryAt, currentTime)}.`
+}
+
+// Which failure kinds read as "not just now" rather than as their own words.
+export function isPapelizSyncNotJustNowFailure(syncActionFailureKind: PapelizSyncActionFailureKind): boolean {
+  return syncActionFailureKind === 'limit-reached'
+}
+
+// Vault history: a synced vault's kept versions, by day, each restorable.
+export const papelizSyncVaultHistoryWords = {
+  vaultHistoryIntro: 'Each one is the whole vault as a sync left it. Every sync is kept for an hour, then one an hour for a week, then one a day.',
+  vaultHistoryReadingWords: 'Reading this vault’s history…',
+  vaultHistoryEmptyLine: 'No history yet. It starts with this vault’s next sync.',
+  currentVersionBadge: 'Current',
+  restoreButtonLabel: 'Restore',
+  restoredButtonLabel: 'Restored',
+  restoreConfirmTitle: 'Restore This Vault as It Was Then?',
+  restoreConfirmButtonLabel: 'Restore',
+  restoreRunningButtonLabel: 'Restoring…',
+  freeUpSpaceButtonLabel: 'Free Up Space',
+  closeButtonLabel: 'Close',
+  restoreUnavailableTitle: 'Restoring needs Sync to be able to change this vault.',
+} as const
+
+export function titlePapelizSyncVaultHistoryDialog(syncVaultName: string): string {
+  return `Version History of “${syncVaultName}”`
+}
+
+// "Today", "Yesterday", "Nov 14", or "Nov 14, 2025" in another year: the day each group of versions
+// was saved.
+export function describePapelizSyncVaultHistoryDay(syncVaultVersionSavedAt: number, currentTime: number): string {
+  const savedDay = new Date(syncVaultVersionSavedAt).toDateString()
+  if (savedDay === new Date(currentTime).toDateString()) return 'Today'
+  const yesterdayAtThisTime = new Date(currentTime)
+  yesterdayAtThisTime.setDate(yesterdayAtThisTime.getDate() - 1)
+  if (savedDay === yesterdayAtThisTime.toDateString()) return 'Yesterday'
+  return describePapelizSyncDay(syncVaultVersionSavedAt, currentTime)
+}
+
+export interface PapelizSyncVaultHistoryDayGroup {
+  vaultHistoryDayLabel: string
+  vaultHistoryDayVersions: PapelizSyncVaultHistoryVersionReading[]
+}
+
+// The versions, newest first, in groups by the day they were saved.
+export function groupPapelizSyncVaultHistoryVersionsByDay(vaultHistoryVersions: readonly PapelizSyncVaultHistoryVersionReading[], currentTime: number): PapelizSyncVaultHistoryDayGroup[] {
+  const vaultHistoryDayGroups: PapelizSyncVaultHistoryDayGroup[] = []
+  for (const vaultHistoryVersion of vaultHistoryVersions) {
+    const vaultHistoryDayLabel = describePapelizSyncVaultHistoryDay(vaultHistoryVersion.syncVaultVersionSavedAt, currentTime)
+    const lastDayGroup = vaultHistoryDayGroups.at(-1)
+    if (lastDayGroup?.vaultHistoryDayLabel === vaultHistoryDayLabel) lastDayGroup.vaultHistoryDayVersions.push(vaultHistoryVersion)
+    else vaultHistoryDayGroups.push({ vaultHistoryDayLabel, vaultHistoryDayVersions: [vaultHistoryVersion] })
+  }
+  return vaultHistoryDayGroups
+}
+
+// A version's line under its time: "On Phone · 3 files changed", or "Restored from Nov 12, 9:41 AM".
+export function describePapelizSyncVaultHistoryVersionDetail(vaultHistoryVersion: PapelizSyncVaultHistoryVersionReading, currentTime: number): string {
+  const vaultVersionDevicePiece = vaultHistoryVersion.isSyncVaultVersionFromThisDevice
+    ? 'On this device'
+    : vaultHistoryVersion.syncVaultVersionDeviceName === null
+      ? 'On a device'
+      : `On ${vaultHistoryVersion.syncVaultVersionDeviceName}`
+  if (vaultHistoryVersion.syncVaultVersionRestoredFromSavedAt !== null) {
+    return `Restored from ${describePapelizSyncClockTime(vaultHistoryVersion.syncVaultVersionRestoredFromSavedAt, currentTime)} · ${vaultVersionDevicePiece}`
+  }
+  const changedFileCount = vaultHistoryVersion.syncVaultVersionChangedFileCount
+  if (changedFileCount === null) return vaultVersionDevicePiece
+  return `${vaultVersionDevicePiece} · ${changedFileCount.toLocaleString('en-US')} ${changedFileCount === 1 ? 'file' : 'files'} changed`
+}
+
+// When a version was saved, inside a sentence: "today at 3:10 PM", "on Nov 14 at 3:10 PM".
+export function describePapelizSyncVaultVersionMoment(syncVaultVersionSavedAt: number, currentTime: number): string {
+  const savedClockTime = describePapelizSyncClockTime(syncVaultVersionSavedAt, syncVaultVersionSavedAt)
+  return new Date(syncVaultVersionSavedAt).toDateString() === new Date(currentTime).toDateString()
+    ? `today at ${savedClockTime}`
+    : `on ${describePapelizSyncDay(syncVaultVersionSavedAt, currentTime)} at ${savedClockTime}`
+}
+
+// The restore's confirm: what goes back, on every device, and that the vault as it is now is kept.
+export function describePapelizSyncVaultRestoreConfirm(syncVaultName: string, syncVaultVersionSavedAt: number, currentTime: number): string[] {
+  return [
+    `Every file in “${syncVaultName}” goes back to how it was ${describePapelizSyncVaultVersionMoment(syncVaultVersionSavedAt, currentTime)}, on every device. Files added since then move to the trash.`,
+    'The vault as it is now is kept in its history, so you can restore it too.',
+  ]
+}
+
+export function describePapelizSyncVaultRestoreDone(syncVaultName: string, syncVaultVersionSavedAt: number, currentTime: number): string {
+  return `Restored “${syncVaultName}” as it was ${describePapelizSyncVaultVersionMoment(syncVaultVersionSavedAt, currentTime)}.`
+}
+
+// A note's old versions: the window's words, kept as they were for the per-file versions.
+export const papelizSyncNoteOldVersionsWords = {
+  noteOldVersionsIntro:
+    'Restoring one makes it the newest version on every device. The version it replaces stays in this list. Old versions count toward storage, and deleting them frees it.',
+  noteOldVersionsReadingWords: 'Reading old versions…',
+  noteOldVersionsEmptyLine: 'This note has no old versions yet.',
+  noteVersionOpeningWords: 'Opening this version…',
+  newestVersionBadge: 'Newest',
+  deletedVersionLine: 'Deleted',
+  lookButtonLabel: 'Look',
+  restoreButtonLabel: 'Restore',
+  restoredButtonLabel: 'Restored',
+  deleteButtonLabel: 'Delete',
+  deleteRunningButtonLabel: 'Deleting…',
+  deleteAllButtonLabel: 'Delete All Old Versions',
+  closeButtonLabel: 'Close',
+  deleteOneConfirmTitle: 'Delete This Old Version?',
+  deleteAllConfirmTitle: 'Delete All Old Versions?',
+  deleteConfirmClosingLine: 'The newest version stays, and so does the note on your devices. This can’t be undone.',
+} as const
+
+export function titlePapelizSyncNoteOldVersionsDialog(vaultNoteTitle: string): string {
+  return `Old Versions of “${vaultNoteTitle}”`
+}
+
+// "On Phone · 2 KB", "Deleted · 0 B".
+export function describePapelizSyncNoteVersionDetail(syncNoteVersionDeviceName: string | null, isSyncNoteDeletedInVersion: boolean, syncNoteVersionStoredByteLength: number): string {
+  const noteVersionPlace = isSyncNoteDeletedInVersion ? papelizSyncNoteOldVersionsWords.deletedVersionLine : syncNoteVersionDeviceName === null ? 'On a device' : `On ${syncNoteVersionDeviceName}`
+  return `${noteVersionPlace} · ${formatPapelizSyncByteSize(syncNoteVersionStoredByteLength)}`
+}
+
+export function describePapelizSyncNoteOldVersionDeleteConfirm(
+  noteOldVersionDeleteKind: 'one-version' | 'every-old-version',
+  deletedVersionSavedAt: number | null,
+  oldNoteVersionCount: number,
+  vaultNoteTitle: string,
+  currentTime: number,
+): string {
+  const deletedOldVersions =
+    noteOldVersionDeleteKind === 'one-version' && deletedVersionSavedAt !== null
+      ? `The version from ${describePapelizSyncClockTime(deletedVersionSavedAt, currentTime)} is deleted`
+      : oldNoteVersionCount === 1
+        ? 'Its one old version is deleted'
+        : `All ${describePapelizSyncOldVersionCount(oldNoteVersionCount)} of “${vaultNoteTitle}” are deleted`
+  return `${deletedOldVersions} from Sync on every device. ${papelizSyncNoteOldVersionsWords.deleteConfirmClosingLine}`
+}
+
+// What deleting a note's old versions did.
+export function describePapelizSyncNoteOldVersionDeletion(oldVersionDeletion: PapelizSyncOldVersionDeletionReading): string {
+  if (oldVersionDeletion.syncOldVersionCount === 0) return 'There were no old versions to delete.'
+  const deletedOldVersions = `Deleted ${describePapelizSyncOldVersionCount(oldVersionDeletion.syncOldVersionCount)}`
+  if (oldVersionDeletion.syncFreedStoredByteLength === 0) return `${deletedOldVersions}. Other versions still hold the same contents, so no storage was freed.`
+  return `${deletedOldVersions}, freeing ${formatPapelizSyncByteSize(oldVersionDeletion.syncFreedStoredByteLength)}. Storage used goes down once Sync has cleared them.`
+}
+
+// Free Up Space: a vault's history saved before a date. Each choice names its date.
+export type PapelizSyncVaultHistoryAgeChoice = '30-days' | '90-days' | 'a-year' | 'all'
+
+export const papelizSyncVaultHistoryAgeChoices: ReadonlyArray<{
+  vaultHistoryAgeChoice: PapelizSyncVaultHistoryAgeChoice
+  vaultHistoryAgeChoiceLabel: string
+  // The same, short enough for four side by side on a phone.
+  vaultHistoryAgeChoiceShortLabel: string
+  // How long ago the cut-off is; null deletes every old version.
+  vaultHistoryAgeDayCount: number | null
+}> = [
+  { vaultHistoryAgeChoice: '30-days', vaultHistoryAgeChoiceLabel: 'Over 30 Days', vaultHistoryAgeChoiceShortLabel: '30 Days', vaultHistoryAgeDayCount: 30 },
+  { vaultHistoryAgeChoice: '90-days', vaultHistoryAgeChoiceLabel: 'Over 90 Days', vaultHistoryAgeChoiceShortLabel: '90 Days', vaultHistoryAgeDayCount: 90 },
+  { vaultHistoryAgeChoice: 'a-year', vaultHistoryAgeChoiceLabel: 'Over a Year', vaultHistoryAgeChoiceShortLabel: 'A Year', vaultHistoryAgeDayCount: 365 },
+  { vaultHistoryAgeChoice: 'all', vaultHistoryAgeChoiceLabel: 'All', vaultHistoryAgeChoiceShortLabel: 'All', vaultHistoryAgeDayCount: null },
+]
+
+// The cut-off for a choice: the start of the day that many days ago, so a choice made twice in one day
+// deletes the same versions. Null for All.
+export function readPapelizSyncVaultHistoryDeletedBeforeTime(vaultHistoryAgeDayCount: number | null, currentTime: number): number | null {
+  if (vaultHistoryAgeDayCount === null) return null
+  const cutOffDay = new Date(currentTime)
+  cutOffDay.setHours(0, 0, 0, 0)
+  cutOffDay.setDate(cutOffDay.getDate() - vaultHistoryAgeDayCount)
+  return cutOffDay.getTime()
+}
+
+export const papelizSyncVaultHistoryFreeUpSpaceWords = {
+  freeUpSpaceTitle: 'Free Up Space',
+  freeUpSpaceIntro: 'Delete a vault’s old versions from Sync, on every device. The vault as it is now stays, and so do the files on your devices.',
+  vaultFieldLabel: 'Vault',
+  ageChoiceGroupTitle: 'Old Versions to Delete',
+  ageChoiceGroupLabel: 'Old versions to delete',
+  readingWords: 'Reading what this frees…',
+  cannotBeUndoneLine: 'This can’t be undone.',
+  confirmButtonLabel: 'Delete Old Versions',
+  runningButtonLabel: 'Deleting…',
+} as const
+
+// What Free Up Space would do for one vault, before it's confirmed.
+export function describePapelizSyncVaultHistorySpace(
+  vaultHistorySpace: PapelizSyncVaultHistoryDeletionReading,
+  syncVaultName: string,
+  syncVaultHistoryDeletedBeforeTime: number | null,
+  currentTime: number,
+): string {
+  const savedBeforePiece = syncVaultHistoryDeletedBeforeTime === null ? '' : ` saved before ${describePapelizSyncDay(syncVaultHistoryDeletedBeforeTime, currentTime)}`
+  if (vaultHistorySpace.syncDeletedVaultVersionCount === 0) return `“${syncVaultName}” has no old versions${savedBeforePiece} to delete.`
+  const deletedOldVersions = `${syncVaultHistoryDeletedBeforeTime === null ? 'all ' : ''}${describePapelizSyncOldVersionCount(vaultHistorySpace.syncDeletedVaultVersionCount)} of “${syncVaultName}”${savedBeforePiece}`
+  if (vaultHistorySpace.syncFreedStoredByteLength === 0) return `Deletes ${deletedOldVersions}. Newer versions still hold the same contents, so this frees no storage.`
+  return `Deletes ${deletedOldVersions} and frees ${formatPapelizSyncByteSize(vaultHistorySpace.syncFreedStoredByteLength)}.`
+}
+
+// What Free Up Space did.
+export function describePapelizSyncVaultHistoryDeletion(vaultHistoryDeletion: PapelizSyncVaultHistoryDeletionReading): string {
+  if (vaultHistoryDeletion.syncDeletedVaultVersionCount === 0) return 'There were no old versions to delete.'
+  const deletedOldVersions = `Deleted ${describePapelizSyncOldVersionCount(vaultHistoryDeletion.syncDeletedVaultVersionCount)}`
+  if (vaultHistoryDeletion.syncFreedStoredByteLength === 0) return `${deletedOldVersions}. Newer versions still hold the same contents, so no storage was freed.`
+  return `${deletedOldVersions}, freeing ${formatPapelizSyncByteSize(vaultHistoryDeletion.syncFreedStoredByteLength)}. Storage used goes down once Sync has cleared them.`
+}

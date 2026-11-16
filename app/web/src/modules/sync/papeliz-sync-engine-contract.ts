@@ -135,6 +135,8 @@ export type PapelizSyncVaultEncryptionChoice =
 // Why changes are waiting while the device is online.
 // - `pacing-to-allowance`: near the plan's fair-use allowance, sync slows to its refill rate.
 // - `limit-reached`: the service answered 429; sync resumes at `syncResumesAt`.
+//   The screens show these two the same way, as syncing soon, and never as a limit.
+// - `waiting-for-sync-now`: the vault syncs only when Sync Now is pressed, and has changes not yet sent.
 // - `over-storage`: uploads pause until storage is freed or the plan grows; downloads go on.
 // - `paused-for-maintenance`: Papeliz paused all uploads for a while.
 // - `account-paused`: Papeliz paused this account's uploads.
@@ -143,6 +145,7 @@ export type PapelizSyncVaultEncryptionChoice =
 export type PapelizSyncWaitingReason =
   | 'pacing-to-allowance'
   | 'limit-reached'
+  | 'waiting-for-sync-now'
   | 'over-storage'
   | 'paused-for-maintenance'
   | 'account-paused'
@@ -177,6 +180,14 @@ export interface PapelizSyncVaultTransferProgress {
   syncTransferFileCount: number
 }
 
+// When a synced vault sends its changes, chosen per vault on each device and kept there.
+// - `automatic` (the default): 10 seconds after changes stop and at most once a minute while they go
+//   on, never more often than the plan refills, and at once on leaving a note or closing.
+// - `when-pressed`: only when Sync Now is pressed; changes wait on this device until then, with the
+//   status `waiting` (`waiting-for-sync-now`). Other devices' changes still arrive.
+export type PapelizSyncVaultSyncMode = 'automatic' | 'when-pressed'
+export const papelizSyncVaultSyncModes: readonly PapelizSyncVaultSyncMode[] = ['automatic', 'when-pressed']
+
 // A vault on this device that syncs.
 export interface PapelizSyncLocalVaultReading {
   papelizVaultId: string
@@ -187,6 +198,7 @@ export interface PapelizSyncLocalVaultReading {
   syncVaultLockState: PapelizSyncVaultLockState
   syncVaultStatus: PapelizSyncStatusReading
   syncVaultTransferProgress: PapelizSyncVaultTransferProgress | null
+  syncVaultSyncMode: PapelizSyncVaultSyncMode
 }
 
 // A vault on this device linked to a synced vault, open or not: the start screen marks its row
@@ -336,17 +348,42 @@ export interface PapelizSyncSignInOptions {
   papelizSyncStoragePlaceForNewAccount: PapelizSyncStoragePlace | null
 }
 
-export interface PapelizSyncFileVersionReading {
-  syncFileVersion: number
-  syncFileChangedAt: number
-  // "On Phone"; null when that device has no name.
-  syncFileChangedOnDeviceName: string | null
-  syncFileStoredByteLength: number
-  isSyncFileDeletedInVersion: boolean
+// One kept version of a synced vault: the whole vault as one sync left it. Every sync is kept for an
+// hour, then one an hour for 7 days, then one a day, within the plan's history.
+export interface PapelizSyncVaultHistoryVersionReading {
+  papelizSyncVaultVersionId: string
+  syncVaultVersionSavedAt: number
+  // "Phone"; null when the device that synced it has no name.
+  syncVaultVersionDeviceName: string | null
+  // Synced from this device, which the screens call "this device" whatever its name.
+  isSyncVaultVersionFromThisDevice: boolean
+  // How many files that sync changed, added or deleted; null when the engine can't tell without
+  // reading the version (an End-to-end vault locked here, say).
+  syncVaultVersionChangedFileCount: number | null
+  // Set when this version restored the whole vault: when the version it put back was saved.
+  syncVaultVersionRestoredFromSavedAt: number | null
 }
 
-// What deleting old versions removed, or would remove: how many versions, and the storage it frees.
-// Contents another file or a kept version still holds stay, so they free nothing.
+// One old version of a note: the note as it was in one kept version of its vault. Listed newest first,
+// one for each version in which the note changed.
+export interface PapelizSyncNoteVersionReading {
+  papelizSyncVaultVersionId: string
+  syncNoteVersionSavedAt: number
+  // "Phone"; null when that device has no name.
+  syncNoteVersionDeviceName: string | null
+  syncNoteVersionStoredByteLength: number
+  isSyncNoteDeletedInVersion: boolean
+}
+
+// What deleting a vault's history removed, or would remove: how many kept versions, and the storage
+// it frees. Contents a newer version still holds stay, so they free nothing.
+export interface PapelizSyncVaultHistoryDeletionReading {
+  syncDeletedVaultVersionCount: number
+  syncFreedStoredByteLength: number
+}
+
+// What deleting a note's old versions removed: how many versions, and the storage it frees. Contents
+// another version still holds stay, so they free nothing.
 export interface PapelizSyncOldVersionDeletionReading {
   syncOldVersionCount: number
   syncFreedStoredByteLength: number
@@ -458,6 +495,12 @@ export interface PapelizSyncEngine {
   deleteSyncedVaultFromAccount(papelizSyncVaultId: string): Promise<PapelizSyncActionOutcome>
   setSyncPausedOnThisDevice(isSyncPausedOnThisDevice: boolean): Promise<void>
   setSyncWhatSyncsChoices(syncWhatSyncsChoices: PapelizSyncWhatSyncsChoices): Promise<PapelizSyncActionOutcome>
+  // An attached vault's sync mode, kept on this device. Switching to `automatic` sends what waits.
+  setSyncVaultSyncMode(papelizVaultId: string, syncVaultSyncMode: PapelizSyncVaultSyncMode): Promise<PapelizSyncActionOutcome>
+  // Sync Now, in either mode: sends the vault's waiting changes and fetches what other devices synced.
+  // Each press is one sync. Past a hidden limit it doesn't fail: the status reads `waiting`
+  // (`limit-reached`) and the sync goes as soon as it may. Resolves once the sync is sent or queued.
+  syncVaultNow(papelizVaultId: string): Promise<PapelizSyncActionOutcome>
 
   // What the workspace tells the engine, so uploads go 10 seconds after typing stops, at least once a
   // minute while typing, and right away on leaving a note or the tab. Each is cheap and never waits.
@@ -480,18 +523,27 @@ export interface PapelizSyncEngine {
   // The note's text once the user settled it in the clash dialog (Keep both by default).
   settleSyncNoteClash(papelizSyncClashId: string, settledNoteText: string): Promise<PapelizSyncActionOutcome>
 
-  // Old versions (they count toward storage).
-  listSyncFileVersions(papelizVaultId: string, vaultFileRelativePath: string): Promise<PapelizSyncActionOutcome<PapelizSyncFileVersionReading[]>>
-  readSyncFileVersionBytes(papelizVaultId: string, vaultFileRelativePath: string, syncFileVersion: number): Promise<PapelizSyncActionOutcome<Uint8Array>>
+  // Version history (old versions count toward storage). Reading it is a fetch; a restore or a delete
+  // is one sync, however many files it touches.
+  // A synced vault's kept versions, newest first: any vault on the account, open here or not.
+  listSyncVaultHistoryVersions(papelizSyncVaultId: string): Promise<PapelizSyncActionOutcome<PapelizSyncVaultHistoryVersionReading[]>>
+  // Puts every file back as it was in that version, in one sync, on every device; files added since go
+  // to each device's trash. Changes waiting on this device sync first, so the vault as it was just
+  // before is kept whole as a version of its own and can be restored too. A locked End-to-end vault
+  // fails with `locked`.
+  restoreSyncVaultHistoryVersion(papelizSyncVaultId: string, papelizSyncVaultVersionId: string): Promise<PapelizSyncActionOutcome>
+  // A note's old versions, its current one first.
+  listSyncNoteVersions(papelizVaultId: string, vaultNoteRelativePath: string): Promise<PapelizSyncActionOutcome<PapelizSyncNoteVersionReading[]>>
+  readSyncNoteVersionBytes(papelizVaultId: string, vaultNoteRelativePath: string, papelizSyncVaultVersionId: string): Promise<PapelizSyncActionOutcome<Uint8Array>>
   // Writes that version back as the newest, on every device.
-  restoreSyncFileVersion(papelizVaultId: string, vaultFileRelativePath: string, syncFileVersion: number): Promise<PapelizSyncActionOutcome>
-  // Deleting old versions frees storage, on every device; a file's newest version always stays. One old
-  // version, or all of a file's (`not-found` for the newest, or a version no longer kept).
-  deleteSyncFileVersion(papelizVaultId: string, vaultFileRelativePath: string, syncFileVersion: number): Promise<PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading>>
-  deleteSyncFileOldVersions(papelizVaultId: string, vaultFileRelativePath: string): Promise<PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading>>
-  // Free Up Space, for any synced vault on the account, open here or not, locked or not: every old version
-  // saved at least this many days ago, or all of them when null. The reading deletes nothing. The account
-  // reading is refreshed after a delete, so storage shows the room freed.
-  readSyncVaultOldVersionSpace(papelizSyncVaultId: string, syncOldVersionsOlderThanDayCount: number | null): Promise<PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading>>
-  deleteSyncVaultOldVersions(papelizSyncVaultId: string, syncOldVersionsOlderThanDayCount: number | null): Promise<PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading>>
+  restoreSyncNoteVersion(papelizVaultId: string, vaultNoteRelativePath: string, papelizSyncVaultVersionId: string): Promise<PapelizSyncActionOutcome>
+  // One old version, or all of them, on every device; the newest always stays (`not-found` for it, or
+  // for a version no longer kept).
+  deleteSyncNoteOldVersion(papelizVaultId: string, vaultNoteRelativePath: string, papelizSyncVaultVersionId: string): Promise<PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading>>
+  deleteSyncNoteOldVersions(papelizVaultId: string, vaultNoteRelativePath: string): Promise<PapelizSyncActionOutcome<PapelizSyncOldVersionDeletionReading>>
+  // Free Up Space, for any synced vault on the account, open here or not, locked or not: every kept
+  // version saved before this time, or every one but the newest when null. The reading deletes
+  // nothing. Storage used goes down once Sync has cleared what no kept version still holds.
+  readSyncVaultHistorySpace(papelizSyncVaultId: string, syncVaultHistoryDeletedBeforeTime: number | null): Promise<PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading>>
+  deleteSyncVaultHistory(papelizSyncVaultId: string, syncVaultHistoryDeletedBeforeTime: number | null): Promise<PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading>>
 }
