@@ -61,11 +61,18 @@ interface PapelizSyncFlowState {
   // The clash the dialog shows, and the ones put off with Later (until Settle on the Sync page).
   shownSyncNoteClashId: string | null
   laterSyncNoteClashIds: readonly string[]
-  isSyncOldVersionsDialogShown: boolean
+  // The note whose Old Versions window is open, in its vault: the open note from the Sync page, or any
+  // note from its right-click menu.
+  shownSyncOldVersionsVaultNote: PapelizSyncOldVersionsVaultNote | null
   // The open vault whose missing-files dialog shows, and the vaults put off with Not now (until the
   // status bar or the Sync page opens it again).
   shownMissingSyncFilesVaultId: string | null
   laterMissingSyncFilesVaultIds: readonly string[]
+}
+
+export interface PapelizSyncOldVersionsVaultNote {
+  papelizVaultId: string
+  vaultNoteRelativePath: string
 }
 
 export const usePapelizSyncFlowStore = create<PapelizSyncFlowState>()(() => ({
@@ -75,7 +82,7 @@ export const usePapelizSyncFlowStore = create<PapelizSyncFlowState>()(() => ({
   syncSetUpDialogRequest: null,
   shownSyncNoteClashId: null,
   laterSyncNoteClashIds: [],
-  isSyncOldVersionsDialogShown: false,
+  shownSyncOldVersionsVaultNote: null,
   shownMissingSyncFilesVaultId: null,
   laterMissingSyncFilesVaultIds: [],
 }))
@@ -288,8 +295,12 @@ export function putOffPapelizSyncNoteClash(papelizSyncClashId: string): void {
   }))
 }
 
-export function setPapelizSyncOldVersionsDialogShown(isSyncOldVersionsDialogShown: boolean): void {
-  setSyncFlowState({ isSyncOldVersionsDialogShown })
+export function showPapelizSyncOldVersions(papelizVaultId: string, vaultNoteRelativePath: string): void {
+  setSyncFlowState({ shownSyncOldVersionsVaultNote: { papelizVaultId, vaultNoteRelativePath } })
+}
+
+export function closePapelizSyncOldVersions(): void {
+  setSyncFlowState({ shownSyncOldVersionsVaultNote: null })
 }
 
 // Files missing here: the dialog opens by itself once for the open vault. Not now, or a choice, puts it
@@ -320,7 +331,7 @@ export function resetPapelizSyncFlowsForTests(): void {
     syncSetUpDialogRequest: null,
     shownSyncNoteClashId: null,
     laterSyncNoteClashIds: [],
-    isSyncOldVersionsDialogShown: false,
+    shownSyncOldVersionsVaultNote: null,
     shownMissingSyncFilesVaultId: null,
     laterMissingSyncFilesVaultIds: [],
   })

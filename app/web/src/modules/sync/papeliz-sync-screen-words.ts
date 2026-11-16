@@ -584,6 +584,9 @@ export const papelizSyncNoteOldVersionsWords = {
   deleteConfirmClosingLine: 'The newest version stays, and so does the note on your devices. This can’t be undone.',
 } as const
 
+// A note's right-click menu opens its Old Versions under this name.
+export const papelizSyncNoteVersionHistoryMenuItemLabel = 'Version History'
+
 export function titlePapelizSyncNoteOldVersionsDialog(vaultNoteTitle: string): string {
   return `Old Versions of “${vaultNoteTitle}”`
 }

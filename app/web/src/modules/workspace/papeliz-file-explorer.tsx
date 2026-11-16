@@ -31,6 +31,7 @@ import { PapelizIconButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizLoadingCoverCard } from '../ui/papeliz-loading-cover-card'
+import { listPapelizSyncNoteVersionHistoryMenuItems, usePapelizSyncNoteVersionHistoryOffered } from '../sync/papeliz-sync-note-version-history-menu-item'
 import { PapelizPopoverMenu, type PapelizPopoverMenuItem, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
 import type { PapelizVaultEntryKind, PapelizVaultTreeEntry } from '../vault/papeliz-vault-adapter'
 import {
@@ -130,6 +131,9 @@ interface PapelizFileExplorerProps {
 // and notes, with create, rename and move-to-trash.
 export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorerProps) {
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
+  // A synced vault's notes have Version History in their menu.
+  const openPapelizVaultId = openVault?.papelizVaultId ?? null
+  const isNoteVersionHistoryOffered = usePapelizSyncNoteVersionHistoryOffered(openPapelizVaultId)
   const listedVaultTreeEntries = usePapelizWorkspaceStore((workspaceState) => workspaceState.vaultTreeEntries)
   const areHiddenVaultEntriesShown = usePapelizWorkspaceStore((workspaceState) => workspaceState.areHiddenVaultEntriesShown)
   const setHiddenVaultEntriesShown = usePapelizWorkspaceStore((workspaceState) => workspaceState.setHiddenVaultEntriesShown)
@@ -366,7 +370,7 @@ export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorer
         },
       )
     }
-    // Rename, then the lock, the order, the copies, and the trash last.
+    // Rename, then the lock and Version History, the order, the copies, and the trash last.
     vaultEntryMenuItems.push({
       menuItemKey: 'rename',
       menuItemLabel: 'Rename',
@@ -388,6 +392,7 @@ export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorer
       MenuItemIcon: isMenuVaultEntryLocked ? LockOpen : Lock,
       onMenuItemSelect: () => setVaultEntryEditingLocked(menuVaultEntry.vaultEntryRelativePath, !isMenuVaultEntryLocked),
     })
+    vaultEntryMenuItems.push(...listPapelizSyncNoteVersionHistoryMenuItems(isNoteVersionHistoryOffered, openPapelizVaultId, menuVaultEntry))
     const siblingVaultEntryNames = listVaultFolderEntryNamesInOrder(
       vaultTreeEntries,
       getVaultEntryParentFolderRelativePath(menuVaultEntry.vaultEntryRelativePath),

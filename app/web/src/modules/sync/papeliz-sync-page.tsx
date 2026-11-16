@@ -19,9 +19,9 @@ import {
   canPapelizSyncAccountSync,
   describePapelizSyncSignInFromClickFailure,
   openPapelizSyncSetUpDialog,
-  setPapelizSyncOldVersionsDialogShown,
   showPapelizSyncMissingFiles,
   showPapelizSyncNoteClash,
+  showPapelizSyncOldVersions,
   startPapelizSyncSignInFromClick,
   usePapelizSyncFlowStore,
 } from './papeliz-sync-flow-store'
@@ -607,7 +607,9 @@ function PapelizSyncOnState({
           pillButtonSize="small"
           disabled={openVaultSyncReading === undefined || activeVaultNoteRelativePath === null}
           title={activeVaultNoteRelativePath === null ? 'Open a note to see its old versions' : 'The open note’s old versions'}
-          onClick={() => setPapelizSyncOldVersionsDialogShown(true)}
+          onClick={() => {
+            if (openVault !== null && activeVaultNoteRelativePath !== null) showPapelizSyncOldVersions(openVault.papelizVaultId, activeVaultNoteRelativePath)
+          }}
         >
           <History className="size-3.5" aria-hidden="true" />
           Old Versions
