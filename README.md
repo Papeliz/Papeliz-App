@@ -7,7 +7,7 @@
 <h1 align="center">Papeliz - Making Notes Simple.</h1>
 
 <p align="center">
-  Papeliz is a Free, Open-Source Markdown Editor for building your Personal Knowledge Base, with a built-in AI
+  Papeliz is a Free, Open-Source Markdown Editor for Building your Personal Knowledge Base, with a built-in AI
   Assistant that works with your Preferred AI Provider, as well as the ability to create and import Workflow Templates
   for Coding and AI Agents.
 </p>

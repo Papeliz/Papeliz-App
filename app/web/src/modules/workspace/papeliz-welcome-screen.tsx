@@ -256,7 +256,7 @@ function PapelizWelcomeAction({
         aria-current={isWelcomeActionCurrent || undefined}
         onClick={onWelcomeActionSelect}
         className={joinPapelizClassNames(
-          'flex min-h-[42px] w-full min-w-0 items-center gap-2 rounded-[10px] border px-2 py-[7px] text-left text-white transition-[background-color,border-color,transform,box-shadow] duration-150 ease-out focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50',
+          'flex min-h-[42px] w-full min-w-0 items-center gap-2 rounded-[10px] border px-2 py-[5px] text-left text-white transition-[background-color,border-color,transform,box-shadow] duration-150 ease-out focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50',
           isWelcomeActionCurrent
             ? 'border-white/45 bg-white/[0.28] shadow-[inset_3px_0_0_#fff]'
             : joinPapelizClassNames(
@@ -1110,8 +1110,9 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     })
 
   return (
-    // The blue bar stays put and only the card's place scrolls on a short window, so Papeliz for
-    // Windows' window buttons and the bar's drag area never scroll away.
+    // The blue bar stays put and only the card's place scrolls on a short window (under 600 px, where
+    // the 520 px card no longer fits), so Papeliz for Windows' window buttons and the bar's drag area
+    // never scroll away.
     <div className="flex h-dvh flex-col overflow-hidden bg-papeliz-surface-soft">
       <header
         {...desktopWindowBarDragHandlers}
@@ -1140,12 +1141,14 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       </header>
 
       {/* The card is centered by its auto margins, which, unlike centering the row, never push its top
-          out of reach when it's taller than the window. */}
+          out of reach when it's taller than the window. Side by side it is 520 px tall and never
+          shrinks with the window, so neither panel scrolls on its own: on a shorter window this place
+          scrolls as a whole instead. */}
       <main className="flex min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
-        <div className="papeliz-welcome-enter relative m-auto flex w-[750px] max-w-[calc(100vw-24px)] overflow-hidden rounded-[14px] border border-papeliz-line bg-papeliz-surface shadow-papeliz-card max-md:flex-col md:h-[520px] md:max-h-[calc(100dvh-80px)] sm:max-w-[calc(100vw-48px)]">
-          <section aria-label="Start" className="flex flex-none flex-col bg-papeliz-topbar p-3 text-white md:w-[190px] md:overflow-y-auto md:[scrollbar-width:none]">
-            {/* On a short window the panel scrolls (wheel, touch or Tab), so its foot (Synced Vaults and the
-                licence) stays reachable; a scrollbar would narrow the actions until their lines wrap. */}
+        <div className="papeliz-welcome-enter relative m-auto flex w-[750px] max-w-[calc(100vw-24px)] overflow-hidden rounded-[14px] border border-papeliz-line bg-papeliz-surface shadow-papeliz-card max-md:flex-col md:min-h-[520px] sm:max-w-[calc(100vw-48px)]">
+          {/* The blue panel fits the 520 px card whole, five actions included (Synced Vaults where the build
+              has Sync); were its words ever taller, the card grows with it rather than cut them off. */}
+          <section aria-label="Start" className="flex flex-none flex-col bg-papeliz-topbar p-3 text-white md:w-[190px]">
             <div className="flex items-center gap-2.5">
               <PapelizMark papelizMarkSize={34} papelizMarkTone="on-blue" />
               <div className="flex flex-col">
@@ -1154,12 +1157,12 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
               </div>
             </div>
             {/* Papeliz's long description. */}
-            <p className="mt-3 text-[11.5px] leading-[1.45] text-pretty text-white/80">
-              Papeliz is a Free, Open-Source Markdown Editor for building your Personal Knowledge Base, with a built-in AI Assistant that works with your
+            <p className="mt-2.5 text-[11.5px] leading-[1.45] text-pretty text-white/80">
+              Papeliz is a Free, Open-Source Markdown Editor for Building your Personal Knowledge Base, with a built-in AI Assistant that works with your
               Preferred AI Provider, as well as the ability to create and import Workflow Templates for Coding and AI Agents.
             </p>
 
-            <div className="mt-4 grid grid-cols-1 gap-[7px]">
+            <div className="mt-3 grid grid-cols-1 gap-1.5">
               <PapelizWelcomeAction
                 WelcomeActionIcon={History}
                 welcomeActionTitle="Recent Vaults"
@@ -1198,7 +1201,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
             {/* The panel's foot, pinned to its bottom on wide screens: Templates and Synced Vaults above
                 the line, then the licence. Free space falls between Open Vault and it. */}
             <div className="md:mt-auto">
-              <div className="mt-[11px]">
+              <div className="mt-2.5">
                 <PapelizWelcomeAction
                   WelcomeActionIcon={LayoutTemplate}
                   welcomeActionTitle="Templates"
@@ -1209,7 +1212,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                 />
               </div>
               {isSyncedVaultsActionShown && (
-                <div className="mt-[7px]">
+                <div className="mt-1.5">
                   <PapelizWelcomeAction
                     WelcomeActionIcon={CloudDownload}
                     welcomeActionTitle="Synced Vaults"
@@ -1221,13 +1224,15 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                   />
                 </div>
               )}
-              <p className="mt-[9px] border-t border-white/15 pt-[9px]">
+              {/* A flex row, so the line is as tall as the link and no taller. The link's underline grows
+                  from the center on hover and focus (papeliz-webapp.css). */}
+              <p className="mt-[9px] flex border-t border-white/15 pt-[9px]">
                 <a
                   href={papelizPublicGitHubRepositoryUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   title="Papeliz on GitHub"
-                  className="inline-flex items-center gap-2 rounded text-[11px] font-medium text-white/80 underline-offset-2 transition-colors hover:text-white hover:underline focus-visible:outline-white"
+                  className="papeliz-welcome-open-source-link inline-flex items-center gap-2 rounded text-[11px] font-medium text-white/80 transition-colors hover:text-white focus-visible:text-white focus-visible:outline-white"
                 >
                   <Code className="size-3.5 flex-none" aria-hidden="true" />
                   Open Source (MIT License)
@@ -1249,7 +1254,9 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                       ? 'papeliz-welcome-recent-heading'
                       : 'papeliz-new-vault-form-heading'
             }
-            className="flex min-h-[280px] min-w-0 flex-1 flex-col p-2.5"
+            // Side by side, its own content never sets the card's height (the blue panel and the 520 px
+            // floor do): it stretches to the card, and its lists scroll inside it.
+            className="flex min-h-[280px] min-w-0 flex-1 flex-col p-2.5 md:[contain:size]"
           >
             {/* New Vault, Unlock, Synced Vaults or Templates takes Recent Vaults' place while its page shows. */}
             {isSyncedVaultsPageOnScreen ? (

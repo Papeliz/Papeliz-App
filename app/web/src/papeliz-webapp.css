@@ -639,6 +639,33 @@ label:has(> input[type='search']:focus-visible) {
   animation-delay: 160ms;
 }
 
+/* The start page's Open Source (MIT License) link (papeliz-welcome-screen.tsx): on hover or keyboard
+   focus an underline grows from the link's center out to 80% of its width, and shrinks back to the
+   center when the pointer leaves. */
+.papeliz-welcome-open-source-link {
+  position: relative;
+}
+
+.papeliz-welcome-open-source-link::after {
+  content: '';
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  bottom: -3px;
+  height: 1px;
+  border-radius: 9999px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 200ms var(--ease-papeliz-out);
+  pointer-events: none;
+}
+
+.papeliz-welcome-open-source-link:hover::after,
+.papeliz-welcome-open-source-link:focus-visible::after {
+  transform: scaleX(1);
+}
+
 /* ---- The MD Code | MD View switch in the blue topbar ---- */
 
 /* The pill is placed by its two edges. Moving to a view, the edge on that side leads and the
@@ -2208,6 +2235,11 @@ label:has(> input[type='search']:focus-visible) {
     transition-duration: 0s !important;
     transition-delay: 0s !important;
     animation-duration: 0s !important;
+  }
+
+  /* The start page's Open Source underline shows at once, with no slide. */
+  .papeliz-welcome-open-source-link::after {
+    transition: none;
   }
 }
 
