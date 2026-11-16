@@ -31,6 +31,7 @@ import type {
   PapelizSyncVisiblePlanLimits,
   PapelizSyncWhatSyncsChoices,
 } from './papeliz-sync-engine-contract'
+import { papelizSyncUnlimitedConnectedDeviceLimit } from './papeliz-sync-engine-contract'
 import { isPapelizSyncPassphraseLongEnough } from './papeliz-sync-screen-words'
 
 // A stand-in for the Papeliz Sync engine that keeps everything in memory and talks to no server,
@@ -122,7 +123,7 @@ const papelizSyncFakeEnginePlanLimits: Record<PapelizSyncPlanName, PapelizSyncVi
     syncNoteHistoryMonthCount: 1,
     syncNoteHistoryDayCount: 30,
     syncAttachmentHistoryDayCount: 14,
-    syncConnectedDeviceLimit: 20,
+    syncConnectedDeviceLimit: papelizSyncUnlimitedConnectedDeviceLimit,
   },
   plus: {
     syncStorageByteLimit: 100e9,
@@ -132,7 +133,7 @@ const papelizSyncFakeEnginePlanLimits: Record<PapelizSyncPlanName, PapelizSyncVi
     syncNoteHistoryMonthCount: 12,
     syncNoteHistoryDayCount: 360,
     syncAttachmentHistoryDayCount: 14,
-    syncConnectedDeviceLimit: 20,
+    syncConnectedDeviceLimit: papelizSyncUnlimitedConnectedDeviceLimit,
   },
   pro: {
     syncStorageByteLimit: 250e9,
@@ -142,7 +143,7 @@ const papelizSyncFakeEnginePlanLimits: Record<PapelizSyncPlanName, PapelizSyncVi
     syncNoteHistoryMonthCount: 12,
     syncNoteHistoryDayCount: 360,
     syncAttachmentHistoryDayCount: 14,
-    syncConnectedDeviceLimit: 20,
+    syncConnectedDeviceLimit: papelizSyncUnlimitedConnectedDeviceLimit,
   },
 }
 

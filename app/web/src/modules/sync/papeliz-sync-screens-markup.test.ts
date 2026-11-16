@@ -70,13 +70,13 @@ describe('a plan card', () => {
         syncPlanCardName: 'Plus',
         syncPlanCardPriceLine: '0.00 XTS a month, billed yearly',
         syncPlanCardLimitLine: '20 Vaults · Version History',
-        syncPlanCardDetailLines: ['100 GB of storage.', '20 synced vaults.', 'Up to 20 devices.'],
+        syncPlanCardDetailLines: ['100 GB of storage.', '20 synced vaults.', 'Unlimited devices.'],
         isSyncPlanCardHighlighted: true,
         syncPlanCardAction: null,
       }),
     )
     expect(planCardMarkup).toContain('aria-label="About Plus"')
-    expect(planCardMarkup).toContain('Plus plan. 100 GB of storage. 20 synced vaults. Up to 20 devices.')
+    expect(planCardMarkup).toContain('Plus plan. 100 GB of storage. 20 synced vaults. Unlimited devices.')
     expect(planCardMarkup).toContain('>20 Vaults · Version History</p>')
   })
 })

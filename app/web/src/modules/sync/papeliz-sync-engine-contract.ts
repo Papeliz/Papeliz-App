@@ -45,6 +45,10 @@ export type PapelizSyncSubscriptionState =
   | 'ended-read-only'
   | 'ended-held'
 
+// A plan with no device limit says so with this word, never a large number.
+export const papelizSyncUnlimitedConnectedDeviceLimit = 'unlimited'
+export type PapelizSyncConnectedDeviceLimit = number | typeof papelizSyncUnlimitedConnectedDeviceLimit
+
 // What the plan allows, as the Sync page shows it. The hidden fair-use limits are not here; the
 // engine paces itself to them and reports only when sync waits.
 export interface PapelizSyncVisiblePlanLimits {
@@ -56,7 +60,7 @@ export interface PapelizSyncVisiblePlanLimits {
   // The note history in days; the months above are the same length in whole 30-day months.
   syncNoteHistoryDayCount: number
   syncAttachmentHistoryDayCount: number
-  syncConnectedDeviceLimit: number
+  syncConnectedDeviceLimit: PapelizSyncConnectedDeviceLimit
 }
 
 // A plan as the Sync page offers it before subscribing. The prices are part of the engine, not of this

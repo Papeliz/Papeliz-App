@@ -329,7 +329,7 @@ describe('the fake engine, as Turn on Sync and the Sync page drive it', () => {
     expect(describePapelizSyncPlanDetailLines(yearlyPlusOffer.syncVisiblePlanLimits)).toEqual([
       '100 GB of storage.',
       '20 synced vaults.',
-      'Up to 20 devices.',
+      'Unlimited devices.',
       'Files up to 1 GB each.',
       'Notes keep 12 months of version history.',
       'Attachments keep 2 weeks of version history.',

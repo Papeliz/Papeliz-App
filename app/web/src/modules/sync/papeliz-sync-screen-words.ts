@@ -11,6 +11,7 @@ import type {
   PapelizSyncVisiblePlanLimits,
   PapelizSyncWaitingReason,
 } from './papeliz-sync-engine-contract'
+import { papelizSyncUnlimitedConnectedDeviceLimit } from './papeliz-sync-engine-contract'
 
 // The words Papeliz Sync's screens use, kept apart from the screens so tests can read them.
 
@@ -196,7 +197,9 @@ export function describePapelizSyncPlanDetailLines(syncVisiblePlanLimits: Papeli
   return [
     `${formatPapelizSyncByteSize(syncStorageByteLimit)} of storage.`,
     `${syncedVaultLimit.toLocaleString('en-US')} synced ${syncedVaultLimit === 1 ? 'vault' : 'vaults'}.`,
-    `Up to ${syncConnectedDeviceLimit.toLocaleString('en-US')} ${syncConnectedDeviceLimit === 1 ? 'device' : 'devices'}.`,
+    syncConnectedDeviceLimit === papelizSyncUnlimitedConnectedDeviceLimit
+      ? 'Unlimited devices.'
+      : `Up to ${syncConnectedDeviceLimit.toLocaleString('en-US')} ${syncConnectedDeviceLimit === 1 ? 'device' : 'devices'}.`,
     `Files up to ${formatPapelizSyncByteSize(syncLargestFileByteLimit)} each.`,
     `Notes keep ${describePapelizSyncPlanHistoryLength(syncVisiblePlanLimits.syncNoteHistoryMonthCount, syncVisiblePlanLimits.syncNoteHistoryDayCount)} of version history.`,
     `Attachments keep ${describePapelizSyncPlanHistoryLength(0, syncVisiblePlanLimits.syncAttachmentHistoryDayCount)} of version history.`,

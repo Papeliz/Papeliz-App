@@ -109,7 +109,7 @@ describe('the plans', () => {
     syncNoteHistoryMonthCount: 12,
     syncNoteHistoryDayCount: 360,
     syncAttachmentHistoryDayCount: 14,
-    syncConnectedDeviceLimit: 20,
+    syncConnectedDeviceLimit: 'unlimited' as const,
   }
   const exampleFreePlanLimits = {
     syncStorageByteLimit: 10e6,
@@ -131,7 +131,7 @@ describe('the plans', () => {
     expect(describePapelizSyncPlanDetailLines(examplePaidPlanLimits)).toEqual([
       '100 GB of storage.',
       '5 synced vaults.',
-      'Up to 20 devices.',
+      'Unlimited devices.',
       'Files up to 1 GB each.',
       'Notes keep 12 months of version history.',
       'Attachments keep 2 weeks of version history.',
