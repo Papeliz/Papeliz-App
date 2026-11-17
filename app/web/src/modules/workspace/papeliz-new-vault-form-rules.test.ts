@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest'
+import type { PapelizSyncEngineSnapshot, PapelizSyncSignInReading } from '../sync/papeliz-sync-engine-contract'
 import {
   canPapelizSyncCarryNewVault,
   describePapelizNewVaultParentFolderPlace,
+  describePapelizNewVaultSyncAccountClosedLine,
   findPapelizNewVaultCreateBlock,
   isPapelizNewVaultSyncThisVaultOn,
   readPapelizNewVaultEncryptionChoice,
   readPapelizNewVaultFolderName,
   readPapelizNewVaultParentFolderName,
   readPapelizNewVaultPartsKind,
+  readPapelizNewVaultSyncSignInState,
   readPapelizNewVaultSyncVaultEncryptionChoice,
   type PapelizNewVaultCreateState,
   type PapelizNewVaultEncryptionPick,
@@ -26,6 +29,27 @@ const endToEndEncryptionPick: PapelizNewVaultEncryptionPick = {
   chosenNewVaultEncryptionKind: 'end-to-end',
   typedNewVaultPassphrase: 'correct horse battery',
   repeatedNewVaultPassphrase: 'correct horse battery',
+}
+
+function createTestSyncEngineSnapshot(syncSignIn: PapelizSyncSignInReading, isSyncAccountBanned = false): PapelizSyncEngineSnapshot {
+  return {
+    syncSignIn,
+    syncAccount: null,
+    isSyncPausedOnThisDevice: false,
+    syncWhatSyncsChoices: { isAssistantChatSyncOn: true, isAppSettingSyncOn: true },
+    syncLocalVaults: [],
+    syncLinkedLocalVaults: [],
+    syncNoteClashesToSettle: [],
+    syncAccountBan: isSyncAccountBanned ? { syncAccountBannedAt: null } : null,
+  }
+}
+
+const testSignedInReading: PapelizSyncSignInReading = {
+  syncSignInKind: 'signed-in',
+  papelizSyncAccountId: 'pzacct_test',
+  papelizSyncDeviceId: 'pzdev_test',
+  syncSignInEmailAddress: null,
+  syncSignInMethod: null,
 }
 
 const readyCreateState: PapelizNewVaultCreateState = {
@@ -50,17 +74,34 @@ describe('New Vault’s parts under Location', () => {
   })
 
   it('has "Sync This Vault" off while signed out, on once signed in, and off when switched off', () => {
-    expect(isPapelizNewVaultSyncThisVaultOn(false, null, 'standard')).toBe(false)
-    expect(isPapelizNewVaultSyncThisVaultOn(false, true, 'standard')).toBe(false)
-    expect(isPapelizNewVaultSyncThisVaultOn(true, null, 'standard')).toBe(true)
-    expect(isPapelizNewVaultSyncThisVaultOn(true, false, 'standard')).toBe(false)
+    expect(isPapelizNewVaultSyncThisVaultOn('not-signed-in', null, 'standard')).toBe(false)
+    expect(isPapelizNewVaultSyncThisVaultOn('not-signed-in', true, 'standard')).toBe(false)
+    expect(isPapelizNewVaultSyncThisVaultOn('signed-in', null, 'standard')).toBe(true)
+    expect(isPapelizNewVaultSyncThisVaultOn('signed-in', false, 'standard')).toBe(false)
+  })
+
+  it('reads a closed (banned) account apart from signed in and signed out', () => {
+    expect(readPapelizNewVaultSyncSignInState(createTestSyncEngineSnapshot(testSignedInReading))).toBe('signed-in')
+    expect(readPapelizNewVaultSyncSignInState(createTestSyncEngineSnapshot(testSignedInReading, true))).toBe('account-closed')
+    expect(readPapelizNewVaultSyncSignInState(createTestSyncEngineSnapshot({ syncSignInKind: 'signed-out' }))).toBe('not-signed-in')
+    expect(readPapelizNewVaultSyncSignInState(createTestSyncEngineSnapshot({ syncSignInKind: 'device-removed' }))).toBe('not-signed-in')
+    // A snapshot made outside the engine leaves the ban out, and reads as not closed.
+    const { syncAccountBan: _leftOutSyncAccountBan, ...snapshotWithoutBan } = createTestSyncEngineSnapshot(testSignedInReading, true)
+    expect(readPapelizNewVaultSyncSignInState(snapshotWithoutBan)).toBe('signed-in')
+  })
+
+  it('keeps "Sync This Vault" off on a closed account, even switched on, and says the account is closed', () => {
+    expect(isPapelizNewVaultSyncThisVaultOn('account-closed', null, 'standard')).toBe(false)
+    expect(isPapelizNewVaultSyncThisVaultOn('account-closed', true, 'standard')).toBe(false)
+    expect(readPapelizNewVaultSyncVaultEncryptionChoice(isPapelizNewVaultSyncThisVaultOn('account-closed', true, 'standard'), { newVaultEncryptionKind: 'standard' })).toBeNull()
+    expect(describePapelizNewVaultSyncAccountClosedLine('in this browser')).toBe('This Sync account is closed, so it stays in this browser.')
   })
 
   it('keeps "Sync This Vault" off for End-to-end, which Sync doesn’t carry yet', () => {
     expect(canPapelizSyncCarryNewVault('standard')).toBe(true)
     expect(canPapelizSyncCarryNewVault('end-to-end')).toBe(false)
-    expect(isPapelizNewVaultSyncThisVaultOn(true, null, 'end-to-end')).toBe(false)
-    expect(isPapelizNewVaultSyncThisVaultOn(true, true, 'end-to-end')).toBe(false)
+    expect(isPapelizNewVaultSyncThisVaultOn('signed-in', null, 'end-to-end')).toBe(false)
+    expect(isPapelizNewVaultSyncThisVaultOn('signed-in', true, 'end-to-end')).toBe(false)
   })
 
   it('turns Sync on with the kind picked under Encryption, End-to-end with the vault’s passphrase, or not at all', () => {

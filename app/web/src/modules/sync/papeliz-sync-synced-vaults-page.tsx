@@ -31,6 +31,7 @@ import {
   usePapelizSyncFlowStore,
   type PapelizSyncSignInFromClickOutcome,
 } from './papeliz-sync-flow-store'
+import { PapelizSyncAccountBannedPage, PapelizSyncAccountBannedStep } from './papeliz-sync-account-banned-step'
 import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links'
 import { usePapelizSyncClockTime } from './papeliz-sync-clock'
 import { usePapelizSyncSyncedVaultsPagePreviewStore, type PapelizSyncSyncedVaultsPageStep } from './papeliz-sync-synced-vaults-page-preview-store'
@@ -61,8 +62,9 @@ import {
 // a new folder or browser vault. One already on this device opens on click; one downloading shows how
 // far it is. An End-to-end vault asks its passphrase first, once on this device. A
 // downloaded vault keeps syncing; the "…" menu at the top right can make it a copy that won't sync,
-// after a warning. Refresh beside it reads the account and its vaults again. In development builds
-// its previewer can hold any step with a made-up account and vaults.
+// after a warning. Refresh beside it reads the account and its vaults again. A closed (banned) account
+// shows why and Sign Out, as the gear's Sync page does, and lists nothing to download. In development
+// builds its previewer can hold any step with a made-up account and vaults.
 
 type PapelizSyncDownloadPlace = 'folder-on-disk' | 'browser-vault-in-opfs'
 
@@ -88,6 +90,8 @@ export function readPapelizSyncSyncedVaultsPageStep(
   if (syncSignIn.syncSignInKind === 'device-removed') return 'device-removed'
   if (syncSignIn.syncSignInKind === 'waiting-for-sign-in-page') return 'waiting-for-sign-in'
   if (syncSignIn.syncSignInKind === 'signed-out') return 'signed-out'
+  // A closed account is refused every read and download; only Sign out still works.
+  if ((syncEngineSnapshot.syncAccountBan ?? null) !== null) return 'account-banned'
   if (syncAccount === null) return 'reading-account'
   const syncSubscriptionState = syncAccount.syncSubscriptionState
   // Read-only after a subscription ended still downloads; Free syncs with no subscription.
@@ -107,6 +111,9 @@ function PapelizSyncSyncedVaultsPageCenteredStep({ SyncedVaultsPageStepIcon, syn
     </div>
   )
 }
+
+// The closed account's step sits in the middle of the page's body, as the other steps do.
+const papelizSyncAccountBannedStepPlaceClassName = 'flex-1 justify-center px-2 pb-3'
 
 function PapelizSyncSyncedVaultsPageStepText({ children }: { children: ReactNode }) {
   return <p className="max-w-[310px] text-[12.5px] leading-[1.5] text-papeliz-ink-muted">{children}</p>
@@ -505,6 +512,15 @@ export function PapelizSyncSyncedVaultsPage({
       )
       syncedVaultsPagePrimaryAction = { primaryActionLabel: 'See Plans', onPrimaryActionSelect: requestPapelizSettingsGearSyncPage }
       break
+    case 'account-banned':
+      // The gear's Sync page's words and Sign Out; the footer keeps only Close.
+      syncedVaultsPageBody =
+        papelizSyncEngine === null ? (
+          <PapelizSyncAccountBannedStep isSignOutRunning={false} signOutFailureWords={null} onSignOutClick={() => undefined} accountBannedStepClassName={papelizSyncAccountBannedStepPlaceClassName} />
+        ) : (
+          <PapelizSyncAccountBannedPage papelizSyncEngine={papelizSyncEngine} accountBannedStepClassName={papelizSyncAccountBannedStepPlaceClassName} />
+        )
+      break
     case 'synced-vault-list': {
       if (accountVaultsOutcome === null) {
         syncedVaultsPageBody = <PapelizSyncLoadingLine>Reading your synced vaults…</PapelizSyncLoadingLine>
@@ -806,9 +822,10 @@ export function PapelizSyncSyncedVaultsPage({
   }
 
   const isSyncDownloadOptionsButtonShown = isSyncedVaultListShown && accountVaultsToDownload.length > 0
-  // Refresh shows once signed in (not beside Try again when the vaults couldn't be read); its icon turns
-  // while the account or its vaults are read.
-  const isSyncedVaultsRefreshButtonShown = !papelizSyncSyncedVaultsPageStepsBeforeSignIn.has(syncedVaultsPageStep) && accountVaultsOutcome?.syncActionOutcome !== 'failed'
+  // Refresh shows once signed in (not beside Try again when the vaults couldn't be read, nor for a closed
+  // account, which can't read them); its icon turns while the account or its vaults are read.
+  const isSyncedVaultsRefreshButtonShown =
+    !papelizSyncSyncedVaultsPageStepsBeforeSignIn.has(syncedVaultsPageStep) && syncedVaultsPageStep !== 'account-banned' && accountVaultsOutcome?.syncActionOutcome !== 'failed'
   const isSyncedVaultsRefreshTurning = isSyncAccountRefreshRunning || syncedVaultsPageStep === 'reading-account' || (isSyncedVaultListShown && accountVaultsOutcome === null)
   // The sign-in the button started counts only while the page still waits on signing in.
   const isSignInStepShown = syncedVaultsPageStep === 'signed-out' || syncedVaultsPageStep === 'device-removed' || syncedVaultsPageStep === 'waiting-for-sign-in'

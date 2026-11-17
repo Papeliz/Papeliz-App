@@ -1,4 +1,4 @@
-import { Ban, Check, CirclePause, CloudOff, FolderOpen, History, Lock, LogOut, Play, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { Check, CirclePause, CloudOff, FolderOpen, History, Lock, Play, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
@@ -14,7 +14,8 @@ import type {
   PapelizSyncWhatSyncsChoices,
 } from './papeliz-sync-engine-contract'
 import { PapelizSyncEngineGate } from './papeliz-sync-engine-gate'
-import { rememberPapelizSyncUsedOnThisDevice } from './papeliz-sync-engine-store'
+import { PapelizSyncAccountBannedPage } from './papeliz-sync-account-banned-step'
+import { usePapelizSyncOverStorageNoticeShown } from './papeliz-sync-over-storage-notice'
 import {
   cancelPapelizSyncSignIn,
   canPapelizSyncAccountSync,
@@ -53,7 +54,6 @@ import {
   describePapelizSyncTimeAgo,
   describePapelizSyncVaultHistoryDeletion,
   formatPapelizSyncByteSize,
-  papelizSyncAccountBannedWords,
   papelizSyncMissingFilesDialogWords,
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncVaultEncryptionKindReaderLines,
@@ -73,7 +73,7 @@ import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-syn
 // Now, this vault's switch (turning it on opens Turn on Sync, which asks Standard or End-to-end) and
 // whether it syncs automatically, the synced vaults with their kinds and Version History, what
 // syncs, storage with Free Up Space, Old versions and Pause on this device, with what to do when storage is
-// full (Free Up Space, and Change Plan or See Plans), a payment failed, the subscription ended or an
+// full (Free Up Space and See Plans), a payment failed, the subscription ended or an
 // End-to-end vault is locked here. It opens on Settings once signed in, on Plans otherwise, or when a plan
 // in the address asks. A closed (banned) account has no tabs: only why, and Sign Out.
 
@@ -150,58 +150,6 @@ function PapelizSyncCenteredStep({ SyncStepIcon, syncStepTitle, children }: { Sy
       <p className="text-[15px] font-semibold">{syncStepTitle}</p>
       {children}
     </div>
-  )
-}
-
-// A closed (banned) account, in place of both tabs: why, with Terms opening the Terms' Chargebacks
-// section, and Sign Out. No plans, no Subscribe, no Sign In Again and nothing to retry.
-export function PapelizSyncAccountBannedStep({
-  isSignOutRunning,
-  signOutFailureWords,
-  onSignOutClick,
-}: {
-  isSignOutRunning: boolean
-  signOutFailureWords: string | null
-  onSignOutClick: () => void
-}) {
-  const accountBannedWords = papelizSyncAccountBannedWords
-  return (
-    <PapelizSyncCenteredStep SyncStepIcon={Ban} syncStepTitle={accountBannedWords.bannedTitle}>
-      <PapelizSyncPageText className="max-w-[280px]">
-        {accountBannedWords.bannedReasonBeforeTermsLink}
-        <a href={accountBannedWords.bannedTermsChargebacksUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-papeliz-blue hover:underline">
-          {accountBannedWords.bannedTermsLinkLabel}
-        </a>
-        {`${accountBannedWords.bannedReasonAfterTermsLink} ${accountBannedWords.bannedSyncedCopyDeletedSentence} ${accountBannedWords.bannedNotesStaySentence}`}
-      </PapelizSyncPageText>
-      <PapelizPillButton pillButtonVariant="gray" pillButtonSize="small" disabled={isSignOutRunning} onClick={onSignOutClick}>
-        <LogOut className="size-3.5" aria-hidden="true" />
-        {accountBannedWords.signOutButtonLabel}
-      </PapelizPillButton>
-      {signOutFailureWords !== null && <PapelizSyncFailureLine className="max-w-[280px]">{signOutFailureWords}</PapelizSyncFailureLine>}
-    </PapelizSyncCenteredStep>
-  )
-}
-
-// The closed account's step with Sign Out working: what Sync kept on this device goes, the notes stay,
-// and the next start no longer loads Sync.
-function PapelizSyncAccountBannedPage({ papelizSyncEngine }: { papelizSyncEngine: PapelizSyncEngine }) {
-  const [isSignOutRunning, setIsSignOutRunning] = useState(false)
-  const [signOutFailureWords, setSignOutFailureWords] = useState<string | null>(null)
-  return (
-    <PapelizSyncAccountBannedStep
-      isSignOutRunning={isSignOutRunning}
-      signOutFailureWords={signOutFailureWords}
-      onSignOutClick={() => {
-        setIsSignOutRunning(true)
-        setSignOutFailureWords(null)
-        void papelizSyncEngine.signOutOfSync().then((signOutOutcome) => {
-          setIsSignOutRunning(false)
-          if (signOutOutcome.syncActionOutcome === 'done') rememberPapelizSyncUsedOnThisDevice(false)
-          else setSignOutFailureWords(describePapelizSyncActionFailureNow(signOutOutcome))
-        })
-      }}
-    />
   )
 }
 
@@ -288,11 +236,8 @@ function PapelizSyncOnState({
       ? accountVaultsOutcome.syncActionDoneValue.find((accountVault) => accountVault.papelizSyncVaultId === openVaultSyncedVaultId)
       : undefined
   const syncVisiblePlanLimits = syncAccount.syncVisiblePlanLimits
-  const isOverStorage =
-    (syncVisiblePlanLimits !== null && syncAccount.syncStorageUsedByteLength >= syncVisiblePlanLimits.syncStorageByteLimit) ||
-    syncEngineSnapshot.syncLocalVaults.some(
-      (syncLocalVault) => syncLocalVault.syncVaultStatus.syncStatusKind === 'waiting' && syncLocalVault.syncVaultStatus.syncWaitingReason === 'over-storage',
-    )
+  // From the account's storage numbers, so it stays up after a delete lands at full storage.
+  const isOverStorage = usePapelizSyncOverStorageNoticeShown(papelizSyncEngine, syncAccount, syncEngineSnapshot.syncLocalVaults)
   const openVaultStatusDescription =
     openVaultSyncReading === undefined
       ? null
@@ -400,13 +345,10 @@ function PapelizSyncOnState({
           syncPageNoticeAction={
             <>
               {isFreeUpSpaceOffered && freeUpSpaceButton}
-              {syncAccount.syncPlanName === 'free' ? (
-                <PapelizPillButton pillButtonVariant="line" pillButtonSize="small" onClick={onSyncPlansTabShow}>
-                  See Plans
-                </PapelizPillButton>
-              ) : (
-                <PapelizSyncManageSubscriptionButton papelizSyncEngine={papelizSyncEngine} manageButtonLabel="Change Plan" />
-              )}
+              {/* Every plan's bigger plans are on the Plans tab, where a paid plan changes plan too. */}
+              <PapelizPillButton pillButtonVariant="line" pillButtonSize="small" onClick={onSyncPlansTabShow}>
+                See Plans
+              </PapelizPillButton>
             </>
           }
         >

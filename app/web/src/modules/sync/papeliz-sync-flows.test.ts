@@ -835,6 +835,35 @@ describe('Synced Vaults on the start page', () => {
     expect(readStepFor({ syncPlanName: null, syncSubscriptionState: 'not-subscribed' })).toBe('no-subscription')
     expect(readStepFor({ syncPlanName: 'standard', syncSubscriptionState: 'ended-held' })).toBe('subscription-held')
   })
+
+  it('shows a closed (banned) account as closed, before reading its account or vaults, on any plan', () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'account-banned' })
+    const syncEngineSnapshot = papelizSyncFakeEngine.getSyncEngineSnapshot()
+    expect(readPapelizSyncSyncedVaultsPageStep(true, 'in-this-build', syncEngineSnapshot)).toBe('account-banned')
+    expect(readPapelizSyncSyncedVaultsPageStep(true, 'in-this-build', { ...syncEngineSnapshot, syncAccount: null })).toBe('account-banned')
+    // Signed out of it, the page asks a sign-in again.
+    expect(readPapelizSyncSyncedVaultsPageStep(true, 'in-this-build', { ...syncEngineSnapshot, syncSignIn: { syncSignInKind: 'signed-out' } })).toBe('signed-out')
+  })
+})
+
+describe('the over-storage scenario', () => {
+  it('lands a delete at full storage: the vault shows synced, the account stays over, and the next save waits again', () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'over-storage' })
+    attachTestVaultToFakeEngine(papelizSyncFakeEngine, 'vault-a', 'Field Notes')
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.syncVaultStatus).toMatchObject({ syncStatusKind: 'waiting', syncWaitingReason: 'over-storage' })
+    const syncAccountBefore = papelizSyncFakeEngine.getSyncEngineSnapshot().syncAccount
+    papelizSyncFakeEngine.reportSyncVaultEntryMovedToTrash('vault-a', 'Garden.md', '.trash/Garden.md')
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.syncVaultStatus).toMatchObject({ syncStatusKind: 'synced' })
+    const syncAccountAfter = papelizSyncFakeEngine.getSyncEngineSnapshot().syncAccount
+    if (syncAccountBefore === null || syncAccountAfter?.syncVisiblePlanLimits == null) throw new Error('The over-storage scenario is signed in on a plan')
+    expect(syncAccountAfter.syncStorageUsedByteLength).toBeGreaterThan(syncAccountBefore.syncStorageUsedByteLength)
+    expect(syncAccountAfter.syncStorageUsedByteLength).toBeGreaterThan(syncAccountAfter.syncVisiblePlanLimits.syncStorageByteLimit)
+    // The trash's record, saved right after, goes up with the delete.
+    papelizSyncFakeEngine.reportSyncVaultFileSaved('vault-a', '.papeliz/trash-origins.json')
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.syncVaultStatus).toMatchObject({ syncStatusKind: 'synced' })
+    papelizSyncFakeEngine.reportSyncVaultFileSaved('vault-a', 'Plan.md')
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.syncVaultStatus).toMatchObject({ syncStatusKind: 'waiting', syncWaitingReason: 'over-storage' })
+  })
 })
 
 describe('a closed (banned) account', () => {

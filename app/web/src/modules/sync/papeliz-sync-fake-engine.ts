@@ -39,6 +39,7 @@ import type {
 } from './papeliz-sync-engine-contract'
 import { papelizSyncUnlimitedConnectedDeviceLimit, readPapelizSyncPlanChangeDirection } from './papeliz-sync-engine-contract'
 import { isPapelizSyncPassphraseLongEnough } from './papeliz-sync-screen-words'
+import { isVaultRelativePathInsideFolder, papelizVaultSettingsFolderName } from '../vault/papeliz-vault-relative-paths'
 
 // A stand-in for the Papeliz Sync engine that keeps everything in memory and talks to no server,
 // for the screens' tests and for the dev server's switch (papeliz-sync-engine-store.ts, dev builds
@@ -116,6 +117,9 @@ const papelizSyncFakeEngineScenariosSyncingEveryOpenVault: ReadonlySet<PapelizSy
   'files-missing',
   'account-banned',
 ])
+
+// What a one-file delete rebuilds of a 10,000-file vault's master file, in bytes.
+const papelizSyncFakeEngineDeletePagesByteLength = 4_955
 
 // The files the `files-missing` scenario's open vault is missing here.
 const papelizSyncFakeEngineMissingFileCount = 14
@@ -412,6 +416,9 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   private readonly fakeWaitingForSyncNowFileCountsByVaultId = new Map<string, number>()
   // When Sync Now last went, by its synced vault: it syncs even when nothing changed.
   private readonly fakeSyncNowAtsBySyncVaultId = new Map<string, number>()
+  // The `over-storage` scenario's vaults whose delete landed at full storage: they show synced, the
+  // account stays over its storage, and the next save waits again.
+  private readonly fakeOverStorageDeleteLandedSyncVaultIds = new Set<string>()
   // `syncing-soon` waits past the hidden limit until then.
   private readonly fakeSyncingSoonUntil: number
   // Version history: when the fake started (its first versions count back from then), the versions
@@ -647,7 +654,8 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     if (
       this.fakeEngineScenario === 'over-storage' &&
       fakeSyncAccount?.syncVisiblePlanLimits != null &&
-      fakeSyncAccount.syncStorageUsedByteLength >= fakeSyncAccount.syncVisiblePlanLimits.syncStorageByteLimit
+      fakeSyncAccount.syncStorageUsedByteLength >= fakeSyncAccount.syncVisiblePlanLimits.syncStorageByteLimit &&
+      !this.fakeOverStorageDeleteLandedSyncVaultIds.has(papelizSyncVaultId)
     ) {
       return { syncStatusKind: 'waiting', syncWaitingFileCount: 3, syncWaitingReason: 'over-storage', syncResumesAt: null }
     }
@@ -1338,6 +1346,11 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   reportSyncVaultFileSaved(papelizVaultId: string, vaultFileRelativePath: string): void {
     this.fakeEngineCallNames.push('reportSyncVaultFileSaved')
     this.fakeReportedSyncVaultFileSaves.push({ papelizVaultId, vaultFileRelativePath })
+    // At full storage a note or attachment saved has nothing to upload into, so the vault waits again.
+    // Papeliz's own small files (the trash's record, say) go up with the delete they follow.
+    const savedSyncVaultId = this.findFakeLocalSyncVaultId(papelizVaultId)
+    const isPapelizSettingsFileSaved = isVaultRelativePathInsideFolder(vaultFileRelativePath, papelizVaultSettingsFolderName)
+    if (savedSyncVaultId !== null && !isPapelizSettingsFileSaved && this.fakeOverStorageDeleteLandedSyncVaultIds.delete(savedSyncVaultId)) this.refreshFakeLocalVaultStatuses()
     if (this.fakeSyncVaultSyncModesByVaultId.get(papelizVaultId) !== 'when-pressed') return
     this.fakeWaitingForSyncNowFileCountsByVaultId.set(papelizVaultId, (this.fakeWaitingForSyncNowFileCountsByVaultId.get(papelizVaultId) ?? 0) + 1)
     this.refreshFakeLocalVaultStatuses()
@@ -1356,6 +1369,20 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   reportSyncVaultEntryMovedToTrash(papelizVaultId: string, vaultEntryRelativePath: string, vaultTrashRelativePath: string): void {
     this.fakeEngineCallNames.push('reportSyncVaultEntryMovedToTrash')
     this.fakeReportedSyncVaultEntryTrashMoves.push({ papelizVaultId, vaultEntryRelativePath, vaultTrashRelativePath })
+    // At full storage a delete still lands, its rebuilt master-file page (about 5 KB) taking the account
+    // a little further over its storage; the vault shows synced until the next save waits again.
+    const trashedSyncVaultId = this.findFakeLocalSyncVaultId(papelizVaultId)
+    const fakeSyncAccount = this.fakeEngineSnapshot.syncAccount
+    if (this.fakeEngineScenario !== 'over-storage' || trashedSyncVaultId === null || fakeSyncAccount === null || this.isFakeAccountBanned()) return
+    this.fakeOverStorageDeleteLandedSyncVaultIds.add(trashedSyncVaultId)
+    this.addFakeVaultHistoryVersion(trashedSyncVaultId, { syncVaultVersionChangedFileCount: 1 })
+    this.changeFakeAccount({ syncStorageUsedByteLength: fakeSyncAccount.syncStorageUsedByteLength + papelizSyncFakeEngineDeletePagesByteLength })
+    this.refreshFakeLocalVaultStatuses()
+  }
+
+  // The synced vault an attached vault here syncs with, or null when it doesn't sync.
+  private findFakeLocalSyncVaultId(papelizVaultId: string): string | null {
+    return this.fakeEngineSnapshot.syncLocalVaults.find((syncLocalVault) => syncLocalVault.papelizVaultId === papelizVaultId)?.papelizSyncVaultId ?? null
   }
 
   async sendWaitingSyncChangesNow(): Promise<void> {

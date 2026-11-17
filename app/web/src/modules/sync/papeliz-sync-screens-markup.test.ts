@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links'
-import { PapelizSyncAccountBannedStep } from './papeliz-sync-page'
+import { PapelizSyncAccountBannedStep } from './papeliz-sync-account-banned-step'
 import { PapelizSyncPlanCard } from './papeliz-sync-plan-offers'
 import { isPapelizSyncSyncedVaultsPageFooterShown, PapelizSyncSyncedVaultsSignInStep } from './papeliz-sync-synced-vaults-page'
 import { PapelizSyncVaultSyncModeRow } from './papeliz-sync-vault-sync-mode-and-sync-now'
@@ -37,7 +37,7 @@ describe('Synced Vaults before sign-in', () => {
     for (const syncedVaultsPageStep of ['waiting-for-fetch', 'signed-out', 'device-removed', 'waiting-for-sign-in'] as const) {
       expect(isPapelizSyncSyncedVaultsPageFooterShown(syncedVaultsPageStep)).toBe(false)
     }
-    for (const syncedVaultsPageStep of ['engine-not-loaded', 'reading-account', 'no-subscription', 'subscription-held', 'synced-vault-list'] as const) {
+    for (const syncedVaultsPageStep of ['engine-not-loaded', 'reading-account', 'no-subscription', 'subscription-held', 'account-banned', 'synced-vault-list'] as const) {
       expect(isPapelizSyncSyncedVaultsPageFooterShown(syncedVaultsPageStep)).toBe(true)
     }
   })

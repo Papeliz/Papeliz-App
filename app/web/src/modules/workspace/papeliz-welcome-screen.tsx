@@ -1,4 +1,4 @@
-import { AppWindow, BookOpen, CloudCheck, CloudDownload, Code, Download, Ellipsis, Eye, EyeOff, FolderOpen, FolderPlus, HardDrive, History, KeyRound, LayoutTemplate, Lock, Pencil, RefreshCw, RotateCcw, Search, Trash2, type LucideIcon } from 'lucide-react'
+import { AppWindow, Ban, BookOpen, CloudCheck, CloudDownload, Code, Download, Ellipsis, Eye, EyeOff, FolderOpen, FolderPlus, HardDrive, History, KeyRound, LayoutTemplate, Lock, Pencil, RefreshCw, RotateCcw, Search, Trash2, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { PapelizDesktopWindowControls, usePapelizDesktopWindowBarDragHandlers } from '../desktop/papeliz-desktop-window-controls'
@@ -6,6 +6,7 @@ import { isPapelizSyncEngineInThisBuild } from 'virtual:papeliz-sync-engine-avai
 import { isPapelizSyncUsedOnThisDevice, readPapelizSyncDevFakeEngineScenarioText, usePapelizSyncEngineSnapshot, usePapelizSyncEngineStore } from '../sync/papeliz-sync-engine-store'
 import { PapelizSyncStartScreenDownloadProgressLines, readPapelizSyncStartScreenDownloadPercent } from '../sync/papeliz-sync-start-screen-download-progress'
 import { returnPapelizSyncSyncedVaultsPageToLive, usePapelizSyncSyncedVaultsPagePreviewStore } from '../sync/papeliz-sync-synced-vaults-page-preview-store'
+import { papelizSyncAccountBannedWords } from '../sync/papeliz-sync-screen-words'
 import { takePapelizTemplateGalleryIdFromAddress } from '../template-gallery/papeliz-template-gallery-address-request'
 import { returnPapelizTemplateGalleryPageToLive, usePapelizTemplateGalleryPagePreviewStore } from '../template-gallery/papeliz-template-gallery-page-preview-store'
 import { waitToTurnPapelizSyncOnForNewVault } from '../sync/papeliz-sync-new-vault-turn-on'
@@ -71,7 +72,7 @@ import { downloadPapelizBrowserVaultBackupFromClick } from './papeliz-browser-va
 import { PapelizBrowserVaultNameDialog } from './papeliz-browser-vault-name-dialog'
 import { PapelizNewVaultForm, type PapelizNewVaultConfirmDetails, type PapelizNewVaultPlace } from './papeliz-new-vault-form'
 import { PapelizEndToEndVaultUnlockPanel, type PapelizEndToEndVaultUnlockReason } from './papeliz-end-to-end-vault-unlock-panel'
-import { readPapelizRecentVaultSyncedVaultIds } from './papeliz-recent-vault-sync-badges'
+import { readPapelizRecentVaultSyncBadgeKind, readPapelizRecentVaultSyncBadges, type PapelizRecentVaultSyncBadgeKind } from './papeliz-recent-vault-sync-badges'
 import {
   describePapelizVaultEncryptionFailureMessage,
   papelizEndToEndVaultBadgeColorClassName,
@@ -129,16 +130,21 @@ const papelizVaultRowEndTimeClassName =
 const papelizVaultRowEndButtonsClassName =
   'flex items-center transition-opacity duration-150 md:pointer-fine:col-start-1 md:pointer-fine:row-start-1 md:pointer-fine:opacity-0 md:pointer-fine:group-focus-within:opacity-100 md:pointer-fine:group-hover:opacity-100'
 
-// The words under a vault's name: where it's kept, whether it syncs (where Sync is in the build), and
+// The words under a vault's name: where it's kept, whether it syncs (where Sync is in the build: Sync,
+// Sync closed for a closed account's vault, or Local), and
 // for an End-to-end vault its badge and whether this device remembers its key. Each has a tooltip; a
 // vault row's button says them all to screen readers and shows them on keyboard focus. A Standard
 // vault has no encryption badge: its files aren't encrypted.
-type PapelizVaultRowWordKind = 'browser-storage' | 'folder-storage' | 'sync' | 'end-to-end-encryption' | 'remembered' | 'local'
+type PapelizVaultRowWordKind = 'browser-storage' | 'folder-storage' | PapelizRecentVaultSyncBadgeKind | 'end-to-end-encryption' | 'remembered'
 
 const papelizVaultRowWordTooltips: Record<PapelizVaultRowWordKind, { vaultRowWordTitle: string; vaultRowWordTooltipText: string }> = {
   'browser-storage': { vaultRowWordTitle: 'Browser Storage', vaultRowWordTooltipText: 'Kept inside this browser. Download backups, since a browser can clear it.' },
   'folder-storage': { vaultRowWordTitle: 'Folder Storage', vaultRowWordTooltipText: 'Kept in a folder on this device.' },
   sync: { vaultRowWordTitle: 'Sync', vaultRowWordTooltipText: 'Kept in sync with your other devices through Papeliz Sync.' },
+  'sync-closed': {
+    vaultRowWordTitle: papelizSyncAccountBannedWords.statusBarWord,
+    vaultRowWordTooltipText: `${papelizSyncAccountBannedWords.bannedTitle}. ${papelizSyncAccountBannedWords.bannedNotesStaySentence}`,
+  },
   'end-to-end-encryption': {
     vaultRowWordTitle: papelizEndToEndVaultBadgeWords,
     vaultRowWordTooltipText: 'Encrypted on this device with your passphrase. Only you can read it, and Papeliz can’t recover the passphrase.',
@@ -147,12 +153,12 @@ const papelizVaultRowWordTooltips: Record<PapelizVaultRowWordKind, { vaultRowWor
   local: { vaultRowWordTitle: 'Local', vaultRowWordTooltipText: 'Only on this device. It doesn’t sync.' },
 }
 
-// A vault row's words, in order: where it's kept, then (where Sync is in the build) Sync or Local, then
-// an End-to-end vault's badge and Remembered. `isRecentVaultSynced` is undefined where there are no
-// sync badges.
-function listVaultRowWordKinds(recentVault: PapelizStartScreenRecentVault, isRecentVaultSynced: boolean | undefined): PapelizVaultRowWordKind[] {
+// A vault row's words, in order: where it's kept, then (where Sync is in the build) Sync, Sync closed or
+// Local, then an End-to-end vault's badge and Remembered. `recentVaultSyncBadgeKind` is undefined where
+// there are no sync badges.
+function listVaultRowWordKinds(recentVault: PapelizStartScreenRecentVault, recentVaultSyncBadgeKind: PapelizRecentVaultSyncBadgeKind | undefined): PapelizVaultRowWordKind[] {
   const vaultRowWordKinds: PapelizVaultRowWordKind[] = [recentVault.papelizRecentVaultKind === 'browser-vault-in-opfs' ? 'browser-storage' : 'folder-storage']
-  if (isRecentVaultSynced !== undefined) vaultRowWordKinds.push(isRecentVaultSynced ? 'sync' : 'local')
+  if (recentVaultSyncBadgeKind !== undefined) vaultRowWordKinds.push(recentVaultSyncBadgeKind)
   if (isPapelizRecentVaultEndToEnd(recentVault)) {
     vaultRowWordKinds.push('end-to-end-encryption')
     if (recentVault.papelizRecentVaultEncryption?.isVaultEncryptionKeyRememberedOnThisDevice === true) vaultRowWordKinds.push('remembered')
@@ -293,10 +299,19 @@ function PapelizWelcomeAction({
   )
 }
 
-// A recent vault's sync badge after where it's kept: "Sync" (green), or "Local" (orange) for a vault
+// A recent vault's sync badge after where it's kept: "Sync" (green), "Sync closed" (red, with the
+// closed sign) for a vault that synced with an account that was closed, or "Local" (orange) for a vault
 // that doesn't sync (a copy that won't sync among them).
-function PapelizRecentVaultSyncBadge({ isRecentVaultSynced }: { isRecentVaultSynced: boolean }) {
-  if (!isRecentVaultSynced) {
+function PapelizRecentVaultSyncBadge({ recentVaultSyncBadgeKind }: { recentVaultSyncBadgeKind: PapelizRecentVaultSyncBadgeKind }) {
+  if (recentVaultSyncBadgeKind === 'sync-closed') {
+    return (
+      <PapelizVaultRowWord vaultRowWordKind="sync-closed" className={joinPapelizClassNames(papelizVaultRowBadgeClassName, 'bg-papeliz-callout-red-ground text-papeliz-callout-red-ink')}>
+        <Ban className="size-3" aria-hidden="true" />
+        {papelizVaultRowWordTooltips['sync-closed'].vaultRowWordTitle}
+      </PapelizVaultRowWord>
+    )
+  }
+  if (recentVaultSyncBadgeKind === 'local') {
     return (
       <PapelizVaultRowWord vaultRowWordKind="local" className={joinPapelizClassNames(papelizVaultRowBadgeClassName, 'bg-papeliz-callout-orange-ground text-papeliz-callout-orange-ink')}>
         Local
@@ -688,14 +703,14 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     if (isPapelizSyncExpectedOnThisDevice) void loadPapelizSyncEngine()
   }, [isSyncedVaultsActionShown, startScreenEyePreview, isPapelizSyncExpectedOnThisDevice, loadPapelizSyncEngine])
 
-  // Once the engine has loaded: which recent vaults sync ("Sync" on their row, while signed in; "Local"
-  // otherwise), and the first downloads closing the tab left unfinished, picked up once the list is
-  // read. A build without Sync shows neither badge.
+  // Once the engine has loaded: which recent vaults sync ("Sync" on their row, while signed in; "Sync
+  // closed" while signed in to a closed account; "Local" otherwise), and the first downloads closing the
+  // tab left unfinished, picked up once the list is read. A build without Sync shows neither badge.
   const syncEngineReading = usePapelizSyncEngineSnapshot()
   const loadedSyncEngine = syncEngineReading?.papelizSyncEngine ?? null
   const syncEngineSnapshot = syncEngineReading?.syncEngineSnapshot ?? null
-  const recentVaultSyncedVaultIds = useMemo(
-    () => (isSyncedVaultsActionShown ? readPapelizRecentVaultSyncedVaultIds({ isPapelizSyncExpectedOnThisDevice, syncEngineSnapshot }) : null),
+  const recentVaultSyncBadges = useMemo(
+    () => (isSyncedVaultsActionShown ? readPapelizRecentVaultSyncBadges({ isPapelizSyncExpectedOnThisDevice, syncEngineSnapshot }) : null),
     [isSyncedVaultsActionShown, isPapelizSyncExpectedOnThisDevice, syncEngineSnapshot],
   )
   const unfinishedSyncDownloadVaultIdsText =
@@ -1555,10 +1570,8 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                             const syncStartScreenDownload = syncStartScreenDownloadsByVaultId[recentVault.papelizVaultId]
                             const isSyncDownloadStopped = syncStartScreenDownload?.syncStartScreenDownloadStage === 'stopped'
                             const syncDownloadPercent = syncStartScreenDownload === undefined ? null : readPapelizSyncStartScreenDownloadPercent(syncStartScreenDownload)
-                            const vaultRowWordKinds = listVaultRowWordKinds(
-                              recentVault,
-                              recentVaultSyncedVaultIds === null ? undefined : recentVaultSyncedVaultIds.has(recentVault.papelizVaultId),
-                            )
+                            const recentVaultSyncBadgeKind = recentVaultSyncBadges === null ? undefined : readPapelizRecentVaultSyncBadgeKind(recentVaultSyncBadges, recentVault.papelizVaultId)
+                            const vaultRowWordKinds = listVaultRowWordKinds(recentVault, recentVaultSyncBadgeKind)
                             const vaultRowWordsDescriptionId = `papeliz-recent-vault-row-words-${recentVault.papelizVaultId}`
                             return (
                               <li
@@ -1604,7 +1617,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                                     {syncStartScreenDownload === undefined ? (
                                       <span data-papeliz-vault-row-words className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-papeliz-ink-subtle">
                                         <PapelizRecentVaultPlace recentVault={recentVault} />
-                                        {recentVaultSyncedVaultIds !== null && <PapelizRecentVaultSyncBadge isRecentVaultSynced={recentVaultSyncedVaultIds.has(recentVault.papelizVaultId)} />}
+                                        {recentVaultSyncBadgeKind !== undefined && <PapelizRecentVaultSyncBadge recentVaultSyncBadgeKind={recentVaultSyncBadgeKind} />}
                                         <PapelizRecentVaultEncryptionBadges recentVault={recentVault} />
                                         {/* On a phone the time sits on its own line here, so the name keeps the width. */}
                                         <span className="basis-full sm:hidden">{describeTimeSince(recentVault.papelizVaultLastOpenedAt)}</span>

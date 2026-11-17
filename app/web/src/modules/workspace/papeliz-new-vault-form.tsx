@@ -31,11 +31,13 @@ import {
   canPapelizSyncCarryNewVault,
   describePapelizNewVaultParentFolderPlace,
   findPapelizNewVaultCreateBlock,
+  describePapelizNewVaultSyncAccountClosedLine,
   isPapelizNewVaultSyncThisVaultOn,
   readPapelizNewVaultEncryptionChoice,
   readPapelizNewVaultFolderName,
   readPapelizNewVaultParentFolderName,
   readPapelizNewVaultPartsKind,
+  readPapelizNewVaultSyncSignInState,
   readPapelizNewVaultSyncVaultEncryptionChoice,
   type PapelizNewVaultEncryptionChoice,
   type PapelizNewVaultEncryptionPick,
@@ -505,7 +507,8 @@ export function PapelizNewVaultForm({
   const newVaultFreeFolderName = shownNewVaultFolderNameTakenReading?.newVaultFreeFolderName ?? null
 
   // Encryption, in every build, and "Sync This Vault" in a build with Sync. The switch is off until the
-  // person is signed in to Sync, then on unless they turn it off.
+  // person is signed in to Sync, then on unless they turn it off. A closed account keeps it off and says
+  // so, with no Sign In.
   const isPapelizSyncInThisBuild = useMemo(() => isPapelizSyncEngineInThisBuild || readPapelizSyncDevFakeEngineScenarioText() !== null, [])
   const newVaultPartsKind = readPapelizNewVaultPartsKind(areNewVaultEncryptionAndSyncPartsShown, isPapelizSyncInThisBuild)
   const [chosenNewVaultEncryptionKind, setChosenNewVaultEncryptionKind] = useState<PapelizVaultEncryptionKind>('standard')
@@ -520,11 +523,12 @@ export function PapelizNewVaultForm({
   useEffect(() => {
     if (newVaultPartsKind === 'encryption-and-sync-switch') void loadPapelizSyncEngine()
   }, [newVaultPartsKind, loadPapelizSyncEngine])
-  const isSignedInToSync = syncEngineReading?.syncEngineSnapshot.syncSignIn.syncSignInKind === 'signed-in'
+  const newVaultSyncSignInState = syncEngineReading === null ? 'not-signed-in' : readPapelizNewVaultSyncSignInState(syncEngineReading.syncEngineSnapshot)
+  const isSignedInToSync = newVaultSyncSignInState === 'signed-in'
   const [syncThisVaultSwitchPick, setSyncThisVaultSwitchPick] = useState<boolean | null>(null)
   const [isSyncSignInRunning, setIsSyncSignInRunning] = useState(false)
   const [syncSignInFailureWords, setSyncSignInFailureWords] = useState<string | null>(null)
-  const isSyncThisVaultOn = newVaultPartsKind === 'encryption-and-sync-switch' && isPapelizNewVaultSyncThisVaultOn(isSignedInToSync, syncThisVaultSwitchPick, chosenNewVaultEncryptionKind)
+  const isSyncThisVaultOn = newVaultPartsKind === 'encryption-and-sync-switch' && isPapelizNewVaultSyncThisVaultOn(newVaultSyncSignInState, syncThisVaultSwitchPick, chosenNewVaultEncryptionKind)
   const signInToSyncFromNewVault = () => {
     if (syncEngineReading === null) return
     setSyncSignInFailureWords(null)
@@ -864,6 +868,8 @@ export function PapelizNewVaultForm({
                     'Papeliz Sync didn’t load. Turn it on later in Settings › Sync.'
                   ) : syncEngineReading === null ? (
                     'Checking Sync…'
+                  ) : newVaultSyncSignInState === 'account-closed' ? (
+                    describePapelizNewVaultSyncAccountClosedLine(keptPlaceWords)
                   ) : !isSignedInToSync ? (
                     <>
                       Sign in to Sync to keep it on your other devices.{' '}
@@ -887,7 +893,7 @@ export function PapelizNewVaultForm({
                 onSyncSwitchToggle={() => setSyncThisVaultSwitchPick(!isSyncThisVaultOn)}
               />
             </div>
-            {blockedSyncSignInPageUrl !== null && !isSignedInToSync && <PapelizSyncSignInPageLinks syncSignInPageUrl={blockedSyncSignInPageUrl} signInLinksAlignment="from-left-edge" />}
+            {blockedSyncSignInPageUrl !== null && newVaultSyncSignInState === 'not-signed-in' && <PapelizSyncSignInPageLinks syncSignInPageUrl={blockedSyncSignInPageUrl} signInLinksAlignment="from-left-edge" />}
             {syncSignInFailureWords !== null && <PapelizNewVaultFailureLine>{syncSignInFailureWords}</PapelizNewVaultFailureLine>}
             {isSyncThisVaultOn && <p className="-mt-1.5 text-[11.5px] leading-snug text-papeliz-ink-subtle">{papelizSyncVaultNameReadableLine}</p>}
           </section>

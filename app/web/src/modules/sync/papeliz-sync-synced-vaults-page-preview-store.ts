@@ -12,6 +12,8 @@ export type PapelizSyncSyncedVaultsPageStep =
   | 'reading-account'
   | 'no-subscription'
   | 'subscription-held'
+  // Signed in to an account that was closed (a ban): why, and Sign Out. Nothing downloads.
+  | 'account-banned'
   | 'synced-vault-list'
 
 // What the Synced Vaults page shows while its previewer (development builds only,

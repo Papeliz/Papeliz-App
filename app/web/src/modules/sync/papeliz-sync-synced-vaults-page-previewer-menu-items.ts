@@ -1,4 +1,5 @@
 import {
+  Ban,
   CircleAlert,
   Cloud,
   CloudCheck,
@@ -68,6 +69,13 @@ const papelizSyncSyncedVaultsPagePreviewerChoices: ReadonlyArray<{
     SyncedVaultsPagePreviewChoiceIcon: TimerOff,
     previewSyncedVaultsPageStep: 'subscription-held',
     previewSyncSubscriptionState: 'ended-held',
+  },
+  {
+    syncedVaultsPagePreviewChoiceKey: 'account-banned',
+    syncedVaultsPagePreviewChoiceLabel: 'Account Closed',
+    SyncedVaultsPagePreviewChoiceIcon: Ban,
+    previewSyncedVaultsPageStep: 'account-banned',
+    previewSyncSubscriptionState: 'active',
   },
   {
     syncedVaultsPagePreviewChoiceKey: 'vault-list-reading',

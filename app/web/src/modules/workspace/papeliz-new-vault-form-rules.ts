@@ -1,5 +1,6 @@
-import type { PapelizSyncVaultEncryptionChoice } from '../sync/papeliz-sync-engine-contract'
+import type { PapelizSyncEngineSnapshot, PapelizSyncVaultEncryptionChoice } from '../sync/papeliz-sync-engine-contract'
 import { isPapelizSyncNewPassphraseReady } from '../sync/papeliz-sync-passphrase-fields'
+import { papelizSyncAccountBannedWords } from '../sync/papeliz-sync-screen-words'
 import { makePapelizNewVaultFolderNameFromVaultName, type PapelizNewVaultFolderNameTaken, type PapelizNewVaultParentFolder } from '../vault/papeliz-open-vault'
 import type { PapelizVaultEncryptionKind } from '../vault/papeliz-vault-encryption'
 
@@ -35,10 +36,31 @@ export function readPapelizNewVaultEncryptionChoice(newVaultEncryptionPick: Pape
   return { newVaultEncryptionKind: 'end-to-end', newEndToEndVaultPassphrase: newVaultEncryptionPick.typedNewVaultPassphrase }
 }
 
-// "Sync This Vault": off until the person is signed in to Sync, then on unless they switched it off.
-// Sync carries only a Standard vault in this version, so End-to-end keeps it off.
-export function isPapelizNewVaultSyncThisVaultOn(isSignedInToSync: boolean, syncThisVaultSwitchPick: boolean | null, chosenNewVaultEncryptionKind: PapelizVaultEncryptionKind): boolean {
-  return canPapelizSyncCarryNewVault(chosenNewVaultEncryptionKind) && isSignedInToSync && (syncThisVaultSwitchPick ?? true)
+// Where this device stands with Sync, for "Sync This Vault":
+// - `signed-in`: signed in to an account that can sync the new vault;
+// - `account-closed`: signed in to an account that was closed (a ban), which syncs nothing new, so the
+//   switch stays off and no Sign In is offered;
+// - `not-signed-in`: signed out, waiting on the sign-in page, or this device was removed.
+export type PapelizNewVaultSyncSignInState = 'signed-in' | 'account-closed' | 'not-signed-in'
+
+export function readPapelizNewVaultSyncSignInState(syncEngineSnapshot: PapelizSyncEngineSnapshot): PapelizNewVaultSyncSignInState {
+  if (syncEngineSnapshot.syncSignIn.syncSignInKind !== 'signed-in') return 'not-signed-in'
+  return (syncEngineSnapshot.syncAccountBan ?? null) === null ? 'signed-in' : 'account-closed'
+}
+
+// "Sync This Vault"'s line on a closed account: the Sync page's title for it, and where the vault stays.
+export function describePapelizNewVaultSyncAccountClosedLine(newVaultKeptPlaceWords: string): string {
+  return `${papelizSyncAccountBannedWords.bannedTitle}, so it stays ${newVaultKeptPlaceWords}.`
+}
+
+// "Sync This Vault": off until the person is signed in to an account that can sync, then on unless they
+// switched it off. Sync carries only a Standard vault in this version, so End-to-end keeps it off.
+export function isPapelizNewVaultSyncThisVaultOn(
+  newVaultSyncSignInState: PapelizNewVaultSyncSignInState,
+  syncThisVaultSwitchPick: boolean | null,
+  chosenNewVaultEncryptionKind: PapelizVaultEncryptionKind,
+): boolean {
+  return canPapelizSyncCarryNewVault(chosenNewVaultEncryptionKind) && newVaultSyncSignInState === 'signed-in' && (syncThisVaultSwitchPick ?? true)
 }
 
 export function canPapelizSyncCarryNewVault(chosenNewVaultEncryptionKind: PapelizVaultEncryptionKind): boolean {
