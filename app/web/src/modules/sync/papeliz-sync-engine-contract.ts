@@ -167,6 +167,16 @@ export type PapelizSyncSignInReading =
   // Its notes are untouched.
   | { syncSignInKind: 'device-removed' }
 
+// The signed-in account was closed because a payment was charged back (a ban). Every grant, sync,
+// fetch, checkout and plan change is then refused, and the synced copy is deleted 30 days after the
+// ban. The device keeps its session only so Sign out still works; its notes are untouched, and the app
+// works on without Sync. Only Papeliz can lift a ban.
+export interface PapelizSyncAccountBanReading {
+  // When the account was closed, as the service said; null when this device learnt of it only from a
+  // refusal.
+  syncAccountBannedAt: number | null
+}
+
 // How a synced vault's key is kept, chosen when Sync is turned on for it. Switching is only by Delete
 // from Sync, then turning Sync on again with the other kind. Either way the files are encrypted on the
 // device before upload, and the vault's name is readable by Papeliz.
@@ -223,6 +233,9 @@ export type PapelizSyncStatusReading =
   | { syncStatusKind: 'files-missing'; syncMissingFileCount: number }
   | { syncStatusKind: 'paused-on-this-device'; syncWaitingFileCount: number }
   | { syncStatusKind: 'subscription-ended'; syncReadOnlyUntil: number | null }
+  // The account was closed (PapelizSyncAccountBanReading): nothing syncs, nothing waits to, and nothing
+  // retries. The vault's files on this device are untouched.
+  | { syncStatusKind: 'account-banned' }
   | { syncStatusKind: 'locked' }
   | { syncStatusKind: 'signed-out' }
 
@@ -325,6 +338,9 @@ export interface PapelizSyncEngineSnapshot {
   // Every vault on this device that syncs, attached or not.
   syncLinkedLocalVaults: readonly PapelizSyncLinkedLocalVaultReading[]
   syncNoteClashesToSettle: readonly PapelizSyncNoteClashSummary[]
+  // Set while the signed-in account is closed (a ban): the screens then offer only Sign out. Left out by
+  // snapshots made outside the engine, which read as not closed.
+  syncAccountBan?: PapelizSyncAccountBanReading | null
 }
 
 // Notices the screens may show once; everything lasting is in the snapshot.
@@ -356,9 +372,11 @@ export type PapelizSyncEngineEvent =
 // - `changed-elsewhere`: another device changed the same thing first (the vault's passphrase, say).
 // - `standard-vaults-unavailable`: this Sync service keeps no Standard vault keys, so only End-to-end
 //   vaults sync on it.
+// - `account-banned`: the account was closed (PapelizSyncAccountBanReading); only Sign out still works.
 export type PapelizSyncActionFailureKind =
   | 'offline'
   | 'signed-out'
+  | 'account-banned'
   | 'fresh-sign-in-required'
   | 'locked'
   | 'subscription-required'

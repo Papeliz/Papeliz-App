@@ -110,6 +110,8 @@ function describeSyncStartScreenDownloadStop(syncLocalVault: PapelizSyncLocalVau
       return 'Can’t reach Sync.'
     case 'signed-out':
       return 'Signed out of Sync.'
+    case 'account-banned':
+      return 'This Sync account is closed.'
     // Unlock is in the gear's Synced vaults; the start page has the gear.
     case 'locked':
       return 'Locked. Unlock it in Settings › Sync.'

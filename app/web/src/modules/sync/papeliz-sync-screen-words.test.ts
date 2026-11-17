@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { PapelizSyncStatusReading, PapelizSyncVaultHistoryVersionReading } from './papeliz-sync-engine-contract'
 import {
   countPapelizSyncPassphraseCharacters,
+  describePapelizSyncAccountBannedText,
+  describePapelizSyncActionFailure,
   describePapelizSyncDay,
   describePapelizSyncFileCount,
   describePapelizSyncMissingFilesNotice,
@@ -30,6 +32,7 @@ import {
   isPapelizSyncNotJustNowFailure,
   isPapelizSyncPassphraseLongEnough,
   isPapelizSyncWaitingSyncingSoon,
+  papelizSyncAccountBannedWords,
   papelizSyncMissingFilesDialogWords,
   papelizSyncSyncingSoonTitle,
   papelizSyncSyncingSoonWord,
@@ -204,6 +207,7 @@ describe('the status bar', () => {
     })
     expect(describeStatus({ syncStatusKind: 'locked' })).toMatchObject({ syncStatusWord: 'Sync locked', isSyncStatusAttention: true })
     expect(describeStatus({ syncStatusKind: 'signed-out' })).toMatchObject({ syncStatusWord: 'Sync signed out', isSyncStatusAttention: true })
+    expect(describeStatus({ syncStatusKind: 'account-banned' })).toMatchObject({ syncStatusIconKind: 'closed', syncStatusWord: 'Sync closed', isSyncStatusAttention: true })
   })
 
   it('names why changes wait, and promises none are lost', () => {
@@ -245,6 +249,43 @@ describe('the status bar', () => {
 
   it('counts a first upload as it goes', () => {
     expect(describePapelizSyncStatusForStatusBar({ syncStatusKind: 'syncing', syncingFileCount: 1362 }, 120, 1482, testCurrentTime).syncStatusWord).toBe('Syncing 120 of 1,482…')
+  })
+})
+
+describe('a closed (banned) account', () => {
+  it('says it is closed, why, when the synced copy goes and that the notes stay, with Terms linking to its Chargebacks section', () => {
+    expect(describePapelizSyncAccountBannedText()).toBe(
+      'This Sync account is closed. A payment was charged back, which breaks the Terms. Its synced copy is deleted 30 days after it was closed. The notes on this device stay, and Papeliz keeps working without Sync.',
+    )
+    expect(papelizSyncAccountBannedWords.bannedTermsLinkLabel).toBe('Terms')
+    expect(papelizSyncAccountBannedWords.bannedTermsChargebacksUrl).toBe('https://papeliz.com/terms/#chargebacks')
+    expect(papelizSyncAccountBannedWords.signOutButtonLabel).toBe('Sign Out')
+  })
+
+  it('offers nothing to buy, sign in to again or retry, and names no price', () => {
+    const accountBannedSentences = [
+      ...Object.values(papelizSyncAccountBannedWords),
+      describePapelizSyncAccountBannedText(),
+      describePapelizSyncStatusForStatusBar({ syncStatusKind: 'account-banned' }, null, null, testCurrentTime).syncStatusTitle,
+    ]
+    for (const accountBannedSentence of accountBannedSentences) {
+      expect(accountBannedSentence).not.toMatch(/subscribe|sign in|try again|retry|sync now|\bplans?\b|\bprice|\$|€|£/i)
+    }
+  })
+
+  it('shows Sync closed in the status bar and says the notes stay', () => {
+    expect(describePapelizSyncStatusForStatusBar({ syncStatusKind: 'account-banned' }, null, null, testCurrentTime)).toEqual({
+      syncStatusIconKind: 'closed',
+      syncStatusWord: 'Sync closed',
+      syncStatusTitle: 'This Sync account is closed. The notes on this device stay; open Sync to see why.',
+      isSyncStatusAttention: true,
+    })
+  })
+
+  it('names an action refused for a closed account, with no time to try again', () => {
+    expect(
+      describePapelizSyncActionFailure({ syncActionOutcome: 'failed', syncActionFailureKind: 'account-banned', syncActionFailureMessage: 'closed', syncRetryAt: null }, testCurrentTime),
+    ).toBe('This Sync account is closed. The notes on this device stay.')
   })
 })
 

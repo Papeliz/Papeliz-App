@@ -836,3 +836,24 @@ describe('Synced Vaults on the start page', () => {
     expect(readStepFor({ syncPlanName: 'standard', syncSubscriptionState: 'ended-held' })).toBe('subscription-held')
   })
 })
+
+describe('a closed (banned) account', () => {
+  it('reads every open vault as closed, refuses every call with account-banned, and still signs out', async () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'account-banned' })
+    attachTestVaultToFakeEngine(papelizSyncFakeEngine, 'vault-a', 'Field Notes')
+    expect(papelizSyncFakeEngine.getSyncEngineSnapshot()).toMatchObject({ syncSignIn: { syncSignInKind: 'signed-in' }, syncAccountBan: { syncAccountBannedAt: expect.any(Number) } })
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.syncVaultStatus).toEqual({ syncStatusKind: 'account-banned' })
+    for (const refusedOutcome of [
+      await papelizSyncFakeEngine.syncVaultNow('vault-a'),
+      await papelizSyncFakeEngine.createSyncCheckoutPageUrl('plus', 'monthly'),
+      await papelizSyncFakeEngine.changeSyncPlan('pro', 'yearly', true),
+      await papelizSyncFakeEngine.refreshSyncAccountReading(),
+      await papelizSyncFakeEngine.listSyncedVaultsOnAccount(),
+    ]) {
+      expect(refusedOutcome).toMatchObject({ syncActionOutcome: 'failed', syncActionFailureKind: 'account-banned' })
+    }
+    expectFakeDone(await papelizSyncFakeEngine.signOutOfSync())
+    expect(papelizSyncFakeEngine.getSyncEngineSnapshot()).toMatchObject({ syncSignIn: { syncSignInKind: 'signed-out' }, syncAccountBan: null })
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.syncVaultStatus).toEqual({ syncStatusKind: 'signed-out' })
+  })
+})

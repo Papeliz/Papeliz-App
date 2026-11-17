@@ -72,6 +72,9 @@ export type PapelizSyncFakeEngineScenario =
   // Signed in with the same three vaults; a download stops halfway once, as if the connection
   // dropped, and goes on when tried again.
   | 'download-stops'
+  // Signed in to an account a chargeback closed two days ago: the open vault reads as closed, every
+  // call is refused with `account-banned`, and only Sign out works.
+  | 'account-banned'
 
 export const papelizSyncFakeEngineScenarios: readonly PapelizSyncFakeEngineScenario[] = [
   'signed-out',
@@ -88,6 +91,7 @@ export const papelizSyncFakeEngineScenarios: readonly PapelizSyncFakeEngineScena
   'files-missing',
   'new-device',
   'download-stops',
+  'account-banned',
 ]
 
 export function isPapelizSyncFakeEngineScenario(fakeEngineScenarioText: string): fakeEngineScenarioText is PapelizSyncFakeEngineScenario {
@@ -110,6 +114,7 @@ const papelizSyncFakeEngineScenariosSyncingEveryOpenVault: ReadonlySet<PapelizSy
   'only-when-pressed',
   'syncing-soon',
   'files-missing',
+  'account-banned',
 ])
 
 // The files the `files-missing` scenario's open vault is missing here.
@@ -462,6 +467,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
       syncLocalVaults: [],
       syncLinkedLocalVaults: [],
       syncNoteClashesToSettle: [],
+      syncAccountBan: fakeEngineScenario === 'account-banned' ? { syncAccountBannedAt: fakeCurrentTime() - 2 * papelizSyncFakeEngineDayMilliseconds } : null,
     }
     const fakeEngineKeptState = readPapelizSyncFakeEngineKeptState(fakeEngineKeptStateStorage, fakeEngineScenario)
     if (fakeEngineKeptState !== null) this.applyFakeEngineKeptState(fakeEngineKeptState)
@@ -491,7 +497,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
           // A new device signed in to an account that already has a plan.
           syncAccount: this.fakeEngineSnapshot.syncAccount ?? this.buildFakeAccountReading(isPapelizSyncFakeNewDeviceScenario(this.fakeEngineScenario) ? 'plus' : null),
         }
-      : { ...this.fakeEngineSnapshot, syncSignIn: { syncSignInKind: 'signed-out' }, syncAccount: null }
+      : { ...this.fakeEngineSnapshot, syncSignIn: { syncSignInKind: 'signed-out' }, syncAccount: null, syncAccountBan: null }
     this.fakeEngineSnapshot = { ...this.fakeEngineSnapshot, syncLinkedLocalVaults: this.listFakeLinkedLocalVaults(this.fakeEngineSnapshot.syncLocalVaults) }
   }
 
@@ -618,11 +624,17 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     return this.fakeEngineSnapshot.syncSignIn.syncSignInKind === 'signed-in'
   }
 
+  // Signed in to a closed account: every call but Sign out is refused.
+  private isFakeAccountBanned(): boolean {
+    return this.isFakeSignedIn() && (this.fakeEngineSnapshot.syncAccountBan ?? null) !== null
+  }
+
   // The status a vault shows once the fake syncs it, following the scenario. The vault here is passed
   // while it's being added, before the snapshot lists it.
   private readFakeSteadySyncVaultStatus(papelizSyncVaultId: string, papelizVaultIdHere: string | null = null): PapelizSyncStatusReading {
     const currentTime = this.fakeCurrentTime()
     if (!this.isFakeSignedIn()) return { syncStatusKind: 'signed-out' }
+    if (this.isFakeAccountBanned()) return { syncStatusKind: 'account-banned' }
     if (this.readFakeVaultLockState(papelizSyncVaultId) === 'locked') return { syncStatusKind: 'locked' }
     if (this.fakeEngineSnapshot.isSyncPausedOnThisDevice) return { syncStatusKind: 'paused-on-this-device', syncWaitingFileCount: 2 }
     const fakeMissingFileCount = this.fakeMissingFileCountsBySyncVaultId.get(papelizSyncVaultId) ?? 0
@@ -846,9 +858,11 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async signOutOfSync(): Promise<PapelizSyncActionOutcome> {
     await this.waitForFakeCall('signOutOfSync')
     this.fakeUnlockedSyncVaultIds.clear()
+    // A closed account signs out too: what Sync kept here goes, the notes stay.
     this.changeFakeSnapshot({
       syncSignIn: { syncSignInKind: 'signed-out' },
       syncAccount: null,
+      syncAccountBan: null,
       syncLocalVaults: this.fakeEngineSnapshot.syncLocalVaults.map((syncLocalVault) => ({ ...syncLocalVault, syncVaultStatus: { syncStatusKind: 'signed-out' } })),
     })
     return createFakeDoneOutcome(null)
@@ -858,6 +872,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     await this.waitForFakeCall('refreshSyncAccountReading')
     const syncAccount = this.fakeEngineSnapshot.syncAccount
     if (syncAccount === null) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     this.changeFakeAccount({})
     return createFakeDoneOutcome(this.fakeEngineSnapshot.syncAccount ?? syncAccount)
   }
@@ -865,6 +880,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async listSyncDevices(): Promise<PapelizSyncActionOutcome<PapelizSyncDeviceReading[]>> {
     await this.waitForFakeCall('listSyncDevices')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     const currentTime = this.fakeCurrentTime()
     const fakeSyncDevices: PapelizSyncDeviceReading[] = [
       {
@@ -919,6 +935,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async createSyncCheckoutPageUrl(syncPlanName: PapelizSyncPlanName, syncBillingPeriod: PapelizSyncBillingPeriod): Promise<PapelizSyncActionOutcome<string>> {
     await this.waitForFakeCall('createSyncCheckoutPageUrl')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     this.fakePendingCheckoutPlanName = syncPlanName
     this.fakePendingCheckoutBillingPeriod = syncBillingPeriod
     if (this.fakeOtherTabFinishMilliseconds !== null) setTimeout(() => this.finishFakeSyncCheckout(), this.fakeOtherTabFinishMilliseconds)
@@ -927,6 +944,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
 
   async createSyncBillingPortalUrl(): Promise<PapelizSyncActionOutcome<string>> {
     await this.waitForFakeCall('createSyncBillingPortalUrl')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     return this.isFakeSignedIn() ? createFakeDoneOutcome('about:blank#papeliz-sync-fake-billing') : createFakeFailedOutcome('signed-out')
   }
 
@@ -940,6 +958,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   ): Promise<PapelizSyncActionOutcome<PapelizSyncPlanChangeReading>> {
     await this.waitForFakeCall('changeSyncPlan')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     const syncAccount = this.fakeEngineSnapshot.syncAccount
     if (syncAccount === null || syncAccount.syncPlanName === null || syncAccount.syncPlanName === 'free' || syncAccount.syncSubscriptionState !== 'active') {
       return createFakeFailedOutcome('subscription-required')
@@ -978,6 +997,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
 
   async deleteSyncAccount(): Promise<PapelizSyncActionOutcome> {
     await this.waitForFakeCall('deleteSyncAccount')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     if (!this.isFakeSignInFresh()) return createFakeFailedOutcome('fresh-sign-in-required')
     this.forgetFakeSyncedVaults()
     this.changeFakeSnapshot({ syncSignIn: { syncSignInKind: 'signed-out' }, syncAccount: null, syncLocalVaults: [], syncNoteClashesToSettle: [] })
@@ -996,6 +1016,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
 
   async startSyncOver(): Promise<PapelizSyncActionOutcome> {
     await this.waitForFakeCall('startSyncOver')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     if (!this.isFakeSignInFresh()) return createFakeFailedOutcome('fresh-sign-in-required')
     this.forgetFakeSyncedVaults()
     this.changeFakeSnapshot({ syncLocalVaults: [], syncNoteClashesToSettle: [] })
@@ -1013,6 +1034,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async unlockSyncedVaultWithPassphrase(papelizSyncVaultId: string, syncVaultPassphrase: string): Promise<PapelizSyncActionOutcome> {
     await this.waitForFakeCall('unlockSyncedVaultWithPassphrase')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     if (this.findFakeAccountVaultName(papelizSyncVaultId) === undefined) return createFakeFailedOutcome('not-found')
     if (this.readFakeVaultLockState(papelizSyncVaultId) === 'unlocked') return createFakeDoneOutcome(null)
     if (syncVaultPassphrase.normalize('NFC') !== this.readFakeVaultPassphrase(papelizSyncVaultId).normalize('NFC')) return createFakeFailedOutcome('wrong-passphrase')
@@ -1034,6 +1056,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async changeSyncVaultPassphrase(papelizSyncVaultId: string, newSyncVaultPassphrase: string, currentSyncVaultPassphrase: string | null): Promise<PapelizSyncActionOutcome> {
     await this.waitForFakeCall('changeSyncVaultPassphrase')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     if (!isPapelizSyncPassphraseLongEnough(newSyncVaultPassphrase)) return createFakeFailedOutcome('passphrase-too-short')
     if (this.findFakeAccountVaultName(papelizSyncVaultId) === undefined || this.readFakeVaultEncryptionKind(papelizSyncVaultId) !== 'end-to-end') return createFakeFailedOutcome('not-found')
     if (this.readFakeVaultLockState(papelizSyncVaultId) === 'locked') {
@@ -1119,6 +1142,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async listSyncedVaultsOnAccount(): Promise<PapelizSyncActionOutcome<PapelizSyncAccountVaultReading[]>> {
     await this.waitForFakeCall('listSyncedVaultsOnAccount')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     const currentTime = this.fakeCurrentTime()
     const downloadedPapelizVaultIds = new Set(this.fakeDownloadedPapelizVaultIdsBySyncVaultId.values())
     const fakeAccountVaults: PapelizSyncAccountVaultReading[] = this.fakeEngineSnapshot.syncLocalVaults
@@ -1221,6 +1245,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async turnSyncOnForVault(papelizVaultId: string, syncVaultEncryptionChoice: PapelizSyncVaultEncryptionChoice): Promise<PapelizSyncActionOutcome<{ papelizSyncVaultId: string }>> {
     await this.waitForFakeCall('turnSyncOnForVault')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     const syncAccount = this.fakeEngineSnapshot.syncAccount
     if (syncAccount === null || syncAccount.syncSubscriptionState === 'not-subscribed') return createFakeFailedOutcome('subscription-required')
     if (syncAccount.syncSubscriptionState === 'ended-read-only' || syncAccount.syncSubscriptionState === 'ended-held') return createFakeFailedOutcome('read-only')
@@ -1244,6 +1269,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async downloadSyncedVaultInto(papelizSyncVaultId: string, papelizVaultId: string): Promise<PapelizSyncActionOutcome> {
     await this.waitForFakeCall('downloadSyncedVaultInto')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     if (this.readFakeVaultLockState(papelizSyncVaultId) === 'locked') return createFakeFailedOutcome('locked')
     const fakeAccountOnlyVault = this.fakeAccountOnlyVaults.find((accountOnlyVault) => accountOnlyVault.papelizSyncVaultId === papelizSyncVaultId)
     if (fakeAccountOnlyVault !== undefined) this.fakeDownloadedPapelizVaultIdsBySyncVaultId.set(papelizSyncVaultId, papelizVaultId)
@@ -1254,6 +1280,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async connectVaultToSyncedVault(papelizVaultId: string, papelizSyncVaultId: string): Promise<PapelizSyncActionOutcome> {
     await this.waitForFakeCall('connectVaultToSyncedVault')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     if (this.readFakeVaultLockState(papelizSyncVaultId) === 'locked') return createFakeFailedOutcome('locked')
     if (this.fakeAccountOnlyVaults.some((accountOnlyVault) => accountOnlyVault.papelizSyncVaultId === papelizSyncVaultId)) {
       this.fakeDownloadedPapelizVaultIdsBySyncVaultId.set(papelizSyncVaultId, papelizVaultId)
@@ -1276,6 +1303,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async deleteSyncedVaultFromAccount(papelizSyncVaultId: string): Promise<PapelizSyncActionOutcome> {
     await this.waitForFakeCall('deleteSyncedVaultFromAccount')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     // Gone from the account: no device syncs it any more, and the Synced Vaults page no longer lists it.
     this.fakeDownloadedPapelizVaultIdsBySyncVaultId.delete(papelizSyncVaultId)
     this.fakeUnlockedSyncVaultIds.delete(papelizSyncVaultId)
@@ -1405,6 +1433,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async syncVaultNow(papelizVaultId: string): Promise<PapelizSyncActionOutcome> {
     await this.waitForFakeCall('syncVaultNow')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     const syncLocalVault = this.fakeEngineSnapshot.syncLocalVaults.find((otherLocalVault) => otherLocalVault.papelizVaultId === papelizVaultId)
     if (syncLocalVault === undefined) return createFakeFailedOutcome('not-found')
     if (syncLocalVault.syncVaultLockState === 'locked') return createFakeFailedOutcome('locked')
@@ -1483,6 +1512,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async listSyncVaultHistoryVersions(papelizSyncVaultId: string): Promise<PapelizSyncActionOutcome<PapelizSyncVaultHistoryVersionReading[]>> {
     await this.waitForFakeCall('listSyncVaultHistoryVersions')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     if (!this.hasFakeAccountVault(papelizSyncVaultId)) return createFakeFailedOutcome('not-found')
     return createFakeDoneOutcome(this.listFakeVaultHistoryVersions(papelizSyncVaultId).map((fakeVaultHistoryVersion) => fakeVaultHistoryVersion.vaultHistoryVersion))
   }
@@ -1491,6 +1521,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async restoreSyncVaultHistoryVersion(papelizSyncVaultId: string, papelizSyncVaultVersionId: string): Promise<PapelizSyncActionOutcome> {
     await this.waitForFakeCall('restoreSyncVaultHistoryVersion')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     if (!this.hasFakeAccountVault(papelizSyncVaultId)) return createFakeFailedOutcome('not-found')
     if (this.fakeEngineSnapshot.syncAccount?.syncSubscriptionState === 'ended-read-only') return createFakeFailedOutcome('read-only')
     if (this.readFakeVaultLockState(papelizSyncVaultId) === 'locked') return createFakeFailedOutcome('locked')
@@ -1523,6 +1554,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   // The attached vault a note is in, or why its versions can't be read.
   private readFakeNoteVaultOutcome(papelizVaultId: string): PapelizSyncActionOutcome<PapelizSyncLocalVaultReading> {
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     const syncLocalVault = this.fakeEngineSnapshot.syncLocalVaults.find((otherLocalVault) => otherLocalVault.papelizVaultId === papelizVaultId)
     if (syncLocalVault === undefined) return createFakeFailedOutcome('not-found')
     if (syncLocalVault.syncVaultLockState === 'locked') return createFakeFailedOutcome('locked')
@@ -1651,6 +1683,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async readSyncVaultHistorySpace(papelizSyncVaultId: string, syncVaultHistoryDeletedBeforeTime: number | null): Promise<PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading>> {
     await this.waitForFakeCall('readSyncVaultHistorySpace')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     if (!this.hasFakeAccountVault(papelizSyncVaultId)) return createFakeFailedOutcome('not-found')
     return createFakeDoneOutcome(this.readFakeVaultHistorySpace(papelizSyncVaultId, syncVaultHistoryDeletedBeforeTime))
   }
@@ -1658,6 +1691,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async deleteSyncVaultHistory(papelizSyncVaultId: string, syncVaultHistoryDeletedBeforeTime: number | null): Promise<PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading>> {
     await this.waitForFakeCall('deleteSyncVaultHistory')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     if (!this.hasFakeAccountVault(papelizSyncVaultId)) return createFakeFailedOutcome('not-found')
     const vaultHistoryDeletion = this.readFakeVaultHistorySpace(papelizSyncVaultId, syncVaultHistoryDeletedBeforeTime)
     const newDeletedBeforeTime = syncVaultHistoryDeletedBeforeTime ?? Number.POSITIVE_INFINITY

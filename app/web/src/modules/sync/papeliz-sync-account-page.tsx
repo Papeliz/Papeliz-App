@@ -25,6 +25,7 @@ import {
   describePapelizSyncActionFailureNow,
   describePapelizSyncDay,
   describePapelizSyncTimeAgo,
+  papelizSyncAccountBannedWords,
   papelizSyncPlanDisplayNames,
   papelizSyncSignInMethodDisplayNames,
 } from './papeliz-sync-screen-words'
@@ -33,7 +34,8 @@ import { usePapelizSyncClockTime } from './papeliz-sync-clock'
 // The gear's Account page. Signed out (B, 2026-10-31): the Papeliz tile, a title, one line and a
 // full-width Sign in, like the sign-in page it opens in a new tab. Signed in: the email, the
 // subscription with Manage, the devices with Remove, and Sign out. An account is only for Papeliz
-// Sync, and it is deleted on papeliz.com/account, not here.
+// Sync, and it is deleted on papeliz.com/account, not here. A closed (banned) account says so where
+// its subscription was, with no Manage and no devices, and keeps Sign out.
 
 interface PapelizSyncDevicePlatformLabel {
   syncDevicePlatformName: string
@@ -200,8 +202,11 @@ function PapelizSyncSignedInAccount({ papelizSyncEngine, syncEngineSnapshot }: {
   const thisWebSyncDeviceNamedCount = usePapelizSyncEngineStore((syncEngineState) => syncEngineState.thisWebSyncDeviceNamedCount)
   const syncSignIn = syncEngineSnapshot.syncSignIn
   const syncAccount = syncEngineSnapshot.syncAccount
+  // A closed (banned) account: its subscription and devices can't be read or managed; Sign Out stays.
+  const isSyncAccountBanned = (syncEngineSnapshot.syncAccountBan ?? null) !== null
 
   useEffect(() => {
+    if (isSyncAccountBanned) return
     let isDeviceListLeft = false
     void papelizSyncEngine.listSyncDevices().then((listedSyncDevicesOutcome) => {
       if (!isDeviceListLeft) setSyncDevicesOutcome(listedSyncDevicesOutcome)
@@ -209,12 +214,19 @@ function PapelizSyncSignedInAccount({ papelizSyncEngine, syncEngineSnapshot }: {
     return () => {
       isDeviceListLeft = true
     }
-  }, [papelizSyncEngine, syncDevicesReadCount, thisWebSyncDeviceNamedCount])
+  }, [papelizSyncEngine, syncDevicesReadCount, thisWebSyncDeviceNamedCount, isSyncAccountBanned])
 
   if (syncSignIn.syncSignInKind !== 'signed-in') return null
   const signInEmailAddress = syncSignIn.syncSignInEmailAddress
-  const syncSubscriptionLine = syncAccount === null ? null : describeSyncSubscriptionLine(syncAccount, currentTime)
-  const hasSubscriptionPage = syncAccount !== null && syncAccount.syncSubscriptionState !== 'not-subscribed'
+  const syncSubscriptionLine = isSyncAccountBanned
+    ? {
+        syncSubscriptionTitle: papelizSyncAccountBannedWords.bannedTitle,
+        syncSubscriptionDetail: `${papelizSyncAccountBannedWords.bannedSyncedCopyDeletedSentence} ${papelizSyncAccountBannedWords.bannedNotesStaySentence}`,
+      }
+    : syncAccount === null
+      ? null
+      : describeSyncSubscriptionLine(syncAccount, currentTime)
+  const hasSubscriptionPage = !isSyncAccountBanned && syncAccount !== null && syncAccount.syncSubscriptionState !== 'not-subscribed'
 
   return (
     <div>
@@ -262,42 +274,46 @@ function PapelizSyncSignedInAccount({ papelizSyncEngine, syncEngineSnapshot }: {
         )}
       </PapelizSyncPageBox>
 
-      <PapelizSyncPageLabel>Devices</PapelizSyncPageLabel>
-      <PapelizSyncPageBox>
-        {syncDevicesOutcome === null ? (
-          <div className="px-3">
-            <PapelizSyncLoadingLine>Reading your devices…</PapelizSyncLoadingLine>
-          </div>
-        ) : syncDevicesOutcome.syncActionOutcome === 'failed' ? (
-          <div className="px-3 py-2.5">
-            <PapelizSyncFailureLine>{describePapelizSyncActionFailure(syncDevicesOutcome, currentTime)}</PapelizSyncFailureLine>
-          </div>
-        ) : (
-          syncDevicesOutcome.syncActionDoneValue.map((syncDevice) =>
-            syncDevice.isThisSyncDevice ? (
-              <PapelizSyncThisDeviceNameRow
-                key={syncDevice.papelizSyncDeviceId}
-                papelizSyncEngine={papelizSyncEngine}
-                syncDevice={syncDevice}
-                onSyncDeviceNamed={() => setSyncDevicesReadCount(syncDevicesReadCount + 1)}
-              />
+      {!isSyncAccountBanned && (
+        <>
+          <PapelizSyncPageLabel>Devices</PapelizSyncPageLabel>
+          <PapelizSyncPageBox>
+            {syncDevicesOutcome === null ? (
+              <div className="px-3">
+                <PapelizSyncLoadingLine>Reading your devices…</PapelizSyncLoadingLine>
+              </div>
+            ) : syncDevicesOutcome.syncActionOutcome === 'failed' ? (
+              <div className="px-3 py-2.5">
+                <PapelizSyncFailureLine>{describePapelizSyncActionFailure(syncDevicesOutcome, currentTime)}</PapelizSyncFailureLine>
+              </div>
             ) : (
-              <PapelizSyncPageRow
-                key={syncDevice.papelizSyncDeviceId}
-                SyncPageRowIcon={readPapelizSyncDevicePlatformLabel(syncDevice.syncDevicePlatform).SyncDevicePlatformIcon}
-                syncPageRowTitle={<PapelizSyncDeviceRowName syncDeviceShownName={namePapelizSyncDevice(syncDevice)} />}
-                isSyncPageRowTitleTwoLines
-                syncPageRowDetail={syncDevice.syncDeviceLastSeenAt === null ? 'Not seen yet' : describePapelizSyncTimeAgo(syncDevice.syncDeviceLastSeenAt, currentTime)}
-                syncPageRowEnd={
-                  <PapelizPillButton pillButtonVariant="gray" pillButtonSize="small" onClick={() => setAccountConfirmation({ accountConfirmationKind: 'remove-device', syncDevice })}>
-                    Remove
-                  </PapelizPillButton>
-                }
-              />
-            ),
-          )
-        )}
-      </PapelizSyncPageBox>
+              syncDevicesOutcome.syncActionDoneValue.map((syncDevice) =>
+                syncDevice.isThisSyncDevice ? (
+                  <PapelizSyncThisDeviceNameRow
+                    key={syncDevice.papelizSyncDeviceId}
+                    papelizSyncEngine={papelizSyncEngine}
+                    syncDevice={syncDevice}
+                    onSyncDeviceNamed={() => setSyncDevicesReadCount(syncDevicesReadCount + 1)}
+                  />
+                ) : (
+                  <PapelizSyncPageRow
+                    key={syncDevice.papelizSyncDeviceId}
+                    SyncPageRowIcon={readPapelizSyncDevicePlatformLabel(syncDevice.syncDevicePlatform).SyncDevicePlatformIcon}
+                    syncPageRowTitle={<PapelizSyncDeviceRowName syncDeviceShownName={namePapelizSyncDevice(syncDevice)} />}
+                    isSyncPageRowTitleTwoLines
+                    syncPageRowDetail={syncDevice.syncDeviceLastSeenAt === null ? 'Not seen yet' : describePapelizSyncTimeAgo(syncDevice.syncDeviceLastSeenAt, currentTime)}
+                    syncPageRowEnd={
+                      <PapelizPillButton pillButtonVariant="gray" pillButtonSize="small" onClick={() => setAccountConfirmation({ accountConfirmationKind: 'remove-device', syncDevice })}>
+                        Remove
+                      </PapelizPillButton>
+                    }
+                  />
+                ),
+              )
+            )}
+          </PapelizSyncPageBox>
+        </>
+      )}
 
       {accountActionFailureWords !== null && <PapelizSyncFailureLine className="mt-2">{accountActionFailureWords}</PapelizSyncFailureLine>}
 

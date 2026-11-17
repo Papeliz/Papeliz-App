@@ -275,13 +275,36 @@ function countWithNoun(itemCount: number, singularNoun: string, pluralNoun: stri
 
 // What the status bar shows for the open vault: an icon, one word (icon only below 640 px) and a
 // longer title. The attention states are underlined, like the save state's Settle.
-export type PapelizSyncStatusIconKind = 'synced' | 'syncing' | 'offline' | 'waiting' | 'attention' | 'files-missing' | 'paused' | 'locked'
+export type PapelizSyncStatusIconKind = 'synced' | 'syncing' | 'offline' | 'waiting' | 'attention' | 'files-missing' | 'paused' | 'locked' | 'closed'
 
 export interface PapelizSyncStatusBarDescription {
   syncStatusIconKind: PapelizSyncStatusIconKind
   syncStatusWord: string
   syncStatusTitle: string
   isSyncStatusAttention: boolean
+}
+
+// A Sync account closed because a payment was charged back (a ban). The Sync page shows the title and
+// the line under it, with Terms linking to the Terms' Chargebacks section, and only Sign Out; the
+// status bar shows the closed word with no Sync Now. The line names no day: the copy goes 30 days after
+// the closing, whenever this device learnt of it.
+export const papelizSyncAccountBannedWords = {
+  bannedTitle: 'This Sync account is closed',
+  bannedReasonBeforeTermsLink: 'A payment was charged back, which breaks the ',
+  bannedTermsLinkLabel: 'Terms',
+  bannedReasonAfterTermsLink: '.',
+  bannedSyncedCopyDeletedSentence: 'Its synced copy is deleted 30 days after it was closed.',
+  bannedNotesStaySentence: 'The notes on this device stay, and Papeliz keeps working without Sync.',
+  bannedTermsChargebacksUrl: 'https://papeliz.com/terms/#chargebacks',
+  signOutButtonLabel: 'Sign Out',
+  statusBarWord: 'Sync closed',
+  statusBarTitle: 'This Sync account is closed. The notes on this device stay; open Sync to see why.',
+} as const
+
+// The whole of what the Sync page says, as one text: the title as its first sentence, then the line.
+export function describePapelizSyncAccountBannedText(): string {
+  const bannedWords = papelizSyncAccountBannedWords
+  return `${bannedWords.bannedTitle}. ${bannedWords.bannedReasonBeforeTermsLink}${bannedWords.bannedTermsLinkLabel}${bannedWords.bannedReasonAfterTermsLink} ${bannedWords.bannedSyncedCopyDeletedSentence} ${bannedWords.bannedNotesStaySentence}`
 }
 
 // The missing-files dialog (papeliz-sync-missing-files-dialog.tsx): the files are still on Sync, Download
@@ -422,6 +445,14 @@ export function describePapelizSyncStatusForStatusBar(
             : `Your Sync subscription ended. The synced copy can be read until ${describePapelizSyncDay(syncVaultStatus.syncReadOnlyUntil, currentTime)}; your notes on this device are untouched.`,
         isSyncStatusAttention: true,
       }
+    // Nothing to retry and no Sync Now: the Sync page says why and offers Sign out.
+    case 'account-banned':
+      return {
+        syncStatusIconKind: 'closed',
+        syncStatusWord: papelizSyncAccountBannedWords.statusBarWord,
+        syncStatusTitle: papelizSyncAccountBannedWords.statusBarTitle,
+        isSyncStatusAttention: true,
+      }
     case 'locked':
       return {
         syncStatusIconKind: 'locked',
@@ -443,6 +474,7 @@ export function describePapelizSyncStatusForStatusBar(
 const papelizSyncActionFailureWords: Record<PapelizSyncActionFailureKind, string> = {
   offline: 'You’re offline. Try again once you’re back online.',
   'signed-out': 'Sign in to Papeliz Sync first.',
+  'account-banned': 'This Sync account is closed. The notes on this device stay.',
   'fresh-sign-in-required': 'Confirm it’s you: this needs a sign-in from the last 10 minutes.',
   locked: 'Enter this vault’s passphrase on this device first.',
   'subscription-required': 'This needs a Papeliz Sync subscription.',

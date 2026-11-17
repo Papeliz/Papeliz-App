@@ -1,4 +1,4 @@
-import { Check, CirclePause, CloudOff, FolderOpen, History, Lock, Play, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { Ban, Check, CirclePause, CloudOff, FolderOpen, History, Lock, LogOut, Play, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
@@ -14,6 +14,7 @@ import type {
   PapelizSyncWhatSyncsChoices,
 } from './papeliz-sync-engine-contract'
 import { PapelizSyncEngineGate } from './papeliz-sync-engine-gate'
+import { rememberPapelizSyncUsedOnThisDevice } from './papeliz-sync-engine-store'
 import {
   cancelPapelizSyncSignIn,
   canPapelizSyncAccountSync,
@@ -52,6 +53,7 @@ import {
   describePapelizSyncTimeAgo,
   describePapelizSyncVaultHistoryDeletion,
   formatPapelizSyncByteSize,
+  papelizSyncAccountBannedWords,
   papelizSyncMissingFilesDialogWords,
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncVaultEncryptionKindReaderLines,
@@ -73,7 +75,7 @@ import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-syn
 // syncs, storage with Free Up Space, Old versions and Pause on this device, with what to do when storage is
 // full (Free Up Space, and Change Plan or See Plans), a payment failed, the subscription ended or an
 // End-to-end vault is locked here. It opens on Settings once signed in, on Plans otherwise, or when a plan
-// in the address asks.
+// in the address asks. A closed (banned) account has no tabs: only why, and Sign Out.
 
 function PapelizSyncManageSubscriptionButton({ papelizSyncEngine, manageButtonLabel = 'Manage Subscription' }: { papelizSyncEngine: PapelizSyncEngine; manageButtonLabel?: string }) {
   const [manageFailureWords, setManageFailureWords] = useState<string | null>(null)
@@ -148,6 +150,58 @@ function PapelizSyncCenteredStep({ SyncStepIcon, syncStepTitle, children }: { Sy
       <p className="text-[15px] font-semibold">{syncStepTitle}</p>
       {children}
     </div>
+  )
+}
+
+// A closed (banned) account, in place of both tabs: why, with Terms opening the Terms' Chargebacks
+// section, and Sign Out. No plans, no Subscribe, no Sign In Again and nothing to retry.
+export function PapelizSyncAccountBannedStep({
+  isSignOutRunning,
+  signOutFailureWords,
+  onSignOutClick,
+}: {
+  isSignOutRunning: boolean
+  signOutFailureWords: string | null
+  onSignOutClick: () => void
+}) {
+  const accountBannedWords = papelizSyncAccountBannedWords
+  return (
+    <PapelizSyncCenteredStep SyncStepIcon={Ban} syncStepTitle={accountBannedWords.bannedTitle}>
+      <PapelizSyncPageText className="max-w-[280px]">
+        {accountBannedWords.bannedReasonBeforeTermsLink}
+        <a href={accountBannedWords.bannedTermsChargebacksUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-papeliz-blue hover:underline">
+          {accountBannedWords.bannedTermsLinkLabel}
+        </a>
+        {`${accountBannedWords.bannedReasonAfterTermsLink} ${accountBannedWords.bannedSyncedCopyDeletedSentence} ${accountBannedWords.bannedNotesStaySentence}`}
+      </PapelizSyncPageText>
+      <PapelizPillButton pillButtonVariant="gray" pillButtonSize="small" disabled={isSignOutRunning} onClick={onSignOutClick}>
+        <LogOut className="size-3.5" aria-hidden="true" />
+        {accountBannedWords.signOutButtonLabel}
+      </PapelizPillButton>
+      {signOutFailureWords !== null && <PapelizSyncFailureLine className="max-w-[280px]">{signOutFailureWords}</PapelizSyncFailureLine>}
+    </PapelizSyncCenteredStep>
+  )
+}
+
+// The closed account's step with Sign Out working: what Sync kept on this device goes, the notes stay,
+// and the next start no longer loads Sync.
+function PapelizSyncAccountBannedPage({ papelizSyncEngine }: { papelizSyncEngine: PapelizSyncEngine }) {
+  const [isSignOutRunning, setIsSignOutRunning] = useState(false)
+  const [signOutFailureWords, setSignOutFailureWords] = useState<string | null>(null)
+  return (
+    <PapelizSyncAccountBannedStep
+      isSignOutRunning={isSignOutRunning}
+      signOutFailureWords={signOutFailureWords}
+      onSignOutClick={() => {
+        setIsSignOutRunning(true)
+        setSignOutFailureWords(null)
+        void papelizSyncEngine.signOutOfSync().then((signOutOutcome) => {
+          setIsSignOutRunning(false)
+          if (signOutOutcome.syncActionOutcome === 'done') rememberPapelizSyncUsedOnThisDevice(false)
+          else setSignOutFailureWords(describePapelizSyncActionFailureNow(signOutOutcome))
+        })
+      }}
+    />
   )
 }
 
@@ -735,7 +789,14 @@ function PapelizSyncPageForSnapshot({ papelizSyncEngine, syncEngineSnapshot }: {
 export function PapelizSyncPage() {
   return (
     <PapelizSyncEngineGate
-      renderSyncEnginePage={(papelizSyncEngine, syncEngineSnapshot) => <PapelizSyncPageForSnapshot papelizSyncEngine={papelizSyncEngine} syncEngineSnapshot={syncEngineSnapshot} />}
+      renderSyncEnginePage={(papelizSyncEngine, syncEngineSnapshot) =>
+        // A closed account shows only why and Sign Out, with no tabs: the plans can't be bought.
+        syncEngineSnapshot.syncSignIn.syncSignInKind === 'signed-in' && syncEngineSnapshot.syncAccountBan ? (
+          <PapelizSyncAccountBannedPage papelizSyncEngine={papelizSyncEngine} />
+        ) : (
+          <PapelizSyncPageForSnapshot papelizSyncEngine={papelizSyncEngine} syncEngineSnapshot={syncEngineSnapshot} />
+        )
+      }
     />
   )
 }

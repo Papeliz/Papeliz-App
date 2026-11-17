@@ -2,12 +2,13 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links'
+import { PapelizSyncAccountBannedStep } from './papeliz-sync-page'
 import { PapelizSyncPlanCard } from './papeliz-sync-plan-offers'
 import { isPapelizSyncSyncedVaultsPageFooterShown, PapelizSyncSyncedVaultsSignInStep } from './papeliz-sync-synced-vaults-page'
 import { PapelizSyncVaultSyncModeRow } from './papeliz-sync-vault-sync-mode-and-sync-now'
 
-// The start page's Synced Vaults before sign-in, the links a blocked sign-in tab leaves, and a plan card on
-// the Plans tab, as markup.
+// The start page's Synced Vaults before sign-in, the links a blocked sign-in tab leaves, a plan card on
+// the Plans tab, and the Sync page of a closed (banned) account, as markup.
 
 const exampleSyncSignInPageUrl = 'https://papeliz.com/account/?papeliz-sync-sign-in=example'
 
@@ -79,6 +80,31 @@ describe('a plan card', () => {
     expect(planCardMarkup).toContain('aria-label="About Plus"')
     expect(planCardMarkup).toContain('Plus plan. 100 GB of storage. 20 synced vaults. Unlimited devices.')
     expect(planCardMarkup).toContain('>20 Vaults · Version History</p>')
+  })
+})
+
+describe('the Sync page of a closed (banned) account', () => {
+  const renderAccountBannedStep = (isSignOutRunning: boolean, signOutFailureWords: string | null) =>
+    renderToStaticMarkup(createElement(PapelizSyncAccountBannedStep, { isSignOutRunning, signOutFailureWords, onSignOutClick: () => undefined }))
+
+  it('says why, with Terms opening the Chargebacks section in a new tab, and offers only Sign Out', () => {
+    const accountBannedMarkup = renderAccountBannedStep(false, null)
+    expect(accountBannedMarkup).toContain('>This Sync account is closed</p>')
+    expect(accountBannedMarkup).toMatch(
+      /A payment was charged back, which breaks the <a href="https:\/\/papeliz\.com\/terms\/#chargebacks" target="_blank" rel="noopener noreferrer"[^>]*>Terms<\/a>\. Its synced copy is deleted 30 days after it was closed\. The notes on this device stay, and Papeliz keeps working without Sync\./,
+    )
+    // One button, Sign Out: no Subscribe, Sign In Again, Try Again, plans or Sync Now.
+    expect(accountBannedMarkup.match(/<button/g)).toHaveLength(1)
+    expect(accountBannedMarkup).toMatch(/<button[^>]*>(?:(?!<\/button>).)*Sign Out<\/button>/)
+    expect(accountBannedMarkup).not.toMatch(/Subscribe|Sign In|Try Again|Plans|Sync Now|Manage/)
+    expect(accountBannedMarkup).not.toContain('role="alert"')
+  })
+
+  it('holds Sign Out while it runs, and says why one failed', () => {
+    expect(renderAccountBannedStep(true, null)).toMatch(/<button[^>]*disabled=""/)
+    const failedSignOutMarkup = renderAccountBannedStep(false, 'You’re offline. Try again once you’re back online.')
+    expect(failedSignOutMarkup).toContain('role="alert"')
+    expect(failedSignOutMarkup).toContain('You’re offline.')
   })
 })
 
