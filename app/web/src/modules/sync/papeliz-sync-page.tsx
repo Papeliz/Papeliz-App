@@ -119,7 +119,8 @@ function PapelizSyncSignInWaitingLine({ className }: { className?: string }) {
 }
 
 // The Plans tab: the plan cards, and, while a sign-in started from Free's card waits, how to cancel it.
-// A paid plan being paid for changes through the billing page.
+// A paid plan being paid for changes plan on its cards; the subscription's own page (Manage
+// Subscription) is for cancelling and the payment method.
 function PapelizSyncPlansTab({ papelizSyncEngine, syncEngineSnapshot }: { papelizSyncEngine: PapelizSyncEngine; syncEngineSnapshot: PapelizSyncEngineSnapshot }) {
   return (
     <div>
@@ -128,7 +129,8 @@ function PapelizSyncPlansTab({ papelizSyncEngine, syncEngineSnapshot }: { papeli
         syncEngineSnapshot={syncEngineSnapshot}
         planOffersFooter={
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <PapelizSyncManageSubscriptionButton papelizSyncEngine={papelizSyncEngine} manageButtonLabel="Change Plan" />
+            <PapelizSyncManageSubscriptionButton papelizSyncEngine={papelizSyncEngine} manageButtonLabel="Manage Subscription" />
+            <span className="text-[11.5px] text-papeliz-ink-subtle">Cancel or update your payment method there.</span>
           </div>
         }
       />

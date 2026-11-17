@@ -78,10 +78,22 @@ export interface PapelizSyncPlanOfferReading {
   syncVisiblePlanLimits: PapelizSyncVisiblePlanLimits
 }
 
+// A downgrade waiting for the end of the period already paid for: the plan and period the account moves
+// to, and when. Until then the current plan's limits stay.
+export interface PapelizSyncWaitingPlanDowngradeReading {
+  nextSyncPlanName: PapelizSyncPaidPlanName
+  nextSyncBillingPeriod: PapelizSyncBillingPeriod
+  syncPlanDowngradeAt: number
+}
+
 export interface PapelizSyncAccountReading {
   papelizSyncAccountId: string
   papelizSyncStoragePlace: PapelizSyncStoragePlace
   syncPlanName: PapelizSyncPlanName | null
+  // The paid plan's period; null on Free, and when Sync doesn't know it. This and the waiting downgrade
+  // below are left out by readings made on the page itself (the Synced Vaults page's previewer), which
+  // read as null.
+  syncBillingPeriod?: PapelizSyncBillingPeriod | null
   syncSubscriptionState: PapelizSyncSubscriptionState
   // The next renewal while active, or the last day of a cancelled subscription.
   syncSubscriptionRenewsAt: number | null
@@ -89,12 +101,53 @@ export interface PapelizSyncAccountReading {
   syncReadOnlyUntil: number | null
   syncSyncedCopyDeletedAt: number | null
   syncVisiblePlanLimits: PapelizSyncVisiblePlanLimits | null
+  syncWaitingPlanDowngrade?: PapelizSyncWaitingPlanDowngradeReading | null
   // Old versions count toward storage.
   syncStorageUsedByteLength: number
   syncedVaultCount: number
   // Paused by Papeliz (Pause one account): uploads wait, downloads go on.
   isSyncAccountPaused: boolean
   syncAccountReadAt: number
+}
+
+// Another plan or billing period for a live paid plan, as the service judges it:
+// - `upgrade`: a higher plan, or yearly instead of monthly; switched at once, the difference charged now.
+// - `downgrade`: a lower plan, or monthly instead of yearly; nothing charged, and the smaller plan applies
+//   at `syncPlanChangeTakesEffectAt`, the end of the period already paid for.
+// - `downgrade-withdrawn`: the current plan picked again while a downgrade waits; it stays.
+export type PapelizSyncPlanChangeKind = 'upgrade' | 'downgrade' | 'downgrade-withdrawn'
+
+// Whether picking a plan and period from the current one is an upgrade, a downgrade or the same plan: the
+// plan decides, then the period (yearly above monthly), and an unknown period counts as monthly. The
+// service judges by the same rule (papeliz-sync-plan-changes.ts in the wire contract; its test checks the
+// two agree).
+export function readPapelizSyncPlanChangeDirection(
+  fromSyncPlanName: PapelizSyncPaidPlanName,
+  fromSyncBillingPeriod: PapelizSyncBillingPeriod | null,
+  toSyncPlanName: PapelizSyncPaidPlanName,
+  toSyncBillingPeriod: PapelizSyncBillingPeriod,
+): 'upgrade' | 'downgrade' | 'same-plan' {
+  const readPaidPlanRank = (syncPlanName: PapelizSyncPaidPlanName, syncBillingPeriod: PapelizSyncBillingPeriod | null) =>
+    papelizSyncPaidPlanNames.indexOf(syncPlanName) * 2 + (syncBillingPeriod === 'yearly' ? 1 : 0)
+  const fromSyncPlanRank = readPaidPlanRank(fromSyncPlanName, fromSyncBillingPeriod)
+  const toSyncPlanRank = readPaidPlanRank(toSyncPlanName, toSyncBillingPeriod)
+  if (toSyncPlanRank > fromSyncPlanRank) return 'upgrade'
+  if (toSyncPlanRank < fromSyncPlanRank) return 'downgrade'
+  return 'same-plan'
+}
+
+export interface PapelizSyncPlanChangeReading {
+  syncPlanChangeKind: PapelizSyncPlanChangeKind
+  nextSyncPlanName: PapelizSyncPaidPlanName
+  nextSyncBillingPeriod: PapelizSyncBillingPeriod
+  // Null for now.
+  syncPlanChangeTakesEffectAt: number | null
+  // How far the account is past the smaller plan's limits today, 0 when within them. Past them at the
+  // switch, uploads pause and nothing is deleted.
+  syncStorageOverByteLength: number
+  syncedVaultOverCount: number
+  // False when only asked: nothing was charged or changed.
+  isSyncPlanChanged: boolean
 }
 
 export type PapelizSyncSignInReading =
@@ -461,6 +514,13 @@ export interface PapelizSyncEngine {
   // The checkout and the subscription's own page, each to open in a new tab.
   createSyncCheckoutPageUrl(syncPlanName: PapelizSyncPaidPlanName, syncBillingPeriod: PapelizSyncBillingPeriod): Promise<PapelizSyncActionOutcome<string>>
   createSyncBillingPortalUrl(): Promise<PapelizSyncActionOutcome<string>>
+  // Another plan or period for a live paid plan. Asked unconfirmed first, it charges and changes nothing
+  // and says what would happen; confirmed, the change is made and the account read again.
+  changeSyncPlan(
+    syncPlanName: PapelizSyncPaidPlanName,
+    syncBillingPeriod: PapelizSyncBillingPeriod,
+    isSyncPlanChangeConfirmed: boolean,
+  ): Promise<PapelizSyncActionOutcome<PapelizSyncPlanChangeReading>>
   // Deletes the subscription, every synced copy and the version history; notes on devices stay.
   deleteSyncAccount(): Promise<PapelizSyncActionOutcome>
 

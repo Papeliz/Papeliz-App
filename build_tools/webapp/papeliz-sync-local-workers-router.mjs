@@ -82,7 +82,6 @@ async function setPapelizSyncLocalAccountPlan(localAccountPlanRequest, routerBin
         syncSubscriptionEndsAt: null,
         syncReadOnlyUntil: null,
         syncSyncedCopyDeletedAt: null,
-        isSyncDiscountApplied: false,
         papelizSyncRequestedAt: nowAt,
       })
   }

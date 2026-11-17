@@ -3,6 +3,8 @@ import type {
   PapelizSyncActionOutcome,
   PapelizSyncBillingPeriod,
   PapelizSyncOldVersionDeletionReading,
+  PapelizSyncPaidPlanName,
+  PapelizSyncPlanChangeReading,
   PapelizSyncPlanName,
   PapelizSyncSignInMethod,
   PapelizSyncStatusReading,
@@ -174,6 +176,68 @@ export function describePapelizSyncPlanDetailLines(syncVisiblePlanLimits: Papeli
 // The engine's formatted price for a month, shown as it is: "$5 a month", "$4 a month, billed yearly".
 export function describePapelizSyncPlanPrice(syncDisplayPricePerMonth: string, syncBillingPeriod: PapelizSyncBillingPeriod): string {
   return syncBillingPeriod === 'monthly' ? `${syncDisplayPricePerMonth} a month` : `${syncDisplayPricePerMonth} a month, billed yearly`
+}
+
+// Plan changes for a live paid plan -------------------------------------------------------------------
+
+// "Plus, billed yearly".
+export function describePapelizSyncPlanAndPeriod(syncPlanName: PapelizSyncPaidPlanName, syncBillingPeriod: PapelizSyncBillingPeriod): string {
+  return `${papelizSyncPlanDisplayNames[syncPlanName]}, billed ${syncBillingPeriod}`
+}
+
+// The line over the plans while a downgrade waits: "Changes to Standard, billed monthly, on Dec 1."
+export function describePapelizSyncWaitingPlanDowngrade(
+  nextSyncPlanName: PapelizSyncPaidPlanName,
+  nextSyncBillingPeriod: PapelizSyncBillingPeriod,
+  syncPlanDowngradeAt: number,
+  currentTime: number,
+): string {
+  return `Changes to ${describePapelizSyncPlanAndPeriod(nextSyncPlanName, nextSyncBillingPeriod)}, on ${describePapelizSyncDay(syncPlanDowngradeAt, currentTime)}.`
+}
+
+// The confirm's title, its lines and its button, before anything is charged or changed.
+export function describePapelizSyncPlanChangeConfirm(
+  planChangeReading: PapelizSyncPlanChangeReading,
+  currentSyncPlanName: PapelizSyncPaidPlanName,
+  currentTime: number,
+): { planChangeConfirmTitle: string; planChangeConfirmLines: string[]; planChangeConfirmButtonLabel: string } {
+  const nextPlanLine = describePapelizSyncPlanAndPeriod(planChangeReading.nextSyncPlanName, planChangeReading.nextSyncBillingPeriod)
+  const nextPlanName = papelizSyncPlanDisplayNames[planChangeReading.nextSyncPlanName]
+  const currentPlanName = papelizSyncPlanDisplayNames[currentSyncPlanName]
+  switch (planChangeReading.syncPlanChangeKind) {
+    case 'upgrade':
+      return {
+        planChangeConfirmTitle: `Upgrade to ${nextPlanLine}?`,
+        planChangeConfirmLines: [
+          `${nextPlanName} starts now, with its bigger limits.`,
+          'You’re charged the difference for the rest of this billing period today, then the new price at each renewal.',
+        ],
+        planChangeConfirmButtonLabel: 'Upgrade and Pay',
+      }
+    case 'downgrade': {
+      const changeDay = planChangeReading.syncPlanChangeTakesEffectAt === null ? 'the end of this billing period' : describePapelizSyncDay(planChangeReading.syncPlanChangeTakesEffectAt, currentTime)
+      const planChangeConfirmLines = [
+        `You keep ${currentPlanName} until ${changeDay}, then ${nextPlanName} starts.`,
+        'Nothing is charged or refunded now. Your next renewal bills the new price.',
+      ]
+      if (planChangeReading.syncStorageOverByteLength > 0) {
+        planChangeConfirmLines.push(
+          `You’re storing ${formatPapelizSyncByteSize(planChangeReading.syncStorageOverByteLength)} more than ${nextPlanName} holds. From ${changeDay}, uploads pause until you free up space. Nothing is deleted.`,
+        )
+      }
+      if (planChangeReading.syncedVaultOverCount > 0) {
+        const overVaultWords = planChangeReading.syncedVaultOverCount === 1 ? '1 more synced vault' : `${planChangeReading.syncedVaultOverCount.toLocaleString('en-US')} more synced vaults`
+        planChangeConfirmLines.push(`You have ${overVaultWords} than ${nextPlanName} allows. They keep syncing, but you can’t add another until you’re under the limit.`)
+      }
+      return { planChangeConfirmTitle: `Change to ${nextPlanLine}?`, planChangeConfirmLines, planChangeConfirmButtonLabel: 'Change Plan' }
+    }
+    case 'downgrade-withdrawn':
+      return {
+        planChangeConfirmTitle: `Keep ${currentPlanName}?`,
+        planChangeConfirmLines: ['Your waiting plan change is cancelled, and nothing is charged.'],
+        planChangeConfirmButtonLabel: `Keep ${currentPlanName}`,
+      }
+  }
 }
 
 const papelizSyncDayFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })

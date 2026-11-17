@@ -17,6 +17,9 @@ import type {
   PapelizSyncNoteVersionReading,
   PapelizSyncOldVersionDeletionReading,
   PapelizSyncOpenLocalVault,
+  PapelizSyncPaidPlanName,
+  PapelizSyncPlanChangeKind,
+  PapelizSyncPlanChangeReading,
   PapelizSyncPlanName,
   PapelizSyncPlanOfferReading,
   PapelizSyncSignInAttempt,
@@ -34,7 +37,7 @@ import type {
   PapelizSyncVisiblePlanLimits,
   PapelizSyncWhatSyncsChoices,
 } from './papeliz-sync-engine-contract'
-import { papelizSyncUnlimitedConnectedDeviceLimit } from './papeliz-sync-engine-contract'
+import { papelizSyncUnlimitedConnectedDeviceLimit, readPapelizSyncPlanChangeDirection } from './papeliz-sync-engine-contract'
 import { isPapelizSyncPassphraseLongEnough } from './papeliz-sync-screen-words'
 
 // A stand-in for the Papeliz Sync engine that keeps everything in memory and talks to no server,
@@ -394,6 +397,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   private fakeSignedInAt: number
   private fakePendingSignIn: { resolveSignIn: (signInOutcome: PapelizSyncSignInOutcome) => void } | null = null
   private fakePendingCheckoutPlanName: PapelizSyncPlanName | null = null
+  private fakePendingCheckoutBillingPeriod: PapelizSyncBillingPeriod = 'monthly'
   private fakeThisDeviceName: string | null = null
   // Files missing on this device, by the synced vault: held until Download them again or They were deleted.
   private readonly fakeMissingFileCountsBySyncVaultId = new Map<string, number>()
@@ -568,12 +572,14 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
       papelizSyncAccountId: papelizSyncFakeEngineAccountId,
       papelizSyncStoragePlace: 'apac',
       syncPlanName,
+      syncBillingPeriod: syncPlanName === null || syncPlanName === 'free' ? null : 'monthly',
       syncSubscriptionState,
       syncSubscriptionRenewsAt: syncSubscriptionState === 'active' ? currentTime + 30 * 24 * 60 * 60_000 : null,
       syncSubscriptionEndsAt: syncSubscriptionState === 'ended-read-only' ? currentTime - 2 * 24 * 60 * 60_000 : null,
       syncReadOnlyUntil: syncSubscriptionState === 'ended-read-only' ? currentTime + 28 * 24 * 60 * 60_000 : null,
       syncSyncedCopyDeletedAt: syncSubscriptionState === 'ended-read-only' ? currentTime + 88 * 24 * 60 * 60_000 : null,
       syncVisiblePlanLimits,
+      syncWaitingPlanDowngrade: null,
       syncStorageUsedByteLength:
         syncVisiblePlanLimits === null ? 0 : this.fakeEngineScenario === 'over-storage' ? syncVisiblePlanLimits.syncStorageByteLimit : 0.24 * syncVisiblePlanLimits.syncStorageByteLimit,
       // The account's own vaults; the ones synced here are counted as they're added.
@@ -736,9 +742,11 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     const syncPlanName = fakePendingCheckoutPlanName
     this.changeFakeAccount({
       syncPlanName,
+      syncBillingPeriod: syncPlanName === 'free' ? null : this.fakePendingCheckoutBillingPeriod,
       syncSubscriptionState: 'active',
       syncVisiblePlanLimits: papelizSyncFakeEnginePlanLimits[syncPlanName],
       syncSubscriptionRenewsAt: this.fakeCurrentTime() + 30 * 24 * 60 * 60_000,
+      syncWaitingPlanDowngrade: null,
     })
   }
 
@@ -908,10 +916,11 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     return createFakeDoneOutcome(null)
   }
 
-  async createSyncCheckoutPageUrl(syncPlanName: PapelizSyncPlanName, _syncBillingPeriod: PapelizSyncBillingPeriod): Promise<PapelizSyncActionOutcome<string>> {
+  async createSyncCheckoutPageUrl(syncPlanName: PapelizSyncPlanName, syncBillingPeriod: PapelizSyncBillingPeriod): Promise<PapelizSyncActionOutcome<string>> {
     await this.waitForFakeCall('createSyncCheckoutPageUrl')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
     this.fakePendingCheckoutPlanName = syncPlanName
+    this.fakePendingCheckoutBillingPeriod = syncBillingPeriod
     if (this.fakeOtherTabFinishMilliseconds !== null) setTimeout(() => this.finishFakeSyncCheckout(), this.fakeOtherTabFinishMilliseconds)
     return createFakeDoneOutcome('about:blank#papeliz-sync-fake-checkout')
   }
@@ -919,6 +928,48 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async createSyncBillingPortalUrl(): Promise<PapelizSyncActionOutcome<string>> {
     await this.waitForFakeCall('createSyncBillingPortalUrl')
     return this.isFakeSignedIn() ? createFakeDoneOutcome('about:blank#papeliz-sync-fake-billing') : createFakeFailedOutcome('signed-out')
+  }
+
+  // The service's plan-change rules, in the fake: an upgrade at once; a downgrade waiting for the
+  // renewal, with the account's storage over the smaller plan's limit; the current plan again withdraws
+  // a waiting downgrade. The over-storage scenario is over every plan's storage.
+  async changeSyncPlan(
+    syncPlanName: PapelizSyncPaidPlanName,
+    syncBillingPeriod: PapelizSyncBillingPeriod,
+    isSyncPlanChangeConfirmed: boolean,
+  ): Promise<PapelizSyncActionOutcome<PapelizSyncPlanChangeReading>> {
+    await this.waitForFakeCall('changeSyncPlan')
+    if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
+    const syncAccount = this.fakeEngineSnapshot.syncAccount
+    if (syncAccount === null || syncAccount.syncPlanName === null || syncAccount.syncPlanName === 'free' || syncAccount.syncSubscriptionState !== 'active') {
+      return createFakeFailedOutcome('subscription-required')
+    }
+    const syncWaitingPlanDowngrade = syncAccount.syncWaitingPlanDowngrade ?? null
+    const isWaitingDowngradeAgain = syncWaitingPlanDowngrade?.nextSyncPlanName === syncPlanName && syncWaitingPlanDowngrade.nextSyncBillingPeriod === syncBillingPeriod
+    const syncPlanChangeDirection = readPapelizSyncPlanChangeDirection(syncAccount.syncPlanName, syncAccount.syncBillingPeriod ?? null, syncPlanName, syncBillingPeriod)
+    if (isWaitingDowngradeAgain || (syncPlanChangeDirection === 'same-plan' && syncWaitingPlanDowngrade === null)) return createFakeFailedOutcome('service-error')
+    const syncPlanChangeKind: PapelizSyncPlanChangeKind =
+      syncPlanChangeDirection === 'upgrade' ? 'upgrade' : syncPlanChangeDirection === 'downgrade' ? 'downgrade' : 'downgrade-withdrawn'
+    const syncPlanChangeTakesEffectAt = syncPlanChangeKind === 'downgrade' ? (syncWaitingPlanDowngrade?.syncPlanDowngradeAt ?? syncAccount.syncSubscriptionRenewsAt) : null
+    const nextSyncPlanLimits = papelizSyncFakeEnginePlanLimits[syncPlanName]
+    const planChangeReading: PapelizSyncPlanChangeReading = {
+      syncPlanChangeKind,
+      nextSyncPlanName: syncPlanName,
+      nextSyncBillingPeriod: syncBillingPeriod,
+      syncPlanChangeTakesEffectAt,
+      syncStorageOverByteLength: syncPlanChangeKind === 'downgrade' ? Math.max(0, syncAccount.syncStorageUsedByteLength - nextSyncPlanLimits.syncStorageByteLimit) : 0,
+      syncedVaultOverCount: syncPlanChangeKind === 'downgrade' ? Math.max(0, syncAccount.syncedVaultCount - nextSyncPlanLimits.syncedVaultLimit) : 0,
+      isSyncPlanChanged: isSyncPlanChangeConfirmed,
+    }
+    if (!isSyncPlanChangeConfirmed) return createFakeDoneOutcome(planChangeReading)
+    if (syncPlanChangeKind === 'upgrade') {
+      this.changeFakeAccount({ syncPlanName, syncBillingPeriod, syncVisiblePlanLimits: nextSyncPlanLimits, syncWaitingPlanDowngrade: null })
+    } else if (syncPlanChangeKind === 'downgrade' && syncPlanChangeTakesEffectAt !== null) {
+      this.changeFakeAccount({ syncWaitingPlanDowngrade: { nextSyncPlanName: syncPlanName, nextSyncBillingPeriod: syncBillingPeriod, syncPlanDowngradeAt: syncPlanChangeTakesEffectAt } })
+    } else {
+      this.changeFakeAccount({ syncWaitingPlanDowngrade: null })
+    }
+    return createFakeDoneOutcome(planChangeReading)
   }
 
   private isFakeSignInFresh(): boolean {
