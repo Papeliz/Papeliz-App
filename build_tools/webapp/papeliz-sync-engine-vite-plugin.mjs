@@ -32,8 +32,8 @@ export const papelizSyncSignInPageDevServerOriginVariableName = 'PAPELIZ_WEBAPP_
 const papelizWebappBasePath = '/app/'
 
 // What the dev server hands to each server; the first match wins. Every path keeps its Host, so the
-// Workers see the app's origin: the sign-in page's `Origin` check and the rewritten storage links both
-// rely on it.
+// Workers see the app's origin: the sign-in page's `Origin` check relies on it, and the Sync Worker points
+// its pack-transfer links at it, so they come back through `/api/sync/` here.
 function buildPapelizSyncLocalWorkersDevProxy(papelizSyncLocalWorkersOrigin, papelizSyncSignInPageDevServerOrigin) {
   return {
     '/api/account/': { target: papelizSyncLocalWorkersOrigin },
@@ -41,7 +41,6 @@ function buildPapelizSyncLocalWorkersDevProxy(papelizSyncLocalWorkersOrigin, pap
     '/api/sync/': { target: papelizSyncLocalWorkersOrigin, ws: true },
     // Papeliz Templates' list, Submit, Recheck, votes and reports, on the local Templates Worker.
     '/api/templates/': { target: papelizSyncLocalWorkersOrigin },
-    '/papeliz-sync-local-r2-storage/': { target: papelizSyncLocalWorkersOrigin },
     '/papeliz-sync-local-workers/': { target: papelizSyncLocalWorkersOrigin },
     // Everything but `/app` is the website, as on papeliz.com: its pages (the Sync and Pricing pages,
     // whose plans' Sign up opens `/account/` here, next to the Workers, and `/account/` itself), its
