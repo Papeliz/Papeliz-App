@@ -253,6 +253,9 @@ export function describePapelizSyncDay(syncTime: number, currentTime: number): s
 // An ended plan's synced copy, in the dates the website's account page uses: read-only for a while,
 // then kept until its deletion day, then deleted; after that, the day it was deleted.
 
+// What the status bar's title and New Vault's "Sync This Vault" start with once the plan has ended.
+export const papelizSyncSubscriptionEndedWords = 'Your Sync subscription ended'
+
 // After a read-only end: ", and kept until May 16, then deleted", or nothing while Sync hasn't said when.
 export function describePapelizSyncCopyKeptUntilClause(syncSyncedCopyDeletedAt: number | null, currentTime: number): string {
   return syncSyncedCopyDeletedAt === null ? '' : `, and kept until ${describePapelizSyncDay(syncSyncedCopyDeletedAt, currentTime)}, then deleted`
@@ -481,10 +484,10 @@ export function describePapelizSyncStatusForStatusBar(
         syncStatusIconKind: 'attention',
         syncStatusWord: 'Sync ended',
         syncStatusTitle: isSyncedCopyHeld
-          ? `Your Sync subscription ended. ${describePapelizSyncHeldCopyPhrase(syncSyncedCopyDeletedAt, currentTime)}; your notes on this device are untouched.`
+          ? `${papelizSyncSubscriptionEndedWords}. ${describePapelizSyncHeldCopyPhrase(syncSyncedCopyDeletedAt, currentTime)}; your notes on this device are untouched.`
           : syncVaultStatus.syncReadOnlyUntil === null
-            ? 'Your Sync subscription ended. Your notes on this device are untouched.'
-            : `Your Sync subscription ended. The synced copy can be read until ${describePapelizSyncDay(syncVaultStatus.syncReadOnlyUntil, currentTime)}${describePapelizSyncCopyKeptUntilClause(syncSyncedCopyDeletedAt, currentTime)}; your notes on this device are untouched.`,
+            ? `${papelizSyncSubscriptionEndedWords}. Your notes on this device are untouched.`
+            : `${papelizSyncSubscriptionEndedWords}. The synced copy can be read until ${describePapelizSyncDay(syncVaultStatus.syncReadOnlyUntil, currentTime)}${describePapelizSyncCopyKeptUntilClause(syncSyncedCopyDeletedAt, currentTime)}; your notes on this device are untouched.`,
         isSyncStatusAttention: true,
       }
     }

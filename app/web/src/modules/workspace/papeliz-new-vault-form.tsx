@@ -32,6 +32,7 @@ import {
   describePapelizNewVaultParentFolderPlace,
   findPapelizNewVaultCreateBlock,
   describePapelizNewVaultSyncAccountClosedLine,
+  describePapelizNewVaultSyncPlanEndedLine,
   isPapelizNewVaultSyncThisVaultOn,
   readPapelizNewVaultEncryptionChoice,
   readPapelizNewVaultFolderName,
@@ -870,6 +871,8 @@ export function PapelizNewVaultForm({
                     'Checking Sync…'
                   ) : newVaultSyncSignInState === 'account-closed' ? (
                     describePapelizNewVaultSyncAccountClosedLine(keptPlaceWords)
+                  ) : newVaultSyncSignInState === 'plan-ended' ? (
+                    describePapelizNewVaultSyncPlanEndedLine(keptPlaceWords)
                   ) : !isSignedInToSync ? (
                     <>
                       Sign in to Sync to keep it on your other devices.{' '}

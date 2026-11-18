@@ -1,6 +1,6 @@
 import type { PapelizSyncEngineSnapshot, PapelizSyncVaultEncryptionChoice } from '../sync/papeliz-sync-engine-contract'
 import { isPapelizSyncNewPassphraseReady } from '../sync/papeliz-sync-passphrase-fields'
-import { papelizSyncAccountBannedWords } from '../sync/papeliz-sync-screen-words'
+import { papelizSyncAccountBannedWords, papelizSyncSubscriptionEndedWords } from '../sync/papeliz-sync-screen-words'
 import { makePapelizNewVaultFolderNameFromVaultName, type PapelizNewVaultFolderNameTaken, type PapelizNewVaultParentFolder } from '../vault/papeliz-open-vault'
 import type { PapelizVaultEncryptionKind } from '../vault/papeliz-vault-encryption'
 
@@ -40,17 +40,27 @@ export function readPapelizNewVaultEncryptionChoice(newVaultEncryptionPick: Pape
 // - `signed-in`: signed in to an account that can sync the new vault;
 // - `account-closed`: signed in to an account that was closed (a ban), which syncs nothing new, so the
 //   switch stays off and no Sign In is offered;
+// - `plan-ended`: signed in to an account whose paid plan ended (read-only, or held until its copy is
+//   deleted), which can't turn Sync on for a new vault either. Once the copy is deleted the account is
+//   on Free with no subscription, and syncs a new vault again;
 // - `not-signed-in`: signed out, waiting on the sign-in page, or this device was removed.
-export type PapelizNewVaultSyncSignInState = 'signed-in' | 'account-closed' | 'not-signed-in'
+export type PapelizNewVaultSyncSignInState = 'signed-in' | 'account-closed' | 'plan-ended' | 'not-signed-in'
 
 export function readPapelizNewVaultSyncSignInState(syncEngineSnapshot: PapelizSyncEngineSnapshot): PapelizNewVaultSyncSignInState {
   if (syncEngineSnapshot.syncSignIn.syncSignInKind !== 'signed-in') return 'not-signed-in'
-  return (syncEngineSnapshot.syncAccountBan ?? null) === null ? 'signed-in' : 'account-closed'
+  if ((syncEngineSnapshot.syncAccountBan ?? null) !== null) return 'account-closed'
+  const syncSubscriptionState = syncEngineSnapshot.syncAccount?.syncSubscriptionState
+  return syncSubscriptionState === 'ended-read-only' || syncSubscriptionState === 'ended-held' ? 'plan-ended' : 'signed-in'
 }
 
 // "Sync This Vault"'s line on a closed account: the Sync page's title for it, and where the vault stays.
 export function describePapelizNewVaultSyncAccountClosedLine(newVaultKeptPlaceWords: string): string {
   return `${papelizSyncAccountBannedWords.bannedTitle}, so it stays ${newVaultKeptPlaceWords}.`
+}
+
+// The line once the plan has ended: the status bar's words for it, and where the vault stays.
+export function describePapelizNewVaultSyncPlanEndedLine(newVaultKeptPlaceWords: string): string {
+  return `${papelizSyncSubscriptionEndedWords}, so it stays ${newVaultKeptPlaceWords}.`
 }
 
 // "Sync This Vault": off until the person is signed in to an account that can sync, then on unless they

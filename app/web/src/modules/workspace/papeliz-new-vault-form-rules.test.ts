@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import type { PapelizSyncEngineSnapshot, PapelizSyncSignInReading } from '../sync/papeliz-sync-engine-contract'
+import type { PapelizSyncAccountReading, PapelizSyncEngineSnapshot, PapelizSyncSignInReading, PapelizSyncSubscriptionState } from '../sync/papeliz-sync-engine-contract'
 import {
   canPapelizSyncCarryNewVault,
   describePapelizNewVaultParentFolderPlace,
   describePapelizNewVaultSyncAccountClosedLine,
+  describePapelizNewVaultSyncPlanEndedLine,
   findPapelizNewVaultCreateBlock,
   isPapelizNewVaultSyncThisVaultOn,
   readPapelizNewVaultEncryptionChoice,
@@ -41,6 +42,25 @@ function createTestSyncEngineSnapshot(syncSignIn: PapelizSyncSignInReading, isSy
     syncLinkedLocalVaults: [],
     syncNoteClashesToSettle: [],
     syncAccountBan: isSyncAccountBanned ? { syncAccountBannedAt: null } : null,
+  }
+}
+
+// An account on a plan in the given state, with the days an ended plan's copy is read and deleted.
+function createTestSyncAccount(syncPlanName: PapelizSyncAccountReading['syncPlanName'], syncSubscriptionState: PapelizSyncSubscriptionState): PapelizSyncAccountReading {
+  return {
+    papelizSyncAccountId: 'pzacct_test',
+    papelizSyncStoragePlace: 'apac',
+    syncPlanName,
+    syncSubscriptionState,
+    syncSubscriptionRenewsAt: null,
+    syncSubscriptionEndsAt: null,
+    syncReadOnlyUntil: null,
+    syncSyncedCopyDeletedAt: syncSubscriptionState === 'active' ? null : 1_800_000_000_000,
+    syncVisiblePlanLimits: null,
+    syncStorageUsedByteLength: 0,
+    syncedVaultCount: 0,
+    isSyncAccountPaused: false,
+    syncAccountReadAt: 1_700_000_000_000,
   }
 }
 
@@ -88,6 +108,33 @@ describe('New Vault’s parts under Location', () => {
     // A snapshot made outside the engine leaves the ban out, and reads as not closed.
     const { syncAccountBan: _leftOutSyncAccountBan, ...snapshotWithoutBan } = createTestSyncEngineSnapshot(testSignedInReading, true)
     expect(readPapelizNewVaultSyncSignInState(snapshotWithoutBan)).toBe('signed-in')
+  })
+
+  it('reads a plan that ended, read-only or held, as unable to sync a new vault, and every live plan and Free as able', () => {
+    const readStateFor = (syncAccount: PapelizSyncAccountReading | null, isSyncAccountBanned = false) =>
+      readPapelizNewVaultSyncSignInState({ ...createTestSyncEngineSnapshot(testSignedInReading, isSyncAccountBanned), syncAccount })
+    expect(readStateFor(createTestSyncAccount('plus', 'ended-read-only'))).toBe('plan-ended')
+    expect(readStateFor(createTestSyncAccount('plus', 'ended-held'))).toBe('plan-ended')
+    // A closed account says so first, whatever its plan.
+    expect(readStateFor(createTestSyncAccount('plus', 'ended-held'), true)).toBe('account-closed')
+    // Once an ended plan's copy is deleted the account is on Free with no subscription, and syncs again.
+    expect(readStateFor(createTestSyncAccount('free', 'not-subscribed'))).toBe('signed-in')
+    for (const liveSyncSubscriptionState of ['active', 'ends-at-period-end', 'payment-past-due'] as const) {
+      expect(readStateFor(createTestSyncAccount('plus', liveSyncSubscriptionState))).toBe('signed-in')
+    }
+    // The account not read yet: as before.
+    expect(readStateFor(null)).toBe('signed-in')
+    // Signed out, an ended plan isn't read.
+    expect(readPapelizNewVaultSyncSignInState({ ...createTestSyncEngineSnapshot({ syncSignInKind: 'signed-out' }), syncAccount: createTestSyncAccount('plus', 'ended-held') })).toBe(
+      'not-signed-in',
+    )
+  })
+
+  it('keeps "Sync This Vault" off once the plan ended, even switched on, and says so', () => {
+    expect(isPapelizNewVaultSyncThisVaultOn('plan-ended', null, 'standard')).toBe(false)
+    expect(isPapelizNewVaultSyncThisVaultOn('plan-ended', true, 'standard')).toBe(false)
+    expect(readPapelizNewVaultSyncVaultEncryptionChoice(isPapelizNewVaultSyncThisVaultOn('plan-ended', true, 'standard'), { newVaultEncryptionKind: 'standard' })).toBeNull()
+    expect(describePapelizNewVaultSyncPlanEndedLine('in this browser')).toBe('Your Sync subscription ended, so it stays in this browser.')
   })
 
   it('keeps "Sync This Vault" off on a closed account, even switched on, and says the account is closed', () => {
