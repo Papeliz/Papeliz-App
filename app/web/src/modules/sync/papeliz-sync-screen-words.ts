@@ -253,6 +253,24 @@ export function describePapelizSyncDay(syncTime: number, currentTime: number): s
 // An ended plan's synced copy, in the dates the website's account page uses: read-only for a while,
 // then kept until its deletion day, then deleted; after that, the day it was deleted.
 
+// "Confirm It's You" (papeliz-sync-fresh-sign-in-step.tsx): what an action the service refused for want of
+// a sign-in from the last 10 minutes says, and its button.
+export const papelizSyncFreshSignInWords = {
+  freshSignInTitle: 'Confirm It’s You',
+  freshSignInLine: 'This needs a sign-in from the last 10 minutes, so Papeliz knows it’s you. The sign-in page opens in a new tab, then this carries on.',
+  signInAgainButtonLabel: 'Sign In Again',
+  signInWaitingButtonLabel: 'Waiting for the sign-in…',
+  signInCancelledWords: 'Signing in was cancelled, so nothing changed.',
+  // After a line that already says nothing changed.
+  signInCancelledShortWords: 'Signing in was cancelled.',
+  notNowButtonLabel: 'Not Now',
+} as const
+
+// Remove from Sync's own line, after its confirmation closed: which vault, and that it goes once signed in.
+export function describePapelizSyncVaultRemovalFreshSignInLine(syncVaultName: string): string {
+  return `Removing “${syncVaultName}” from Sync needs a sign-in from the last 10 minutes, so Papeliz knows it’s you. The sign-in page opens in a new tab, then it’s removed.`
+}
+
 // What the status bar's title and New Vault's "Sync This Vault" start with once the plan has ended.
 export const papelizSyncSubscriptionEndedWords = 'Your Sync subscription ended'
 

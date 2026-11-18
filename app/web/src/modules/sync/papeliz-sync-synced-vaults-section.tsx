@@ -5,11 +5,13 @@ import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import type { PapelizSyncAccountVaultReading, PapelizSyncActionOutcome, PapelizSyncEngine } from './papeliz-sync-engine-contract'
 import { openPapelizSyncSetUpDialog } from './papeliz-sync-flow-store'
+import { PapelizSyncFreshSignInStep } from './papeliz-sync-fresh-sign-in-step'
 import { PapelizSyncDetailPieces, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncPageBox, PapelizSyncPageLabel, PapelizSyncPageSmallText, PapelizSyncTextButton } from './papeliz-sync-page-parts'
 import { PapelizSyncPassphraseField } from './papeliz-sync-passphrase-fields'
 import {
   describePapelizSyncActionFailureNow,
   describePapelizSyncFileCount,
+  describePapelizSyncVaultRemovalFreshSignInLine,
   formatPapelizSyncByteSize,
   papelizSyncVaultEncryptionKindDisplayNames,
   titlePapelizSyncVaultHistoryDialog,
@@ -19,7 +21,8 @@ import {
 // whether it's this vault or on this device, each with its Version History and Remove from Sync ("Remove" rather than
 // "Delete", as on the account page). Removing takes the synced copy and its old versions off the account; every device keeps its files and
 // stops syncing that vault. The confirmation asks for the vault's name, as Delete in the Hidden list
-// does. Every End-to-end vault has Change passphrase, which also asks the current passphrase when
+// does. Removing needs a sign-in from the last 10 minutes: when the service asks one, "Confirm It's You"
+// shows under the list, and the vault is removed once signed in again. Every End-to-end vault has Change passphrase, which also asks the current passphrase when
 // this device doesn't hold the vault's key; one here that is locked has Unlock too, whose "Forgot
 // it?" leads to Remove from Sync, since its passphrase can't be recovered.
 
@@ -84,6 +87,8 @@ export function PapelizSyncSyncedVaultsSection({
   const [isSyncVaultUnlockRunning, setSyncVaultUnlockRunning] = useState(false)
   const [deletingPapelizSyncVaultId, setDeletingPapelizSyncVaultId] = useState<string | null>(null)
   const [syncVaultDeleteFailureWords, setSyncVaultDeleteFailureWords] = useState<string | null>(null)
+  // The vault whose removal waits for a sign-in from the last 10 minutes.
+  const [freshSignInAccountVault, setFreshSignInAccountVault] = useState<PapelizSyncAccountVaultReading | null>(null)
 
   const accountVaults = accountVaultsOutcome?.syncActionOutcome === 'done' ? accountVaultsOutcome.syncActionDoneValue : []
   const accountVaultInDialog =
@@ -104,9 +109,14 @@ export function PapelizSyncSyncedVaultsSection({
   const deleteAccountVaultFromSync = async (confirmedAccountVault: PapelizSyncAccountVaultReading) => {
     closeAccountVaultDialog()
     setSyncVaultDeleteFailureWords(null)
+    setFreshSignInAccountVault(null)
     setDeletingPapelizSyncVaultId(confirmedAccountVault.papelizSyncVaultId)
     const syncVaultDeleteOutcome = await papelizSyncEngine.deleteSyncedVaultFromAccount(confirmedAccountVault.papelizSyncVaultId)
     setDeletingPapelizSyncVaultId(null)
+    if (syncVaultDeleteOutcome.syncActionOutcome === 'failed' && syncVaultDeleteOutcome.syncActionFailureKind === 'fresh-sign-in-required') {
+      setFreshSignInAccountVault(confirmedAccountVault)
+      return
+    }
     if (syncVaultDeleteOutcome.syncActionOutcome === 'failed') {
       setSyncVaultDeleteFailureWords(`Couldn’t remove “${confirmedAccountVault.syncVaultName}” from Sync. ${describePapelizSyncActionFailureNow(syncVaultDeleteOutcome)}`)
       return
@@ -238,7 +248,7 @@ export function PapelizSyncSyncedVaultsSection({
                   type="button"
                   aria-label={`Remove “${accountVaultName}” from Sync`}
                   title={`Remove “${accountVaultName}” from Sync`}
-                  disabled={deletingPapelizSyncVaultId !== null}
+                  disabled={deletingPapelizSyncVaultId !== null || freshSignInAccountVault !== null}
                   onClick={() => openAccountVaultDialog('delete', accountVault)}
                   className={`${papelizSyncVaultRowButtonClassName} hover:border-papeliz-diff-removed-ink/40 hover:bg-papeliz-diff-removed hover:text-papeliz-diff-removed-ink focus-visible:text-papeliz-diff-removed-ink`}
                 >
@@ -257,6 +267,19 @@ export function PapelizSyncSyncedVaultsSection({
       <PapelizSyncPageLabel>Synced Vaults</PapelizSyncPageLabel>
       {syncedVaultsBody}
       {syncVaultDeleteFailureWords !== null && <PapelizSyncFailureLine className="mt-2">{syncVaultDeleteFailureWords}</PapelizSyncFailureLine>}
+      {freshSignInAccountVault !== null && (
+        <PapelizSyncFreshSignInStep
+          papelizSyncEngine={papelizSyncEngine}
+          freshSignInLine={describePapelizSyncVaultRemovalFreshSignInLine(freshSignInAccountVault.syncVaultName)}
+          className="mt-2"
+          onSignedInAgain={() => void deleteAccountVaultFromSync(freshSignInAccountVault)}
+          onFreshSignInStopped={(freshSignInStopWords) => {
+            setFreshSignInAccountVault(null)
+            setSyncVaultDeleteFailureWords(`Couldn’t remove “${freshSignInAccountVault.syncVaultName}” from Sync. ${freshSignInStopWords}`)
+          }}
+          onFreshSignInNotNow={() => setFreshSignInAccountVault(null)}
+        />
+      )}
       {accountVaultDialogRequest?.accountVaultDialogKind === 'unlock' && accountVaultInDialog !== undefined && (
         <PapelizConfirmDialog
           confirmDialogTitle={`Unlock “${accountVaultInDialog.syncVaultName}” on This Device`}

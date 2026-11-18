@@ -5,9 +5,15 @@ import { PapelizLoadingWords } from '../ui/papeliz-loading-dots'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import type { PapelizSyncEngine, PapelizSyncEngineSnapshot, PapelizSyncVaultEncryptionChoice, PapelizSyncVaultEncryptionKind } from './papeliz-sync-engine-contract'
 import { closePapelizSyncSetUpDialog } from './papeliz-sync-flow-store'
+import { PapelizSyncFreshSignInStep } from './papeliz-sync-fresh-sign-in-step'
 import { isPapelizSyncNewPassphraseReady, PapelizSyncNewPassphraseFields } from './papeliz-sync-passphrase-fields'
 import { PapelizSyncDialogFrame, PapelizSyncDialogSteps, PapelizSyncFailureLine, PapelizSyncTransferReadout } from './papeliz-sync-page-parts'
-import { describePapelizSyncActionFailureNow, papelizSyncVaultEncryptionKindDisplayNames, papelizSyncVaultPassphraseNotRecoverableLine } from './papeliz-sync-screen-words'
+import {
+  describePapelizSyncActionFailureNow,
+  papelizSyncFreshSignInWords,
+  papelizSyncVaultEncryptionKindDisplayNames,
+  papelizSyncVaultPassphraseNotRecoverableLine,
+} from './papeliz-sync-screen-words'
 import {
   changePapelizSyncVaultEncryption,
   readPapelizSyncVaultOtherEncryptionKind,
@@ -19,7 +25,9 @@ import {
 // Change Encryption, from Settings › Sync for the open vault that syncs: what happens, then the
 // passphrase when it goes End-to-end, then the synced copy deleted and the vault uploaded again with
 // the other kind, its progress read from the engine's snapshot. Going to Standard has no passphrase
-// step. A passphrase passes straight to the engine and is kept only while typed.
+// step. A passphrase passes straight to the engine and is kept only while typed. Deleting the synced
+// copy needs a sign-in from the last 10 minutes: when the service asks one, "Confirm It's You" shows,
+// and the change starts again once signed in.
 
 type PapelizSyncChangeEncryptionDialogStep = 'what-happens' | 'passphrase' | 'syncing-again'
 
@@ -27,6 +35,8 @@ type PapelizSyncChangeEncryptionRunState =
   | { changeEncryptionRunKind: 'not-started' }
   | { changeEncryptionRunKind: 'running'; runningSyncVaultEncryptionChangeStep: PapelizSyncVaultEncryptionChangeStep }
   | { changeEncryptionRunKind: 'changed' }
+  // Deleting the synced copy was refused for want of a recent sign-in; nothing changed yet.
+  | { changeEncryptionRunKind: 'fresh-sign-in-needed' }
   | { changeEncryptionRunKind: 'failed'; failedSyncVaultEncryptionChangeStep: PapelizSyncVaultEncryptionChangeStep; changeEncryptionFailureWords: string }
 
 interface PapelizSyncChangeEncryptionDialogProps {
@@ -70,6 +80,13 @@ export function PapelizSyncChangeEncryptionDialog({
       setTypedSyncVaultPassphrase('')
       setRepeatedSyncVaultPassphrase('')
       setNewSyncVaultEncryptionChoice(null)
+      return
+    }
+    if (
+      syncVaultEncryptionChangeOutcome.failedSyncVaultEncryptionChangeStep === 'deleting-synced-copy' &&
+      syncVaultEncryptionChangeOutcome.failedSyncActionOutcome.syncActionFailureKind === 'fresh-sign-in-required'
+    ) {
+      setChangeEncryptionRunState({ changeEncryptionRunKind: 'fresh-sign-in-needed' })
       return
     }
     setChangeEncryptionRunState({
@@ -219,6 +236,7 @@ export function PapelizSyncChangeEncryptionDialog({
       : changeEncryptionRunState.failedSyncVaultEncryptionChangeStep === 'deleting-synced-copy'
         ? `Nothing changed: the synced copy couldn’t be deleted. ${changeEncryptionRunState.changeEncryptionFailureWords}`
         : `The synced copy was deleted, but Sync didn’t turn on again, so “${syncVaultName}” doesn’t sync for now. ${changeEncryptionRunState.changeEncryptionFailureWords}`
+  const isFreshSignInNeeded = changeEncryptionRunState.changeEncryptionRunKind === 'fresh-sign-in-needed'
   return (
     <PapelizSyncDialogFrame
       {...dialogFrameProps}
@@ -247,7 +265,18 @@ export function PapelizSyncChangeEncryptionDialog({
         )
       }
     >
-      {!isUploadDone && (
+      {isFreshSignInNeeded && (
+        <PapelizSyncFreshSignInStep
+          papelizSyncEngine={papelizSyncEngine}
+          className="mt-4"
+          signInCancelledWords={papelizSyncFreshSignInWords.signInCancelledShortWords}
+          onSignedInAgain={startChangingEncryption}
+          onFreshSignInStopped={(freshSignInStopWords) =>
+            setChangeEncryptionRunState({ changeEncryptionRunKind: 'failed', failedSyncVaultEncryptionChangeStep: 'deleting-synced-copy', changeEncryptionFailureWords: freshSignInStopWords })
+          }
+        />
+      )}
+      {!isUploadDone && !isFreshSignInNeeded && (
         <div className="mt-4 flex flex-col gap-2.5 text-[13px]" role="status">
           <p className="flex items-center gap-2">
             {isSyncedCopyDeleted ? (

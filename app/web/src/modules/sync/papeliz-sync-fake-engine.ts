@@ -1356,6 +1356,8 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     await this.waitForFakeCall('deleteSyncedVaultFromAccount')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
     if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
+    // As the Account Worker: a sign-in from the last 10 minutes, as Start over needs.
+    if (!this.isFakeSignInFresh()) return createFakeFailedOutcome('fresh-sign-in-required')
     // Gone from the account: no device syncs it any more, and the Synced Vaults page no longer lists it.
     this.fakeDownloadedPapelizVaultIdsBySyncVaultId.delete(papelizSyncVaultId)
     this.fakeUnlockedSyncVaultIds.delete(papelizSyncVaultId)

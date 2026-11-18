@@ -94,6 +94,14 @@ function attachTestVaultToFakeEngine(papelizSyncFakeEngine: PapelizSyncFakeEngin
   })
 }
 
+// A sign-in from just now, for what needs one from the last 10 minutes (the fake starts with one from two
+// hours ago).
+async function signInFreshlyToFakeEngine(papelizSyncFakeEngine: PapelizSyncFakeEngine): Promise<void> {
+  const syncSignInAttempt = papelizSyncFakeEngine.startSyncSignIn({ papelizSyncStoragePlaceForNewAccount: null })
+  papelizSyncFakeEngine.finishFakeSyncSignIn()
+  await syncSignInAttempt.syncSignInOutcome
+}
+
 function readFakeLocalVault(papelizSyncFakeEngine: PapelizSyncFakeEngine, papelizVaultId: string) {
   return papelizSyncFakeEngine.getSyncEngineSnapshot().syncLocalVaults.find((syncLocalVault) => syncLocalVault.papelizVaultId === papelizVaultId)
 }
@@ -298,6 +306,21 @@ describe('the fake engine, as Turn on Sync and the Sync page drive it', () => {
       syncActionFailureKind: 'wrong-passphrase',
     })
     expectFakeDone(await papelizSyncFakeEngine.changeSyncVaultPassphrase(researchSyncVaultId, 'a newer passphrase here', 'set on the phone just now'))
+  })
+
+  it('asks for a fresh sign-in before removing a synced vault, then removes it', async () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'download-stops' })
+    const workSyncVaultId = 'pzvault_ffffffffffffffffffffffffff'
+    expect(await papelizSyncFakeEngine.deleteSyncedVaultFromAccount(workSyncVaultId)).toMatchObject({ syncActionOutcome: 'failed', syncActionFailureKind: 'fresh-sign-in-required' })
+    // Refused, nothing went: the account still lists all three.
+    const listedRefusedOutcome = await papelizSyncFakeEngine.listSyncedVaultsOnAccount()
+    expect(listedRefusedOutcome.syncActionOutcome === 'done' && listedRefusedOutcome.syncActionDoneValue).toHaveLength(3)
+    const freshSignIn = startPapelizSyncSignInFromClick(papelizSyncFakeEngine, null)
+    papelizSyncFakeEngine.finishFakeSyncSignIn()
+    expect(await freshSignIn).toEqual({ syncSignInOutcome: 'signed-in' })
+    expect(await papelizSyncFakeEngine.deleteSyncedVaultFromAccount(workSyncVaultId)).toMatchObject({ syncActionOutcome: 'done' })
+    const listedAfterOutcome = await papelizSyncFakeEngine.listSyncedVaultsOnAccount()
+    expect(listedAfterOutcome.syncActionOutcome === 'done' && listedAfterOutcome.syncActionDoneValue).toHaveLength(2)
   })
 
   it('asks for a fresh sign-in before Start over, then deletes every synced vault', async () => {
@@ -594,6 +617,7 @@ describe('Remove from Sync on the Sync page', () => {
     const listedBeforeOutcome = await papelizSyncFakeEngine.listSyncedVaultsOnAccount()
     if (listedBeforeOutcome.syncActionOutcome !== 'done') throw new Error('The fake didn’t list the vaults')
     const workSyncVaultId = listedBeforeOutcome.syncActionDoneValue.find((accountVault) => accountVault.syncVaultName === 'Work')?.papelizSyncVaultId ?? ''
+    await signInFreshlyToFakeEngine(papelizSyncFakeEngine)
     expect(await papelizSyncFakeEngine.deleteSyncedVaultFromAccount(workSyncVaultId)).toMatchObject({ syncActionOutcome: 'done' })
     const listedAfterOutcome = await papelizSyncFakeEngine.listSyncedVaultsOnAccount()
     expect(listedAfterOutcome.syncActionOutcome === 'done' && listedAfterOutcome.syncActionDoneValue.map((accountVault) => accountVault.syncVaultName)).toEqual(['Home'])
@@ -602,6 +626,7 @@ describe('Remove from Sync on the Sync page', () => {
 
   it('takes a vault no device here syncs off the account list too', async () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'download-stops' })
+    await signInFreshlyToFakeEngine(papelizSyncFakeEngine)
     expect(await papelizSyncFakeEngine.deleteSyncedVaultFromAccount('pzvault_ffffffffffffffffffffffffff')).toMatchObject({ syncActionOutcome: 'done' })
     const listedAfterOutcome = await papelizSyncFakeEngine.listSyncedVaultsOnAccount()
     expect(listedAfterOutcome.syncActionOutcome === 'done' && listedAfterOutcome.syncActionDoneValue.map((accountVault) => accountVault.syncVaultName)).toEqual(['Research notes', 'Work'])

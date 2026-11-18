@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test'
 // Encryption asks Standard or End-to-end in every build, Standard first. On the development fake
 // engine, "Sync This Vault" is on once signed in, syncs a Standard vault once made, stays off for
 // End-to-end (Sync doesn't carry it yet), and Settings › Sync changes a synced vault's encryption by
-// syncing it again.
+// syncing it again, after "Confirm It's You", since deleting the synced copy needs a recent sign-in.
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
@@ -115,6 +115,13 @@ test('a new Standard vault syncs once made, End-to-end keeps Sync off, and Setti
   await passphraseDialog.getByLabel('Passphrase', { exact: true }).fill(testVaultPassphrase)
   await passphraseDialog.getByLabel('Type it again').fill(testVaultPassphrase)
   await passphraseDialog.getByRole('button', { name: 'Delete and Sync Again' }).click()
+  // Deleting the synced copy needs a sign-in from the last 10 minutes, and the fake's is two hours old:
+  // Sign In Again opens the sign-in tab, the fake hands the sign-in back by itself, and the change goes on.
+  const changingDialog = page.getByRole('dialog', { name: 'Changing “Travel Notes” to End-to-end' })
+  await expect(changingDialog).toContainText('Confirm It’s You')
+  const signInTabOpened = page.context().waitForEvent('page')
+  await changingDialog.getByRole('button', { name: 'Sign In Again' }).click()
+  await (await signInTabOpened).close()
   const syncedAgainDialog = page.getByRole('dialog', { name: '“Travel Notes” Is End-to-end Now' })
   await expect(syncedAgainDialog).toBeVisible({ timeout: 20_000 })
   await syncedAgainDialog.getByRole('button', { name: 'Done' }).click()

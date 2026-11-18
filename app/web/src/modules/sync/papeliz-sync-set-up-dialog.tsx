@@ -6,7 +6,8 @@ import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { usePapelizBrowserStorageStore } from '../workspace/papeliz-browser-storage-store'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import type { PapelizSyncActionOutcome, PapelizSyncEngine, PapelizSyncEngineSnapshot, PapelizSyncVaultEncryptionKind } from './papeliz-sync-engine-contract'
-import { closePapelizSyncSetUpDialog, describePapelizSyncSignInFromClickFailure, startPapelizSyncSignInFromClick, type PapelizSyncSetUpDialogRequest } from './papeliz-sync-flow-store'
+import { closePapelizSyncSetUpDialog, type PapelizSyncSetUpDialogRequest } from './papeliz-sync-flow-store'
+import { PapelizSyncFreshSignInStep } from './papeliz-sync-fresh-sign-in-step'
 import { isPapelizSyncNewPassphraseReady, PapelizSyncNewPassphraseFields, PapelizSyncPassphraseField } from './papeliz-sync-passphrase-fields'
 import { PapelizSyncDialogFrame, PapelizSyncDialogSteps, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncTransferReadout } from './papeliz-sync-page-parts'
 import {
@@ -124,28 +125,13 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
     setUpActionState.setUpActionKind === 'failed' ? (
       <PapelizSyncFailureLine className="mt-3">{setUpActionState.setUpFailureWords}</PapelizSyncFailureLine>
     ) : setUpActionState.setUpActionKind === 'fresh-sign-in-needed' ? (
-      <div className="mt-3 rounded-xl border border-papeliz-blue-line bg-papeliz-blue-soft px-3 py-2.5 text-[12.5px] leading-[1.45]">
-        <p className="font-semibold">Confirm It’s You</p>
-        <p className="mt-0.5">This needs a sign-in from the last 10 minutes, so Papeliz knows it’s you. The sign-in page opens in a new tab, then this carries on.</p>
-        <PapelizPillButton
-          pillButtonVariant="primary"
-          pillButtonSize="small"
-          className="mt-2"
-          onClick={() => {
-            const retrySetUpActionAfterSignIn = setUpActionState.retrySetUpActionAfterSignIn
-            setSetUpActionState({ setUpActionKind: 'running' })
-            void startPapelizSyncSignInFromClick(papelizSyncEngine, null).then((signInFromClickOutcome) => {
-              if (signInFromClickOutcome.syncSignInOutcome === 'signed-in') return retrySetUpActionAfterSignIn()
-              setSetUpActionState({
-                setUpActionKind: 'failed',
-                setUpFailureWords: describePapelizSyncSignInFromClickFailure(signInFromClickOutcome) ?? 'Signing in was cancelled, so nothing changed.',
-              })
-            })
-          }}
-        >
-          Sign In Again
-        </PapelizPillButton>
-      </div>
+      <PapelizSyncFreshSignInStep
+        papelizSyncEngine={papelizSyncEngine}
+        className="mt-3"
+        onFreshSignInStarted={() => setSetUpActionState({ setUpActionKind: 'running' })}
+        onSignedInAgain={() => void setUpActionState.retrySetUpActionAfterSignIn()}
+        onFreshSignInStopped={(freshSignInStopWords) => setSetUpActionState({ setUpActionKind: 'failed', setUpFailureWords: freshSignInStopWords })}
+      />
     ) : null
 
   const runningButtonContent = (buttonLabel: string): ReactNode =>

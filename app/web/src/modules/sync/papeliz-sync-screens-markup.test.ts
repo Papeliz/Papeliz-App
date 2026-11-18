@@ -3,6 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links'
 import { PapelizSyncAccountBannedStep } from './papeliz-sync-account-banned-step'
+import { createPapelizSyncFakeEngine } from './papeliz-sync-fake-engine'
+import { PapelizSyncFreshSignInStep } from './papeliz-sync-fresh-sign-in-step'
+import { describePapelizSyncVaultRemovalFreshSignInLine } from './papeliz-sync-screen-words'
 import { PapelizSyncPlanCard } from './papeliz-sync-plan-offers'
 import { isPapelizSyncSyncedVaultsPageFooterShown, isPapelizSyncSyncedVaultsPageSubtitleShown, PapelizSyncSyncedVaultsSignInStep } from './papeliz-sync-synced-vaults-page'
 import { PapelizSyncVaultSyncModeRow } from './papeliz-sync-vault-sync-mode-and-sync-now'
@@ -70,6 +73,35 @@ describe('the Synced Vaults page of a closed (banned) account', () => {
     expect(accountBannedStepMarkup).toContain('>This Sync account is closed</p>')
     expect(accountBannedStepMarkup).not.toContain('Download a vault')
     expect(accountBannedStepMarkup.match(/<button/g)).toHaveLength(1)
+  })
+})
+
+describe('"Confirm It’s You" before an action that needs a recent sign-in', () => {
+  const renderFreshSignInStep = (freshSignInStepProps: { freshSignInLine?: string; onFreshSignInNotNow?: () => void }) =>
+    renderToStaticMarkup(
+      createElement(PapelizSyncFreshSignInStep, {
+        papelizSyncEngine: createPapelizSyncFakeEngine({ fakeEngineScenario: 'on' }),
+        onSignedInAgain: () => undefined,
+        onFreshSignInStopped: () => undefined,
+        ...freshSignInStepProps,
+      }),
+    )
+
+  it('says why in general, with Sign In Again, as the set-up dialog and Change Encryption show it', () => {
+    const freshSignInStepMarkup = renderFreshSignInStep({})
+    expect(freshSignInStepMarkup).toContain('>Confirm It’s You</p>')
+    expect(freshSignInStepMarkup).toContain('This needs a sign-in from the last 10 minutes, so Papeliz knows it’s you. The sign-in page opens in a new tab, then this carries on.')
+    expect(freshSignInStepMarkup.match(/<button/g)).toHaveLength(1)
+    expect(freshSignInStepMarkup).toMatch(/<button[^>]*>Sign In Again<\/button>/)
+  })
+
+  it('names the vault Remove from Sync waits on, with Not Now beside Sign In Again', () => {
+    const vaultRemovalStepMarkup = renderFreshSignInStep({ freshSignInLine: describePapelizSyncVaultRemovalFreshSignInLine('Work'), onFreshSignInNotNow: () => undefined })
+    expect(vaultRemovalStepMarkup).toContain(
+      'Removing “Work” from Sync needs a sign-in from the last 10 minutes, so Papeliz knows it’s you. The sign-in page opens in a new tab, then it’s removed.',
+    )
+    expect(vaultRemovalStepMarkup.match(/<button/g)).toHaveLength(2)
+    expect(vaultRemovalStepMarkup).toMatch(/<button[^>]*>Not Now<\/button>/)
   })
 })
 

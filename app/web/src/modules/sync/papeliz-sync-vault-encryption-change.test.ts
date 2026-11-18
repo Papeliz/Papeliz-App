@@ -14,6 +14,14 @@ import {
 
 const goodTestPassphrase = 'maple river cloud lantern'
 
+// Deleting the synced copy needs a sign-in from the last 10 minutes; the fake starts with one from two
+// hours ago.
+async function signInFreshlyToFakeEngine(papelizSyncFakeEngine: PapelizSyncFakeEngine): Promise<void> {
+  const syncSignInAttempt = papelizSyncFakeEngine.startSyncSignIn({ papelizSyncStoragePlaceForNewAccount: null })
+  papelizSyncFakeEngine.finishFakeSyncSignIn()
+  await syncSignInAttempt.syncSignInOutcome
+}
+
 async function turnTestVaultSyncOnAsStandard(papelizSyncFakeEngine: PapelizSyncFakeEngine): Promise<string> {
   const syncTurnOnOutcome = await papelizSyncFakeEngine.turnSyncOnForVault('vault-notes', { syncVaultEncryptionKind: 'standard' })
   if (syncTurnOnOutcome.syncActionOutcome !== 'done') throw new Error('Sync didn’t turn on for the test vault.')
@@ -33,6 +41,7 @@ describe('Change Encryption', () => {
   it('deletes the synced copy, then turns Sync on again End-to-end with the passphrase', async () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'nothing-synced-yet' })
     const papelizSyncVaultId = await turnTestVaultSyncOnAsStandard(papelizSyncFakeEngine)
+    await signInFreshlyToFakeEngine(papelizSyncFakeEngine)
     papelizSyncFakeEngine.fakeEngineCallNames.length = 0
     const changeSteps: PapelizSyncVaultEncryptionChangeStep[] = []
     const syncVaultEncryptionChangeOutcome = await changePapelizSyncVaultEncryption(
@@ -68,9 +77,30 @@ describe('Change Encryption', () => {
     expect(papelizSyncFakeEngine.fakeEngineCallNames).toEqual(['deleteSyncedVaultFromAccount'])
   })
 
+  it('stops before anything changes when the sign-in isn’t recent, and goes through once signed in again', async () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'nothing-synced-yet' })
+    const papelizSyncVaultId = await turnTestVaultSyncOnAsStandard(papelizSyncFakeEngine)
+    const changeToEndToEnd = () =>
+      changePapelizSyncVaultEncryption(
+        papelizSyncFakeEngine,
+        { papelizVaultId: 'vault-notes', papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: goodTestPassphrase } },
+        () => undefined,
+      )
+    expect(await changeToEndToEnd()).toMatchObject({
+      syncVaultEncryptionChangeOutcome: 'failed',
+      failedSyncVaultEncryptionChangeStep: 'deleting-synced-copy',
+      failedSyncActionOutcome: { syncActionFailureKind: 'fresh-sign-in-required' },
+    })
+    expect(readTestVaultEncryptionKind(papelizSyncFakeEngine)).toBe('standard')
+    await signInFreshlyToFakeEngine(papelizSyncFakeEngine)
+    expect((await changeToEndToEnd()).syncVaultEncryptionChangeOutcome).toBe('changed')
+    expect(readTestVaultEncryptionKind(papelizSyncFakeEngine)).toBe('end-to-end')
+  })
+
   it('says where it stopped when Sync doesn’t turn on again, and Try Again runs only that step', async () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'nothing-synced-yet' })
     const papelizSyncVaultId = await turnTestVaultSyncOnAsStandard(papelizSyncFakeEngine)
+    await signInFreshlyToFakeEngine(papelizSyncFakeEngine)
     const syncVaultEncryptionChangeOutcome = await changePapelizSyncVaultEncryption(
       papelizSyncFakeEngine,
       { papelizVaultId: 'vault-notes', papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: 'too short' } },
@@ -99,6 +129,7 @@ describe('Change Encryption', () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'nothing-synced-yet' })
     const endToEndTurnOnOutcome = await papelizSyncFakeEngine.turnSyncOnForVault('vault-notes', { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: goodTestPassphrase })
     if (endToEndTurnOnOutcome.syncActionOutcome !== 'done') throw new Error('Sync didn’t turn on for the test vault.')
+    await signInFreshlyToFakeEngine(papelizSyncFakeEngine)
     const syncVaultEncryptionChangeOutcome = await changePapelizSyncVaultEncryption(
       papelizSyncFakeEngine,
       { papelizVaultId: 'vault-notes', papelizSyncVaultId: endToEndTurnOnOutcome.syncActionDoneValue.papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'standard' } },

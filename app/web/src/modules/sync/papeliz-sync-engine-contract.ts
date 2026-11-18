@@ -366,7 +366,8 @@ export type PapelizSyncEngineEvent =
   | { syncEngineEventKind: 'file-too-large-to-sync'; papelizVaultId: string; vaultFileRelativePath: string }
 
 // Why an action didn't happen. Screens map each to their own words.
-// - `fresh-sign-in-required`: changing a vault's passphrase, Start over and Delete account need a
+// - `fresh-sign-in-required`: deleting a synced vault from the account (Remove from Sync, and Change
+//   Encryption's first step), changing a vault's passphrase, Start over and Delete account need a
 //   sign-in from the last few minutes; the screen starts one and tries again.
 // - `locked`: an End-to-end vault this device has no key for; its passphrase opens it first.
 // - `changed-elsewhere`: another device changed the same thing first (the vault's passphrase, say).
