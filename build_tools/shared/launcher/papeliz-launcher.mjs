@@ -642,12 +642,6 @@ const papelizSyncLocalGrantSigningKeyId = 'papeliz-sync-local-workers-grant-key'
 // Templates Worker each shard of its gallery.
 const papelizSyncAccountDatabaseBindingPattern = /^PAPELIZ_ACCOUNT_D1_(S0000|[A-Z]+_S\d{4})$/
 const papelizTemplateGalleryShardBindingPattern = /^PAPELIZ_TEMPLATE_GALLERY_S\d{4}$/
-// Made-up R2 signing values: the router answers the links they sign, and nothing is sent to R2.
-const papelizSyncLocalR2SigningSettings = {
-  PAPELIZ_SYNC_R2_CLOUDFLARE_ACCOUNT_ID: '00000000000000000000000000000000',
-  PAPELIZ_SYNC_R2_ACCESS_KEY_ID: 'papeliz-sync-local-workers-r2-access-key-id',
-  PAPELIZ_SYNC_R2_SECRET_ACCESS_KEY: 'papeliz-sync-local-workers-r2-secret-access-key',
-}
 
 // The local Account Worker bills only in the payment provider's test mode. Its four payment settings come
 // from one Git-ignored file beside this launcher, filled in by whoever tests billing; the example beside
@@ -763,6 +757,16 @@ function readOrCreatePapelizSyncLocalSignInLinkHashSecret() {
   return signInLinkHashSecretText
 }
 
+// The Sync Worker signs its pack-transfer links with this key: 32 random bytes as base64url, made on the
+// first run and kept, so links handed out before a restart still work after it. Never printed.
+function readOrCreatePapelizSyncLocalPackTransferSigningKey() {
+  const packTransferSigningKeyFilePath = path.join(papelizSyncLocalWorkersStateDirectory, 'papeliz-sync-local-pack-transfer-signing-key.txt')
+  if (existsSync(packTransferSigningKeyFilePath)) return readFileSync(packTransferSigningKeyFilePath, 'utf8').trim()
+  const packTransferSigningKeyText = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
+  writeFileSync(packTransferSigningKeyFilePath, `${packTransferSigningKeyText}\n`)
+  return packTransferSigningKeyText
+}
+
 // The Templates Worker keys each account's hash with this secret: 32 random bytes as base64url, made on
 // the first run and kept, so local votes and reports still belong to their accounts after a restart.
 // Never printed.
@@ -876,7 +880,7 @@ async function preparePapelizSyncLocalWorkers(webappSyncLocalOrigin) {
   })
   const vaultWorkerConfigFilePath = writePapelizSyncLocalWorkerFiles(vaultWorkerConfig.name, vaultWorkerConfig, {
     PAPELIZ_SYNC_GRANT_PUBLIC_KEY_SET: grantPublicKeySetText,
-    ...papelizSyncLocalR2SigningSettings,
+    PAPELIZ_SYNC_PACK_TRANSFER_SIGNING_KEY: readOrCreatePapelizSyncLocalPackTransferSigningKey(),
     PAPELIZ_SYNC_LOCAL_RUNTIME_WITHOUT_JURISDICTIONS: 'true',
   })
   // The same sign-in as the Account Worker's. Its admin route stays off (no Cloudflare Access here), and
@@ -948,7 +952,7 @@ async function runPapelizSyncLocalWorkersTarget(launcherRequest, launcherTarget,
   const signInPageDevServerOrigin = `http://${papelizLoopbackHost}:${papelizSyncSignInPageDevServerPort}`
   const stateDirectoryForDisplay = path.relative(papelizRepositoryRoot, papelizSyncLocalWorkersStateDirectory)
   if (launcherRequest.dryRun) {
-    console.log(` [plan] Write each Worker's local config and .dev.vars into ${stateDirectoryForDisplay}/ (Git-ignored), with a made-up grant signing key, Standard vault key wrap secret and sign-in link hash secret kept there`)
+    console.log(` [plan] Write each Worker's local config and .dev.vars into ${stateDirectoryForDisplay}/ (Git-ignored), with a made-up grant signing key, Standard vault key wrap secret, sign-in link hash secret and pack-transfer signing key kept there`)
     console.log(` [plan] Give the local Account Worker the payment provider's test-mode settings from ${path.relative(papelizRepositoryRoot, papelizSyncLocalPaymentSettingsFilePath)} (Git-ignored), refusing a live key or the live API:`)
     console.log(readPapelizSyncLocalPaymentSettings().paymentSettingsStatusLine)
     console.log(` [plan] wrangler d1 migrations apply <each account database (the main index and every place's, spares included) and template gallery shard> --local, then wrangler dev with the router, Account, Sync and Templates Workers on ${localWorkersRouterOrigin}`)
