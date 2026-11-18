@@ -757,6 +757,17 @@ function readOrCreatePapelizSyncLocalSignInLinkHashSecret() {
   return signInLinkHashSecretText
 }
 
+// The Account Worker keys a chargeback's ban hashes, and the email hash a purchase without an account
+// waits under, with this key: 32 random bytes as base64url, made on the first run and kept, so local bans
+// and held purchases still match after a restart. Never printed.
+function readOrCreatePapelizSyncLocalBanHashKey() {
+  const banHashKeyFilePath = path.join(papelizSyncLocalWorkersStateDirectory, 'papeliz-sync-local-ban-hash-key.txt')
+  if (existsSync(banHashKeyFilePath)) return readFileSync(banHashKeyFilePath, 'utf8').trim()
+  const banHashKeyText = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
+  writeFileSync(banHashKeyFilePath, `${banHashKeyText}\n`)
+  return banHashKeyText
+}
+
 // The Sync Worker signs its pack-transfer links with this key: 32 random bytes as base64url, made on the
 // first run and kept, so links handed out before a restart still work after it. Never printed.
 function readOrCreatePapelizSyncLocalPackTransferSigningKey() {
@@ -862,7 +873,6 @@ async function preparePapelizSyncLocalWorkers(webappSyncLocalOrigin) {
       ],
       durable_objects: { bindings: [{ name: 'PAPELIZ_SYNC_ACCOUNT_DURABLE_OBJECT', class_name: 'PapelizSyncAccountDurableObject', script_name: accountWorkerConfig.name }] },
       d1_databases: accountDatabases,
-      r2_buckets: vaultWorkerConfig.r2_buckets,
     },
     {},
   )
@@ -871,6 +881,7 @@ async function preparePapelizSyncLocalWorkers(webappSyncLocalOrigin) {
     PAPELIZ_SYNC_GRANT_PUBLIC_KEY_SET: grantPublicKeySetText,
     PAPELIZ_SYNC_STANDARD_VAULT_KEY_WRAP_SECRET: readOrCreatePapelizSyncLocalStandardVaultKeyWrapSecret(),
     PAPELIZ_SYNC_SIGN_IN_LINK_HASH_SECRET: readOrCreatePapelizSyncLocalSignInLinkHashSecret(),
+    PAPELIZ_SYNC_BAN_HASH_KEY: readOrCreatePapelizSyncLocalBanHashKey(),
     PAPELIZ_SYNC_ALLOWED_SIGN_IN_ORIGINS: webappSyncLocalOrigin,
     PAPELIZ_SYNC_SIGN_IN_TOKEN_ISSUER: papelizSyncLocalSignInProviderOrigin,
     PAPELIZ_SYNC_SIGN_IN_JWKS_URL: `${papelizSyncLocalSignInProviderOrigin}/.well-known/jwks.json`,
@@ -952,7 +963,7 @@ async function runPapelizSyncLocalWorkersTarget(launcherRequest, launcherTarget,
   const signInPageDevServerOrigin = `http://${papelizLoopbackHost}:${papelizSyncSignInPageDevServerPort}`
   const stateDirectoryForDisplay = path.relative(papelizRepositoryRoot, papelizSyncLocalWorkersStateDirectory)
   if (launcherRequest.dryRun) {
-    console.log(` [plan] Write each Worker's local config and .dev.vars into ${stateDirectoryForDisplay}/ (Git-ignored), with a made-up grant signing key, Standard vault key wrap secret, sign-in link hash secret and pack-transfer signing key kept there`)
+    console.log(` [plan] Write each Worker's local config and .dev.vars into ${stateDirectoryForDisplay}/ (Git-ignored), with a made-up grant signing key, Standard vault key wrap secret, sign-in link hash secret, ban hash key and pack-transfer signing key kept there`)
     console.log(` [plan] Give the local Account Worker the payment provider's test-mode settings from ${path.relative(papelizRepositoryRoot, papelizSyncLocalPaymentSettingsFilePath)} (Git-ignored), refusing a live key or the live API:`)
     console.log(readPapelizSyncLocalPaymentSettings().paymentSettingsStatusLine)
     console.log(` [plan] wrangler d1 migrations apply <each account database (the main index and every place's, spares included) and template gallery shard> --local, then wrangler dev with the router, Account, Sync and Templates Workers on ${localWorkersRouterOrigin}`)
