@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
+import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import { addPapelizAssistantModelTokenUsageTally, tallyPapelizChatCompletionTokenUsage, type PapelizAssistantModelTokenUsageTally } from './papeliz-assistant-token-usage'
 import type { PapelizChatCompletionTokenUsage } from './papeliz-openai-compatible-client'
 
@@ -88,7 +89,14 @@ export function recordPapelizInlineEditTokenUsageInVault(
       providerModelName,
       tallyPapelizChatCompletionTokenUsage(completionTokenUsage, completionProviderReportedCostUsd),
     )
-    await papelizVaultAdapter.writePapelizVaultSettingsFile(papelizAssistantInlineEditUsageFileName, formatPapelizAssistantInlineEditUsageFile(inlineEditModelTokenUsageTallies))
+    // Through the workspace store, so Sync hears of the change at once.
+    await usePapelizWorkspaceStore
+      .getState()
+      .writePapelizVaultSettingsFileFromAssistant(
+        papelizVaultAdapter,
+        papelizAssistantInlineEditUsageFileName,
+        formatPapelizAssistantInlineEditUsageFile(inlineEditModelTokenUsageTallies),
+      )
     usePapelizAssistantInlineEditUsageFileWriteStore.setState((writeState) => ({ inlineEditUsageFileWriteCount: writeState.inlineEditUsageFileWriteCount + 1 }))
   })
   inlineEditUsageFileWriteQueue = inlineEditUsageFileWrite.catch(() => undefined)

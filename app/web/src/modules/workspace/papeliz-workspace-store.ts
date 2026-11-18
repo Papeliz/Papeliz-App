@@ -9,6 +9,7 @@ import {
   isPapelizVaultEntryMissingError,
   isPapelizVaultKeptBeyondThisTab,
   PapelizVaultOperationError,
+  type PapelizVaultAdapter,
   type PapelizVaultEntryKind,
   type PapelizVaultTreeEntry,
 } from '../vault/papeliz-vault-adapter'
@@ -23,6 +24,7 @@ import {
   getVaultEntryName,
   getVaultEntryParentFolderRelativePath,
   getVaultNoteTitle,
+  isVaultFileRelativePathSyncable,
   isVaultNoteFileName,
   isVaultRelativePathInsideFolder,
   joinVaultRelativePath,
@@ -304,6 +306,24 @@ interface PapelizWorkspaceState {
   // Saves a picture added to an AI Assistant chat beside the chats, in `.csessions/attachments/`,
   // under a free name made from `preferredAttachmentFileName`. Gives back where it went.
   createChatAttachmentFileFromAssistant: (preferredAttachmentFileName: string, attachmentFileBlob: Blob) => Promise<string>
+  // The Assistant's own files, written outside a note's tab, so Sync hears of them at once. Each acts on
+  // the vault `papelizVaultAdapter` belongs to: one that closed since is still written, and Sync hears of
+  // it at that vault's next open. Both throw on failure.
+  // One of Papeliz's files in `.papeliz/`, such as the inline edits' token use, in turn with the
+  // store's own `.papeliz/` writes.
+  writePapelizVaultSettingsFileFromAssistant: (
+    papelizVaultAdapter: PapelizVaultAdapter,
+    papelizVaultSettingsFileName: string,
+    papelizVaultSettingsFileText: string,
+  ) => Promise<void>
+  // A rename or move to an exact path, such as a saved chat's into `.csessions/`, in turn with the
+  // store's other vault operations. Open tabs aren't carried along.
+  moveVaultEntryFromAssistant: (
+    papelizVaultAdapter: PapelizVaultAdapter,
+    vaultEntryKind: PapelizVaultEntryKind,
+    fromVaultEntryRelativePath: string,
+    toVaultEntryRelativePath: string,
+  ) => Promise<void>
   // A note's or folder's color and icon in the file list; an empty look puts back the default.
   setVaultEntryLook: (vaultEntryRelativePath: string, vaultEntryLook: PapelizVaultEntryLook) => void
   setNoteViewMode: (noteViewMode: PapelizNoteViewMode) => void
@@ -932,6 +952,12 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
           showWorkspaceNotice('error', describePapelizFailureMessage(`Couldn’t save ${savedThingDescription}`, vaultSettingsWriteError))
         }
       })
+  }
+
+  // The open vault when `papelizVaultAdapter` is its adapter, or null for a vault closed since.
+  const findOpenVaultWithAdapter = (papelizVaultAdapter: PapelizVaultAdapter): PapelizOpenVault | null => {
+    const openVault = getWorkspaceState().openVault
+    return openVault?.papelizVaultAdapter === papelizVaultAdapter ? openVault : null
   }
 
   const saveVaultEntryOrder = () =>
@@ -1783,6 +1809,36 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       // The folders it made show in the list, so the next save finds them there.
       await loadVaultTreeEntriesAfterChange()
       return attachmentFileRelativePath
+    },
+
+    writePapelizVaultSettingsFileFromAssistant: (papelizVaultAdapter, papelizVaultSettingsFileName, papelizVaultSettingsFileText) => {
+      const writtenOpenVault = findOpenVaultWithAdapter(papelizVaultAdapter)
+      const vaultSettingsFileWrite = papelizVaultSettingsFileWrites.then(async () => {
+        await papelizVaultAdapter.writePapelizVaultSettingsFile(papelizVaultSettingsFileName, papelizVaultSettingsFileText)
+        if (writtenOpenVault !== null) {
+          reportPapelizSyncVaultFileSaved(writtenOpenVault.papelizVaultId, `${papelizVaultSettingsFolderName}/${papelizVaultSettingsFileName}`)
+        }
+      })
+      papelizVaultSettingsFileWrites = vaultSettingsFileWrite.catch(() => undefined)
+      return vaultSettingsFileWrite
+    },
+
+    moveVaultEntryFromAssistant: async (papelizVaultAdapter, vaultEntryKind, fromVaultEntryRelativePath, toVaultEntryRelativePath) => {
+      const movingOpenVault = findOpenVaultWithAdapter(papelizVaultAdapter)
+      if (movingOpenVault === null) {
+        await papelizVaultAdapter.renameVaultEntry(fromVaultEntryRelativePath, toVaultEntryRelativePath)
+        return
+      }
+      await runVaultOperationInOrder(async () => {
+        await papelizVaultAdapter.renameVaultEntry(fromVaultEntryRelativePath, toVaultEntryRelativePath)
+        if (isVaultFileRelativePathSyncable(fromVaultEntryRelativePath)) {
+          reportPapelizSyncVaultEntryRenamed(movingOpenVault.papelizVaultId, fromVaultEntryRelativePath, toVaultEntryRelativePath)
+          return
+        }
+        // Sync never carried where it was (the earlier `.chatsession/`), so what arrives is new to it.
+        if (vaultEntryKind !== 'folder') reportPapelizSyncVaultFileSaved(movingOpenVault.papelizVaultId, toVaultEntryRelativePath)
+        else reportPapelizSyncVaultFolderCopied(movingOpenVault.papelizVaultId, papelizVaultAdapter, toVaultEntryRelativePath)
+      })
     },
 
     setVaultEntryLook: (vaultEntryRelativePath, vaultEntryLook) => {

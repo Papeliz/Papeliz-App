@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { usePapelizSyncEngineStore } from '../sync/papeliz-sync-engine-store'
+import { createPapelizSyncFakeEngine } from '../sync/papeliz-sync-fake-engine'
+import { createPapelizFakeVaultFolder } from '../vault/papeliz-fake-file-system-access.test-support'
+import { PapelizFolderOnDiskVaultAdapter } from '../vault/papeliz-folder-on-disk-vault-adapter'
 import { PapelizInMemoryVaultAdapter } from '../vault/papeliz-in-memory-vault-adapter'
+import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
+import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import { movePapelizEarlierChatSessionsIntoChatSessionsFolder } from './papeliz-assistant-chat-session-folder-move'
 import { formatPapelizChatSessionFile } from './papeliz-assistant-chat-session-files'
 import { papelizEmptyChatSessionTokenUsage } from './papeliz-assistant-token-usage'
@@ -52,5 +58,83 @@ describe('moving earlier chats into .csessions', () => {
     const vaultAdapter = new PapelizInMemoryVaultAdapter([{ vaultNoteRelativePath: 'Chat Sessions/Plan.md', vaultNoteText: '# Plan' }])
     expect((await movePapelizEarlierChatSessionsIntoChatSessionsFolder(vaultAdapter)).size).toBe(0)
     expect(await listVaultEntryPaths(vaultAdapter)).toEqual(['Chat Sessions', 'Chat Sessions/Plan.md'])
+  })
+})
+
+// The moves go through the workspace store, which tells Papeliz Sync of them while the vault is open.
+// The fake engine stands in for the loaded one.
+describe('what Papeliz Sync hears of moving earlier chats into .csessions', () => {
+  const chatSessionMoveTestVaultId = 'chat-session-move-test-vault'
+
+  function loadChatSessionMoveTestSyncEngine() {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'on' })
+    usePapelizSyncEngineStore.setState({ papelizSyncEngine: papelizSyncFakeEngine })
+    return papelizSyncFakeEngine
+  }
+
+  async function openChatSessionMoveTestVault(vaultAdapter: PapelizVaultAdapter) {
+    await usePapelizWorkspaceStore.getState().openVaultInWorkspace(
+      { papelizVaultId: chatSessionMoveTestVaultId, papelizVaultDisplayName: 'Test vault', papelizVaultAdapter: vaultAdapter },
+      { firstVaultNoteRelativePathToOpen: null, firstNoteViewMode: 'md-code', expandAllTopLevelFolders: false },
+    )
+  }
+
+  afterEach(async () => {
+    usePapelizSyncEngineStore.setState({ papelizSyncEngine: null })
+    await usePapelizWorkspaceStore.getState().closeVaultInWorkspace()
+  })
+
+  it('hears chats moved out of the visible folder as renames, and a second run moves and reports nothing', async () => {
+    const papelizSyncFakeEngine = loadChatSessionMoveTestSyncEngine()
+    const vaultAdapter = new PapelizInMemoryVaultAdapter([
+      { vaultNoteRelativePath: '.csessions/2026-10-28 0900 Now.md', vaultNoteText: formatTestChatSessionFile('now') },
+      { vaultNoteRelativePath: 'Chat Sessions/2026-10-20 0900 Old.md', vaultNoteText: formatTestChatSessionFile('old') },
+      { vaultNoteRelativePath: 'Chat Sessions/2026-10-21 0900 Older.md', vaultNoteText: formatTestChatSessionFile('older') },
+    ])
+    await openChatSessionMoveTestVault(vaultAdapter)
+    await movePapelizEarlierChatSessionsIntoChatSessionsFolder(vaultAdapter)
+    const expectedChatSessionRenames = [
+      { papelizVaultId: chatSessionMoveTestVaultId, fromVaultEntryRelativePath: 'Chat Sessions/2026-10-20 0900 Old.md', toVaultEntryRelativePath: '.csessions/2026-10-20 0900 Old.md' },
+      { papelizVaultId: chatSessionMoveTestVaultId, fromVaultEntryRelativePath: 'Chat Sessions/2026-10-21 0900 Older.md', toVaultEntryRelativePath: '.csessions/2026-10-21 0900 Older.md' },
+    ]
+    expect(papelizSyncFakeEngine.fakeReportedSyncVaultEntryRenames).toEqual(expectedChatSessionRenames)
+    expect(papelizSyncFakeEngine.fakeReportedSyncVaultFileSaves).toEqual([])
+    expect((await movePapelizEarlierChatSessionsIntoChatSessionsFolder(vaultAdapter)).size).toBe(0)
+    expect(papelizSyncFakeEngine.fakeReportedSyncVaultEntryRenames).toEqual(expectedChatSessionRenames)
+  })
+
+  it('hears chats moved one by one out of .chatsession, which it never carried, as new files', async () => {
+    const papelizSyncFakeEngine = loadChatSessionMoveTestSyncEngine()
+    const vaultAdapter = new PapelizInMemoryVaultAdapter([
+      { vaultNoteRelativePath: '.csessions/2026-10-28 0900 Now.md', vaultNoteText: formatTestChatSessionFile('now') },
+      { vaultNoteRelativePath: '.chatsession/2026-10-28 0900 Now.md', vaultNoteText: formatTestChatSessionFile('same-name') },
+    ])
+    await openChatSessionMoveTestVault(vaultAdapter)
+    await movePapelizEarlierChatSessionsIntoChatSessionsFolder(vaultAdapter)
+    expect(papelizSyncFakeEngine.fakeReportedSyncVaultFileSaves).toEqual([
+      { papelizVaultId: chatSessionMoveTestVaultId, vaultFileRelativePath: '.csessions/2026-10-28 0900 Now 2.md' },
+    ])
+    expect(papelizSyncFakeEngine.fakeReportedSyncVaultEntryRenames).toEqual([])
+  })
+
+  it('hears every chat in a renamed .chatsession folder as a new file', async () => {
+    const papelizSyncFakeEngine = loadChatSessionMoveTestSyncEngine()
+    const fakeVaultRootHandle = await createPapelizFakeVaultFolder('Chats', {
+      '.chatsession/2026-10-26 0900 One.md': formatTestChatSessionFile('one'),
+      '.chatsession/2026-10-27 0900 Two.md': formatTestChatSessionFile('two'),
+      'Ideas.md': '# Ideas',
+    })
+    const vaultAdapter = new PapelizFolderOnDiskVaultAdapter(fakeVaultRootHandle.asFileSystemDirectoryHandle())
+    await openChatSessionMoveTestVault(vaultAdapter)
+    const movedChatSessionPaths = await movePapelizEarlierChatSessionsIntoChatSessionsFolder(vaultAdapter)
+    expect(movedChatSessionPaths.get('.chatsession/2026-10-26 0900 One.md')).toBe('.csessions/2026-10-26 0900 One.md')
+    await vi.waitFor(() =>
+      expect(papelizSyncFakeEngine.fakeReportedSyncVaultFileSaves.map((reportedSave) => reportedSave.vaultFileRelativePath).sort()).toEqual([
+        '.csessions/2026-10-26 0900 One.md',
+        '.csessions/2026-10-27 0900 Two.md',
+      ]),
+    )
+    expect(papelizSyncFakeEngine.fakeReportedSyncVaultFileSaves.every((reportedSave) => reportedSave.papelizVaultId === chatSessionMoveTestVaultId)).toBe(true)
+    expect(papelizSyncFakeEngine.fakeReportedSyncVaultEntryRenames).toEqual([])
   })
 })

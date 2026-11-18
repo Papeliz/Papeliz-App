@@ -1,4 +1,5 @@
 import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
+import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import {
   getVaultEntryName,
   getVaultEntryParentFolderRelativePath,
@@ -14,8 +15,11 @@ import { papelizChatSessionsFolderName, papelizEarlierChatSessionsFolderNames, p
 // visible "Chat Sessions") into `.csessions`, so they leave the file list. Only notes that are saved
 // chats move. A folder holding nothing but chats is renamed whole when `.csessions` isn't there yet;
 // otherwise its chats move one by one, and a folder they leave empty goes to the vault's trash, so
-// nothing is erased. Gives back where each chat went, by its earlier path.
+// nothing is erased. Gives back where each chat went, by its earlier path. The moves go through the
+// workspace store, so Sync hears of them at once; the new folder and the emptied one's trip to the
+// trash hold no file, so there is nothing for Sync to hear.
 export async function movePapelizEarlierChatSessionsIntoChatSessionsFolder(papelizVaultAdapter: PapelizVaultAdapter): Promise<Map<string, string>> {
+  const { moveVaultEntryFromAssistant } = usePapelizWorkspaceStore.getState()
   const movedChatSessionPaths = new Map<string, string>()
   const vaultTreeEntries = await papelizVaultAdapter.listVaultTreeEntries({ isEveryHiddenVaultEntryListed: true })
   const takenVaultEntryPaths = new Set(vaultTreeEntries.map((vaultTreeEntry) => vaultTreeEntry.vaultEntryRelativePath.toLowerCase()))
@@ -40,7 +44,7 @@ export async function movePapelizEarlierChatSessionsIntoChatSessionsFolder(papel
     const doesEarlierFolderHoldOnlyChats = vaultEntriesInEarlierFolder.length === earlierChatSessionPaths.length
     const isChatSessionsFolderMissing = !takenVaultEntryPaths.has(papelizChatSessionsFolderName.toLowerCase())
     if (doesEarlierFolderHoldOnlyChats && isChatSessionsFolderMissing) {
-      await papelizVaultAdapter.renameVaultEntry(earlierChatSessionsFolderName, papelizChatSessionsFolderName)
+      await moveVaultEntryFromAssistant(papelizVaultAdapter, 'folder', earlierChatSessionsFolderName, papelizChatSessionsFolderName)
       for (const earlierChatSessionPath of earlierChatSessionPaths) {
         const movedChatSessionPath = replaceVaultRelativePathPrefix(earlierChatSessionPath, earlierChatSessionsFolderName, papelizChatSessionsFolderName)
         movedChatSessionPaths.set(earlierChatSessionPath, movedChatSessionPath)
@@ -60,7 +64,7 @@ export async function movePapelizEarlierChatSessionsIntoChatSessionsFolder(papel
         takenVaultEntryPaths.has(joinVaultRelativePath(papelizChatSessionsFolderName, candidateVaultEntryName).toLowerCase()),
       )
       const movedChatSessionPath = joinVaultRelativePath(papelizChatSessionsFolderName, movedChatSessionNoteName)
-      await papelizVaultAdapter.renameVaultEntry(earlierChatSessionPath, movedChatSessionPath)
+      await moveVaultEntryFromAssistant(papelizVaultAdapter, 'note', earlierChatSessionPath, movedChatSessionPath)
       movedChatSessionPaths.set(earlierChatSessionPath, movedChatSessionPath)
       takenVaultEntryPaths.add(movedChatSessionPath.toLowerCase())
     }
