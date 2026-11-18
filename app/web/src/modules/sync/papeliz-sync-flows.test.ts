@@ -3,13 +3,20 @@ import { buildPapelizBrowserVaultWritesLockName } from '../vault/papeliz-browser
 import { createPapelizBrowserVault, openPapelizBrowserVault } from '../vault/papeliz-browser-vaults'
 import { createPapelizFakeBrowserVaultEnvironment } from '../vault/papeliz-fake-browser-vault-environment.test-support'
 import { PapelizInMemoryVaultAdapter } from '../vault/papeliz-in-memory-vault-adapter'
-import { createPapelizSyncFakeEngine, papelizSyncFakeEngineVaultPassphrase, readPapelizSyncFakeEngineStoragePlaceForNewAccount, type PapelizSyncFakeEngine } from './papeliz-sync-fake-engine'
+import {
+  createPapelizSyncFakeEngine,
+  papelizSyncFakeEngineRefusedSignInOutcome,
+  papelizSyncFakeEngineVaultPassphrase,
+  readPapelizSyncFakeEngineStoragePlaceForNewAccount,
+  type PapelizSyncFakeEngine,
+} from './papeliz-sync-fake-engine'
 import {
   cancelPapelizSyncSignIn,
   choosePapelizSyncPlan,
   continuePapelizSyncSubscribeToCheckout,
   continuePapelizSyncSubscribeToSignIn,
   describePapelizSyncSignInFromClickFailure,
+  dismissPapelizSyncSignInFailure,
   followPapelizSyncSnapshotInFlows,
   goBackInPapelizSyncSubscribeFlow,
   putOffPapelizSyncMissingFiles,
@@ -530,6 +537,49 @@ describe('signing in from Settings › Sync and Settings › Account', () => {
     expect(usePapelizSyncFlowStore.getState().blockedSyncSignInPageUrl).toBeNull()
     papelizSyncFakeEngine.finishFakeSyncSignIn()
     expect(await openedSignIn).toEqual({ syncSignInOutcome: 'signed-in' })
+  })
+
+  it('keeps a refused sign-in’s words for the place it started from, past its button, until dismissed or the next sign-in', async () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'sign-in-refused' })
+    const readSignInFailure = () => usePapelizSyncFlowStore.getState().syncSignInFailure
+    const refusedSignIn = startPapelizSyncSignInFromClick(papelizSyncFakeEngine, null, 'account-page')
+    // While it waits, the Account page shows "Finish in the new tab" in the button's place.
+    expect(papelizSyncFakeEngine.getSyncEngineSnapshot().syncSignIn.syncSignInKind).toBe('waiting-for-sign-in-page')
+    papelizSyncFakeEngine.finishFakeSyncSignIn(papelizSyncFakeEngineRefusedSignInOutcome)
+    expect(await refusedSignIn).toEqual(papelizSyncFakeEngineRefusedSignInOutcome)
+    expect(papelizSyncFakeEngine.getSyncEngineSnapshot().syncSignIn.syncSignInKind).toBe('signed-out')
+    expect(readSignInFailure()).toEqual({
+      syncSignInFailureWords: 'Signing in didn’t finish: Papeliz Sync refused it. Try again in a moment.',
+      syncSignInStartPlace: 'account-page',
+    })
+
+    // Dismiss takes it away; the next sign-in, from anywhere, does too, and a cancelled one leaves none.
+    dismissPapelizSyncSignInFailure()
+    expect(readSignInFailure()).toBeNull()
+    const secondRefusedSignIn = startPapelizSyncSignInFromClick(papelizSyncFakeEngine, null, 'sync-page')
+    papelizSyncFakeEngine.finishFakeSyncSignIn(papelizSyncFakeEngineRefusedSignInOutcome)
+    await secondRefusedSignIn
+    expect(readSignInFailure()?.syncSignInStartPlace).toBe('sync-page')
+    const cancelledSignIn = startPapelizSyncSignInFromClick(papelizSyncFakeEngine, null, 'account-page')
+    expect(readSignInFailure()).toBeNull()
+    cancelPapelizSyncSignIn()
+    await cancelledSignIn
+    expect(readSignInFailure()).toBeNull()
+
+    // A sign-in started with no place (the subscribe flow, Confirm It's You) keeps nothing here.
+    const placelessSignIn = startPapelizSyncSignInFromClick(papelizSyncFakeEngine, null)
+    papelizSyncFakeEngine.finishFakeSyncSignIn(papelizSyncFakeEngineRefusedSignInOutcome)
+    await placelessSignIn
+    expect(readSignInFailure()).toBeNull()
+  })
+
+  it('keeps the failure of a sign-in started before the engine loads, for the Synced Vaults page', async () => {
+    const failedSignIn = await startPapelizSyncSignInFromClickBeforeEngineLoads(async () => null, 'synced-vaults-page')
+    expect(failedSignIn.syncSignInOutcome).toBe('failed')
+    expect(usePapelizSyncFlowStore.getState().syncSignInFailure).toEqual({
+      syncSignInFailureWords: 'Signing in didn’t finish: Papeliz Sync didn’t load. Check your connection, then try again.',
+      syncSignInStartPlace: 'synced-vaults-page',
+    })
   })
 })
 

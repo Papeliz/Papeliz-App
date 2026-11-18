@@ -13,7 +13,8 @@ import {
   type PapelizSyncPlanOfferReading,
   type PapelizSyncWaitingPlanDowngradeReading,
 } from './papeliz-sync-engine-contract'
-import { choosePapelizSyncPlan, describePapelizSyncSignInFromClickFailure, isPapelizSyncSubscriptionCurrent, startPapelizSyncSignInFromClick } from './papeliz-sync-flow-store'
+import { choosePapelizSyncPlan, isPapelizSyncSubscriptionCurrent, startPapelizSyncSignInFromClick } from './papeliz-sync-flow-store'
+import { PapelizSyncSignInFailureLine } from './papeliz-sync-sign-in-failure-line'
 import { PapelizSyncChip, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncTextButton } from './papeliz-sync-page-parts'
 import { PapelizSyncPlanChangeDialog } from './papeliz-sync-plan-change-dialog'
 import {
@@ -103,7 +104,6 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
   const [planOffersState, setPlanOffersState] = useState<PapelizSyncPlanOffersState>({ planOffersStateKind: 'loading' })
   // Goes up with Try again, to read the plans once more.
   const [planOffersReadCount, setPlanOffersReadCount] = useState(0)
-  const [freePlanSignInFailureWords, setFreePlanSignInFailureWords] = useState<string | null>(null)
   const syncPlanPickedFromAddress = usePapelizSyncSettingsGearRequestStore((requestState) => requestState.syncPlanPickedFromAddress)
   const syncSignInKind = syncEngineSnapshot.syncSignIn.syncSignInKind
   const syncAccount = syncSignInKind === 'signed-in' ? syncEngineSnapshot.syncAccount : null
@@ -223,19 +223,14 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
                     pillButtonSize="small"
                     aria-label={`Sign In for ${papelizSyncPlanDisplayNames.free}`}
                     disabled={syncSignInKind === 'waiting-for-sign-in-page'}
-                    onClick={() => {
-                      setFreePlanSignInFailureWords(null)
-                      void startPapelizSyncSignInFromClick(papelizSyncEngine, null).then((signInFromClickOutcome) =>
-                        setFreePlanSignInFailureWords(describePapelizSyncSignInFromClickFailure(signInFromClickOutcome)),
-                      )
-                    }}
+                    onClick={() => void startPapelizSyncSignInFromClick(papelizSyncEngine, null, 'sync-plan-offers')}
                   >
                     Sign In
                   </PapelizPillButton>
                 )
           }
         >
-          {freePlanSignInFailureWords !== null && <PapelizSyncFailureLine className="mt-1">{freePlanSignInFailureWords}</PapelizSyncFailureLine>}
+          <PapelizSyncSignInFailureLine syncSignInStartPlace="sync-plan-offers" className="mt-1" />
         </PapelizSyncPlanCard>
         {shownSyncPlanOffers.map((syncPlanOffer) => {
           // The paid plan's own card, in its own period (in both when its period isn't known).

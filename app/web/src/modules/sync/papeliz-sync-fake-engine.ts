@@ -83,6 +83,8 @@ export type PapelizSyncFakeEngineScenario =
   // Signed in to an account a chargeback closed two days ago: the open vault reads as closed, every
   // call is refused with `account-banned`, and only Sign out works.
   | 'account-banned'
+  // Signed out, and every sign-in comes back refused by the sign-in page, as the engine reports it.
+  | 'sign-in-refused'
 
 export const papelizSyncFakeEngineScenarios: readonly PapelizSyncFakeEngineScenario[] = [
   'signed-out',
@@ -102,7 +104,15 @@ export const papelizSyncFakeEngineScenarios: readonly PapelizSyncFakeEngineScena
   'new-device',
   'download-stops',
   'account-banned',
+  'sign-in-refused',
 ]
+
+// How the fake's `sign-in-refused` scenario ends a sign-in.
+export const papelizSyncFakeEngineRefusedSignInOutcome: PapelizSyncSignInOutcome = {
+  syncSignInOutcome: 'failed',
+  syncSignInFailureMessage: 'The sign-in page refused the sign-in.',
+  syncSignInFailureReason: 'refused',
+}
 
 export function isPapelizSyncFakeEngineScenario(fakeEngineScenarioText: string): fakeEngineScenarioText is PapelizSyncFakeEngineScenario {
   return (papelizSyncFakeEngineScenarios as readonly string[]).includes(fakeEngineScenarioText)
@@ -498,7 +508,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     this.fakeEngineStartedAt = fakeCurrentTime()
     this.fakeSyncingSoonUntil = this.fakeEngineStartedAt + papelizSyncFakeEngineSyncingSoonMilliseconds
     this.fakeAccountOnlyVaults = listPapelizSyncFakeAccountOnlyVaults(fakeEngineScenario)
-    const isSignedIn = fakeEngineScenario !== 'signed-out' && fakeEngineScenario !== 'new-device'
+    const isSignedIn = fakeEngineScenario !== 'signed-out' && fakeEngineScenario !== 'new-device' && fakeEngineScenario !== 'sign-in-refused'
     // Long enough ago that changing a passphrase, Start over and Delete account ask to sign in again.
     this.fakeSignedInAt = fakeCurrentTime() - 2 * 60 * 60_000
     this.fakeEngineSnapshot = {
@@ -900,7 +910,12 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
       this.fakePendingSignIn = { resolveSignIn }
     })
     if (this.fakeEngineSnapshot.syncSignIn.syncSignInKind !== 'signed-in') this.changeFakeSnapshot({ syncSignIn: { syncSignInKind: 'waiting-for-sign-in-page' } })
-    if (this.fakeOtherTabFinishMilliseconds !== null) setTimeout(() => this.finishFakeSyncSignIn(), this.fakeOtherTabFinishMilliseconds)
+    if (this.fakeOtherTabFinishMilliseconds !== null) {
+      setTimeout(
+        () => this.finishFakeSyncSignIn(this.fakeEngineScenario === 'sign-in-refused' ? papelizSyncFakeEngineRefusedSignInOutcome : undefined),
+        this.fakeOtherTabFinishMilliseconds,
+      )
+    }
     return {
       syncSignInPageUrl: 'about:blank#papeliz-sync-fake-sign-in',
       syncSignInOutcome,

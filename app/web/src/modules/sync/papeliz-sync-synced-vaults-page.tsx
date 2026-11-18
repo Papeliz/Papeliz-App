@@ -25,11 +25,10 @@ import {
 import {
   cancelPapelizSyncSignIn,
   canPapelizSyncAccountSync,
-  describePapelizSyncSignInFromClickFailure,
   startPapelizSyncSignInFromClick,
   startPapelizSyncSignInFromClickBeforeEngineLoads,
   usePapelizSyncFlowStore,
-  type PapelizSyncSignInFromClickOutcome,
+  usePapelizSyncSignInFailureWords,
 } from './papeliz-sync-flow-store'
 import { PapelizSyncAccountBannedPage, PapelizSyncAccountBannedStep } from './papeliz-sync-account-banned-step'
 import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links'
@@ -271,7 +270,6 @@ export function PapelizSyncSyncedVaultsPage({
   const liveBlockedSyncSignInPageUrl = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.blockedSyncSignInPageUrl)
   const blockedSyncSignInPageUrl = heldSyncedVaultsPagePreview === null ? liveBlockedSyncSignInPageUrl : null
   // Why the sign-in the first step's Sign In started didn't happen, when it didn't.
-  const [syncedVaultsPageSignInFailureWords, setSyncedVaultsPageSignInFailureWords] = useState<string | null>(null)
   const [syncedVaultsPageActionWords, setSyncedVaultsPageActionWords] = useState<string | null>(null)
   const [isSyncedVaultsPageActionRunning, setSyncedVaultsPageActionRunning] = useState(false)
   const [isSyncAccountRefreshRunning, setSyncAccountRefreshRunning] = useState(false)
@@ -368,9 +366,7 @@ export function PapelizSyncSyncedVaultsPage({
   const signInFromClick = () => {
     if (papelizSyncEngine === null) return
     setSyncedVaultsPageActionWords(null)
-    void startPapelizSyncSignInFromClick(papelizSyncEngine, null).then((signInFromClickOutcome) =>
-      setSyncedVaultsPageActionWords(describePapelizSyncSignInFromClickFailure(signInFromClickOutcome)),
-    )
+    void startPapelizSyncSignInFromClick(papelizSyncEngine, null, 'synced-vaults-page')
   }
 
   // The first step's Sign In, on a device not signed in here: the sign-in page opens in a new tab from
@@ -380,16 +376,13 @@ export function PapelizSyncSyncedVaultsPage({
   const fetchSyncedVaultsFromClick = () => {
     if (heldSyncedVaultsPagePreview !== null) return
     setSyncedVaultFetchStarted(true)
-    setSyncedVaultsPageSignInFailureWords(null)
     setSyncedVaultsPageActionWords(null)
-    const followSignInFromClick = (signInFromClick: Promise<PapelizSyncSignInFromClickOutcome>) =>
-      void signInFromClick.then((signInFromClickOutcome) => setSyncedVaultsPageSignInFailureWords(describePapelizSyncSignInFromClickFailure(signInFromClickOutcome)))
     if (papelizSyncEngine === null) {
-      followSignInFromClick(startPapelizSyncSignInFromClickBeforeEngineLoads(loadPapelizSyncEngine))
+      void startPapelizSyncSignInFromClickBeforeEngineLoads(loadPapelizSyncEngine, 'synced-vaults-page')
       return
     }
     const syncSignInKind = papelizSyncEngine.getSyncEngineSnapshot().syncSignIn.syncSignInKind
-    if (syncSignInKind === 'signed-out' || syncSignInKind === 'device-removed') followSignInFromClick(startPapelizSyncSignInFromClick(papelizSyncEngine, null))
+    if (syncSignInKind === 'signed-out' || syncSignInKind === 'device-removed') void startPapelizSyncSignInFromClick(papelizSyncEngine, null, 'synced-vaults-page')
   }
 
   // Refresh, once signed in: the account is read again, then its vaults. Pressing it again while it
@@ -838,6 +831,7 @@ export function PapelizSyncSyncedVaultsPage({
   // The sign-in the button started counts only while the page still waits on signing in.
   const isSignInStepShown = syncedVaultsPageStep === 'signed-out' || syncedVaultsPageStep === 'device-removed' || syncedVaultsPageStep === 'waiting-for-sign-in'
   const isSyncedVaultsPageFooterShown = isPapelizSyncSyncedVaultsPageFooterShown(syncedVaultsPageStep)
+  const syncedVaultsPageSignInFailureWords = usePapelizSyncSignInFailureWords('synced-vaults-page')
   const shownSyncedVaultsPageFailureWords = syncedVaultsPageActionWords ?? (isSignInStepShown ? syncedVaultsPageSignInFailureWords : null)
   const chosenAccountVaultName = chosenAccountVault?.syncVaultName ?? 'This vault'
 

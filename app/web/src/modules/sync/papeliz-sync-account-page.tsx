@@ -15,7 +15,8 @@ import type {
 } from './papeliz-sync-engine-contract'
 import { rememberPapelizSyncUsedOnThisDevice, usePapelizSyncEngineStore } from './papeliz-sync-engine-store'
 import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links'
-import { cancelPapelizSyncSignIn, describePapelizSyncSignInFromClickFailure, startPapelizSyncSignInFromClick, usePapelizSyncFlowStore } from './papeliz-sync-flow-store'
+import { cancelPapelizSyncSignIn, startPapelizSyncSignInFromClick, usePapelizSyncFlowStore } from './papeliz-sync-flow-store'
+import { PapelizSyncSignInFailureLine } from './papeliz-sync-sign-in-failure-line'
 import { openPapelizSyncNewTabWhenAddressIsReady, papelizSyncBlockedNewTabWords } from './papeliz-sync-new-tab'
 import { PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncPageBox, PapelizSyncPageLabel, PapelizSyncPageRow, PapelizSyncPageSmallText, PapelizSyncPageText } from './papeliz-sync-page-parts'
 import { papelizSyncTextFieldClassName } from './papeliz-sync-passphrase-fields'
@@ -85,22 +86,16 @@ function PapelizSyncAccountCenteredState({ accountStateTitle, children }: { acco
   )
 }
 
-// Sign in from the click; the page follows the engine's snapshot from there.
+// Sign in from the click; the page follows the engine's snapshot from there. While the sign-in waits,
+// this button gives way to "Finish in the new tab", so a failure's words are kept in the flow store and
+// show here once it is back.
 function PapelizSyncAccountSignInButton({ papelizSyncEngine, signInButtonLabel }: { papelizSyncEngine: PapelizSyncEngine; signInButtonLabel: string }) {
-  const [signInFailureWords, setSignInFailureWords] = useState<string | null>(null)
   return (
     <>
-      <PapelizPillButton
-        pillButtonVariant="primary"
-        className="mt-3.5 w-full"
-        onClick={() => {
-          setSignInFailureWords(null)
-          void startPapelizSyncSignInFromClick(papelizSyncEngine, null).then((signInFromClickOutcome) => setSignInFailureWords(describePapelizSyncSignInFromClickFailure(signInFromClickOutcome)))
-        }}
-      >
+      <PapelizPillButton pillButtonVariant="primary" className="mt-3.5 w-full" onClick={() => void startPapelizSyncSignInFromClick(papelizSyncEngine, null, 'account-page')}>
         {signInButtonLabel}
       </PapelizPillButton>
-      {signInFailureWords !== null && <PapelizSyncFailureLine className="mt-2 max-w-[240px]">{signInFailureWords}</PapelizSyncFailureLine>}
+      <PapelizSyncSignInFailureLine syncSignInStartPlace="account-page" className="mt-2 max-w-[240px] text-left" />
     </>
   )
 }

@@ -35,8 +35,8 @@ export type PapelizSyncSubscribeStep =
 // What the set-up dialog is for:
 // - `turn-on-vault-sync`: Turn on Sync for the open vault: Standard or End-to-end, a passphrase for
 //   End-to-end, then the first upload.
-// - `change-vault-passphrase`: a new passphrase for any End-to-end vault on the account, and its
-//   current one too when this device doesn't hold its key.
+// - `change-vault-passphrase`: a new passphrase for any End-to-end vault on the account, after its
+//   current one, always.
 // - `change-vault-encryption`: the open vault's other kind, by deleting its synced copy and turning
 //   Sync on again (papeliz-sync-change-encryption-dialog.tsx).
 export type PapelizSyncSetUpDialogRequest =
@@ -50,9 +50,23 @@ export type PapelizSyncSetUpDialogRequest =
       currentSyncVaultEncryptionKind: PapelizSyncVaultEncryptionKind
     }
 
+// Where a sign-in was started from, so its failure shows there: the gear's Account and Sync pages, the
+// plans' Free card and the start screen's Synced Vaults page. (New Vault keeps its own: its form stays
+// while the sign-in waits.)
+export type PapelizSyncSignInStartPlace = 'account-page' | 'sync-page' | 'sync-plan-offers' | 'synced-vaults-page'
+
+export interface PapelizSyncSignInFailureReading {
+  syncSignInFailureWords: string
+  syncSignInStartPlace: PapelizSyncSignInStartPlace
+}
+
 interface PapelizSyncFlowState {
   syncSubscribeStep: PapelizSyncSubscribeStep | null
   syncSubscribeFailureWords: string | null
+  // The last sign-in that didn't finish, and where it was started from. It is kept here, not by the button
+  // that started it, because that button gives way to "Finish in the new tab" while the sign-in waits. It
+  // shows until the next sign-in starts, from anywhere, or until it is dismissed.
+  syncSignInFailure: PapelizSyncSignInFailureReading | null
   // A sign-in whose new tab the browser blocked: the sign-in page's address, for a Sign In link the person
   // presses themselves (browsers don't block those) and Copy Sign-In URL to Clipboard. The sign-in waits on it
   // as on a tab that opened. Null while no sign-in is blocked.
@@ -78,6 +92,7 @@ export interface PapelizSyncOldVersionsVaultNote {
 export const usePapelizSyncFlowStore = create<PapelizSyncFlowState>()(() => ({
   syncSubscribeStep: null,
   syncSubscribeFailureWords: null,
+  syncSignInFailure: null,
   blockedSyncSignInPageUrl: null,
   syncSetUpDialogRequest: null,
   shownSyncNoteClashId: null,
@@ -109,7 +124,7 @@ export type PapelizSyncSignInFromClickOutcome = PapelizSyncSignInOutcome
 // address waits in the store for the person to open it themselves; it goes once the attempt ends.
 function followPapelizSyncSignInAttempt(syncSignInAttempt: PapelizSyncSignInAttempt, isSyncSignInTabBlocked: boolean): Promise<PapelizSyncSignInFromClickOutcome> {
   currentSyncSignInAttempt = syncSignInAttempt
-  setSyncFlowState({ blockedSyncSignInPageUrl: isSyncSignInTabBlocked ? syncSignInAttempt.syncSignInPageUrl : null })
+  setSyncFlowState({ blockedSyncSignInPageUrl: isSyncSignInTabBlocked ? syncSignInAttempt.syncSignInPageUrl : null, syncSignInFailure: null })
   return syncSignInAttempt.syncSignInOutcome.finally(() => {
     if (currentSyncSignInAttempt !== syncSignInAttempt) return
     currentSyncSignInAttempt = null
@@ -117,15 +132,40 @@ function followPapelizSyncSignInAttempt(syncSignInAttempt: PapelizSyncSignInAtte
   })
 }
 
+// Keeps a failed sign-in's words for the place it was started from (syncSignInFailure). A sign-in
+// started without a place (the subscribe flow, Confirm It's You) says its failure its own way.
+function keepPapelizSyncSignInFailure(
+  signInFromClickOutcome: PapelizSyncSignInFromClickOutcome,
+  syncSignInStartPlace: PapelizSyncSignInStartPlace | null,
+): PapelizSyncSignInFromClickOutcome {
+  const syncSignInFailureWords = describePapelizSyncSignInFromClickFailure(signInFromClickOutcome)
+  if (syncSignInStartPlace !== null && syncSignInFailureWords !== null) setSyncFlowState({ syncSignInFailure: { syncSignInFailureWords, syncSignInStartPlace } })
+  return signInFromClickOutcome
+}
+
 // Opens the sign-in page in a new tab from the click, and waits for it to hand the sign-in back. A
 // blocked tab leaves the sign-in waiting, with its address for a link (blockedSyncSignInPageUrl).
 export function startPapelizSyncSignInFromClick(
   papelizSyncEngine: PapelizSyncEngine,
   papelizSyncStoragePlaceForNewAccount: PapelizSyncStoragePlace | null,
+  syncSignInStartPlace: PapelizSyncSignInStartPlace | null = null,
 ): Promise<PapelizSyncSignInFromClickOutcome> {
   currentSyncSignInAttempt?.cancelSyncSignIn()
   const syncSignInAttempt = papelizSyncEngine.startSyncSignIn({ papelizSyncStoragePlaceForNewAccount })
-  return followPapelizSyncSignInAttempt(syncSignInAttempt, !openPapelizSyncNewTabFromClick(syncSignInAttempt.syncSignInPageUrl))
+  return followPapelizSyncSignInAttempt(syncSignInAttempt, !openPapelizSyncNewTabFromClick(syncSignInAttempt.syncSignInPageUrl)).then((signInFromClickOutcome) =>
+    keepPapelizSyncSignInFailure(signInFromClickOutcome, syncSignInStartPlace),
+  )
+}
+
+export function dismissPapelizSyncSignInFailure(): void {
+  setSyncFlowState({ syncSignInFailure: null })
+}
+
+// The last failed sign-in's words, when it was started from this place.
+export function usePapelizSyncSignInFailureWords(syncSignInStartPlace: PapelizSyncSignInStartPlace): string | null {
+  return usePapelizSyncFlowStore((syncFlowState) =>
+    syncFlowState.syncSignInFailure !== null && syncFlowState.syncSignInFailure.syncSignInStartPlace === syncSignInStartPlace ? syncFlowState.syncSignInFailure.syncSignInFailureWords : null,
+  )
 }
 
 export function cancelPapelizSyncSignIn(): void {
@@ -140,13 +180,18 @@ export function cancelPapelizSyncSignIn(): void {
 // tab leaves the sign-in waiting on its address, as above, once the engine is there.
 export async function startPapelizSyncSignInFromClickBeforeEngineLoads(
   loadPapelizSyncEngine: () => Promise<PapelizSyncEngine | null>,
+  syncSignInStartPlace: PapelizSyncSignInStartPlace | null = null,
 ): Promise<PapelizSyncSignInFromClickOutcome> {
+  setSyncFlowState({ syncSignInFailure: null })
   const syncSignInTab = window.open('about:blank', '_blank')
   if (syncSignInTab !== null) syncSignInTab.opener = null
   const papelizSyncEngine = await loadPapelizSyncEngine()
   if (papelizSyncEngine === null) {
     syncSignInTab?.close()
-    return { syncSignInOutcome: 'failed', syncSignInFailureMessage: 'Papeliz Sync didn’t load. Check your connection, then try again.' }
+    return keepPapelizSyncSignInFailure(
+      { syncSignInOutcome: 'failed', syncSignInFailureMessage: 'Papeliz Sync didn’t load. Check your connection, then try again.' },
+      syncSignInStartPlace,
+    )
   }
   if (papelizSyncEngine.getSyncEngineSnapshot().syncSignIn.syncSignInKind === 'signed-in') {
     syncSignInTab?.close()
@@ -155,7 +200,9 @@ export async function startPapelizSyncSignInFromClickBeforeEngineLoads(
   currentSyncSignInAttempt?.cancelSyncSignIn()
   const syncSignInAttempt = papelizSyncEngine.startSyncSignIn({ papelizSyncStoragePlaceForNewAccount: null })
   syncSignInTab?.location.replace(syncSignInAttempt.syncSignInPageUrl)
-  return followPapelizSyncSignInAttempt(syncSignInAttempt, syncSignInTab === null)
+  return followPapelizSyncSignInAttempt(syncSignInAttempt, syncSignInTab === null).then((signInFromClickOutcome) =>
+    keepPapelizSyncSignInFailure(signInFromClickOutcome, syncSignInStartPlace),
+  )
 }
 
 export function describePapelizSyncSignInFromClickFailure(signInFromClickOutcome: PapelizSyncSignInFromClickOutcome): string | null {
@@ -327,6 +374,7 @@ export function resetPapelizSyncFlowsForTests(): void {
   setSyncFlowState({
     syncSubscribeStep: null,
     syncSubscribeFailureWords: null,
+    syncSignInFailure: null,
     blockedSyncSignInPageUrl: null,
     syncSetUpDialogRequest: null,
     shownSyncNoteClashId: null,

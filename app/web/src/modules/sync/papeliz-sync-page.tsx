@@ -20,7 +20,6 @@ import { readPapelizSyncOpenVaultEncryptedOnDiskLine } from './papeliz-sync-vaul
 import {
   cancelPapelizSyncSignIn,
   canPapelizSyncAccountSync,
-  describePapelizSyncSignInFromClickFailure,
   openPapelizSyncSetUpDialog,
   showPapelizSyncMissingFiles,
   showPapelizSyncNoteClash,
@@ -29,6 +28,7 @@ import {
   usePapelizSyncFlowStore,
 } from './papeliz-sync-flow-store'
 import { PapelizSyncBlockedSignInLinks } from './papeliz-sync-blocked-sign-in-links'
+import { PapelizSyncSignInFailureLine } from './papeliz-sync-sign-in-failure-line'
 import { openPapelizSyncNewTabWhenAddressIsReady, papelizSyncBlockedNewTabWords } from './papeliz-sync-new-tab'
 import {
   PapelizSyncFailureLine,
@@ -664,15 +664,15 @@ function PapelizSyncSettingsTab({
   onSyncPlansTabShow: () => void
 }) {
   const currentTime = usePapelizSyncClockTime()
-  const [signInFailureWords, setSignInFailureWords] = useState<string | null>(null)
   const { syncSignIn, syncAccount, syncLinkedLocalVaults } = syncEngineSnapshot
   if (syncSignIn.syncSignInKind === 'device-removed') {
     return (
       <PapelizSyncCenteredStep SyncStepIcon={CloudOff} syncStepTitle="This device is signed out of Sync">
         <PapelizSyncPageText className="max-w-[240px]">It was removed on another device, or its sign-in stopped working. Its notes are untouched.</PapelizSyncPageText>
-        <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" onClick={() => void startPapelizSyncSignInFromClick(papelizSyncEngine, null)}>
+        <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" onClick={() => void startPapelizSyncSignInFromClick(papelizSyncEngine, null, 'sync-page')}>
           Sign In Again
         </PapelizPillButton>
+        <PapelizSyncSignInFailureLine syncSignInStartPlace="sync-page" className="max-w-[260px] text-left" />
       </PapelizSyncCenteredStep>
     )
   }
@@ -687,17 +687,12 @@ function PapelizSyncSettingsTab({
             pillButtonVariant="primary"
             pillButtonSize="small"
             className="mt-2.5"
-            onClick={() => {
-              setSignInFailureWords(null)
-              void startPapelizSyncSignInFromClick(papelizSyncEngine, null).then((signInFromClickOutcome) =>
-                setSignInFailureWords(describePapelizSyncSignInFromClickFailure(signInFromClickOutcome)),
-              )
-            }}
+            onClick={() => void startPapelizSyncSignInFromClick(papelizSyncEngine, null, 'sync-page')}
           >
             Sign In
           </PapelizPillButton>
         )}
-        {signInFailureWords !== null && <PapelizSyncFailureLine className="mt-1.5">{signInFailureWords}</PapelizSyncFailureLine>}
+        <PapelizSyncSignInFailureLine syncSignInStartPlace="sync-page" className="mt-1.5" />
       </div>
     )
   }
