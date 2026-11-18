@@ -6,17 +6,34 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { createServer as createHttpServer } from 'node:http'
+import { createServer as createHttpServer, request as sendHttpRequest } from 'node:http'
 import { createRequire } from 'node:module'
 import { createServer as createNetServer } from 'node:net'
 import path from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { papelizSyncLocalWorkersOriginVariableName, papelizSyncSignInPageDevServerOriginVariableName } from '../../webapp/papeliz-sync-engine-vite-plugin.mjs'
+import { papelizSyncLocalWorkersOriginVariableName, papelizWebappSiteOriginVariableName } from '../../webapp/papeliz-sync-engine-vite-plugin.mjs'
 
 const papelizRepositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const papelizLoopbackHost = '127.0.0.1'
 const papelizLauncherLogDirectory = path.join(papelizRepositoryRoot, 'test_trash', 'logs')
+const papelizLoopbackOrigin = (port) => `http://${papelizLoopbackHost}:${port}`
+
+// The app and the site each run on a local address of their own, as app.papeliz.com and papeliz.com
+// do, so a sign-in crosses from one to the other locally too.
+// - The plain webapp (14201) and the site's dev server (14203) are a pair.
+// - `webapp start sync-local` adds the app with the real Sync engine (14202) and, in front of the site's
+//   dev server, the site with the local Workers behind its /api/ routes (14210), where /account/ signs in.
+// Each build is handed the other's address: the app's dev servers the site's they sign in on, and the
+// site's dev server the app that runs Sync, the only one its /account/ hands a sign-in to.
+const papelizWebappLocalPort = 14201
+const papelizSyncLocalWebappPort = 14202
+const papelizSiteLocalPort = 14203
+const papelizSyncLocalSiteFrontPort = 14210
+// The account page reads it as `process.env.NEXT_PUBLIC_PAPELIZ_APP_ORIGIN`; on papeliz.com it always
+// uses https://app.papeliz.com.
+const papelizSiteAppOriginVariableName = 'NEXT_PUBLIC_PAPELIZ_APP_ORIGIN'
+const papelizSiteDevServerEnvironment = { [papelizSiteAppOriginVariableName]: papelizLoopbackOrigin(papelizSyncLocalWebappPort) }
 
 const papelizMinimumNodeMajor = 22
 const papelizRecommendedNodeMajor = 24
@@ -39,17 +56,24 @@ const papelizLauncherSurfaces = {
     title: 'Papeliz Webapp',
     missingScriptHint: 'It arrives with the webapp skeleton.',
     start: [
-      { name: 'webapp', label: 'Run the Webapp', rootScript: 'webapp:dev', port: 14201, serverArguments: viteServerArguments },
+      {
+        name: 'webapp',
+        label: 'Run the Webapp',
+        rootScript: 'webapp:dev',
+        port: papelizWebappLocalPort,
+        serverArguments: viteServerArguments,
+        serverEnvironment: { [papelizWebappSiteOriginVariableName]: papelizLoopbackOrigin(papelizSiteLocalPort) },
+      },
       { name: 'mockups', label: 'Design Mockups', staticDirectory: 'test_trash/mockups', port: 14200, hiddenFromMenu: true },
-      // The real Papeliz Sync engine against the real Account and Sync Workers on this computer, laid
-      // out as papeliz.com: the app at /app/, the site (its /account/ sign-in page included) at /. Its
-      // own port, so the plain webapp can run beside it and their browser vaults stay apart.
+      // The real Papeliz Sync engine against the real Account, Sync and Templates Workers on this
+      // computer, laid out as app.papeliz.com and papeliz.com: the app alone at the root of its own
+      // address, and the site, its /account/ sign-in page included, on another (14210). Its own port, so
+      // the plain webapp can run beside it and their browser vaults stay apart.
       {
         name: 'sync-local',
         label: 'Webapp with Papeliz Sync against local Workers',
         rootScript: 'webapp:dev',
-        port: 14202,
-        urlPath: '/app/',
+        port: papelizSyncLocalWebappPort,
         serverArguments: viteServerArguments,
         isSyncLocalWorkersTarget: true,
         hiddenFromMenu: true,
@@ -61,7 +85,14 @@ const papelizLauncherSurfaces = {
     title: 'Papeliz Site',
     missingScriptHint: 'Check the root package.json "site:*" scripts.',
     start: [
-      { name: 'site', label: 'Run the Site', rootScript: 'site:dev', port: 14203, serverArguments: nextServerArguments },
+      {
+        name: 'site',
+        label: 'Run the Site',
+        rootScript: 'site:dev',
+        port: papelizSiteLocalPort,
+        serverArguments: nextServerArguments,
+        serverEnvironment: papelizSiteDevServerEnvironment,
+      },
       {
         name: 'preview',
         label: 'Static Build Preview',
@@ -70,10 +101,11 @@ const papelizLauncherSurfaces = {
         port: 14204,
         hiddenFromMenu: true,
       },
-      // One domain: the site at /, the webapp at /app/, the help site at /help/.
+      // papeliz.com: the site at /, the help site at /help/, and /app/ only when an earlier app build was
+      // put in (build_tools/shared/deploy-folder/papeliz-deploy-folder-assemble.mjs).
       {
         name: 'deploy',
-        label: 'Deploy Folder Preview (site, /app/, /help/)',
+        label: 'Deploy Folder Preview (site, /help/)',
         staticDirectory: 'deploy',
         missingDirectoryHint: 'Assemble it first with build_tools/site/<os>/build deploy.',
         port: 14206,
@@ -82,7 +114,7 @@ const papelizLauncherSurfaces = {
     ],
     build: [
       { name: 'site', label: 'Build the Static Site', rootScript: 'site:build' },
-      { name: 'deploy', label: 'Assemble the Deploy Folder (site, /app/, /help/)', rootScript: 'deploy:assemble', hiddenFromMenu: true },
+      { name: 'deploy', label: 'Assemble the Deploy Folder (site, /help/)', rootScript: 'deploy:assemble', hiddenFromMenu: true },
     ],
   },
   // The help site is exported under the /help base path, so its dev server answers there.
@@ -520,7 +552,7 @@ function runLoggedServer(command, args, { launcherRequest, launcherTarget }) {
     cwd: papelizRepositoryRoot,
     stdio: ['inherit', 'pipe', 'pipe'],
     windowsVerbatimArguments: specification.verbatim,
-    env: { ...papelizChildEnvironment, FORCE_COLOR: '1' },
+    env: { ...papelizChildEnvironment, FORCE_COLOR: '1', ...launcherTarget.serverEnvironment },
   })
   let childIsRunning = true
   child.stdout.on('data', (chunk) => { process.stdout.write(chunk); logStream.write(chunk) })
@@ -625,15 +657,18 @@ function serveStaticDirectory(launcherTarget, { openBrowser }) {
 // ---- webapp start sync-local --------------------------------------------------------------------
 // One `wrangler dev` runs the real Account Worker, Sync Worker and Templates Worker, from their own
 // wrangler.jsonc, behind the router Worker (build_tools/webapp/papeliz-sync-local-workers-router.mjs),
-// with their local D1, Durable Objects and R2 kept in a Git-ignored folder across runs. The site's dev
-// server serves the website and /account/, and the webapp's dev server serves the real engine at /app/
-// and puts the site and the Workers on its origin, as on papeliz.com (papeliz-sync-engine-vite-plugin.mjs).
-// Nothing reaches Cloudflare; /account/ signs in with the sign-in provider's development instance.
+// with their local D1, Durable Objects and R2 kept in a Git-ignored folder across runs. Two addresses
+// put them in front of a browser, as app.papeliz.com and papeliz.com do:
+// - the app's (14202): the webapp's dev server, with the real engine at its root and the Workers' routes
+//   (papeliz-sync-engine-vite-plugin.mjs);
+// - the site's (14210): the site's dev server (14203), the website and /account/, behind a front that
+//   hands the Workers' routes to the Workers (startPapelizSyncLocalSiteFront).
+// The app opens /account/ on the site's address, which sends its tab back to the app's with a one-time
+// code. Nothing reaches Cloudflare; /account/ signs in with the sign-in provider's development instance.
 
 const papelizSyncLocalWorkersStateDirectory = path.join(papelizRepositoryRoot, '.papeliz-sync-local-workers')
 const papelizSyncLocalWranglerStateDirectory = path.join(papelizSyncLocalWorkersStateDirectory, 'wrangler-state')
 const papelizSyncLocalWorkersRouterPort = 14209
-const papelizSyncSignInPageDevServerPort = 14203
 // The development instance /account/ signs in with away from papeliz.com
 // (site/main/app/account/papeliz-account-config.ts): the Account Worker checks its tokens.
 const papelizSyncLocalSignInProviderOrigin = 'https://certain-cub-9360.clerk.accounts.dev'
@@ -803,8 +838,11 @@ function writePapelizSyncLocalWorkerFiles(workerFolderName, workerConfig, worker
 // `wrangler dev` gives settings and secrets only to its first Worker, and reads every other Worker's
 // from a .dev.vars beside that Worker's config. So each Worker runs from a copy of its own
 // wrangler.jsonc, made again on every start (its paths made absolute, its Cloudflare routes left out),
-// with local settings beside it; the Workers' own folders are never written to.
-async function preparePapelizSyncLocalWorkers(webappSyncLocalOrigin) {
+// with local settings beside it; the Workers' own folders are never written to. A setting that names an
+// address takes the local one in place of papeliz.com's or app.papeliz.com's
+// (sync/papeliz-sync-papeliz-com-deploy-settings.jsonc): the site's for sign-ins, the app's for where a
+// checkout comes back to.
+async function preparePapelizSyncLocalWorkers({ webappSyncLocalOrigin, siteSyncLocalOrigin }) {
   const syncWorkspaceRoot = path.join(papelizRepositoryRoot, 'sync')
   const accountWorkerFolder = path.join(syncWorkspaceRoot, 'papeliz-sync-account-worker')
   const vaultWorkerFolder = path.join(syncWorkspaceRoot, 'papeliz-sync-vault-worker')
@@ -882,10 +920,12 @@ async function preparePapelizSyncLocalWorkers(webappSyncLocalOrigin) {
     PAPELIZ_SYNC_STANDARD_VAULT_KEY_WRAP_SECRET: readOrCreatePapelizSyncLocalStandardVaultKeyWrapSecret(),
     PAPELIZ_SYNC_SIGN_IN_LINK_HASH_SECRET: readOrCreatePapelizSyncLocalSignInLinkHashSecret(),
     PAPELIZ_SYNC_BAN_HASH_KEY: readOrCreatePapelizSyncLocalBanHashKey(),
-    PAPELIZ_SYNC_ALLOWED_SIGN_IN_ORIGINS: webappSyncLocalOrigin,
+    PAPELIZ_SYNC_ALLOWED_SIGN_IN_ORIGINS: siteSyncLocalOrigin,
+    // The sign-in page's one-time codes are swapped only from the app's own address.
+    PAPELIZ_SYNC_ALLOWED_APP_ORIGINS: webappSyncLocalOrigin,
     PAPELIZ_SYNC_SIGN_IN_TOKEN_ISSUER: papelizSyncLocalSignInProviderOrigin,
     PAPELIZ_SYNC_SIGN_IN_JWKS_URL: `${papelizSyncLocalSignInProviderOrigin}/.well-known/jwks.json`,
-    PAPELIZ_SYNC_CHECKOUT_SUCCESS_URL: `${webappSyncLocalOrigin}/app/`,
+    PAPELIZ_SYNC_CHECKOUT_SUCCESS_URL: `${webappSyncLocalOrigin}/`,
     ...paymentDevVars,
     PAPELIZ_SYNC_LOCAL_RUNTIME_WITHOUT_JURISDICTIONS: 'true',
   })
@@ -894,12 +934,12 @@ async function preparePapelizSyncLocalWorkers(webappSyncLocalOrigin) {
     PAPELIZ_SYNC_PACK_TRANSFER_SIGNING_KEY: readOrCreatePapelizSyncLocalPackTransferSigningKey(),
     PAPELIZ_SYNC_LOCAL_RUNTIME_WITHOUT_JURISDICTIONS: 'true',
   })
-  // The same sign-in as the Account Worker's. Its admin route stays off (no Cloudflare Access here), and
-  // Submit and Recheck reach the real GitHub and jsDelivr.
+  // The same sign-in as the Account Worker's, from the site. Its admin route stays off (no Cloudflare
+  // Access here), and Submit and Recheck reach the real GitHub and jsDelivr.
   const templateGalleryWorkerConfigFilePath = writePapelizSyncLocalWorkerFiles(templateGalleryWorkerConfig.name, templateGalleryWorkerConfig, {
     PAPELIZ_TEMPLATE_GALLERY_ACCOUNT_HASH_SECRET: readOrCreatePapelizTemplateGalleryLocalAccountHashSecret(),
-    PAPELIZ_TEMPLATE_GALLERY_SNAPSHOT_CACHE_KEY_URL: `${webappSyncLocalOrigin}/api/templates/gallery`,
-    PAPELIZ_TEMPLATE_GALLERY_ALLOWED_SIGN_IN_ORIGINS: webappSyncLocalOrigin,
+    PAPELIZ_TEMPLATE_GALLERY_SNAPSHOT_CACHE_KEY_URL: `${siteSyncLocalOrigin}/api/templates/gallery`,
+    PAPELIZ_TEMPLATE_GALLERY_ALLOWED_SIGN_IN_ORIGINS: siteSyncLocalOrigin,
     PAPELIZ_TEMPLATE_GALLERY_SIGN_IN_TOKEN_ISSUER: papelizSyncLocalSignInProviderOrigin,
     PAPELIZ_TEMPLATE_GALLERY_SIGN_IN_JWKS_URL: `${papelizSyncLocalSignInProviderOrigin}/.well-known/jwks.json`,
   })
@@ -948,8 +988,93 @@ function startPapelizSyncLocalServer({ serverName, command, args, cwd, extraEnvi
   return { serverName, childProcess, serverExit }
 }
 
+// The Workers' routes, as papeliz.com has them in front of the website.
+const papelizSyncLocalWorkersRoutePathPrefixes = ['/api/account/', '/api/sync/', '/api/templates/']
+
+// The site's local address for sync-local: the site's dev server behind it, with the Workers' routes
+// handed to the local Workers, as on papeliz.com. Every request keeps its Host, so the Workers and the
+// site's dev server see this address, and WebSockets (the site's hot reload) pass through. A request on
+// localhost goes back to the loopback IP first, as on the app's address: the sign-in provider's
+// development instance and the Account Worker know only that one.
+async function startPapelizSyncLocalSiteFront({ siteFrontPort, siteDevServerPort, localWorkersRouterPort }) {
+  const selectSiteFrontTargetPort = (siteFrontRequestUrl) =>
+    papelizSyncLocalWorkersRoutePathPrefixes.some((workersRoutePathPrefix) => siteFrontRequestUrl.startsWith(workersRoutePathPrefix)) ? localWorkersRouterPort : siteDevServerPort
+  const readLocalhostRedirectLocation = (siteFrontRequest) => {
+    const localhostRequestHostMatch = /^localhost(:\d+)?$/i.exec(siteFrontRequest.headers.host ?? '')
+    return localhostRequestHostMatch ? `http://${papelizLoopbackHost}${localhostRequestHostMatch[1] ?? ''}${siteFrontRequest.url ?? '/'}` : null
+  }
+  const forwardSiteFrontRequest = (siteFrontRequest) =>
+    sendHttpRequest({
+      host: papelizLoopbackHost,
+      port: selectSiteFrontTargetPort(siteFrontRequest.url ?? '/'),
+      method: siteFrontRequest.method,
+      path: siteFrontRequest.url,
+      headers: siteFrontRequest.headers,
+    })
+  // A response's status line and headers as raw text, for a socket the front writes itself.
+  const formatRawResponseHead = (targetResponse) => {
+    const rawHeaderLines = []
+    for (let rawHeaderIndex = 0; rawHeaderIndex < targetResponse.rawHeaders.length; rawHeaderIndex += 2) {
+      rawHeaderLines.push(`${targetResponse.rawHeaders[rawHeaderIndex]}: ${targetResponse.rawHeaders[rawHeaderIndex + 1]}\r\n`)
+    }
+    return `HTTP/1.1 ${targetResponse.statusCode} ${targetResponse.statusMessage}\r\n${rawHeaderLines.join('')}\r\n`
+  }
+
+  const siteFrontServer = createHttpServer((siteFrontRequest, siteFrontResponse) => {
+    const localhostRedirectLocation = readLocalhostRedirectLocation(siteFrontRequest)
+    if (localhostRedirectLocation !== null) {
+      siteFrontResponse.writeHead(307, { Location: localhostRedirectLocation }).end()
+      return
+    }
+    const targetRequest = forwardSiteFrontRequest(siteFrontRequest)
+    targetRequest.on('response', (targetResponse) => {
+      siteFrontResponse.writeHead(targetResponse.statusCode ?? 502, targetResponse.statusMessage, targetResponse.rawHeaders)
+      targetResponse.pipe(siteFrontResponse)
+    })
+    targetRequest.on('error', () => {
+      if (siteFrontResponse.headersSent) siteFrontResponse.destroy()
+      else siteFrontResponse.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }).end("The site's dev server or the local Workers did not answer.")
+    })
+    siteFrontRequest.pipe(targetRequest)
+  })
+  siteFrontServer.on('upgrade', (siteFrontRequest, siteFrontSocket, siteFrontHead) => {
+    siteFrontSocket.on('error', () => siteFrontSocket.destroy())
+    if (readLocalhostRedirectLocation(siteFrontRequest) !== null) {
+      siteFrontSocket.destroy()
+      return
+    }
+    const targetRequest = forwardSiteFrontRequest(siteFrontRequest)
+    targetRequest.on('upgrade', (targetResponse, targetSocket, targetHead) => {
+      targetSocket.on('error', () => siteFrontSocket.destroy())
+      siteFrontSocket.on('close', () => targetSocket.destroy())
+      siteFrontSocket.write(formatRawResponseHead(targetResponse))
+      if (targetHead.length > 0) siteFrontSocket.write(targetHead)
+      if (siteFrontHead.length > 0) targetSocket.write(siteFrontHead)
+      targetSocket.pipe(siteFrontSocket).pipe(targetSocket)
+    })
+    // A refused upgrade comes back as an ordinary response: its status alone, and the connection closed.
+    targetRequest.on('response', (targetResponse) => {
+      targetResponse.resume()
+      siteFrontSocket.end(`HTTP/1.1 ${targetResponse.statusCode} ${targetResponse.statusMessage}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+    })
+    targetRequest.on('error', () => siteFrontSocket.destroy())
+    targetRequest.end()
+  })
+  await new Promise((resolve, reject) => {
+    siteFrontServer.once('error', reject)
+    siteFrontServer.listen(siteFrontPort, papelizLoopbackHost, resolve)
+  })
+  const serverExit = new Promise((resolve) => siteFrontServer.once('close', () => resolve(0)))
+  return { serverName: 'site-front', siteFrontServer, serverExit }
+}
+
 function stopPapelizSyncLocalServers(syncLocalServers) {
-  for (const { childProcess } of syncLocalServers) {
+  for (const { childProcess, siteFrontServer } of syncLocalServers) {
+    if (siteFrontServer !== undefined) {
+      siteFrontServer.close()
+      siteFrontServer.closeAllConnections()
+      continue
+    }
     if (childProcess.exitCode !== null || childProcess.pid === undefined) continue
     // pnpm and wrangler each start their own server process; stop the whole tree.
     if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(childProcess.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true })
@@ -958,24 +1083,29 @@ function stopPapelizSyncLocalServers(syncLocalServers) {
 }
 
 async function runPapelizSyncLocalWorkersTarget(launcherRequest, launcherTarget, webappScriptArguments) {
-  const webappSyncLocalOrigin = `http://${papelizLoopbackHost}:${launcherTarget.port}`
-  const localWorkersRouterOrigin = `http://${papelizLoopbackHost}:${papelizSyncLocalWorkersRouterPort}`
-  const signInPageDevServerOrigin = `http://${papelizLoopbackHost}:${papelizSyncSignInPageDevServerPort}`
+  const webappSyncLocalOrigin = papelizLoopbackOrigin(launcherTarget.port)
+  const siteSyncLocalOrigin = papelizLoopbackOrigin(papelizSyncLocalSiteFrontPort)
+  const localWorkersRouterOrigin = papelizLoopbackOrigin(papelizSyncLocalWorkersRouterPort)
+  const siteDevServerOrigin = papelizLoopbackOrigin(papelizSiteLocalPort)
   const stateDirectoryForDisplay = path.relative(papelizRepositoryRoot, papelizSyncLocalWorkersStateDirectory)
   if (launcherRequest.dryRun) {
-    console.log(` [plan] Write each Worker's local config and .dev.vars into ${stateDirectoryForDisplay}/ (Git-ignored), with a made-up grant signing key, Standard vault key wrap secret, sign-in link hash secret, ban hash key and pack-transfer signing key kept there`)
+    console.log(` [plan] Write each Worker's local config and .dev.vars into ${stateDirectoryForDisplay}/ (Git-ignored), with a made-up grant signing key, Standard vault key wrap secret, sign-in link hash secret, ban hash key and pack-transfer signing key kept there; sign-ins accepted from ${siteSyncLocalOrigin}, checkouts back to ${webappSyncLocalOrigin}/`)
     console.log(` [plan] Give the local Account Worker the payment provider's test-mode settings from ${path.relative(papelizRepositoryRoot, papelizSyncLocalPaymentSettingsFilePath)} (Git-ignored), refusing a live key or the live API:`)
     console.log(readPapelizSyncLocalPaymentSettings().paymentSettingsStatusLine)
     console.log(` [plan] wrangler d1 migrations apply <each account database (the main index and every place's, spares included) and template gallery shard> --local, then wrangler dev with the router, Account, Sync and Templates Workers on ${localWorkersRouterOrigin}`)
-    console.log(` [plan] pnpm run site:dev ${nextServerArguments(papelizSyncSignInPageDevServerPort).join(' ')} (unless a server already answers on ${papelizSyncSignInPageDevServerPort})`)
-    console.log(` [plan] pnpm ${webappScriptArguments.join(' ')}, with the real Sync engine at ${launcherTargetUrl(launcherTarget)} and its proxy to ${localWorkersRouterOrigin} and ${signInPageDevServerOrigin}`)
+    console.log(` [plan] ${papelizSiteAppOriginVariableName}=${papelizSiteDevServerEnvironment[papelizSiteAppOriginVariableName]} pnpm run site:dev ${nextServerArguments(papelizSiteLocalPort).join(' ')} (unless a server already answers on ${papelizSiteLocalPort})`)
+    console.log(` [plan] The site's address, ${siteSyncLocalOrigin}/: ${papelizSyncLocalWorkersRoutePathPrefixes.join(', ')} to ${localWorkersRouterOrigin}, everything else to ${siteDevServerOrigin}`)
+    console.log(` [plan] ${papelizWebappSiteOriginVariableName}=${siteSyncLocalOrigin} pnpm ${webappScriptArguments.join(' ')}, with the real Sync engine at ${launcherTargetUrl(launcherTarget)} and the Workers' routes on ${localWorkersRouterOrigin}`)
     return 0
   }
   await requireFreePort(launcherTarget)
   if (!(await isLoopbackPortFree(papelizSyncLocalWorkersRouterPort))) {
     throw new PapelizLauncherError(`Port ${papelizSyncLocalWorkersRouterPort} is already in use. The local Sync Workers may already be running at ${localWorkersRouterOrigin}`)
   }
-  const preparedLocalWorkers = await preparePapelizSyncLocalWorkers(webappSyncLocalOrigin)
+  if (!(await isLoopbackPortFree(papelizSyncLocalSiteFrontPort))) {
+    throw new PapelizLauncherError(`Port ${papelizSyncLocalSiteFrontPort} is already in use. The site's address for local Sync may already be running at ${siteSyncLocalOrigin}`)
+  }
+  const preparedLocalWorkers = await preparePapelizSyncLocalWorkers({ webappSyncLocalOrigin, siteSyncLocalOrigin })
   console.log(` [ready] Local Workers' configs and settings in ${stateDirectoryForDisplay}/`)
   console.log(preparedLocalWorkers.paymentSettingsStatusLine)
   // Each account database, and each shard of the template gallery, gets the migrations its binding names.
@@ -1036,16 +1166,25 @@ async function runPapelizSyncLocalWorkersTarget(launcherRequest, launcherTarget,
   }
   console.log(` [ready] Local Account, Sync and Templates Workers at ${localWorkersRouterOrigin}`)
 
-  if (await isLoopbackPortFree(papelizSyncSignInPageDevServerPort)) {
+  // The plain `site start` hands its dev server the same app address, so one already running serves
+  // /account/ just as one started here does.
+  if (await isLoopbackPortFree(papelizSiteLocalPort)) {
     syncLocalServers.push(startPapelizSyncLocalServer({
       serverName: 'site',
       command: pnpmExecutable,
-      args: ['run', 'site:dev', ...nextServerArguments(papelizSyncSignInPageDevServerPort)],
+      args: ['run', 'site:dev', ...nextServerArguments(papelizSiteLocalPort)],
       cwd: papelizRepositoryRoot,
+      extraEnvironment: papelizSiteDevServerEnvironment,
     }))
   } else {
-    console.log(` [note] A server already answers on ${papelizSyncSignInPageDevServerPort}; the website and /account/ come from it (the site's dev server).`)
+    console.log(` [note] A server already answers on ${papelizSiteLocalPort}; the website and /account/ come from it (the site's dev server).`)
   }
+  syncLocalServers.push(await startPapelizSyncLocalSiteFront({
+    siteFrontPort: papelizSyncLocalSiteFrontPort,
+    siteDevServerPort: papelizSiteLocalPort,
+    localWorkersRouterPort: papelizSyncLocalWorkersRouterPort,
+  }))
+  console.log(` [ready] The site's address, with the local Workers' routes: ${siteSyncLocalOrigin}`)
   const webappServer = startPapelizSyncLocalServer({
     serverName: 'webapp',
     command: pnpmExecutable,
@@ -1053,7 +1192,7 @@ async function runPapelizSyncLocalWorkersTarget(launcherRequest, launcherTarget,
     cwd: papelizRepositoryRoot,
     extraEnvironment: {
       [papelizSyncLocalWorkersOriginVariableName]: localWorkersRouterOrigin,
-      [papelizSyncSignInPageDevServerOriginVariableName]: signInPageDevServerOrigin,
+      [papelizWebappSiteOriginVariableName]: siteSyncLocalOrigin,
     },
   })
   syncLocalServers.push(webappServer)
@@ -1061,7 +1200,7 @@ async function runPapelizSyncLocalWorkersTarget(launcherRequest, launcherTarget,
   waitForUrl(webappUrl, () => webappServer.childProcess.exitCode === null).then((webappAnswered) => {
     if (!webappAnswered) return
     console.log(` [ready] Papeliz with Sync against local Workers: ${webappUrl}  (Ctrl+C to stop)`)
-    console.log(` [ready] Sign-in page on the app's origin: ${webappSyncLocalOrigin}/account/`)
+    console.log(` [ready] Sign-in page on the site's own address: ${siteSyncLocalOrigin}/account/`)
     console.log(` [note] Plans: GET ${webappSyncLocalOrigin}/papeliz-sync-local-workers/account-plan lists the local accounts;`)
     console.log('        POST {"syncPlanName":"standard"} to it gives every local account a plan (free, plus, pro, or null for none).')
     if (launcherRequest.openBrowser) openUrlInBrowser(webappUrl)
@@ -1112,7 +1251,8 @@ async function runPapelizLauncher(argv) {
   if (launcherTarget.isSyncLocalWorkersTarget && rootScriptIsReady) return runPapelizSyncLocalWorkersTarget(launcherRequest, launcherTarget, rootScriptArguments)
 
   if (launcherRequest.dryRun) {
-    console.log(` [plan] pnpm ${rootScriptArguments.join(' ')}`)
+    const serverEnvironmentAssignments = Object.entries(launcherTarget.serverEnvironment ?? {}).map(([variableName, variableValue]) => `${variableName}=${variableValue} `)
+    console.log(` [plan] ${serverEnvironmentAssignments.join('')}pnpm ${rootScriptArguments.join(' ')}`)
     if (!rootScriptIsReady) console.log(` [note] The root package.json has no "${launcherTarget.rootScript}" script yet.`)
     return 0
   }

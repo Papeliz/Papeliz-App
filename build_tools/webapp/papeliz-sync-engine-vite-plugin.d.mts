@@ -5,4 +5,5 @@ export declare function papelizSyncEnginePlugin(): Plugin
 
 // The dev server's switch to the real engine against the local Workers (`webapp start sync-local`).
 export declare const papelizSyncLocalWorkersOriginVariableName: 'PAPELIZ_WEBAPP_DEV_SYNC_LOCAL_WORKERS_ORIGIN'
-export declare const papelizSyncSignInPageDevServerOriginVariableName: 'PAPELIZ_WEBAPP_DEV_SYNC_SIGN_IN_PAGE_DEV_SERVER_ORIGIN'
+// The local site's address, which the app opens its sign-in page on.
+export declare const papelizWebappSiteOriginVariableName: 'VITE_PAPELIZ_SITE_ORIGIN'

@@ -1,16 +1,19 @@
-// Cloudflare Workers static assets for the webapp: files only, no Worker code. It answers
-// papeliz.com/app and everything under it; the website's Worker (site/main/wrangler.jsonc) has the
-// rest of papeliz.com, and a route runs before that domain's own Worker. The build puts the app in
-// dist/app/, so its paths match what it is asked for (pnpm run webapp:build).
+// Cloudflare Workers static assets for the webapp: files only, no Worker code. It is the whole of
+// app.papeliz.com, a custom domain, so the app shares its address with nothing else. Papeliz Sync's
+// Workers answer app.papeliz.com/api/* on routes of their own (sync/), and a route runs before a
+// custom domain's Worker on the same host. The build puts the app at the root of dist/, so its paths
+// match what it is asked for (pnpm run webapp:build).
+//
+// A deploy changes a Worker's zone routes only when its configuration lists some, so deploying this
+// leaves any route the Worker had before in place. Its `_redirects` (written by
+// build_tools/webapp/papeliz-webapp-worker-headers.mjs) sends `/app` and everything under it to the
+// root of app.papeliz.com, so such a route lands in the app until it is removed.
 {
   "name": "papeliz-app",
   "compatibility_date": "2026-10-20",
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [
-    { "pattern": "papeliz.com/app", "zone_name": "papeliz.com" },
-    { "pattern": "papeliz.com/app/*", "zone_name": "papeliz.com" }
-  ],
+  "routes": [{ "pattern": "app.papeliz.com", "custom_domain": true }],
   "assets": {
     "directory": "./dist",
     "html_handling": "auto-trailing-slash",

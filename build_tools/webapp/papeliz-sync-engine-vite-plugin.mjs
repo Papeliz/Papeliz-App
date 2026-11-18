@@ -10,10 +10,10 @@
 //
 // The dev server only: `webapp start sync-local` (build_tools/shared/launcher/papeliz-launcher.mjs)
 // sets the two variables below. The dev server then serves the real engine, switched on whatever the
-// switch says, and lays out its origin as papeliz.com does: the app at `/app/`, Sync's routes on the
-// local Account and Sync Workers, and every other address, `/account/` included, from the site's dev
-// server. A build never reads them, so a built app reports Sync as the switch does and carries neither
-// the engine nor this.
+// switch says, and lays out its origin as app.papeliz.com does: the app alone at the root, with Sync's
+// and Templates' routes on the local Workers. The website and its `/account/` sign-in page are on an
+// address of their own, the local site's, which the app reaches only by opening it. A build never
+// reads these, so a built app reports Sync as the switch does and carries neither the engine nor this.
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -22,30 +22,24 @@ const papelizSyncEngineAvailabilityModuleId = 'virtual:papeliz-sync-engine-avail
 const papelizSyncEngineAvailabilityResolvedModuleId = `\0${papelizSyncEngineAvailabilityModuleId}`
 const papelizSyncLocalWorkersEngineResolvedModuleId = '\0papeliz-sync-engine-against-local-workers'
 
-// The local Workers' router (build_tools/webapp/papeliz-sync-local-workers-router.mjs), and the site's
-// dev server, which serves the website and `/account/`.
+// The local Workers' router (build_tools/webapp/papeliz-sync-local-workers-router.mjs).
 export const papelizSyncLocalWorkersOriginVariableName = 'PAPELIZ_WEBAPP_DEV_SYNC_LOCAL_WORKERS_ORIGIN'
-export const papelizSyncSignInPageDevServerOriginVariableName = 'PAPELIZ_WEBAPP_DEV_SYNC_SIGN_IN_PAGE_DEV_SERVER_ORIGIN'
+// The local site's address, where the app opens the `/account/` sign-in page. The app reads it as
+// `import.meta.env.VITE_PAPELIZ_SITE_ORIGIN` (https://papeliz.com when it has no value), so against the
+// local Workers it must name the local site, whose sign-in page talks to the same Workers.
+export const papelizWebappSiteOriginVariableName = 'VITE_PAPELIZ_SITE_ORIGIN'
 
-// Where the app lives on papeliz.com (its build's `base`, app/web/vite.config.ts), and so on this dev
-// server too.
-const papelizWebappBasePath = '/app/'
-
-// What the dev server hands to each server; the first match wins. Every path keeps its Host, so the
-// Workers see the app's origin: the sign-in page's `Origin` check relies on it, and the Sync Worker points
-// its pack-transfer links at it, so they come back through `/api/sync/` here.
-function buildPapelizSyncLocalWorkersDevProxy(papelizSyncLocalWorkersOrigin, papelizSyncSignInPageDevServerOrigin) {
+// What the dev server hands to the local Workers; the first match wins. Every path keeps its Host, so
+// the Workers see the app's origin: the Sync Worker points its pack-transfer links at it, so they come
+// back through `/api/sync/` here.
+function buildPapelizSyncLocalWorkersDevProxy(papelizSyncLocalWorkersOrigin) {
   return {
     '/api/account/': { target: papelizSyncLocalWorkersOrigin },
     // The live connection is a WebSocket on this route.
     '/api/sync/': { target: papelizSyncLocalWorkersOrigin, ws: true },
-    // Papeliz Templates' list, Submit, Recheck, votes and reports, on the local Templates Worker.
+    // Papeliz Templates' list, on the local Templates Worker.
     '/api/templates/': { target: papelizSyncLocalWorkersOrigin },
     '/papeliz-sync-local-workers/': { target: papelizSyncLocalWorkersOrigin },
-    // Everything but `/app` is the website, as on papeliz.com: its pages (the Sync and Pricing pages,
-    // whose plans' Sign up opens `/account/` here, next to the Workers, and `/account/` itself), its
-    // files under `/_next/` and `/images/`, and its hot reload.
-    '^/(?!app(?:/|\\?|$))': { target: papelizSyncSignInPageDevServerOrigin, ws: true },
   }
 }
 
@@ -61,13 +55,9 @@ export function papelizSyncEnginePlugin() {
     config(_userViteConfig, { command }) {
       const papelizSyncLocalWorkersOrigin = process.env[papelizSyncLocalWorkersOriginVariableName]
       if (command !== 'serve' || !papelizSyncLocalWorkersOrigin) return undefined
-      const papelizSyncSignInPageDevServerOrigin = process.env[papelizSyncSignInPageDevServerOriginVariableName]
-      if (!papelizSyncSignInPageDevServerOrigin) throw new Error(`${papelizSyncLocalWorkersOriginVariableName} needs ${papelizSyncSignInPageDevServerOriginVariableName} too.`)
+      if (!process.env[papelizWebappSiteOriginVariableName]) throw new Error(`${papelizSyncLocalWorkersOriginVariableName} needs ${papelizWebappSiteOriginVariableName} too: the local site's address.`)
       isPapelizSyncEngineServedAgainstLocalWorkers = true
-      return {
-        base: papelizWebappBasePath,
-        server: { proxy: buildPapelizSyncLocalWorkersDevProxy(papelizSyncLocalWorkersOrigin, papelizSyncSignInPageDevServerOrigin) },
-      }
+      return { server: { proxy: buildPapelizSyncLocalWorkersDevProxy(papelizSyncLocalWorkersOrigin) } }
     },
     configureServer(papelizWebappDevServer) {
       if (!isPapelizSyncEngineServedAgainstLocalWorkers) return
@@ -78,14 +68,8 @@ export function papelizSyncEnginePlugin() {
         // comes back on localhost, while the sign-in and the local Account Worker know only the loopback
         // IP. Every address goes back to it, /api/ included.
         const localhostRequestHostMatch = /^localhost(:\d+)?$/i.exec(webappDevRequest.headers.host ?? '')
-        if (localhostRequestHostMatch) {
-          webappDevResponse.writeHead(307, { Location: `http://${papelizSyncLocalLoopbackHost}${localhostRequestHostMatch[1] ?? ''}${webappDevRequestUrl}` }).end()
-          return
-        }
-        // papeliz.com sends `/app` to `/app/`; Vite would answer with a "did you mean" page.
-        const webappDevRequestPath = webappDevRequestUrl.split('?')[0]
-        if (`${webappDevRequestPath}/` !== papelizWebappBasePath) return nextWebappDevMiddleware()
-        webappDevResponse.writeHead(307, { Location: `${papelizWebappBasePath}${webappDevRequestUrl.slice(webappDevRequestPath.length)}` }).end()
+        if (!localhostRequestHostMatch) return nextWebappDevMiddleware()
+        webappDevResponse.writeHead(307, { Location: `http://${papelizSyncLocalLoopbackHost}${localhostRequestHostMatch[1] ?? ''}${webappDevRequestUrl}` }).end()
       })
     },
     configResolved(resolvedViteConfig) {
@@ -96,7 +80,7 @@ export function papelizSyncEnginePlugin() {
       papelizSyncEngineStandInFilePath = join(resolvedViteConfig.root, 'src/modules/sync/papeliz-sync-engine-stand-in.ts')
       papelizSyncWorkspacePackagesFolderPath = join(papelizRepositoryRootFolder, 'sync/node_modules')
       if (isPapelizSyncEngineServedAgainstLocalWorkers) {
-        resolvedViteConfig.logger.info(`  Papeliz Sync: the real engine, against the local Workers at ${process.env[papelizSyncLocalWorkersOriginVariableName]}`)
+        resolvedViteConfig.logger.info(`  Papeliz Sync: the real engine, against the local Workers at ${process.env[papelizSyncLocalWorkersOriginVariableName]}, signing in at ${process.env[papelizWebappSiteOriginVariableName]}/account/`)
       }
     },
     load(loadedModuleId) {

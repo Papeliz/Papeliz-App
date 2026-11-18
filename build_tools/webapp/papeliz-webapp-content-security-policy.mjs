@@ -1,11 +1,11 @@
 // The built app's Content-Security-Policy, in one place for both copies of it: the page's `<meta>`
-// tag (app/web/vite.config.ts) and the response header the webapp's Worker sends with every file
-// under /app/ (papeliz-webapp-worker-headers.mjs). A dedicated worker never inherits its page's
+// tag (app/web/vite.config.ts) and the response header the webapp's Worker sends with every file on
+// app.papeliz.com (papeliz-webapp-worker-headers.mjs). A dedicated worker never inherits its page's
 // `<meta>` policy; it takes the policy of its own script's response, so the header is what holds the
 // sync thread and the search, PDF and file-writer workers to the same rules as the page.
 //
-// The user's API keys live in this origin, so: scripts only from the app itself, no plugins, and
-// one frame only. Network calls go to the app, to any https host (the user's provider, which can be
+// The user's API keys live in this origin, which serves the app alone, so: scripts only from the app
+// itself, no plugins, and one frame only. Network calls go to the app, to any https host (the user's provider, which can be
 // any OpenAI-compatible API on a Custom base URL) and to local model servers on this computer.
 // Papeliz Sync needs nothing more: its API and live connection are on the app's own origin ('self'
 // covers wss: to it too) and its storage links are https. Styles allow inline because the note editor

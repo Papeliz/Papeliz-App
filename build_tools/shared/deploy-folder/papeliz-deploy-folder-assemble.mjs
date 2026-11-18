@@ -2,8 +2,14 @@
 // Assembles the deploy folder: one static folder for one domain.
 //
 //   deploy/        the website's export (site/main/out), served at /
-//   deploy/app/    the webapp's build (app/web/dist/app), served at /app/
 //   deploy/help/   the help site's export (site/help/out), served at /help/
+//   deploy/app/    an earlier webapp build (app/web/dist/app), served at /app/, only when one is there
+//
+// The webapp has its own address, app.papeliz.com, and its build now lands at the root of
+// app/web/dist/, so it isn't part of the site. An earlier build served under /app/ is still taken when
+// it's put at app/web/dist/app/ on purpose, such as the live app copied in for a website deploy that
+// leaves it as it is. Without one, the deploy folder has no /app/, and the website's own redirect sends
+// /app to app.papeliz.com.
 //
 // Run the builds first; the root `deploy:assemble` script runs them, then this. A deploy folder
 // left from an earlier run goes to the Trash or Recycle Bin through the `trash` command
@@ -22,20 +28,23 @@ const deployFolderDirectory = path.join(papelizRepositoryRoot, 'deploy')
 
 // The builds served below the site, each under its own path. Each must load its own files from
 // that path (Vite `base`, Next.js `basePath`), or its pages would ask for them at the site's root.
+// A build taken only when present is left out, with a note, when its folder has no index.html.
 const papelizDeployFolderNestedBuilds = [
-  {
-    nestedBuildTitle: 'webapp',
-    nestedBuildDirectory: path.join(papelizRepositoryRoot, 'app', 'web', 'dist', 'app'),
-    nestedBuildDeployPathSegment: 'app',
-    nestedBuildAssetPathPrefix: '/app/assets/',
-    nestedBuildRootScript: 'webapp:build',
-  },
   {
     nestedBuildTitle: 'help site',
     nestedBuildDirectory: path.join(papelizRepositoryRoot, 'site', 'help', 'out'),
     nestedBuildDeployPathSegment: 'help',
     nestedBuildAssetPathPrefix: '/help/_next/',
-    nestedBuildRootScript: 'help:build',
+    nestedBuildFixHint: 'build it with pnpm run help:build',
+    isNestedBuildTakenOnlyWhenPresent: false,
+  },
+  {
+    nestedBuildTitle: 'webapp',
+    nestedBuildDirectory: path.join(papelizRepositoryRoot, 'app', 'web', 'dist', 'app'),
+    nestedBuildDeployPathSegment: 'app',
+    nestedBuildAssetPathPrefix: '/app/assets/',
+    nestedBuildFixHint: 'only an earlier app build served under /app/ goes there, since pnpm run webapp:build now builds for app.papeliz.com into app/web/dist/',
+    isNestedBuildTakenOnlyWhenPresent: true,
   },
 ]
 
@@ -66,14 +75,18 @@ function requireSiteExport() {
   }
 }
 
+function isNestedBuildPresent({ nestedBuildDirectory }) {
+  return existsSync(path.join(nestedBuildDirectory, 'index.html'))
+}
+
 function requireNestedBuildForDeployPath(papelizDeployFolderNestedBuild) {
-  const { nestedBuildTitle, nestedBuildDirectory, nestedBuildAssetPathPrefix, nestedBuildRootScript } = papelizDeployFolderNestedBuild
+  const { nestedBuildTitle, nestedBuildDirectory, nestedBuildAssetPathPrefix, nestedBuildFixHint } = papelizDeployFolderNestedBuild
   const nestedBuildIndexHtmlPath = path.join(nestedBuildDirectory, 'index.html')
-  if (!existsSync(nestedBuildIndexHtmlPath)) {
-    throw new PapelizDeployFolderError(`${repositoryRelativePath(nestedBuildDirectory)} has no index.html; build the ${nestedBuildTitle} first (pnpm run ${nestedBuildRootScript}).`)
+  if (!isNestedBuildPresent(papelizDeployFolderNestedBuild)) {
+    throw new PapelizDeployFolderError(`${repositoryRelativePath(nestedBuildDirectory)} has no ${nestedBuildTitle} build (no index.html); ${nestedBuildFixHint}.`)
   }
   if (!readFileSync(nestedBuildIndexHtmlPath, 'utf8').includes(`"${nestedBuildAssetPathPrefix}`)) {
-    throw new PapelizDeployFolderError(`${repositoryRelativePath(nestedBuildIndexHtmlPath)} does not load its files from ${nestedBuildAssetPathPrefix}; rebuild it with pnpm run ${nestedBuildRootScript}.`)
+    throw new PapelizDeployFolderError(`${repositoryRelativePath(nestedBuildIndexHtmlPath)} does not load its files from ${nestedBuildAssetPathPrefix}; ${nestedBuildFixHint}.`)
   }
 }
 
@@ -100,13 +113,19 @@ function moveEarlierDeployFolderToTrash() {
 
 function assembleDeployFolder() {
   requireSiteExport()
-  for (const papelizDeployFolderNestedBuild of papelizDeployFolderNestedBuilds) requireNestedBuildForDeployPath(papelizDeployFolderNestedBuild)
+  const takenNestedBuilds = papelizDeployFolderNestedBuilds.filter(
+    (papelizDeployFolderNestedBuild) => !papelizDeployFolderNestedBuild.isNestedBuildTakenOnlyWhenPresent || isNestedBuildPresent(papelizDeployFolderNestedBuild),
+  )
+  for (const papelizDeployFolderNestedBuild of takenNestedBuilds) requireNestedBuildForDeployPath(papelizDeployFolderNestedBuild)
   moveEarlierDeployFolderToTrash()
 
+  for (const { nestedBuildTitle, nestedBuildDirectory, nestedBuildDeployPathSegment } of papelizDeployFolderNestedBuilds.filter((nestedBuild) => !takenNestedBuilds.includes(nestedBuild))) {
+    console.log(` [note] No /${nestedBuildDeployPathSegment}/: ${repositoryRelativePath(nestedBuildDirectory)} has no ${nestedBuildTitle} build, so the deploy folder is the site and Help only.`)
+  }
   cpSync(siteExportDirectory, deployFolderDirectory, { recursive: true })
   console.log(` [ready] ${repositoryRelativePath(deployFolderDirectory)}/ assembled:`)
   console.log(`   /        ${repositoryRelativePath(siteExportDirectory)} (${countFilesBelow(siteExportDirectory)} files)`)
-  for (const { nestedBuildDirectory, nestedBuildDeployPathSegment } of papelizDeployFolderNestedBuilds) {
+  for (const { nestedBuildDirectory, nestedBuildDeployPathSegment } of takenNestedBuilds) {
     cpSync(nestedBuildDirectory, path.join(deployFolderDirectory, nestedBuildDeployPathSegment), { recursive: true })
     console.log(`   ${`/${nestedBuildDeployPathSegment}/`.padEnd(8)} ${repositoryRelativePath(nestedBuildDirectory)} (${countFilesBelow(nestedBuildDirectory)} files)`)
   }

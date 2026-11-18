@@ -6,6 +6,8 @@ import { defineConfig, devices } from '@playwright/test'
 // runs on a port of its own for them. Playwright's WebKit is a WebKit build, not Safari: Safari's own
 // storage rules (the 7-day clearing, keeping storage) can only be checked in Safari itself. A browser
 // that refuses its private storage (Playwright's WebKit for Windows does) skips the checks that need it.
+// Each dev server serves the app at the root of its own address, as app.papeliz.com does, on a port of
+// its own so the tests never meet the launcher's servers (14201 and 14202).
 //
 // `msedge-desktop` runs the app as Papeliz for Windows builds it (its window buttons and desktop words),
 // from a second dev server whose native side is a stand-in that reaches nothing
