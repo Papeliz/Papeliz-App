@@ -4,7 +4,10 @@ import {
   countPapelizSyncPassphraseCharacters,
   describePapelizSyncAccountBannedText,
   describePapelizSyncActionFailure,
+  describePapelizSyncCopyKeptUntilClause,
   describePapelizSyncDay,
+  describePapelizSyncDeletedCopyLineDetail,
+  describePapelizSyncHeldCopyPhrase,
   describePapelizSyncFileCount,
   describePapelizSyncMissingFilesNotice,
   describePapelizSyncNoteOldVersionDeleteConfirm,
@@ -33,6 +36,7 @@ import {
   isPapelizSyncPassphraseLongEnough,
   isPapelizSyncWaitingSyncingSoon,
   papelizSyncAccountBannedWords,
+  papelizSyncDeletedCopyLineTitle,
   papelizSyncMissingFilesDialogWords,
   papelizSyncSyncingSoonTitle,
   papelizSyncSyncingSoonWord,
@@ -52,6 +56,7 @@ import {
   titlePapelizSyncMissingFilesDeleteConfirm,
   titlePapelizSyncMissingFilesDialog,
   titlePapelizSyncVaultHistoryDialog,
+  readPapelizSyncDeletedCopyAt,
 } from './papeliz-sync-screen-words'
 
 const testCurrentTime = new Date(2026, 9, 30, 15, 0).getTime()
@@ -208,6 +213,31 @@ describe('the status bar', () => {
     expect(describeStatus({ syncStatusKind: 'locked' })).toMatchObject({ syncStatusWord: 'Sync locked', isSyncStatusAttention: true })
     expect(describeStatus({ syncStatusKind: 'signed-out' })).toMatchObject({ syncStatusWord: 'Sync signed out', isSyncStatusAttention: true })
     expect(describeStatus({ syncStatusKind: 'account-banned' })).toMatchObject({ syncStatusIconKind: 'closed', syncStatusWord: 'Sync closed', isSyncStatusAttention: true })
+  })
+
+  it('says an ended plan’s days: read until, then kept until and deleted; held, only kept until and deleted', () => {
+    const readOnlyEndDay = describePapelizSyncDay(testCurrentTime + 28 * 86_400_000, testCurrentTime)
+    const deletionDay = describePapelizSyncDay(testCurrentTime + 88 * 86_400_000, testCurrentTime)
+    const readOnlyStatus: PapelizSyncStatusReading = { syncStatusKind: 'subscription-ended', syncReadOnlyUntil: testCurrentTime + 28 * 86_400_000 }
+    expect(
+      describePapelizSyncStatusForStatusBar(readOnlyStatus, null, null, testCurrentTime, {
+        syncSubscriptionState: 'ended-read-only',
+        syncSyncedCopyDeletedAt: testCurrentTime + 88 * 86_400_000,
+      }).syncStatusTitle,
+    ).toBe(`Your Sync subscription ended. The synced copy can be read until ${readOnlyEndDay}, and kept until ${deletionDay}, then deleted; your notes on this device are untouched.`)
+    // Before the account is read, only the read-only end.
+    expect(describeStatus(readOnlyStatus).syncStatusTitle).toBe(`Your Sync subscription ended. The synced copy can be read until ${readOnlyEndDay}; your notes on this device are untouched.`)
+
+    // Held: its read-only end is past, so the title says when it's deleted rather than that day.
+    const heldStatus: PapelizSyncStatusReading = { syncStatusKind: 'subscription-ended', syncReadOnlyUntil: testCurrentTime - 2 * 86_400_000 }
+    const heldDeletionDay = describePapelizSyncDay(testCurrentTime + 58 * 86_400_000, testCurrentTime)
+    const heldTitle = describePapelizSyncStatusForStatusBar(heldStatus, null, null, testCurrentTime, {
+      syncSubscriptionState: 'ended-held',
+      syncSyncedCopyDeletedAt: testCurrentTime + 58 * 86_400_000,
+    }).syncStatusTitle
+    expect(heldTitle).toBe(`Your Sync subscription ended. The synced copy is kept until ${heldDeletionDay}, then deleted; your notes on this device are untouched.`)
+    expect(heldTitle).not.toContain('can be read')
+    expect(describeStatus(heldStatus).syncStatusTitle).toBe('Your Sync subscription ended. The synced copy is kept for a while, then deleted; your notes on this device are untouched.')
   })
 
   it('names why changes wait, and promises none are lost', () => {
@@ -496,5 +526,33 @@ describe('Free Up Space by date', () => {
       'Deleted 260 old versions, freeing 21.3 MB. Storage used goes down once Sync has cleared them.',
     )
     expect(describePapelizSyncVaultHistoryDeletion({ syncDeletedVaultVersionCount: 0, syncFreedStoredByteLength: 0 })).toBe('There were no old versions to delete.')
+  })
+})
+
+describe('an ended plan’s synced copy', () => {
+  const deletionTime = testCurrentTime + 88 * 86_400_000
+
+  it('says when a read-only copy is kept until and deleted, and nothing while Sync hasn’t said', () => {
+    expect(describePapelizSyncCopyKeptUntilClause(deletionTime, testCurrentTime)).toBe(`, and kept until ${describePapelizSyncDay(deletionTime, testCurrentTime)}, then deleted`)
+    expect(describePapelizSyncCopyKeptUntilClause(null, testCurrentTime)).toBe('')
+    expect(describePapelizSyncHeldCopyPhrase(deletionTime, testCurrentTime)).toBe(`The synced copy is kept until ${describePapelizSyncDay(deletionTime, testCurrentTime)}, then deleted`)
+    expect(describePapelizSyncHeldCopyPhrase(null, testCurrentTime)).toBe('The synced copy is kept for a while, then deleted')
+  })
+
+  it('reads the day it was deleted only for an account with no subscription, not closed, whose day has passed', () => {
+    const deletedThreeDaysAgo = testCurrentTime - 3 * 86_400_000
+    expect(readPapelizSyncDeletedCopyAt({ syncSubscriptionState: 'not-subscribed', syncSyncedCopyDeletedAt: deletedThreeDaysAgo }, false, testCurrentTime)).toBe(deletedThreeDaysAgo)
+    expect(readPapelizSyncDeletedCopyAt({ syncSubscriptionState: 'not-subscribed', syncSyncedCopyDeletedAt: testCurrentTime + 86_400_000 }, false, testCurrentTime)).toBeNull()
+    expect(readPapelizSyncDeletedCopyAt({ syncSubscriptionState: 'not-subscribed', syncSyncedCopyDeletedAt: null }, false, testCurrentTime)).toBeNull()
+    expect(readPapelizSyncDeletedCopyAt({ syncSubscriptionState: 'ended-held', syncSyncedCopyDeletedAt: deletedThreeDaysAgo }, false, testCurrentTime)).toBeNull()
+    expect(readPapelizSyncDeletedCopyAt({ syncSubscriptionState: 'active', syncSyncedCopyDeletedAt: deletedThreeDaysAgo }, false, testCurrentTime)).toBeNull()
+    expect(readPapelizSyncDeletedCopyAt({ syncSubscriptionState: 'not-subscribed', syncSyncedCopyDeletedAt: deletedThreeDaysAgo }, true, testCurrentTime)).toBeNull()
+  })
+
+  it('says it was deleted on that day, in the website account page’s words', () => {
+    const deletedThreeDaysAgo = testCurrentTime - 3 * 86_400_000
+    expect(`${papelizSyncDeletedCopyLineTitle}${describePapelizSyncDeletedCopyLineDetail(deletedThreeDaysAgo, testCurrentTime)}`).toBe(
+      `Your synced copy was deleted on ${describePapelizSyncDay(deletedThreeDaysAgo, testCurrentTime)}, after your subscription ended. The notes on your devices are untouched; subscribe again to sync them.`,
+    )
   })
 })

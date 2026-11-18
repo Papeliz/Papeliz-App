@@ -46,10 +46,15 @@ import {
 import { PapelizSyncPlanOffersSection } from './papeliz-sync-plan-offers'
 import {
   describePapelizSyncActionFailureNow,
+  describePapelizSyncCopyKeptUntilClause,
   describePapelizSyncDay,
+  describePapelizSyncDeletedCopyLineDetail,
+  describePapelizSyncHeldCopyPhrase,
   describePapelizSyncFileCount,
   describePapelizSyncMissingFilesNotice,
   describePapelizSyncStatusForStatusBar,
+  papelizSyncDeletedCopyLineTitle,
+  readPapelizSyncDeletedCopyAt,
   describePapelizSyncStoragePlaceLine,
   describePapelizSyncTimeAgo,
   describePapelizSyncVaultHistoryDeletion,
@@ -74,7 +79,8 @@ import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-syn
 // whether it syncs automatically, the synced vaults with their kinds and Version History, what
 // syncs, storage with Free Up Space, Old versions and Pause on this device, with what to do when storage is
 // full (Free Up Space and See Plans), a payment failed, the subscription ended or an
-// End-to-end vault is locked here. It opens on Settings once signed in, on Plans otherwise, or when a plan
+// End-to-end vault is locked here, with an ended plan's dates (read-only until a day, kept until another,
+// then deleted, and once deleted, the day it was). It opens on Settings once signed in, on Plans otherwise, or when a plan
 // in the address asks. A closed (banned) account has no tabs: only why, and Sign Out.
 
 function PapelizSyncManageSubscriptionButton({ papelizSyncEngine, manageButtonLabel = 'Manage Subscription' }: { papelizSyncEngine: PapelizSyncEngine; manageButtonLabel?: string }) {
@@ -160,7 +166,7 @@ function readSyncEndedNotice(syncAccount: PapelizSyncAccountReading, currentTime
         Your subscription ended, so uploads have stopped.{' '}
         {syncAccount.syncReadOnlyUntil === null
           ? 'The synced copy can still be read and downloaded for a while.'
-          : `The synced copy can still be read and downloaded until ${describePapelizSyncDay(syncAccount.syncReadOnlyUntil, currentTime)}.`}{' '}
+          : `The synced copy can still be read and downloaded until ${describePapelizSyncDay(syncAccount.syncReadOnlyUntil, currentTime)}${describePapelizSyncCopyKeptUntilClause(syncAccount.syncSyncedCopyDeletedAt, currentTime)}.`}{' '}
         The notes on your devices are untouched. Subscribe again to keep syncing.
       </PapelizSyncPageNotice>
     )
@@ -168,10 +174,7 @@ function readSyncEndedNotice(syncAccount: PapelizSyncAccountReading, currentTime
   if (syncAccount.syncSubscriptionState === 'ended-held') {
     return (
       <PapelizSyncPageNotice>
-        Your subscription ended.{' '}
-        {syncAccount.syncSyncedCopyDeletedAt === null
-          ? 'The synced copy is kept for a while, then deleted.'
-          : `The synced copy is kept until ${describePapelizSyncDay(syncAccount.syncSyncedCopyDeletedAt, currentTime)}, then deleted.`}{' '}
+        Your subscription ended. {describePapelizSyncHeldCopyPhrase(syncAccount.syncSyncedCopyDeletedAt, currentTime)}.{' '}
         Subscribe again to bring it back. The notes on your devices are untouched.
       </PapelizSyncPageNotice>
     )
@@ -238,6 +241,9 @@ function PapelizSyncOnState({
   const syncVisiblePlanLimits = syncAccount.syncVisiblePlanLimits
   // From the account's storage numbers, so it stays up after a delete lands at full storage.
   const isOverStorage = usePapelizSyncOverStorageNoticeShown(papelizSyncEngine, syncAccount, syncEngineSnapshot.syncLocalVaults)
+  // An ended plan's synced copy deleted at its day: the account is back on Free, and its vaults no longer
+  // link to Sync, so only this line says what happened.
+  const syncDeletedCopyAt = readPapelizSyncDeletedCopyAt(syncAccount, (syncEngineSnapshot.syncAccountBan ?? null) !== null, currentTime)
   const openVaultStatusDescription =
     openVaultSyncReading === undefined
       ? null
@@ -246,6 +252,7 @@ function PapelizSyncOnState({
           openVaultSyncReading.syncVaultTransferProgress?.syncTransferredFileCount ?? null,
           openVaultSyncReading.syncVaultTransferProgress?.syncTransferFileCount ?? null,
           currentTime,
+          syncAccount,
         )
   const OpenVaultStatusIcon = openVaultStatusDescription === null ? null : papelizSyncStatusIcons[openVaultStatusDescription.syncStatusIconKind]
   const openVaultClashes = openVault === null ? [] : syncEngineSnapshot.syncNoteClashesToSettle.filter((syncNoteClash) => syncNoteClash.papelizVaultId === openVault.papelizVaultId)
@@ -340,6 +347,12 @@ function PapelizSyncOnState({
         </PapelizSyncPageNotice>
       )}
       {isReadOnly && readSyncEndedNotice(syncAccount, currentTime)}
+      {syncDeletedCopyAt !== null && (
+        <PapelizSyncPageNotice>
+          <b>{papelizSyncDeletedCopyLineTitle}</b>
+          {describePapelizSyncDeletedCopyLineDetail(syncDeletedCopyAt, currentTime)}
+        </PapelizSyncPageNotice>
+      )}
       {isOverStorage && !isReadOnly && (
         <PapelizSyncPageNotice
           syncPageNoticeAction={

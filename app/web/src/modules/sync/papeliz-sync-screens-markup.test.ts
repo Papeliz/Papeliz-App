@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links'
 import { PapelizSyncAccountBannedStep } from './papeliz-sync-account-banned-step'
 import { PapelizSyncPlanCard } from './papeliz-sync-plan-offers'
-import { isPapelizSyncSyncedVaultsPageFooterShown, PapelizSyncSyncedVaultsSignInStep } from './papeliz-sync-synced-vaults-page'
+import { isPapelizSyncSyncedVaultsPageFooterShown, isPapelizSyncSyncedVaultsPageSubtitleShown, PapelizSyncSyncedVaultsSignInStep } from './papeliz-sync-synced-vaults-page'
 import { PapelizSyncVaultSyncModeRow } from './papeliz-sync-vault-sync-mode-and-sync-now'
 
 // The start page's Synced Vaults before sign-in, the links a blocked sign-in tab leaves, a plan card on
@@ -51,6 +51,25 @@ describe('Synced Vaults before sign-in', () => {
     }
     // A tab that opened: the page waits for it.
     expect(renderSyncedVaultsSignInStep('waiting-for-sign-in')).toContain('Finish signing in in the new tab')
+  })
+})
+
+describe('the Synced Vaults page of a closed (banned) account', () => {
+  it('drops the line about downloading for a closed account, and keeps it on every other step', () => {
+    expect(isPapelizSyncSyncedVaultsPageSubtitleShown('account-banned')).toBe(false)
+    for (const syncedVaultsPageStep of ['reading-account', 'no-subscription', 'subscription-held', 'synced-vault-list'] as const) {
+      expect(isPapelizSyncSyncedVaultsPageSubtitleShown(syncedVaultsPageStep)).toBe(true)
+    }
+  })
+
+  it('shows the closed step in the page’s middle, with Sign Out and no other action', () => {
+    const accountBannedStepMarkup = renderToStaticMarkup(
+      createElement(PapelizSyncAccountBannedStep, { isSignOutRunning: false, signOutFailureWords: null, onSignOutClick: () => undefined, accountBannedStepClassName: 'flex-1 justify-center px-2 pb-3' }),
+    )
+    expect(accountBannedStepMarkup).toContain('class="flex flex-col items-center gap-2 text-center flex-1 justify-center px-2 pb-3"')
+    expect(accountBannedStepMarkup).toContain('>This Sync account is closed</p>')
+    expect(accountBannedStepMarkup).not.toContain('Download a vault')
+    expect(accountBannedStepMarkup.match(/<button/g)).toHaveLength(1)
   })
 })
 

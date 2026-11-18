@@ -1,4 +1,5 @@
 import type {
+  PapelizSyncAccountReading,
   PapelizSyncActionFailureKind,
   PapelizSyncActionOutcome,
   PapelizSyncBillingPeriod,
@@ -249,6 +250,40 @@ export function describePapelizSyncDay(syncTime: number, currentTime: number): s
   return new Date(syncTime).getFullYear() === new Date(currentTime).getFullYear() ? papelizSyncDayFormat.format(syncTime) : papelizSyncDayWithYearFormat.format(syncTime)
 }
 
+// An ended plan's synced copy, in the dates the website's account page uses: read-only for a while,
+// then kept until its deletion day, then deleted; after that, the day it was deleted.
+
+// After a read-only end: ", and kept until May 16, then deleted", or nothing while Sync hasn't said when.
+export function describePapelizSyncCopyKeptUntilClause(syncSyncedCopyDeletedAt: number | null, currentTime: number): string {
+  return syncSyncedCopyDeletedAt === null ? '' : `, and kept until ${describePapelizSyncDay(syncSyncedCopyDeletedAt, currentTime)}, then deleted`
+}
+
+// Once it can no longer be read (held): when it's deleted, with no full stop, for a sentence to end.
+export function describePapelizSyncHeldCopyPhrase(syncSyncedCopyDeletedAt: number | null, currentTime: number): string {
+  return syncSyncedCopyDeletedAt === null
+    ? 'The synced copy is kept for a while, then deleted'
+    : `The synced copy is kept until ${describePapelizSyncDay(syncSyncedCopyDeletedAt, currentTime)}, then deleted`
+}
+
+// When an ended plan's synced copy was deleted, for an account back on Free with no subscription whose
+// deletion day has passed; null otherwise. A closed (banned) account says so on its own page instead.
+export function readPapelizSyncDeletedCopyAt(
+  syncAccount: Pick<PapelizSyncAccountReading, 'syncSubscriptionState' | 'syncSyncedCopyDeletedAt'>,
+  isSyncAccountBanned: boolean,
+  currentTime: number,
+): number | null {
+  if (syncAccount.syncSubscriptionState !== 'not-subscribed' || isSyncAccountBanned) return null
+  const syncSyncedCopyDeletedAt = syncAccount.syncSyncedCopyDeletedAt
+  return syncSyncedCopyDeletedAt !== null && syncSyncedCopyDeletedAt <= currentTime ? syncSyncedCopyDeletedAt : null
+}
+
+// The Sync page's line once it was deleted: the title in bold, then the rest of its sentence.
+export const papelizSyncDeletedCopyLineTitle = 'Your synced copy was deleted'
+
+export function describePapelizSyncDeletedCopyLineDetail(syncDeletedCopyAt: number, currentTime: number): string {
+  return ` on ${describePapelizSyncDay(syncDeletedCopyAt, currentTime)}, after your subscription ended. The notes on your devices are untouched; subscribe again to sync them.`
+}
+
 // "3:10 PM" today, otherwise "Nov 30, 3:10 PM".
 export function describePapelizSyncClockTime(syncTime: number, currentTime: number): string {
   const syncClockTime = papelizSyncClockFormat.format(syncTime)
@@ -352,6 +387,8 @@ export function describePapelizSyncStatusForStatusBar(
   syncTransferredFileCount: number | null,
   syncTransferFileCount: number | null,
   currentTime: number,
+  // The account's ended plan, for when its synced copy is deleted; null when it isn't read yet.
+  syncAccountEndedPlan: Pick<PapelizSyncAccountReading, 'syncSubscriptionState' | 'syncSyncedCopyDeletedAt'> | null = null,
 ): PapelizSyncStatusBarDescription {
   const savedHereLine = 'Your changes are saved on this device and go up later; none are lost.'
   switch (syncVaultStatus.syncStatusKind) {
@@ -435,16 +472,22 @@ export function describePapelizSyncStatusForStatusBar(
             : 'Sync is paused on this device.',
         isSyncStatusAttention: false,
       }
-    case 'subscription-ended':
+    case 'subscription-ended': {
+      // Past its read-only end (held), it says when it's deleted rather than a day already gone.
+      const syncSyncedCopyDeletedAt = syncAccountEndedPlan?.syncSyncedCopyDeletedAt ?? null
+      const isSyncedCopyHeld =
+        syncAccountEndedPlan?.syncSubscriptionState === 'ended-held' || (syncVaultStatus.syncReadOnlyUntil !== null && syncVaultStatus.syncReadOnlyUntil <= currentTime)
       return {
         syncStatusIconKind: 'attention',
         syncStatusWord: 'Sync ended',
-        syncStatusTitle:
-          syncVaultStatus.syncReadOnlyUntil === null
+        syncStatusTitle: isSyncedCopyHeld
+          ? `Your Sync subscription ended. ${describePapelizSyncHeldCopyPhrase(syncSyncedCopyDeletedAt, currentTime)}; your notes on this device are untouched.`
+          : syncVaultStatus.syncReadOnlyUntil === null
             ? 'Your Sync subscription ended. Your notes on this device are untouched.'
-            : `Your Sync subscription ended. The synced copy can be read until ${describePapelizSyncDay(syncVaultStatus.syncReadOnlyUntil, currentTime)}; your notes on this device are untouched.`,
+            : `Your Sync subscription ended. The synced copy can be read until ${describePapelizSyncDay(syncVaultStatus.syncReadOnlyUntil, currentTime)}${describePapelizSyncCopyKeptUntilClause(syncSyncedCopyDeletedAt, currentTime)}; your notes on this device are untouched.`,
         isSyncStatusAttention: true,
       }
+    }
     // Nothing to retry and no Sync Now: the Sync page says why and offers Sign out.
     case 'account-banned':
       return {

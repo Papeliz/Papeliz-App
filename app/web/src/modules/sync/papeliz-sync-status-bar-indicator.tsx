@@ -32,6 +32,7 @@ export function PapelizSyncStatusBarIndicator({ papelizVaultId }: { papelizVault
     openVaultSyncReading.syncVaultTransferProgress?.syncTransferredFileCount ?? null,
     openVaultSyncReading.syncVaultTransferProgress?.syncTransferFileCount ?? null,
     syncClockTime,
+    syncEngineReading.syncEngineSnapshot.syncAccount,
   )
   const SyncStatusIcon = papelizSyncStatusIcons[syncStatusDescription.syncStatusIconKind]
   // Files missing here open their dialog; every other state opens the Sync page.

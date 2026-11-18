@@ -157,7 +157,13 @@ function buildPreviewSyncAccountReading(previewSyncSubscriptionState: PapelizSyn
     syncSubscriptionRenewsAt: previewSyncSubscriptionState === 'active' ? currentTime + 20 * papelizSyncPreviewDayMilliseconds : null,
     syncSubscriptionEndsAt: previewSyncSubscriptionState.startsWith('ended-') ? currentTime - 3 * papelizSyncPreviewDayMilliseconds : null,
     syncReadOnlyUntil: previewSyncSubscriptionState === 'ended-read-only' ? currentTime + 27 * papelizSyncPreviewDayMilliseconds : null,
-    syncSyncedCopyDeletedAt: previewSyncSubscriptionState === 'ended-held' ? currentTime + 57 * papelizSyncPreviewDayMilliseconds : null,
+    // Read-only for 27 more days, then kept until day 87; held, kept until day 57.
+    syncSyncedCopyDeletedAt:
+      previewSyncSubscriptionState === 'ended-held'
+        ? currentTime + 57 * papelizSyncPreviewDayMilliseconds
+        : previewSyncSubscriptionState === 'ended-read-only'
+          ? currentTime + 87 * papelizSyncPreviewDayMilliseconds
+          : null,
     syncVisiblePlanLimits: null,
     syncStorageUsedByteLength: 0,
     syncedVaultCount: 3,

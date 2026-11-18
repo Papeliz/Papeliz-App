@@ -56,7 +56,14 @@ export type PapelizSyncFakeEngineScenario =
   | 'on'
   | 'paused-on-this-device'
   | 'over-storage'
+  // A plan that ended two days ago: the synced copy is read-only for 28 more days, then kept until day 88.
   | 'subscription-ended'
+  // A plan that ended 32 days ago: past its read-only end, the synced copy is kept until day 58, then
+  // deleted.
+  | 'subscription-held'
+  // An ended plan's synced copy, deleted three days ago at its day: the account is back on Free with no
+  // subscription, and no vault here links to Sync any more.
+  | 'synced-copy-deleted'
   | 'to-settle'
   // The open vault syncs only when Sync Now is pressed, and has 3 changes waiting for it.
   | 'only-when-pressed'
@@ -86,6 +93,8 @@ export const papelizSyncFakeEngineScenarios: readonly PapelizSyncFakeEngineScena
   'paused-on-this-device',
   'over-storage',
   'subscription-ended',
+  'subscription-held',
+  'synced-copy-deleted',
   'to-settle',
   'only-when-pressed',
   'syncing-soon',
@@ -111,6 +120,7 @@ const papelizSyncFakeEngineScenariosSyncingEveryOpenVault: ReadonlySet<PapelizSy
   'paused-on-this-device',
   'over-storage',
   'subscription-ended',
+  'subscription-held',
   'to-settle',
   'only-when-pressed',
   'syncing-soon',
@@ -352,6 +362,37 @@ function listPapelizSyncFakeAccountOnlyVaults(fakeEngineScenario: PapelizSyncFak
   return []
 }
 
+// The plan a signed-in scenario starts on: none for `not-subscribed`, Free once an ended plan's copy was
+// deleted, Plus otherwise.
+function readPapelizSyncFakeEngineStartingPlanName(fakeEngineScenario: PapelizSyncFakeEngineScenario): PapelizSyncPlanName | null {
+  if (fakeEngineScenario === 'not-subscribed') return null
+  return fakeEngineScenario === 'synced-copy-deleted' ? 'free' : 'plus'
+}
+
+function readPapelizSyncFakeEngineSubscriptionState(fakeEngineScenario: PapelizSyncFakeEngineScenario, syncPlanName: PapelizSyncPlanName | null): PapelizSyncSubscriptionState {
+  if (syncPlanName === null || fakeEngineScenario === 'synced-copy-deleted') return 'not-subscribed'
+  if (fakeEngineScenario === 'subscription-ended') return 'ended-read-only'
+  return fakeEngineScenario === 'subscription-held' ? 'ended-held' : 'active'
+}
+
+// An ended plan's days, as the service gives them: when it ended, until when its synced copy can be
+// read, and when it's deleted (or, once deleted, when it was).
+function readPapelizSyncFakeEngineEndedPlanDates(
+  fakeEngineScenario: PapelizSyncFakeEngineScenario,
+  currentTime: number,
+): Pick<PapelizSyncAccountReading, 'syncSubscriptionEndsAt' | 'syncReadOnlyUntil' | 'syncSyncedCopyDeletedAt'> {
+  const daysFromNow = (dayCount: number) => currentTime + dayCount * papelizSyncFakeEngineDayMilliseconds
+  if (fakeEngineScenario === 'subscription-ended') return { syncSubscriptionEndsAt: daysFromNow(-2), syncReadOnlyUntil: daysFromNow(28), syncSyncedCopyDeletedAt: daysFromNow(88) }
+  if (fakeEngineScenario === 'subscription-held') return { syncSubscriptionEndsAt: daysFromNow(-32), syncReadOnlyUntil: daysFromNow(-2), syncSyncedCopyDeletedAt: daysFromNow(58) }
+  if (fakeEngineScenario === 'synced-copy-deleted') return { syncSubscriptionEndsAt: null, syncReadOnlyUntil: null, syncSyncedCopyDeletedAt: daysFromNow(-3) }
+  return { syncSubscriptionEndsAt: null, syncReadOnlyUntil: null, syncSyncedCopyDeletedAt: null }
+}
+
+// Read-only or held: nothing goes up, and Sync Now and restores are refused.
+function isPapelizSyncFakeEngineSubscriptionEnded(syncAccount: PapelizSyncAccountReading | null): boolean {
+  return syncAccount?.syncSubscriptionState === 'ended-read-only' || syncAccount?.syncSubscriptionState === 'ended-held'
+}
+
 function isPapelizSyncFakeNewDeviceScenario(fakeEngineScenario: PapelizSyncFakeEngineScenario): boolean {
   return fakeEngineScenario === 'new-device' || fakeEngineScenario === 'download-stops'
 }
@@ -468,7 +509,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
             syncSignInMethod: 'google',
           }
         : { syncSignInKind: 'signed-out' },
-      syncAccount: isSignedIn ? this.buildFakeAccountReading(fakeEngineScenario === 'not-subscribed' ? null : 'plus') : null,
+      syncAccount: isSignedIn ? this.buildFakeAccountReading(readPapelizSyncFakeEngineStartingPlanName(fakeEngineScenario)) : null,
       isSyncPausedOnThisDevice: fakeEngineScenario === 'paused-on-this-device',
       syncWhatSyncsChoices: { isAssistantChatSyncOn: true, isAppSettingSyncOn: true },
       syncLocalVaults: [],
@@ -578,8 +619,8 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
 
   private buildFakeAccountReading(syncPlanName: PapelizSyncPlanName | null): PapelizSyncAccountReading {
     const currentTime = this.fakeCurrentTime()
-    const syncSubscriptionState: PapelizSyncSubscriptionState =
-      syncPlanName === null ? 'not-subscribed' : this.fakeEngineScenario === 'subscription-ended' ? 'ended-read-only' : 'active'
+    const syncSubscriptionState = readPapelizSyncFakeEngineSubscriptionState(this.fakeEngineScenario, syncPlanName)
+    const syncEndedPlanDates = readPapelizSyncFakeEngineEndedPlanDates(this.fakeEngineScenario, currentTime)
     const syncVisiblePlanLimits = syncPlanName === null ? null : papelizSyncFakeEnginePlanLimits[syncPlanName]
     return {
       papelizSyncAccountId: papelizSyncFakeEngineAccountId,
@@ -588,13 +629,15 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
       syncBillingPeriod: syncPlanName === null || syncPlanName === 'free' ? null : 'monthly',
       syncSubscriptionState,
       syncSubscriptionRenewsAt: syncSubscriptionState === 'active' ? currentTime + 30 * 24 * 60 * 60_000 : null,
-      syncSubscriptionEndsAt: syncSubscriptionState === 'ended-read-only' ? currentTime - 2 * 24 * 60 * 60_000 : null,
-      syncReadOnlyUntil: syncSubscriptionState === 'ended-read-only' ? currentTime + 28 * 24 * 60 * 60_000 : null,
-      syncSyncedCopyDeletedAt: syncSubscriptionState === 'ended-read-only' ? currentTime + 88 * 24 * 60 * 60_000 : null,
+      ...syncEndedPlanDates,
       syncVisiblePlanLimits,
       syncWaitingPlanDowngrade: null,
       syncStorageUsedByteLength:
-        syncVisiblePlanLimits === null ? 0 : this.fakeEngineScenario === 'over-storage' ? syncVisiblePlanLimits.syncStorageByteLimit : 0.24 * syncVisiblePlanLimits.syncStorageByteLimit,
+        syncVisiblePlanLimits === null || this.fakeEngineScenario === 'synced-copy-deleted'
+          ? 0
+          : this.fakeEngineScenario === 'over-storage'
+            ? syncVisiblePlanLimits.syncStorageByteLimit
+            : 0.24 * syncVisiblePlanLimits.syncStorageByteLimit,
       // The account's own vaults; the ones synced here are counted as they're added.
       syncedVaultCount: this.fakeAccountOnlyVaults.length,
       isSyncAccountPaused: false,
@@ -646,8 +689,8 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     if (this.fakeEngineSnapshot.isSyncPausedOnThisDevice) return { syncStatusKind: 'paused-on-this-device', syncWaitingFileCount: 2 }
     const fakeMissingFileCount = this.fakeMissingFileCountsBySyncVaultId.get(papelizSyncVaultId) ?? 0
     if (fakeMissingFileCount > 0) return { syncStatusKind: 'files-missing', syncMissingFileCount: fakeMissingFileCount }
-    if (this.fakeEngineSnapshot.syncAccount?.syncSubscriptionState === 'ended-read-only') {
-      return { syncStatusKind: 'subscription-ended', syncReadOnlyUntil: this.fakeEngineSnapshot.syncAccount.syncReadOnlyUntil }
+    if (isPapelizSyncFakeEngineSubscriptionEnded(this.fakeEngineSnapshot.syncAccount)) {
+      return { syncStatusKind: 'subscription-ended', syncReadOnlyUntil: this.fakeEngineSnapshot.syncAccount?.syncReadOnlyUntil ?? null }
     }
     // Storage full until old versions are deleted to make room.
     const fakeSyncAccount = this.fakeEngineSnapshot.syncAccount
@@ -1255,7 +1298,8 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
     if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     const syncAccount = this.fakeEngineSnapshot.syncAccount
-    if (syncAccount === null || syncAccount.syncSubscriptionState === 'not-subscribed') return createFakeFailedOutcome('subscription-required')
+    // Free needs no subscription; any other plan does.
+    if (syncAccount === null || (syncAccount.syncSubscriptionState === 'not-subscribed' && syncAccount.syncPlanName !== 'free')) return createFakeFailedOutcome('subscription-required')
     if (syncAccount.syncSubscriptionState === 'ended-read-only' || syncAccount.syncSubscriptionState === 'ended-held') return createFakeFailedOutcome('read-only')
     if (syncVaultEncryptionChoice.syncVaultEncryptionKind === 'end-to-end' && !isPapelizSyncPassphraseLongEnough(syncVaultEncryptionChoice.syncVaultPassphrase)) {
       return createFakeFailedOutcome('passphrase-too-short')
@@ -1464,7 +1508,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     const syncLocalVault = this.fakeEngineSnapshot.syncLocalVaults.find((otherLocalVault) => otherLocalVault.papelizVaultId === papelizVaultId)
     if (syncLocalVault === undefined) return createFakeFailedOutcome('not-found')
     if (syncLocalVault.syncVaultLockState === 'locked') return createFakeFailedOutcome('locked')
-    if (this.fakeEngineSnapshot.syncAccount?.syncSubscriptionState === 'ended-read-only') return createFakeFailedOutcome('read-only')
+    if (isPapelizSyncFakeEngineSubscriptionEnded(this.fakeEngineSnapshot.syncAccount)) return createFakeFailedOutcome('read-only')
     if (syncLocalVault.syncVaultTransferProgress !== null) return createFakeDoneOutcome(null)
     if (this.fakeEngineScenario === 'syncing-soon' && this.fakeCurrentTime() < this.fakeSyncingSoonUntil) return createFakeDoneOutcome(null)
     const sentFileCount = this.sendFakeChangesWaitingForSyncNow(papelizVaultId)
@@ -1550,7 +1594,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
     if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     if (!this.hasFakeAccountVault(papelizSyncVaultId)) return createFakeFailedOutcome('not-found')
-    if (this.fakeEngineSnapshot.syncAccount?.syncSubscriptionState === 'ended-read-only') return createFakeFailedOutcome('read-only')
+    if (isPapelizSyncFakeEngineSubscriptionEnded(this.fakeEngineSnapshot.syncAccount)) return createFakeFailedOutcome('read-only')
     if (this.readFakeVaultLockState(papelizSyncVaultId) === 'locked') return createFakeFailedOutcome('locked')
     const fakeVaultHistoryVersions = this.listFakeVaultHistoryVersions(papelizSyncVaultId)
     const restoredVersionIndex = fakeVaultHistoryVersions.findIndex(

@@ -39,7 +39,9 @@ import { PapelizSyncDetailPieces, PapelizSyncFailureLine, PapelizSyncLoadingLine
 import { PapelizSyncPassphraseField } from './papeliz-sync-passphrase-fields'
 import {
   describePapelizSyncActionFailureNow,
+  describePapelizSyncCopyKeptUntilClause,
   describePapelizSyncDay,
+  describePapelizSyncHeldCopyPhrase,
   describePapelizSyncFileCount,
   formatPapelizSyncByteSize,
   papelizSyncVaultEncryptionKindDisplayNames,
@@ -167,6 +169,11 @@ export function PapelizSyncSyncedVaultsSignInStep({
 // footer's left edge in every step.
 export function isPapelizSyncSyncedVaultsPageFooterShown(syncedVaultsPageStep: PapelizSyncSyncedVaultsPageStep): boolean {
   return !['waiting-for-fetch', 'signed-out', 'device-removed', 'waiting-for-sign-in'].includes(syncedVaultsPageStep)
+}
+
+// The line under the heading shows on every step but a closed account's, which can download nothing.
+export function isPapelizSyncSyncedVaultsPageSubtitleShown(syncedVaultsPageStep: PapelizSyncSyncedVaultsPageStep): boolean {
+  return syncedVaultsPageStep !== 'account-banned'
 }
 
 // The "…" button at the top right of the vault list: its tooltip says what it's for, and its menu
@@ -503,9 +510,7 @@ export function PapelizSyncSyncedVaultsPage({
       syncedVaultsPageBody = (
         <PapelizSyncSyncedVaultsPageCenteredStep SyncedVaultsPageStepIcon={CloudOff} syncedVaultsPageStepTitle="Your subscription ended">
           <PapelizSyncSyncedVaultsPageStepText>
-            {syncAccount?.syncSyncedCopyDeletedAt == null
-              ? 'The synced copy is kept for a while, then deleted.'
-              : `The synced copy is kept until ${describePapelizSyncDay(syncAccount.syncSyncedCopyDeletedAt, syncClockTime)}, then deleted.`}{' '}
+            {describePapelizSyncHeldCopyPhrase(syncAccount?.syncSyncedCopyDeletedAt ?? null, syncClockTime)}.{' '}
             Subscribe again to download it.
           </PapelizSyncSyncedVaultsPageStepText>
         </PapelizSyncSyncedVaultsPageCenteredStep>
@@ -554,7 +559,10 @@ export function PapelizSyncSyncedVaultsPage({
           {syncAccount?.syncSubscriptionState === 'ended-read-only' && (
             <p className="rounded-xl bg-papeliz-warning px-3 py-2 text-[12.5px] leading-[1.45] text-papeliz-warning-ink">
               Your subscription ended, so the synced copy is read-only
-              {syncAccount.syncReadOnlyUntil === null ? '' : ` until ${describePapelizSyncDay(syncAccount.syncReadOnlyUntil, syncClockTime)}`}. You can still download it.
+              {syncAccount.syncReadOnlyUntil === null
+                ? ''
+                : ` until ${describePapelizSyncDay(syncAccount.syncReadOnlyUntil, syncClockTime)}${describePapelizSyncCopyKeptUntilClause(syncAccount.syncSyncedCopyDeletedAt, syncClockTime)}`}. You can
+              still download it.
             </p>
           )}
           <p id={`${syncedVaultsPageIdPrefix}-vault-label`} className="px-0.5 text-[12px] font-semibold text-papeliz-ink-muted">
@@ -855,7 +863,7 @@ export function PapelizSyncSyncedVaultsPage({
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-[12.5px] text-papeliz-ink-muted">{syncedVaultsPageSubtitle}</p>
+          {isPapelizSyncSyncedVaultsPageSubtitleShown(syncedVaultsPageStep) && <p className="mt-0.5 text-[12.5px] text-papeliz-ink-muted">{syncedVaultsPageSubtitle}</p>}
         </div>
         <div className="flex flex-none items-center gap-2">
           {isSyncedVaultsRefreshButtonShown && (

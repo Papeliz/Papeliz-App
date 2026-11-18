@@ -23,7 +23,9 @@ import { PapelizSyncEngineGate } from './papeliz-sync-engine-gate'
 import {
   describePapelizSyncActionFailure,
   describePapelizSyncActionFailureNow,
+  describePapelizSyncCopyKeptUntilClause,
   describePapelizSyncDay,
+  describePapelizSyncHeldCopyPhrase,
   describePapelizSyncTimeAgo,
   papelizSyncAccountBannedWords,
   papelizSyncPlanDisplayNames,
@@ -124,15 +126,14 @@ function describeSyncSubscriptionLine(syncAccount: PapelizSyncAccountReading, cu
       return {
         syncSubscriptionTitle: 'Ended',
         syncSubscriptionDetail:
-          syncAccount.syncReadOnlyUntil === null ? 'The synced copy can still be read.' : `The synced copy can be read until ${describePapelizSyncDay(syncAccount.syncReadOnlyUntil, currentTime)}.`,
+          syncAccount.syncReadOnlyUntil === null
+            ? 'The synced copy can still be read.'
+            : `The synced copy can be read until ${describePapelizSyncDay(syncAccount.syncReadOnlyUntil, currentTime)}${describePapelizSyncCopyKeptUntilClause(syncAccount.syncSyncedCopyDeletedAt, currentTime)}.`,
       }
     case 'ended-held':
       return {
         syncSubscriptionTitle: 'Ended',
-        syncSubscriptionDetail:
-          syncAccount.syncSyncedCopyDeletedAt === null
-            ? 'The synced copy is kept for a while. Subscribe again to bring it back.'
-            : `The synced copy is kept until ${describePapelizSyncDay(syncAccount.syncSyncedCopyDeletedAt, currentTime)}. Subscribe again to bring it back.`,
+        syncSubscriptionDetail: `${describePapelizSyncHeldCopyPhrase(syncAccount.syncSyncedCopyDeletedAt, currentTime)}. Subscribe again to bring it back.`,
       }
   }
 }

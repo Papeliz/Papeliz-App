@@ -779,6 +779,50 @@ describe('a vault’s version history', () => {
   })
 })
 
+describe('an ended plan’s days in the fake engine', () => {
+  const fakeCurrentTime = () => 1_800_000_000_000
+  const dayMilliseconds = 24 * 60 * 60_000
+
+  it('starts read-only for 28 days, then kept until day 88', () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'subscription-ended', fakeCurrentTime })
+    attachTestVaultToFakeEngine(papelizSyncFakeEngine, 'vault-a', 'Field Notes')
+    expect(papelizSyncFakeEngine.getSyncEngineSnapshot().syncAccount).toMatchObject({
+      syncSubscriptionState: 'ended-read-only',
+      syncReadOnlyUntil: fakeCurrentTime() + 28 * dayMilliseconds,
+      syncSyncedCopyDeletedAt: fakeCurrentTime() + 88 * dayMilliseconds,
+    })
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.syncVaultStatus).toEqual({ syncStatusKind: 'subscription-ended', syncReadOnlyUntil: fakeCurrentTime() + 28 * dayMilliseconds })
+  })
+
+  it('holds the copy past its read-only end until day 58, and refuses Sync Now there', async () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'subscription-held', fakeCurrentTime })
+    attachTestVaultToFakeEngine(papelizSyncFakeEngine, 'vault-a', 'Field Notes')
+    expect(papelizSyncFakeEngine.getSyncEngineSnapshot().syncAccount).toMatchObject({
+      syncPlanName: 'plus',
+      syncSubscriptionState: 'ended-held',
+      syncReadOnlyUntil: fakeCurrentTime() - 2 * dayMilliseconds,
+      syncSyncedCopyDeletedAt: fakeCurrentTime() + 58 * dayMilliseconds,
+    })
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.syncVaultStatus).toEqual({ syncStatusKind: 'subscription-ended', syncReadOnlyUntil: fakeCurrentTime() - 2 * dayMilliseconds })
+    expect(await papelizSyncFakeEngine.syncVaultNow('vault-a')).toMatchObject({ syncActionOutcome: 'failed', syncActionFailureKind: 'read-only' })
+  })
+
+  it('after the deletion, leaves the account on Free with no subscription, the day it was deleted, and no vault linked', () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'synced-copy-deleted', fakeCurrentTime })
+    attachTestVaultToFakeEngine(papelizSyncFakeEngine, 'vault-a', 'Field Notes')
+    const syncEngineSnapshot = papelizSyncFakeEngine.getSyncEngineSnapshot()
+    expect(syncEngineSnapshot.syncAccount).toMatchObject({
+      syncPlanName: 'free',
+      syncSubscriptionState: 'not-subscribed',
+      syncSyncedCopyDeletedAt: fakeCurrentTime() - 3 * dayMilliseconds,
+      syncStorageUsedByteLength: 0,
+      syncedVaultCount: 0,
+    })
+    expect(syncEngineSnapshot.syncLocalVaults).toEqual([])
+    expect(syncEngineSnapshot.syncLinkedLocalVaults).toEqual([])
+  })
+})
+
 describe('the sync mode and Sync Now', () => {
   it('starts automatic, waits for Sync Now when only pressed, and sends what waited as one version', async () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'on' })
