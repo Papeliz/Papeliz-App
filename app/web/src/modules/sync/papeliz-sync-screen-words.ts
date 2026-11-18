@@ -271,6 +271,13 @@ export function describePapelizSyncVaultRemovalFreshSignInLine(syncVaultName: st
   return `Removing “${syncVaultName}” from Sync needs a sign-in from the last 10 minutes, so Papeliz knows it’s you. The sign-in page opens in a new tab, then it’s removed.`
 }
 
+// Settings › Sync for an open vault encrypted on disk (papeliz-sync-vault-on-disk-encryption.ts): New
+// Vault's words for it, and for one that synced before it was encrypted, what became of it.
+export const papelizSyncVaultEncryptedOnDiskWords = {
+  notCarriedLine: 'Sync doesn’t carry End-to-end vaults yet.',
+  stoppedSyncingLine: 'Sync doesn’t carry End-to-end vaults yet, so it no longer syncs here. Its synced copy stays as it was.',
+} as const
+
 // What the status bar's title and New Vault's "Sync This Vault" start with once the plan has ended.
 export const papelizSyncSubscriptionEndedWords = 'Your Sync subscription ended'
 
@@ -550,6 +557,7 @@ const papelizSyncActionFailureWords: Record<PapelizSyncActionFailureKind, string
   'standard-vaults-unavailable': 'This Sync service keeps only End-to-end vaults. Choose End-to-end.',
   'not-found': 'That isn’t there any more.',
   'service-error': 'Papeliz Sync didn’t answer. Try again in a moment.',
+  'vault-encrypted-on-disk': 'Sync doesn’t carry End-to-end vaults yet.',
 }
 
 export function describePapelizSyncActionFailure(failedOutcome: Extract<PapelizSyncActionOutcome<unknown>, { syncActionOutcome: 'failed' }>, currentTime: number): string {

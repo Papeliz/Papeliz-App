@@ -480,6 +480,8 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   private readonly fakeEngineKeptStateStorage: Pick<Storage, 'getItem' | 'setItem'> | null
   // Linked vaults kept from the last page load that haven't been attached since.
   private readonly fakeKeptLinkedVaultsById = new Map<string, PapelizSyncFakeKeptLinkedVault>()
+  // Each vault's name as it was last attached, for the account's list once it's detached.
+  private readonly fakeVaultDisplayNamesByVaultId = new Map<string, string>()
 
   constructor({
     fakeEngineScenario,
@@ -1133,10 +1135,16 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   attachSyncToOpenVault(openLocalVault: PapelizSyncOpenLocalVault): () => void {
     this.fakeEngineCallNames.push('attachSyncToOpenVault')
     const { papelizVaultId, papelizVaultDisplayName, syncLocalVaultFiles } = openLocalVault
-    this.fakeAttachedVaultsById.set(papelizVaultId, { papelizVaultId, papelizVaultDisplayName, syncLocalVaultFiles })
+    const fakeAttachedVault = { papelizVaultId, papelizVaultDisplayName, syncLocalVaultFiles }
+    this.fakeAttachedVaultsById.set(papelizVaultId, fakeAttachedVault)
+    this.fakeVaultDisplayNamesByVaultId.set(papelizVaultId, papelizVaultDisplayName)
+    // As the real engine: a later attach of the same vault isn't undone by this one's detach, and a
+    // detached vault leaves the attached list but stays linked, so it syncs again once attached.
     const detachSyncFromOpenVault = () => {
       this.fakeEngineCallNames.push('detachSyncFromOpenVault')
+      if (this.fakeAttachedVaultsById.get(papelizVaultId) !== fakeAttachedVault) return
       this.fakeAttachedVaultsById.delete(papelizVaultId)
+      this.keepFakeDetachedVaultLinked(papelizVaultId)
     }
     // Some scenarios start with this device already syncing whatever vault it opens (End-to-end and
     // locked in `locked`, Standard in the others); the rest sync only what is turned on or downloaded.
@@ -1196,17 +1204,18 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     const currentTime = this.fakeCurrentTime()
     const downloadedPapelizVaultIds = new Set(this.fakeDownloadedPapelizVaultIdsBySyncVaultId.values())
-    const fakeAccountVaults: PapelizSyncAccountVaultReading[] = this.fakeEngineSnapshot.syncLocalVaults
-      .filter((syncLocalVault) => !downloadedPapelizVaultIds.has(syncLocalVault.papelizVaultId))
-      .map((syncLocalVault) => ({
-        papelizSyncVaultId: syncLocalVault.papelizSyncVaultId,
-        syncVaultName: this.fakeAttachedVaultsById.get(syncLocalVault.papelizVaultId)?.papelizVaultDisplayName ?? 'Synced vault',
-        syncVaultEncryptionKind: syncLocalVault.syncVaultEncryptionKind,
-        syncVaultLockState: this.readFakeVaultLockState(syncLocalVault.papelizSyncVaultId),
+    // Every vault linked here, attached now or not, as the account keeps them.
+    const fakeAccountVaults: PapelizSyncAccountVaultReading[] = this.fakeEngineSnapshot.syncLinkedLocalVaults
+      .filter((syncLinkedLocalVault) => !downloadedPapelizVaultIds.has(syncLinkedLocalVault.papelizVaultId))
+      .map((syncLinkedLocalVault) => ({
+        papelizSyncVaultId: syncLinkedLocalVault.papelizSyncVaultId,
+        syncVaultName: this.fakeVaultDisplayNamesByVaultId.get(syncLinkedLocalVault.papelizVaultId) ?? 'Synced vault',
+        syncVaultEncryptionKind: syncLinkedLocalVault.syncVaultEncryptionKind,
+        syncVaultLockState: this.readFakeVaultLockState(syncLinkedLocalVault.papelizSyncVaultId),
         syncVaultFileCount: 128,
         syncVaultStoredByteLength: 42e6,
         syncVaultCreatedAt: currentTime - 30 * 24 * 60 * 60_000,
-        papelizVaultIdOnThisDevice: syncLocalVault.papelizVaultId,
+        papelizVaultIdOnThisDevice: syncLinkedLocalVault.papelizVaultId,
       }))
     for (const fakeAccountOnlyVault of this.fakeAccountOnlyVaults) {
       fakeAccountVaults.push({
@@ -1424,6 +1433,21 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     this.addFakeVaultHistoryVersion(trashedSyncVaultId, { syncVaultVersionChangedFileCount: 1 })
     this.changeFakeAccount({ syncStorageUsedByteLength: fakeSyncAccount.syncStorageUsedByteLength + papelizSyncFakeEngineDeletePagesByteLength })
     this.refreshFakeLocalVaultStatuses()
+  }
+
+  // A detached vault, linked and done with its first transfer, waits among the kept links until it's
+  // attached again. One mid-transfer stays listed, its transfer running on.
+  private keepFakeDetachedVaultLinked(papelizVaultId: string): void {
+    const detachedLocalVault = this.fakeEngineSnapshot.syncLocalVaults.find((syncLocalVault) => syncLocalVault.papelizVaultId === papelizVaultId)
+    if (detachedLocalVault === undefined || detachedLocalVault.syncVaultTransferProgress !== null) return
+    this.fakeKeptLinkedVaultsById.set(papelizVaultId, {
+      papelizVaultId,
+      papelizSyncVaultId: detachedLocalVault.papelizSyncVaultId,
+      syncVaultEncryptionKind: detachedLocalVault.syncVaultEncryptionKind,
+      syncTransferredFileCount: null,
+      syncTransferFileCount: null,
+    })
+    this.changeFakeSnapshot({ syncLocalVaults: this.fakeEngineSnapshot.syncLocalVaults.filter((syncLocalVault) => syncLocalVault.papelizVaultId !== papelizVaultId) })
   }
 
   // The synced vault an attached vault here syncs with, or null when it doesn't sync.

@@ -915,6 +915,25 @@ describe('Synced Vaults on the start page', () => {
   })
 })
 
+describe('a vault detached from the fake engine', () => {
+  it('leaves the attached list and stays linked, as the real engine’s does, and syncs again once attached', () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'on' })
+    const syncLocalVaultFiles = createPapelizSyncLocalVaultFiles(new PapelizInMemoryVaultAdapter([]))
+    const openLocalVault = { papelizVaultId: 'vault-a', papelizVaultKind: 'browser-vault-in-opfs' as const, papelizVaultDisplayName: 'Field Notes', syncLocalVaultFiles }
+    const detachFirstAttach = papelizSyncFakeEngine.attachSyncToOpenVault(openLocalVault)
+    const papelizSyncVaultId = readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')?.papelizSyncVaultId
+    // A second attach of the same vault isn't undone by the first one's detach.
+    const detachSecondAttach = papelizSyncFakeEngine.attachSyncToOpenVault(openLocalVault)
+    detachFirstAttach()
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')).toBeDefined()
+    detachSecondAttach()
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')).toBeUndefined()
+    expect(papelizSyncFakeEngine.getSyncEngineSnapshot().syncLinkedLocalVaults).toMatchObject([{ papelizVaultId: 'vault-a', papelizSyncVaultId }])
+    papelizSyncFakeEngine.attachSyncToOpenVault(openLocalVault)
+    expect(readFakeLocalVault(papelizSyncFakeEngine, 'vault-a')).toMatchObject({ papelizSyncVaultId, syncVaultStatus: { syncStatusKind: 'synced' } })
+  })
+})
+
 describe('the over-storage scenario', () => {
   it('lands a delete at full storage: the vault shows synced, the account stays over, and the next save waits again', () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'over-storage' })

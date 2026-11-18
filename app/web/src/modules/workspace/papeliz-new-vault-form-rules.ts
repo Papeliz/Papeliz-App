@@ -1,6 +1,7 @@
 import type { PapelizSyncEngineSnapshot, PapelizSyncVaultEncryptionChoice } from '../sync/papeliz-sync-engine-contract'
 import { isPapelizSyncNewPassphraseReady } from '../sync/papeliz-sync-passphrase-fields'
 import { papelizSyncAccountBannedWords, papelizSyncSubscriptionEndedWords } from '../sync/papeliz-sync-screen-words'
+import { canPapelizSyncCarryVaultEncryptionKind } from '../sync/papeliz-sync-vault-on-disk-encryption'
 import { makePapelizNewVaultFolderNameFromVaultName, type PapelizNewVaultFolderNameTaken, type PapelizNewVaultParentFolder } from '../vault/papeliz-open-vault'
 import type { PapelizVaultEncryptionKind } from '../vault/papeliz-vault-encryption'
 
@@ -73,8 +74,9 @@ export function isPapelizNewVaultSyncThisVaultOn(
   return canPapelizSyncCarryNewVault(chosenNewVaultEncryptionKind) && newVaultSyncSignInState === 'signed-in' && (syncThisVaultSwitchPick ?? true)
 }
 
+// Settings › Sync's rule for a vault encrypted on disk, the same for a new one.
 export function canPapelizSyncCarryNewVault(chosenNewVaultEncryptionKind: PapelizVaultEncryptionKind): boolean {
-  return chosenNewVaultEncryptionKind === 'standard'
+  return canPapelizSyncCarryVaultEncryptionKind(chosenNewVaultEncryptionKind)
 }
 
 // What Create Vault turns Sync on with once the vault opens, or null when it doesn't sync: the kind

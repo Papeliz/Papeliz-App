@@ -8,11 +8,13 @@ import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import type { PapelizSyncActionOutcome, PapelizSyncEngine, PapelizSyncEngineSnapshot, PapelizSyncVaultEncryptionKind } from './papeliz-sync-engine-contract'
 import { closePapelizSyncSetUpDialog, type PapelizSyncSetUpDialogRequest } from './papeliz-sync-flow-store'
 import { PapelizSyncFreshSignInStep } from './papeliz-sync-fresh-sign-in-step'
+import { canPapelizSyncCarryVaultAdapter, turnPapelizSyncOnForVault } from './papeliz-sync-vault-on-disk-encryption'
 import { isPapelizSyncNewPassphraseReady, PapelizSyncNewPassphraseFields, PapelizSyncPassphraseField } from './papeliz-sync-passphrase-fields'
 import { PapelizSyncDialogFrame, PapelizSyncDialogSteps, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncTransferReadout } from './papeliz-sync-page-parts'
 import {
   describePapelizSyncActionFailureNow,
   describePapelizSyncVaultPassphraseChangedElsewhere,
+  papelizSyncVaultEncryptedOnDiskWords,
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncVaultEncryptionKindReaderLines,
   papelizSyncVaultNameReadableLine,
@@ -273,6 +275,21 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
 
   const openVaultName = openVault.papelizVaultDisplayName
   const papelizVaultId = openVault.papelizVaultId
+  // A vault encrypted on disk: Sync doesn't carry one in this version (after subscribing, say, with one open).
+  if (syncSetUpDialogRequest.syncSetUpDialogKind === 'turn-on-vault-sync' && !canPapelizSyncCarryVaultAdapter(openVault.papelizVaultAdapter)) {
+    return (
+      <PapelizSyncDialogFrame
+        {...dialogFrameProps}
+        syncDialogTitle="Turn On Sync for This Vault"
+        syncDialogIntro={`“${openVaultName}” is End-to-end on this device. ${papelizSyncVaultEncryptedOnDiskWords.notCarriedLine}`}
+        syncDialogFooter={
+          <PapelizPillButton pillButtonVariant="primary" onClick={closePapelizSyncSetUpDialog}>
+            Done
+          </PapelizPillButton>
+        }
+      />
+    )
+  }
   // From the click: the browser is asked to keep this site's storage, so the vault and what Sync knows
   // of it aren't cleared under it (Firefox asks the user).
   const startSyncingOpenVault = () => {
@@ -280,8 +297,9 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
     const syncVaultPassphrase = typedSyncVaultPassphrase
     void runSetUpAction(
       () =>
-        papelizSyncEngine.turnSyncOnForVault(
-          papelizVaultId,
+        turnPapelizSyncOnForVault(
+          papelizSyncEngine,
+          openVault,
           chosenSyncVaultEncryptionKind === 'end-to-end' ? { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase } : { syncVaultEncryptionKind: 'standard' },
         ),
       () => {

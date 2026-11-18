@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { PapelizEndToEndEncryptingVaultAdapter } from '../vault/papeliz-end-to-end-vault-adapter'
+import { PapelizInMemoryVaultAdapter } from '../vault/papeliz-in-memory-vault-adapter'
+import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
 import { createPapelizSyncFakeEngine, type PapelizSyncFakeEngine } from './papeliz-sync-fake-engine'
 import { turnPapelizSyncOnForNewVaultWhenWaiting, waitToTurnPapelizSyncOnForNewVault } from './papeliz-sync-new-vault-turn-on'
 import {
@@ -21,6 +24,11 @@ async function signInFreshlyToFakeEngine(papelizSyncFakeEngine: PapelizSyncFakeE
   papelizSyncFakeEngine.finishFakeSyncSignIn()
   await syncSignInAttempt.syncSignInOutcome
 }
+
+// The open vault the tests change, kept Standard on disk; and one kept End-to-end, whose encrypting
+// adapter is all Sync's rule looks at.
+const testNotesOpenVault = { papelizVaultId: 'vault-notes', papelizVaultAdapter: new PapelizInMemoryVaultAdapter([]) }
+const testEncryptedNotesOpenVault = { papelizVaultId: 'vault-notes', papelizVaultAdapter: Object.create(PapelizEndToEndEncryptingVaultAdapter.prototype) as PapelizVaultAdapter }
 
 async function turnTestVaultSyncOnAsStandard(papelizSyncFakeEngine: PapelizSyncFakeEngine): Promise<string> {
   const syncTurnOnOutcome = await papelizSyncFakeEngine.turnSyncOnForVault('vault-notes', { syncVaultEncryptionKind: 'standard' })
@@ -46,7 +54,7 @@ describe('Change Encryption', () => {
     const changeSteps: PapelizSyncVaultEncryptionChangeStep[] = []
     const syncVaultEncryptionChangeOutcome = await changePapelizSyncVaultEncryption(
       papelizSyncFakeEngine,
-      { papelizVaultId: 'vault-notes', papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: goodTestPassphrase } },
+      { syncedOpenVault: testNotesOpenVault, papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: goodTestPassphrase } },
       (changeStep) => changeSteps.push(changeStep),
     )
     expect(syncVaultEncryptionChangeOutcome.syncVaultEncryptionChangeOutcome).toBe('changed')
@@ -66,7 +74,7 @@ describe('Change Encryption', () => {
     papelizSyncFakeEngine.fakeEngineCallNames.length = 0
     const syncVaultEncryptionChangeOutcome = await changePapelizSyncVaultEncryption(
       papelizSyncFakeEngine,
-      { papelizVaultId: 'vault-notes', papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: goodTestPassphrase } },
+      { syncedOpenVault: testNotesOpenVault, papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: goodTestPassphrase } },
       () => undefined,
     )
     expect(syncVaultEncryptionChangeOutcome).toMatchObject({
@@ -83,7 +91,7 @@ describe('Change Encryption', () => {
     const changeToEndToEnd = () =>
       changePapelizSyncVaultEncryption(
         papelizSyncFakeEngine,
-        { papelizVaultId: 'vault-notes', papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: goodTestPassphrase } },
+        { syncedOpenVault: testNotesOpenVault, papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: goodTestPassphrase } },
         () => undefined,
       )
     expect(await changeToEndToEnd()).toMatchObject({
@@ -97,13 +105,39 @@ describe('Change Encryption', () => {
     expect(readTestVaultEncryptionKind(papelizSyncFakeEngine)).toBe('end-to-end')
   })
 
+  it('stops before deleting anything for a vault encrypted on disk, which Sync couldn’t turn on for again', async () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'nothing-synced-yet' })
+    const papelizSyncVaultId = await turnTestVaultSyncOnAsStandard(papelizSyncFakeEngine)
+    await signInFreshlyToFakeEngine(papelizSyncFakeEngine)
+    papelizSyncFakeEngine.fakeEngineCallNames.length = 0
+    const changeSteps: PapelizSyncVaultEncryptionChangeStep[] = []
+    const syncVaultEncryptionChangeOutcome = await changePapelizSyncVaultEncryption(
+      papelizSyncFakeEngine,
+      { syncedOpenVault: testEncryptedNotesOpenVault, papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: goodTestPassphrase } },
+      (changeStep) => changeSteps.push(changeStep),
+    )
+    expect(syncVaultEncryptionChangeOutcome).toMatchObject({
+      syncVaultEncryptionChangeOutcome: 'failed',
+      failedSyncVaultEncryptionChangeStep: 'deleting-synced-copy',
+      failedSyncActionOutcome: { syncActionFailureKind: 'vault-encrypted-on-disk' },
+    })
+    expect(changeSteps).toEqual([])
+    expect(papelizSyncFakeEngine.fakeEngineCallNames).toEqual([])
+    expect(readTestVaultEncryptionKind(papelizSyncFakeEngine)).toBe('standard')
+    // Try Again's second step alone refuses it too.
+    expect(
+      await turnPapelizSyncOnAgainWithOtherEncryption(papelizSyncFakeEngine, testEncryptedNotesOpenVault, { syncVaultEncryptionKind: 'standard' }, () => undefined),
+    ).toMatchObject({ syncVaultEncryptionChangeOutcome: 'failed', failedSyncActionOutcome: { syncActionFailureKind: 'vault-encrypted-on-disk' } })
+    expect(papelizSyncFakeEngine.fakeEngineCallNames).toEqual([])
+  })
+
   it('says where it stopped when Sync doesn’t turn on again, and Try Again runs only that step', async () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'nothing-synced-yet' })
     const papelizSyncVaultId = await turnTestVaultSyncOnAsStandard(papelizSyncFakeEngine)
     await signInFreshlyToFakeEngine(papelizSyncFakeEngine)
     const syncVaultEncryptionChangeOutcome = await changePapelizSyncVaultEncryption(
       papelizSyncFakeEngine,
-      { papelizVaultId: 'vault-notes', papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: 'too short' } },
+      { syncedOpenVault: testNotesOpenVault, papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: 'too short' } },
       () => undefined,
     )
     expect(syncVaultEncryptionChangeOutcome).toMatchObject({
@@ -116,7 +150,7 @@ describe('Change Encryption', () => {
     papelizSyncFakeEngine.fakeEngineCallNames.length = 0
     const retriedChangeOutcome = await turnPapelizSyncOnAgainWithOtherEncryption(
       papelizSyncFakeEngine,
-      'vault-notes',
+      testNotesOpenVault,
       { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: goodTestPassphrase },
       () => undefined,
     )
@@ -132,7 +166,7 @@ describe('Change Encryption', () => {
     await signInFreshlyToFakeEngine(papelizSyncFakeEngine)
     const syncVaultEncryptionChangeOutcome = await changePapelizSyncVaultEncryption(
       papelizSyncFakeEngine,
-      { papelizVaultId: 'vault-notes', papelizSyncVaultId: endToEndTurnOnOutcome.syncActionDoneValue.papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'standard' } },
+      { syncedOpenVault: testNotesOpenVault, papelizSyncVaultId: endToEndTurnOnOutcome.syncActionDoneValue.papelizSyncVaultId, newSyncVaultEncryptionChoice: { syncVaultEncryptionKind: 'standard' } },
       () => undefined,
     )
     expect(syncVaultEncryptionChangeOutcome.syncVaultEncryptionChangeOutcome).toBe('changed')
@@ -144,13 +178,25 @@ describe('New Vault’s "Sync This Vault"', () => {
   it('turns Sync on once, with the kind picked, when the new vault is attached', async () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'nothing-synced-yet' })
     waitToTurnPapelizSyncOnForNewVault('vault-new', { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: goodTestPassphrase })
-    expect(turnPapelizSyncOnForNewVaultWhenWaiting(papelizSyncFakeEngine, 'vault-other')).toBeNull()
-    const newVaultSyncTurnOnOutcome = await turnPapelizSyncOnForNewVaultWhenWaiting(papelizSyncFakeEngine, 'vault-new')
+    expect(turnPapelizSyncOnForNewVaultWhenWaiting(papelizSyncFakeEngine, { papelizVaultId: 'vault-other', papelizVaultAdapter: new PapelizInMemoryVaultAdapter([]) })).toBeNull()
+    const newVaultSyncTurnOnOutcome = await turnPapelizSyncOnForNewVaultWhenWaiting(papelizSyncFakeEngine, { papelizVaultId: 'vault-new', papelizVaultAdapter: new PapelizInMemoryVaultAdapter([]) })
     expect(newVaultSyncTurnOnOutcome?.syncActionOutcome).toBe('done')
     expect(papelizSyncFakeEngine.fakeTurnedOnSyncVaultEncryptionChoices).toEqual([
       { papelizVaultId: 'vault-new', syncVaultEncryptionChoice: { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: goodTestPassphrase } },
     ])
     // Taken once: attaching the vault again turns nothing on.
-    expect(turnPapelizSyncOnForNewVaultWhenWaiting(papelizSyncFakeEngine, 'vault-new')).toBeNull()
+    expect(turnPapelizSyncOnForNewVaultWhenWaiting(papelizSyncFakeEngine, { papelizVaultId: 'vault-new', papelizVaultAdapter: new PapelizInMemoryVaultAdapter([]) })).toBeNull()
+  })
+
+  it('refuses a new vault encrypted on disk without asking the engine, and takes it once', async () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'nothing-synced-yet' })
+    const encryptedNewOpenVault = { papelizVaultId: 'vault-new-encrypted', papelizVaultAdapter: Object.create(PapelizEndToEndEncryptingVaultAdapter.prototype) as PapelizVaultAdapter }
+    waitToTurnPapelizSyncOnForNewVault('vault-new-encrypted', { syncVaultEncryptionKind: 'standard' })
+    expect(await turnPapelizSyncOnForNewVaultWhenWaiting(papelizSyncFakeEngine, encryptedNewOpenVault)).toMatchObject({
+      syncActionOutcome: 'failed',
+      syncActionFailureKind: 'vault-encrypted-on-disk',
+    })
+    expect(papelizSyncFakeEngine.fakeEngineCallNames).not.toContain('turnSyncOnForVault')
+    expect(turnPapelizSyncOnForNewVaultWhenWaiting(papelizSyncFakeEngine, encryptedNewOpenVault)).toBeNull()
   })
 })

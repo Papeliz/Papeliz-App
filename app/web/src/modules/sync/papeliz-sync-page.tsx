@@ -16,6 +16,7 @@ import type {
 import { PapelizSyncEngineGate } from './papeliz-sync-engine-gate'
 import { PapelizSyncAccountBannedPage } from './papeliz-sync-account-banned-step'
 import { usePapelizSyncOverStorageNoticeShown } from './papeliz-sync-over-storage-notice'
+import { readPapelizSyncOpenVaultEncryptedOnDiskLine } from './papeliz-sync-vault-on-disk-encryption'
 import {
   cancelPapelizSyncSignIn,
   canPapelizSyncAccountSync,
@@ -212,6 +213,9 @@ function PapelizSyncOnState({
   const [vaultHistoryPapelizSyncVaultId, setVaultHistoryPapelizSyncVaultId] = useState<string | null>(null)
   const currentTime = usePapelizSyncClockTime()
   const isOpenVaultSyncable = openVault !== null && openVault.papelizVaultAdapter.papelizVaultKind !== 'sample-vault-in-memory'
+  // A vault encrypted on disk is never attached to the engine (papeliz-sync-vault-on-disk-encryption.ts):
+  // its switch stays off, with a line saying why.
+  const openVaultEncryptedOnDiskLine = openVault === null ? null : readPapelizSyncOpenVaultEncryptedOnDiskLine(openVault, syncEngineSnapshot.syncLinkedLocalVaults)
   const openVaultSyncReading = openVault === null ? undefined : syncEngineSnapshot.syncLocalVaults.find((syncLocalVault) => syncLocalVault.papelizVaultId === openVault.papelizVaultId)
   const openVaultSyncedVaultId = openVaultSyncReading?.papelizSyncVaultId ?? null
   const isReadOnly = syncAccount.syncSubscriptionState === 'ended-read-only' || syncAccount.syncSubscriptionState === 'ended-held'
@@ -262,7 +266,7 @@ function PapelizSyncOnState({
 
   // On opens Turn on Sync, which asks Standard or End-to-end; off stops syncing it on this device.
   const toggleOpenVaultSync = async () => {
-    if (openVault === null) return
+    if (openVault === null || openVaultEncryptedOnDiskLine !== null) return
     setSyncPageActionFailureWords(null)
     if (openVaultSyncReading === undefined) {
       openPapelizSyncSetUpDialog({ syncSetUpDialogKind: 'turn-on-vault-sync' })
@@ -437,18 +441,27 @@ function PapelizSyncOnState({
           <PapelizSyncPageRow
             SyncPageRowIcon={FolderOpen}
             syncPageRowTitle="Sync this vault"
-            syncPageRowDetail={[
-              openVault.papelizVaultDisplayName,
-              openVaultSyncReading === undefined ? null : papelizSyncVaultEncryptionKindDisplayNames[openVaultSyncReading.syncVaultEncryptionKind],
-              openAccountVault === undefined ? null : describePapelizSyncFileCount(openAccountVault.syncVaultFileCount),
-            ]
-              .filter((syncPageRowDetailPart) => syncPageRowDetailPart !== null)
-              .join(' · ')}
+            syncPageRowDetail={
+              openVaultEncryptedOnDiskLine !== null ? (
+                <>
+                  {openVault.papelizVaultDisplayName}
+                  <span className="block">{openVaultEncryptedOnDiskLine}</span>
+                </>
+              ) : (
+                [
+                  openVault.papelizVaultDisplayName,
+                  openVaultSyncReading === undefined ? null : papelizSyncVaultEncryptionKindDisplayNames[openVaultSyncReading.syncVaultEncryptionKind],
+                  openAccountVault === undefined ? null : describePapelizSyncFileCount(openAccountVault.syncVaultFileCount),
+                ]
+                  .filter((syncPageRowDetailPart) => syncPageRowDetailPart !== null)
+                  .join(' · ')
+              )
+            }
             syncPageRowEnd={
               <PapelizSyncSwitch
                 syncSwitchLabel={`Sync “${openVault.papelizVaultDisplayName}”`}
                 isSyncSwitchOn={openVaultSyncReading !== undefined}
-                isSyncSwitchDisabled={isVaultSwitchBusy || (isReadOnly && openVaultSyncReading === undefined)}
+                isSyncSwitchDisabled={isVaultSwitchBusy || openVaultEncryptedOnDiskLine !== null || (isReadOnly && openVaultSyncReading === undefined)}
                 onSyncSwitchToggle={() => void toggleOpenVaultSync()}
               />
             }

@@ -8,6 +8,7 @@ import type { PapelizSyncEngineEvent } from './papeliz-sync-engine-contract'
 import { showPapelizSyncMissingFiles } from './papeliz-sync-flow-store'
 import { createPapelizSyncLocalVaultFiles } from './papeliz-sync-local-vault-files'
 import { turnPapelizSyncOnForNewVaultWhenWaiting } from './papeliz-sync-new-vault-turn-on'
+import { canPapelizSyncCarryVaultAdapter } from './papeliz-sync-vault-on-disk-encryption'
 import { describePapelizSyncActionFailureNow, describePapelizSyncStatusForStatusBar } from './papeliz-sync-screen-words'
 import { requestPapelizSettingsGearSyncPage } from './papeliz-sync-settings-gear-request-store'
 import { papelizSyncStatusIcons } from './papeliz-sync-status-icons'
@@ -115,6 +116,18 @@ export function PapelizSyncWorkspaceConnection() {
     const papelizVaultKind = openVault.papelizVaultAdapter.papelizVaultKind
     // The sample vault never syncs.
     if (papelizVaultKind === 'sample-vault-in-memory') return
+    const reportNewVaultSyncTurnOn = () =>
+      void turnPapelizSyncOnForNewVaultWhenWaiting(papelizSyncEngine, openVault)?.then((newVaultSyncTurnOnOutcome) => {
+        if (newVaultSyncTurnOnOutcome.syncActionOutcome === 'failed') {
+          showWorkspaceNotice('error', `Couldn’t turn on Sync for “${openVault.papelizVaultDisplayName}”. ${describePapelizSyncActionFailureNow(newVaultSyncTurnOnOutcome)}`)
+        }
+      })
+    // Nor does a vault encrypted on disk: the engine would read its files decrypted. One that synced before
+    // it was encrypted stops syncing here, and its synced copy stays as it was.
+    if (!canPapelizSyncCarryVaultAdapter(openVault.papelizVaultAdapter)) {
+      reportNewVaultSyncTurnOn()
+      return
+    }
     const detachSyncFromOpenVault = papelizSyncEngine.attachSyncToOpenVault({
       papelizVaultId: openVault.papelizVaultId,
       papelizVaultKind,
@@ -122,11 +135,7 @@ export function PapelizSyncWorkspaceConnection() {
       syncLocalVaultFiles: createPapelizSyncLocalVaultFiles(openVault.papelizVaultAdapter),
     })
     // A vault New Vault just made with "Sync This Vault" on starts syncing now that it is attached.
-    void turnPapelizSyncOnForNewVaultWhenWaiting(papelizSyncEngine, openVault.papelizVaultId)?.then((newVaultSyncTurnOnOutcome) => {
-      if (newVaultSyncTurnOnOutcome.syncActionOutcome === 'failed') {
-        showWorkspaceNotice('error', `Couldn’t turn on Sync for “${openVault.papelizVaultDisplayName}”. ${describePapelizSyncActionFailureNow(newVaultSyncTurnOnOutcome)}`)
-      }
-    })
+    reportNewVaultSyncTurnOn()
     return detachSyncFromOpenVault
   }, [papelizSyncEngine, openVault, showWorkspaceNotice])
 

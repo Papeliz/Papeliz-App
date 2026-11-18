@@ -3,7 +3,14 @@ import { useState } from 'react'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { PapelizLoadingWords } from '../ui/papeliz-loading-dots'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
-import type { PapelizSyncEngine, PapelizSyncEngineSnapshot, PapelizSyncVaultEncryptionChoice, PapelizSyncVaultEncryptionKind } from './papeliz-sync-engine-contract'
+import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
+import type {
+  PapelizSyncActionFailureKind,
+  PapelizSyncEngine,
+  PapelizSyncEngineSnapshot,
+  PapelizSyncVaultEncryptionChoice,
+  PapelizSyncVaultEncryptionKind,
+} from './papeliz-sync-engine-contract'
 import { closePapelizSyncSetUpDialog } from './papeliz-sync-flow-store'
 import { PapelizSyncFreshSignInStep } from './papeliz-sync-fresh-sign-in-step'
 import { isPapelizSyncNewPassphraseReady, PapelizSyncNewPassphraseFields } from './papeliz-sync-passphrase-fields'
@@ -37,7 +44,13 @@ type PapelizSyncChangeEncryptionRunState =
   | { changeEncryptionRunKind: 'changed' }
   // Deleting the synced copy was refused for want of a recent sign-in; nothing changed yet.
   | { changeEncryptionRunKind: 'fresh-sign-in-needed' }
-  | { changeEncryptionRunKind: 'failed'; failedSyncVaultEncryptionChangeStep: PapelizSyncVaultEncryptionChangeStep; changeEncryptionFailureWords: string }
+  | {
+      changeEncryptionRunKind: 'failed'
+      failedSyncVaultEncryptionChangeStep: PapelizSyncVaultEncryptionChangeStep
+      // The engine's reason, when there was one; a vault encrypted on disk is refused before anything is tried.
+      changeEncryptionFailureKind: PapelizSyncActionFailureKind | null
+      changeEncryptionFailureWords: string
+    }
 
 interface PapelizSyncChangeEncryptionDialogProps {
   papelizSyncEngine: PapelizSyncEngine
@@ -72,6 +85,11 @@ export function PapelizSyncChangeEncryptionDialog({
   // Kept for Try Again after the synced copy was deleted, until the dialog closes.
   const [newSyncVaultEncryptionChoice, setNewSyncVaultEncryptionChoice] = useState<PapelizSyncVaultEncryptionChoice | null>(null)
   const isChangeEncryptionRunning = changeEncryptionRunState.changeEncryptionRunKind === 'running'
+  // The vault whose Sync changes kind is the open one; its adapter says whether it's encrypted on disk.
+  const workspaceOpenVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
+  const syncedOpenVault = workspaceOpenVault?.papelizVaultId === papelizVaultId ? workspaceOpenVault : null
+  const isEncryptedOnDiskRefusal =
+    changeEncryptionRunState.changeEncryptionRunKind === 'failed' && changeEncryptionRunState.changeEncryptionFailureKind === 'vault-encrypted-on-disk'
 
   const followChangeEncryptionOutcome = (syncVaultEncryptionChangeOutcome: PapelizSyncVaultEncryptionChangeOutcome) => {
     if (syncVaultEncryptionChangeOutcome.syncVaultEncryptionChangeOutcome === 'changed') {
@@ -92,6 +110,7 @@ export function PapelizSyncChangeEncryptionDialog({
     setChangeEncryptionRunState({
       changeEncryptionRunKind: 'failed',
       failedSyncVaultEncryptionChangeStep: syncVaultEncryptionChangeOutcome.failedSyncVaultEncryptionChangeStep,
+      changeEncryptionFailureKind: syncVaultEncryptionChangeOutcome.failedSyncActionOutcome.syncActionFailureKind,
       changeEncryptionFailureWords: describePapelizSyncActionFailureNow(syncVaultEncryptionChangeOutcome.failedSyncActionOutcome),
     })
   }
@@ -104,16 +123,26 @@ export function PapelizSyncChangeEncryptionDialog({
       : { syncVaultEncryptionKind: 'standard' }
     setNewSyncVaultEncryptionChoice(chosenSyncVaultEncryptionChoice)
     setChangeEncryptionDialogStep('syncing-again')
+    // The vault closed meanwhile: nothing is deleted.
+    if (syncedOpenVault === null) {
+      setChangeEncryptionRunState({
+        changeEncryptionRunKind: 'failed',
+        failedSyncVaultEncryptionChangeStep: 'deleting-synced-copy',
+        changeEncryptionFailureKind: 'not-found',
+        changeEncryptionFailureWords: describePapelizSyncActionFailureNow({ syncActionOutcome: 'failed', syncActionFailureKind: 'not-found', syncActionFailureMessage: 'The vault isn’t open any more.', syncRetryAt: null }),
+      })
+      return
+    }
     void changePapelizSyncVaultEncryption(
       papelizSyncEngine,
-      { papelizVaultId, papelizSyncVaultId, newSyncVaultEncryptionChoice: chosenSyncVaultEncryptionChoice },
+      { syncedOpenVault, papelizSyncVaultId, newSyncVaultEncryptionChoice: chosenSyncVaultEncryptionChoice },
       followChangeEncryptionStep,
     ).then(followChangeEncryptionOutcome)
   }
   const tryChangingEncryptionAgain = () => {
     if (changeEncryptionRunState.changeEncryptionRunKind !== 'failed') return
-    if (changeEncryptionRunState.failedSyncVaultEncryptionChangeStep === 'turning-sync-on' && newSyncVaultEncryptionChoice !== null) {
-      void turnPapelizSyncOnAgainWithOtherEncryption(papelizSyncEngine, papelizVaultId, newSyncVaultEncryptionChoice, followChangeEncryptionStep).then(followChangeEncryptionOutcome)
+    if (changeEncryptionRunState.failedSyncVaultEncryptionChangeStep === 'turning-sync-on' && newSyncVaultEncryptionChoice !== null && syncedOpenVault !== null) {
+      void turnPapelizSyncOnAgainWithOtherEncryption(papelizSyncEngine, syncedOpenVault, newSyncVaultEncryptionChoice, followChangeEncryptionStep).then(followChangeEncryptionOutcome)
       return
     }
     startChangingEncryption()
@@ -233,8 +262,10 @@ export function PapelizSyncChangeEncryptionDialog({
   const changeEncryptionFailureLine =
     changeEncryptionRunState.changeEncryptionRunKind !== 'failed'
       ? null
-      : changeEncryptionRunState.failedSyncVaultEncryptionChangeStep === 'deleting-synced-copy'
-        ? `Nothing changed: the synced copy couldn’t be deleted. ${changeEncryptionRunState.changeEncryptionFailureWords}`
+      : isEncryptedOnDiskRefusal
+        ? `Nothing changed. ${changeEncryptionRunState.changeEncryptionFailureWords}`
+        : changeEncryptionRunState.failedSyncVaultEncryptionChangeStep === 'deleting-synced-copy'
+          ? `Nothing changed: the synced copy couldn’t be deleted. ${changeEncryptionRunState.changeEncryptionFailureWords}`
         : `The synced copy was deleted, but Sync didn’t turn on again, so “${syncVaultName}” doesn’t sync for now. ${changeEncryptionRunState.changeEncryptionFailureWords}`
   const isFreshSignInNeeded = changeEncryptionRunState.changeEncryptionRunKind === 'fresh-sign-in-needed'
   return (
@@ -254,9 +285,12 @@ export function PapelizSyncChangeEncryptionDialog({
             <PapelizPillButton pillButtonVariant="gray" onClick={closePapelizSyncSetUpDialog}>
               Close
             </PapelizPillButton>
-            <PapelizPillButton pillButtonVariant="primary" onClick={tryChangingEncryptionAgain}>
-              Try Again
-            </PapelizPillButton>
+            {/* Trying again can't change how the vault is kept on disk. */}
+            {!isEncryptedOnDiskRefusal && (
+              <PapelizPillButton pillButtonVariant="primary" onClick={tryChangingEncryptionAgain}>
+                Try Again
+              </PapelizPillButton>
+            )}
           </>
         ) : (
           <PapelizPillButton pillButtonVariant={isUploadDone ? 'primary' : 'gray'} disabled={isChangeEncryptionRunning} onClick={closePapelizSyncSetUpDialog}>
@@ -272,11 +306,16 @@ export function PapelizSyncChangeEncryptionDialog({
           signInCancelledWords={papelizSyncFreshSignInWords.signInCancelledShortWords}
           onSignedInAgain={startChangingEncryption}
           onFreshSignInStopped={(freshSignInStopWords) =>
-            setChangeEncryptionRunState({ changeEncryptionRunKind: 'failed', failedSyncVaultEncryptionChangeStep: 'deleting-synced-copy', changeEncryptionFailureWords: freshSignInStopWords })
+            setChangeEncryptionRunState({
+            changeEncryptionRunKind: 'failed',
+            failedSyncVaultEncryptionChangeStep: 'deleting-synced-copy',
+            changeEncryptionFailureKind: null,
+            changeEncryptionFailureWords: freshSignInStopWords,
+          })
           }
         />
       )}
-      {!isUploadDone && !isFreshSignInNeeded && (
+      {!isUploadDone && !isFreshSignInNeeded && !isEncryptedOnDiskRefusal && (
         <div className="mt-4 flex flex-col gap-2.5 text-[13px]" role="status">
           <p className="flex items-center gap-2">
             {isSyncedCopyDeleted ? (

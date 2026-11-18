@@ -374,6 +374,9 @@ export type PapelizSyncEngineEvent =
 // - `standard-vaults-unavailable`: this Sync service keeps no Standard vault keys, so only End-to-end
 //   vaults sync on it.
 // - `account-banned`: the account was closed (PapelizSyncAccountBanReading); only Sign out still works.
+// - `vault-encrypted-on-disk`: the vault is encrypted on disk on this device (End-to-end), and Sync
+//   doesn't carry one in this version. The app refuses it before the engine is asked
+//   (papeliz-sync-vault-on-disk-encryption.ts), so an engine never gives it.
 export type PapelizSyncActionFailureKind =
   | 'offline'
   | 'signed-out'
@@ -389,6 +392,7 @@ export type PapelizSyncActionFailureKind =
   | 'standard-vaults-unavailable'
   | 'not-found'
   | 'service-error'
+  | 'vault-encrypted-on-disk'
 
 export type PapelizSyncActionOutcome<SyncActionDoneValue = null> =
   | { syncActionOutcome: 'done'; syncActionDoneValue: SyncActionDoneValue }
