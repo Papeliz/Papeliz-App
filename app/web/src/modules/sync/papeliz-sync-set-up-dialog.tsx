@@ -13,12 +13,12 @@ import { isPapelizSyncNewPassphraseReady, PapelizSyncNewPassphraseFields, Papeli
 import { PapelizSyncDialogFrame, PapelizSyncDialogSteps, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncTransferReadout } from './papeliz-sync-page-parts'
 import {
   describePapelizSyncActionFailureNow,
-  describePapelizSyncVaultPassphraseChangedElsewhere,
   papelizSyncVaultEncryptedOnDiskWords,
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncVaultEncryptionKindReaderLines,
   papelizSyncVaultNameReadableLine,
   papelizSyncVaultPassphraseChangeCurrentAskedLine,
+  papelizSyncVaultPassphraseChangedElsewhereWords,
   papelizSyncVaultPassphraseChangeIntro,
   papelizSyncVaultPassphraseNotRecoverableLine,
 } from './papeliz-sync-screen-words'
@@ -168,10 +168,10 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
     </PapelizPillButton>
   )
 
-  // Change passphrase, for any End-to-end vault: the new one twice, and first the current one when
-  // this device doesn't hold the vault's key.
+  // Change passphrase, for any End-to-end vault: the current one first, always (the engine checks it
+  // whether or not this device holds the key), then the new one twice.
   if (syncSetUpDialogRequest.syncSetUpDialogKind === 'change-vault-passphrase') {
-    const { papelizSyncVaultId, syncVaultName, isCurrentSyncVaultPassphraseAsked } = syncSetUpDialogRequest
+    const { papelizSyncVaultId, syncVaultName } = syncSetUpDialogRequest
     if (syncSetUpStep.syncSetUpStepKind === 'vault-passphrase-changed') {
       return (
         <PapelizSyncDialogFrame
@@ -186,11 +186,10 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
         />
       )
     }
-    const isPassphraseChangeReady =
-      isPapelizSyncNewPassphraseReady(typedSyncVaultPassphrase, repeatedSyncVaultPassphrase) && (!isCurrentSyncVaultPassphraseAsked || typedCurrentSyncVaultPassphrase !== '')
+    const isPassphraseChangeReady = isPapelizSyncNewPassphraseReady(typedSyncVaultPassphrase, repeatedSyncVaultPassphrase) && typedCurrentSyncVaultPassphrase !== ''
     const changeVaultPassphrase = () => {
       const newSyncVaultPassphrase = typedSyncVaultPassphrase
-      const currentSyncVaultPassphrase = isCurrentSyncVaultPassphraseAsked ? typedCurrentSyncVaultPassphrase : null
+      const currentSyncVaultPassphrase = typedCurrentSyncVaultPassphrase
       void runSetUpAction(
         () => papelizSyncEngine.changeSyncVaultPassphrase(papelizSyncVaultId, newSyncVaultPassphrase, currentSyncVaultPassphrase),
         () => {
@@ -198,10 +197,13 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
           setSyncSetUpStep({ syncSetUpStepKind: 'vault-passphrase-changed' })
         },
         (failedOutcome) => {
+          // A current passphrase that doesn't open the vault is cleared, to be typed again; the usual
+          // words say so.
+          if (failedOutcome.syncActionFailureKind === 'wrong-passphrase') setTypedCurrentSyncVaultPassphrase('')
           if (failedOutcome.syncActionFailureKind !== 'changed-elsewhere') return null
           // The next try reads the vault again; a typed current passphrase is out of date.
           setTypedCurrentSyncVaultPassphrase('')
-          return describePapelizSyncVaultPassphraseChangedElsewhere(isCurrentSyncVaultPassphraseAsked)
+          return papelizSyncVaultPassphraseChangedElsewhereWords
         },
       )
     }
@@ -209,9 +211,7 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
       <PapelizSyncDialogFrame
         {...dialogFrameProps}
         syncDialogTitle={`Change the Passphrase for “${syncVaultName}”`}
-        syncDialogIntro={
-          isCurrentSyncVaultPassphraseAsked ? `${papelizSyncVaultPassphraseChangeCurrentAskedLine} ${papelizSyncVaultPassphraseChangeIntro}` : papelizSyncVaultPassphraseChangeIntro
-        }
+        syncDialogIntro={`${papelizSyncVaultPassphraseChangeCurrentAskedLine} ${papelizSyncVaultPassphraseChangeIntro}`}
         syncDialogFooter={
           <>
             <PapelizPillButton pillButtonVariant="gray" disabled={isSetUpActionRunning} onClick={closePapelizSyncSetUpDialog}>
@@ -229,25 +229,23 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
             if (isPassphraseChangeReady && !isSetUpActionRunning) changeVaultPassphrase()
           }}
         >
-          {isCurrentSyncVaultPassphraseAsked && (
-            <div className="mt-4">
-              <PapelizSyncPassphraseField
-                syncPassphraseFieldLabel="Current passphrase"
-                syncPassphrase={typedCurrentSyncVaultPassphrase}
-                onSyncPassphraseChange={setTypedCurrentSyncVaultPassphrase}
-                isSyncPassphraseShown={false}
-                syncPassphraseAutoComplete="current-password"
-                isSyncPassphraseFieldFocusedFirst
-              />
-            </div>
-          )}
+          <div className="mt-4">
+            <PapelizSyncPassphraseField
+              syncPassphraseFieldLabel="Current passphrase"
+              syncPassphrase={typedCurrentSyncVaultPassphrase}
+              onSyncPassphraseChange={setTypedCurrentSyncVaultPassphrase}
+              isSyncPassphraseShown={false}
+              syncPassphraseAutoComplete="current-password"
+              isSyncPassphraseFieldFocusedFirst
+            />
+          </div>
           <PapelizSyncNewPassphraseFields
             newSyncPassphrase={typedSyncVaultPassphrase}
             onNewSyncPassphraseChange={setTypedSyncVaultPassphrase}
             repeatedSyncPassphrase={repeatedSyncVaultPassphrase}
             onRepeatedSyncPassphraseChange={setRepeatedSyncVaultPassphrase}
             newSyncPassphraseFieldLabel="New passphrase"
-            isNewSyncPassphraseFieldFocusedFirst={!isCurrentSyncVaultPassphraseAsked}
+            isNewSyncPassphraseFieldFocusedFirst={false}
           />
           <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
         </form>

@@ -7,6 +7,7 @@ import '@fontsource/jetbrains-mono/700.css'
 import './papeliz-webapp.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { givePapelizSyncSignInLandingHashBack, handOverPapelizSyncSignInLanding, takePapelizSyncSignInLandingHash, usePapelizSyncSignInLandingStore } from './modules/sync/papeliz-sync-sign-in-landing-tab'
 import { showPapelizConsoleWarning } from './modules/ui/papeliz-console-warning'
 import { applyPapelizThemePreference, followPapelizThemePreferenceFromOtherTabs, loadPapelizThemePreference, usePapelizThemeStore } from './modules/ui/papeliz-theme'
 import { PapelizWebappStart } from './papeliz-webapp'
@@ -41,5 +42,35 @@ async function startPapelizWebapp() {
   drawPapelizWebappStart(true)
 }
 
+// A tab the website's sign-in page sent back with a Sync sign-in after `#` is that sign-in's landing tab.
+// Its `#` is taken from the address before anything else runs, so the one-time code isn't kept there.
+// It opens no vault: it draws only its own screen, passes the sign-in to the Papeliz tab waiting for it,
+// and says how that went. Sync's code decides whether the fields are a landing at all; if not, the `#`
+// goes back and the app starts as usual.
+async function startPapelizSyncSignInLandingTab(papelizSyncSignInLandingHash: string) {
+  let signInLandingModule: typeof import('virtual:papeliz-sync-engine') | null = null
+  try {
+    signInLandingModule = await import('virtual:papeliz-sync-engine')
+  } catch {
+    // Sync's code didn't load (offline, say): the screen says to sign in again from Papeliz.
+  }
+  if (signInLandingModule !== null && !signInLandingModule.hasPapelizSyncSignInLandingFields(papelizSyncSignInLandingHash)) {
+    givePapelizSyncSignInLandingHashBack(papelizSyncSignInLandingHash)
+    await startPapelizWebapp()
+    return
+  }
+  applyPapelizThemePreference(await loadPapelizThemePreference())
+  const { PapelizSyncSignInLandingScreen } = await import('./modules/sync/papeliz-sync-sign-in-landing-screen')
+  papelizWebappReactRoot.render(
+    <StrictMode>
+      <PapelizSyncSignInLandingScreen />
+    </StrictMode>,
+  )
+  if (signInLandingModule === null) usePapelizSyncSignInLandingStore.setState({ signInLandingStep: 'not-usable' })
+  else await handOverPapelizSyncSignInLanding(papelizSyncSignInLandingHash, signInLandingModule)
+}
+
 showPapelizConsoleWarning()
-void startPapelizWebapp()
+const papelizSyncSignInLandingHash = takePapelizSyncSignInLandingHash()
+if (papelizSyncSignInLandingHash === null) void startPapelizWebapp()
+else void startPapelizSyncSignInLandingTab(papelizSyncSignInLandingHash)

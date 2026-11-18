@@ -37,7 +37,6 @@ import { PapelizFolderOnDiskVaultAdapter } from '../vault/papeliz-folder-on-disk
 import type { PapelizSyncAccountVaultReading, PapelizSyncActionOutcome } from './papeliz-sync-engine-contract'
 import {
   canPapelizSyncVaultPassphraseChange,
-  isPapelizSyncVaultCurrentPassphraseAskedForChange,
   isPapelizSyncVaultDeleteConfirmationTyped,
   isPapelizSyncVaultLockedHere,
   readPapelizSyncAccountVaultPlace,
@@ -261,14 +260,20 @@ describe('the fake engine, as Turn on Sync and the Sync page drive it', () => {
     if (journalTurnOnOutcome.syncActionOutcome !== 'done' || workTurnOnOutcome.syncActionOutcome !== 'done') throw new Error('The fake didn’t turn Sync on')
     const journalSyncVaultId = journalTurnOnOutcome.syncActionDoneValue.papelizSyncVaultId
 
-    // The key is here, so no current passphrase is needed.
-    expect(await papelizSyncFakeEngine.changeSyncVaultPassphrase(journalSyncVaultId, 'a newer passphrase here', null)).toMatchObject({ syncActionFailureKind: 'fresh-sign-in-required' })
+    // The key is here, and the current passphrase is still checked first.
+    const journalVaultPassphrase = 'maple river cloud lantern'
+    expect(await papelizSyncFakeEngine.changeSyncVaultPassphrase(journalSyncVaultId, 'a newer passphrase here', 'not the passphrase')).toMatchObject({
+      syncActionFailureKind: 'wrong-passphrase',
+    })
+    expect(await papelizSyncFakeEngine.changeSyncVaultPassphrase(journalSyncVaultId, 'a newer passphrase here', journalVaultPassphrase)).toMatchObject({
+      syncActionFailureKind: 'fresh-sign-in-required',
+    })
     const freshSignIn = startPapelizSyncSignInFromClick(papelizSyncFakeEngine, null)
     papelizSyncFakeEngine.finishFakeSyncSignIn()
     expect(await freshSignIn).toEqual({ syncSignInOutcome: 'signed-in' })
-    expect(await papelizSyncFakeEngine.changeSyncVaultPassphrase(journalSyncVaultId, 'short', null)).toMatchObject({ syncActionFailureKind: 'passphrase-too-short' })
-    expect(await papelizSyncFakeEngine.changeSyncVaultPassphrase(journalSyncVaultId, 'a newer passphrase here', null)).toMatchObject({ syncActionOutcome: 'done' })
-    expect(await papelizSyncFakeEngine.changeSyncVaultPassphrase(workTurnOnOutcome.syncActionDoneValue.papelizSyncVaultId, 'a newer passphrase here', null)).toMatchObject({
+    expect(await papelizSyncFakeEngine.changeSyncVaultPassphrase(journalSyncVaultId, 'short', journalVaultPassphrase)).toMatchObject({ syncActionFailureKind: 'passphrase-too-short' })
+    expect(await papelizSyncFakeEngine.changeSyncVaultPassphrase(journalSyncVaultId, 'a newer passphrase here', journalVaultPassphrase)).toMatchObject({ syncActionOutcome: 'done' })
+    expect(await papelizSyncFakeEngine.changeSyncVaultPassphrase(workTurnOnOutcome.syncActionDoneValue.papelizSyncVaultId, 'a newer passphrase here', journalVaultPassphrase)).toMatchObject({
       syncActionFailureKind: 'not-found',
     })
   })
@@ -279,7 +284,6 @@ describe('the fake engine, as Turn on Sync and the Sync page drive it', () => {
     const freshSignIn = startPapelizSyncSignInFromClick(papelizSyncFakeEngine, null)
     papelizSyncFakeEngine.finishFakeSyncSignIn()
     await freshSignIn
-    expect(await papelizSyncFakeEngine.changeSyncVaultPassphrase(researchSyncVaultId, 'a newer passphrase here', null)).toMatchObject({ syncActionFailureKind: 'locked' })
     expect(await papelizSyncFakeEngine.changeSyncVaultPassphrase(researchSyncVaultId, 'a newer passphrase here', 'not the passphrase')).toMatchObject({
       syncActionFailureKind: 'wrong-passphrase',
     })
@@ -595,15 +599,12 @@ describe('Remove from Sync on the Sync page', () => {
     expect(isPapelizSyncVaultDeleteConfirmationTyped(' Work ', workAccountVault)).toBe(true)
   })
 
-  it('offers Change passphrase for every End-to-end vault, asking the current one without the key here, and Unlock only for one here that lost it', () => {
+  it('offers Change passphrase for every End-to-end vault, and Unlock only for one here that lost it', () => {
     const endToEndAccountVault: PapelizSyncAccountVaultReading = { ...workAccountVault, syncVaultEncryptionKind: 'end-to-end' }
     const accountOnlyLockedVault: PapelizSyncAccountVaultReading = { ...endToEndAccountVault, syncVaultLockState: 'locked', papelizVaultIdOnThisDevice: null }
     expect(canPapelizSyncVaultPassphraseChange(workAccountVault)).toBe(false)
     expect(canPapelizSyncVaultPassphraseChange(endToEndAccountVault)).toBe(true)
     expect(canPapelizSyncVaultPassphraseChange(accountOnlyLockedVault)).toBe(true)
-    expect(isPapelizSyncVaultCurrentPassphraseAskedForChange(endToEndAccountVault)).toBe(false)
-    expect(isPapelizSyncVaultCurrentPassphraseAskedForChange(accountOnlyLockedVault)).toBe(true)
-    expect(isPapelizSyncVaultCurrentPassphraseAskedForChange({ ...endToEndAccountVault, syncVaultLockState: 'locked' })).toBe(true)
     expect(isPapelizSyncVaultLockedHere(endToEndAccountVault)).toBe(false)
     expect(isPapelizSyncVaultLockedHere({ ...endToEndAccountVault, syncVaultLockState: 'locked' })).toBe(true)
     // Not on this device: its passphrase is asked when it's downloaded, not here.

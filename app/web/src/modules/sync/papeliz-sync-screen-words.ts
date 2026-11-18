@@ -1,5 +1,6 @@
 import type {
   PapelizSyncAccountReading,
+  PapelizSyncSignInFailureReason,
   PapelizSyncActionFailureKind,
   PapelizSyncActionOutcome,
   PapelizSyncBillingPeriod,
@@ -48,16 +49,14 @@ export const papelizSyncVaultPassphraseNotRecoverableLine =
 
 // Change passphrase, for any End-to-end vault: the vault's key stays the same, only its wrap changes.
 // Without the key on this device, the current passphrase opens it first.
-export const papelizSyncVaultPassphraseChangeIntro = 'Devices that already have this vault keep working, and a new device asks the new passphrase. Nothing uploads again.'
-export const papelizSyncVaultPassphraseChangeCurrentAskedLine = 'This device doesn’t hold this vault’s key, so its current passphrase opens it first.'
+export const papelizSyncVaultPassphraseChangeIntro =
+  'Devices that already have this vault keep working, and a new device asks the new passphrase. Nothing uploads again. The change happens on this device, and the passphrases are never sent.'
+export const papelizSyncVaultPassphraseChangeCurrentAskedLine = 'Enter its current passphrase first, then the new one twice.'
 
 // Another device changed the passphrase after this one read the vault: the next try reads it again,
 // so a current passphrase typed here has to be the one that device set.
-export function describePapelizSyncVaultPassphraseChangedElsewhere(isCurrentSyncVaultPassphraseAsked: boolean): string {
-  return isCurrentSyncVaultPassphraseAsked
-    ? 'Another device changed this vault’s passphrase just now. Enter the passphrase it set as the current one, then try again.'
-    : 'Another device changed this vault’s passphrase just now. Try again to set yours.'
-}
+export const papelizSyncVaultPassphraseChangedElsewhereWords =
+  'Another device changed this vault’s passphrase just now. Enter the passphrase it set as the current one, then try again.'
 
 export const papelizSyncSignInMethodDisplayNames: Record<PapelizSyncSignInMethod, string> = {
   'email-code': 'Signed in with an email code',
@@ -265,6 +264,32 @@ export const papelizSyncFreshSignInWords = {
   signInCancelledShortWords: 'Signing in was cancelled.',
   notNowButtonLabel: 'Not Now',
 } as const
+
+// The landing tab of a sign-in (papeliz-sync-sign-in-landing-screen.tsx): the tab the website's sign-in
+// page sends back to the app, which passes the sign-in to the Papeliz tab waiting for it.
+export const papelizSyncSignInLandingWords = {
+  'handing-over': { signInLandingTitle: 'Finishing Your Sign-In', signInLandingLine: 'Passing it to your Papeliz tab…' },
+  'signed-in': { signInLandingTitle: 'You’re Signed In', signInLandingLine: 'Your Papeliz tab is signed in to Papeliz Sync. You can close this tab.' },
+  'sign-in-not-finished': { signInLandingTitle: 'Signing In Didn’t Finish', signInLandingLine: 'Your Papeliz tab says why. You can close this tab.' },
+  'not-acknowledged': {
+    signInLandingTitle: 'Sign In Again',
+    signInLandingLine: 'No Papeliz tab took this sign-in, so it didn’t finish. Go back to Papeliz and sign in again from there.',
+  },
+  'not-usable': { signInLandingTitle: 'Sign In Again', signInLandingLine: 'This sign-in can’t be used here. Go back to Papeliz and sign in again from there.' },
+} as const
+
+export const papelizSyncSignInLandingOpenPapelizLabel = 'Open Papeliz'
+
+// The waiting tab's own words for a sign-in that didn't finish, by its reason when the engine gives one.
+const papelizSyncSignInFailureReasonWords: Record<PapelizSyncSignInFailureReason, string> = {
+  refused: 'Papeliz Sync refused it. Try again in a moment.',
+  'service-error': 'the sign-in page couldn’t reach Papeliz Sync. Try again in a moment.',
+  'hand-over-code-refused': 'it had ended or was used already. Sign in again.',
+}
+
+export function describePapelizSyncSignInFailure(syncSignInFailureMessage: string, syncSignInFailureReason: PapelizSyncSignInFailureReason | undefined): string {
+  return `Signing in didn’t finish: ${syncSignInFailureReason === undefined ? syncSignInFailureMessage : papelizSyncSignInFailureReasonWords[syncSignInFailureReason]}`
+}
 
 // Remove from Sync's own line, after its confirmation closed: which vault, and that it goes once signed in.
 export function describePapelizSyncVaultRemovalFreshSignInLine(syncVaultName: string): string {

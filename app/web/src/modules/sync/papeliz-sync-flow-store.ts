@@ -12,7 +12,7 @@ import type {
   PapelizSyncVaultEncryptionKind,
 } from './papeliz-sync-engine-contract'
 import { openPapelizSyncNewTabFromClick, openPapelizSyncNewTabWhenAddressIsReady, papelizSyncBlockedNewTabWords } from './papeliz-sync-new-tab'
-import { describePapelizSyncActionFailure, pickNearestPapelizSyncStoragePlaceForThisDevice } from './papeliz-sync-screen-words'
+import { describePapelizSyncActionFailure, describePapelizSyncSignInFailure, pickNearestPapelizSyncStoragePlaceForThisDevice } from './papeliz-sync-screen-words'
 
 // Where Papeliz Sync's flows stand, outside any one screen, so closing the Settings gear midway
 // loses nothing: the subscribe flow (Choose a plan → storage place → sign in → checkout), a sign-in
@@ -41,7 +41,7 @@ export type PapelizSyncSubscribeStep =
 //   Sync on again (papeliz-sync-change-encryption-dialog.tsx).
 export type PapelizSyncSetUpDialogRequest =
   | { syncSetUpDialogKind: 'turn-on-vault-sync' }
-  | { syncSetUpDialogKind: 'change-vault-passphrase'; papelizSyncVaultId: string; syncVaultName: string; isCurrentSyncVaultPassphraseAsked: boolean }
+  | { syncSetUpDialogKind: 'change-vault-passphrase'; papelizSyncVaultId: string; syncVaultName: string }
   | {
       syncSetUpDialogKind: 'change-vault-encryption'
       papelizVaultId: string
@@ -159,7 +159,7 @@ export async function startPapelizSyncSignInFromClickBeforeEngineLoads(
 }
 
 export function describePapelizSyncSignInFromClickFailure(signInFromClickOutcome: PapelizSyncSignInFromClickOutcome): string | null {
-  if (signInFromClickOutcome.syncSignInOutcome === 'failed') return `Signing in didn’t finish: ${signInFromClickOutcome.syncSignInFailureMessage}`
+  if (signInFromClickOutcome.syncSignInOutcome === 'failed') return describePapelizSyncSignInFailure(signInFromClickOutcome.syncSignInFailureMessage, signInFromClickOutcome.syncSignInFailureReason)
   return null
 }
 

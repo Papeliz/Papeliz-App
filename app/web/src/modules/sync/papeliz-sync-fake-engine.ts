@@ -1104,18 +1104,15 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     return createFakeDoneOutcome(null)
   }
 
-  // In the same order as the real engine: the new passphrase, the vault, its key (held here, or opened
-  // with the current passphrase), then the account's answer (a recent sign-in, the revision).
-  async changeSyncVaultPassphrase(papelizSyncVaultId: string, newSyncVaultPassphrase: string, currentSyncVaultPassphrase: string | null): Promise<PapelizSyncActionOutcome> {
+  // In the same order as the real engine: the new passphrase, the vault, the current passphrase (always
+  // checked, held key or not), then the account's answer (a recent sign-in, the revision).
+  async changeSyncVaultPassphrase(papelizSyncVaultId: string, newSyncVaultPassphrase: string, currentSyncVaultPassphrase: string): Promise<PapelizSyncActionOutcome> {
     await this.waitForFakeCall('changeSyncVaultPassphrase')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
     if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     if (!isPapelizSyncPassphraseLongEnough(newSyncVaultPassphrase)) return createFakeFailedOutcome('passphrase-too-short')
     if (this.findFakeAccountVaultName(papelizSyncVaultId) === undefined || this.readFakeVaultEncryptionKind(papelizSyncVaultId) !== 'end-to-end') return createFakeFailedOutcome('not-found')
-    if (this.readFakeVaultLockState(papelizSyncVaultId) === 'locked') {
-      if (currentSyncVaultPassphrase === null) return createFakeFailedOutcome('locked')
-      if (currentSyncVaultPassphrase.normalize('NFC') !== this.readFakeVaultPassphrase(papelizSyncVaultId).normalize('NFC')) return createFakeFailedOutcome('wrong-passphrase')
-    }
+    if (currentSyncVaultPassphrase.normalize('NFC') !== this.readFakeVaultPassphrase(papelizSyncVaultId).normalize('NFC')) return createFakeFailedOutcome('wrong-passphrase')
     if (!this.isFakeSignInFresh()) return createFakeFailedOutcome('fresh-sign-in-required')
     // Another device changed it after this one read the vault: the next try reads it again.
     if (this.fakeVaultPassphraseChangedElsewhereSyncVaultIds.delete(papelizSyncVaultId)) return createFakeFailedOutcome('changed-elsewhere')

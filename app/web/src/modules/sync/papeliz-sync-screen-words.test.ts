@@ -24,7 +24,6 @@ import {
   describePapelizSyncVaultHistoryDeletion,
   describePapelizSyncVaultHistorySpace,
   describePapelizSyncVaultHistoryVersionDetail,
-  describePapelizSyncVaultPassphraseChangedElsewhere,
   describePapelizSyncVaultRestoreConfirm,
   describePapelizSyncVaultRestoreDone,
   describePapelizSyncWaitingForSyncNowTitle,
@@ -47,6 +46,7 @@ import {
   papelizSyncVaultHistoryWords,
   papelizSyncVaultNameReadableLine,
   papelizSyncVaultPassphraseChangeCurrentAskedLine,
+  papelizSyncVaultPassphraseChangedElsewhereWords,
   papelizSyncVaultPassphraseChangeIntro,
   papelizSyncVaultPassphraseNotRecoverableLine,
   papelizSyncVaultSyncModeWords,
@@ -94,9 +94,9 @@ describe('encryption, vault by vault', () => {
   it('says what Change passphrase keeps, and asks the current one, or the newer one set elsewhere, when needed', () => {
     expect(papelizSyncVaultPassphraseChangeIntro).toContain('Devices that already have this vault keep working')
     expect(papelizSyncVaultPassphraseChangeIntro).toContain('a new device asks the new passphrase')
-    expect(papelizSyncVaultPassphraseChangeCurrentAskedLine).toContain('current passphrase')
-    expect(describePapelizSyncVaultPassphraseChangedElsewhere(true)).toContain('Enter the passphrase it set as the current one')
-    expect(describePapelizSyncVaultPassphraseChangedElsewhere(false)).toContain('Try again to set yours')
+    expect(papelizSyncVaultPassphraseChangeIntro).toContain('The change happens on this device, and the passphrases are never sent.')
+    expect(papelizSyncVaultPassphraseChangeCurrentAskedLine).toBe('Enter its current passphrase first, then the new one twice.')
+    expect(papelizSyncVaultPassphraseChangedElsewhereWords).toContain('Enter the passphrase it set as the current one')
   })
 
   it('says the vault name is readable, and that an End-to-end passphrase can’t be recovered', () => {

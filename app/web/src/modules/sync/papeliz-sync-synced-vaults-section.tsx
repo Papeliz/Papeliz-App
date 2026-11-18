@@ -38,15 +38,10 @@ export function isPapelizSyncVaultDeleteConfirmationTyped(typedSyncVaultName: st
   return typedSyncVaultName.trim() === accountVault.syncVaultName.trim()
 }
 
-// Change passphrase works for every End-to-end vault on the account. Without the key here (a vault not
-// downloaded here, or one here that lost it), it asks the current passphrase too. Unlock is for a
-// vault on this device that lost its key.
+// Change passphrase works for every End-to-end vault on the account, and always asks its current
+// passphrase first. Unlock is for a vault on this device that lost its key.
 export function canPapelizSyncVaultPassphraseChange(accountVault: PapelizSyncAccountVaultReading): boolean {
   return accountVault.syncVaultEncryptionKind === 'end-to-end'
-}
-
-export function isPapelizSyncVaultCurrentPassphraseAskedForChange(accountVault: PapelizSyncAccountVaultReading): boolean {
-  return canPapelizSyncVaultPassphraseChange(accountVault) && accountVault.syncVaultLockState === 'locked'
 }
 
 export function isPapelizSyncVaultLockedHere(accountVault: PapelizSyncAccountVaultReading): boolean {
@@ -236,7 +231,6 @@ export function PapelizSyncSyncedVaultsSection({
                         syncSetUpDialogKind: 'change-vault-passphrase',
                         papelizSyncVaultId: accountVault.papelizSyncVaultId,
                         syncVaultName: accountVaultName,
-                        isCurrentSyncVaultPassphraseAsked: isPapelizSyncVaultCurrentPassphraseAskedForChange(accountVault),
                       })
                     }
                     className={`${papelizSyncVaultRowButtonClassName} hover:border-papeliz-blue-line hover:bg-papeliz-blue-soft hover:text-papeliz-blue`}

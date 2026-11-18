@@ -405,11 +405,16 @@ export type PapelizSyncActionOutcome<SyncActionDoneValue = null> =
       syncRetryAt: number | null
     }
 
+export type PapelizSyncSignInFailureReason = 'refused' | 'service-error' | 'hand-over-code-refused'
+
 export type PapelizSyncSignInOutcome =
   | { syncSignInOutcome: 'signed-in' }
   // The tab was closed, or the sign-in was cancelled from the screen.
   | { syncSignInOutcome: 'cancelled' }
-  | { syncSignInOutcome: 'failed'; syncSignInFailureMessage: string }
+  // `syncSignInFailureReason`, when the engine knows it, lets the screens use their own words: the
+  // sign-in page refused it or couldn't reach Papeliz Sync, or the hand-over's one-time code was refused
+  // (ended, or used already).
+  | { syncSignInOutcome: 'failed'; syncSignInFailureMessage: string; syncSignInFailureReason?: PapelizSyncSignInFailureReason }
 
 export interface PapelizSyncSignInAttempt {
   // Open this in a new tab from the click itself, so the browser allows it.
@@ -504,8 +509,11 @@ export interface PapelizSyncOpenLocalVault {
 }
 
 export interface PapelizSyncEnginePlatform {
-  // Where `/api/account/v1/` and `/api/sync/v1/` live: `https://papeliz.com`, or the local dev origin.
+  // Where `/api/account/v1/` and `/api/sync/v1/` live: the app's own address, or the local dev origin.
   papelizSyncServiceOrigin: string
+  // Where the `/account/` sign-in page lives, on the website's address: `https://papeliz.com`, or the
+  // local site's (papeliz-sync-sign-in-page-origin.ts). Without it, `https://papeliz.com`.
+  papelizSyncSignInPageOrigin?: string
   syncDevicePlatform: PapelizSyncDevicePlatform
   mergeSyncNoteText: PapelizSyncNoteThreeWayMerge
 }
@@ -561,12 +569,12 @@ export interface PapelizSyncEngine {
   // or Connect, or a vault here that is locked. The key is then kept here, sealed by this device's own
   // key, so the vault opens without asking again.
   unlockSyncedVaultWithPassphrase(papelizSyncVaultId: string, syncVaultPassphrase: string): Promise<PapelizSyncActionOutcome>
-  // Any End-to-end vault on the account: its key is wrapped again with the new passphrase. A key this
-  // device holds is used as it is; otherwise the current passphrase opens the account's wrapped copy
-  // first (`wrong-passphrase` when it doesn't, `locked` when it's null), and the key isn't kept here
-  // afterwards. Nothing uploads again: devices that hold the key keep working, and a new device asks
-  // the new passphrase.
-  changeSyncVaultPassphrase(papelizSyncVaultId: string, newSyncVaultPassphrase: string, currentSyncVaultPassphrase: string | null): Promise<PapelizSyncActionOutcome>
+  // Any End-to-end vault on the account: its key is wrapped again with the new passphrase, on this
+  // device. The current passphrase is always checked first, whether or not this device holds the key
+  // (`wrong-passphrase` when it doesn't open the vault); a key not held here isn't kept afterwards.
+  // Nothing uploads again: devices that hold the key keep working, and a new device asks the new
+  // passphrase.
+  changeSyncVaultPassphrase(papelizSyncVaultId: string, newSyncVaultPassphrase: string, currentSyncVaultPassphrase: string): Promise<PapelizSyncActionOutcome>
   // An attached vault (new and empty) is filled from a synced vault. An End-to-end one is unlocked first.
   downloadSyncedVaultInto(papelizSyncVaultId: string, papelizVaultId: string): Promise<PapelizSyncActionOutcome>
   // An attached vault with notes of its own joins a synced vault; the two are merged. An End-to-end one

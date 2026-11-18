@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import type { PapelizSyncEngine, PapelizSyncEngineSnapshot } from './papeliz-sync-engine-contract'
 import { mergePapelizSyncNoteText } from './papeliz-sync-note-merge'
+import { readPapelizSyncSignInPageOrigin } from './papeliz-sync-sign-in-page-origin'
 import { describePapelizSyncWebDeviceName, nameThisPapelizSyncWebDeviceWhenUnnamed } from './papeliz-sync-web-device-name'
 
 // Loads the Papeliz Sync engine the first time the screens need it, and starts it once. Nothing of
@@ -96,8 +97,10 @@ export const usePapelizSyncEngineStore = create<PapelizSyncEngineStoreState>()((
           return null
         }
         await papelizSyncEngine.startSyncEngine({
-          // `/api/account/v1/` and `/api/sync/v1/` sit beside the app: papeliz.com, or the dev origin.
+          // `/api/account/v1/` and `/api/sync/v1/` sit beside the app, on its own address. The sign-in
+          // page is on the website's.
           papelizSyncServiceOrigin: window.location.origin,
+          papelizSyncSignInPageOrigin: readPapelizSyncSignInPageOrigin(),
           syncDevicePlatform: 'web',
           mergeSyncNoteText: mergePapelizSyncNoteText,
         })
