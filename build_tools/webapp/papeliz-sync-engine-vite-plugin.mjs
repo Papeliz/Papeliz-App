@@ -85,12 +85,15 @@ export function papelizSyncEnginePlugin() {
     },
     load(loadedModuleId) {
       if (loadedModuleId === papelizSyncLocalWorkersEngineResolvedModuleId) {
-        // The entry's switched-on return (papeliz-sync-engine-entry.ts), for this dev server only.
+        // The entry's switched-on return (papeliz-sync-engine-entry.ts), for this dev server only, and the
+        // rest of what the entry exports: the sign-in landing tab's helpers, which the app uses without
+        // the engine.
         return [
           `import { createPapelizSyncBrowserEngine } from ${JSON.stringify(papelizSyncBrowserEngineFilePath.replaceAll('\\', '/'))}`,
           'export async function loadPapelizSyncEngine() {',
           "  return { papelizSyncEngineAvailability: 'in-this-build', papelizSyncEngine: createPapelizSyncBrowserEngine() }",
           '}',
+          `export { handOverPapelizSyncSignInFromLandingTab, hasPapelizSyncSignInLandingFields, readPapelizSyncSignInLandingFields } from ${JSON.stringify(papelizSyncEngineEntryFilePath.replaceAll('\\', '/'))}`,
           '',
         ].join('\n')
       }

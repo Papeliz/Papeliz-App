@@ -12,11 +12,22 @@ import { defineConfig, devices } from '@playwright/test'
 // `msedge-desktop` runs the app as Papeliz for Windows builds it (its window buttons and desktop words),
 // from a second dev server whose native side is a stand-in that reaches nothing
 // (browser-tests/papeliz-desktop-platform-browser-test-entry.ts). It runs only the tests named for it.
+//
+// `msedge-sync-local` runs only with PAPELIZ_BROWSER_TEST_SYNC_LOCAL_WORKERS=1: a Sync sign-in across the
+// app's and the site's local addresses (browser-tests/papeliz-sync-sign-in-across-addresses.browser-test.ts).
+// It starts the launcher's `webapp start sync-local` (the local Workers, the app on 14202 and the site on
+// 14210), which needs sync/ and its packages and those ports free, and a stand-in for the sign-in provider
+// on 14211 that the local Workers trust in that run.
 const papelizDesktopPlatformBrowserTestEntryFilePath = fileURLToPath(new URL('./browser-tests/papeliz-desktop-platform-browser-test-entry.ts', import.meta.url))
+const papelizLauncherFilePath = fileURLToPath(new URL('../../build_tools/shared/launcher/papeliz-launcher.mjs', import.meta.url))
+const isPapelizSyncLocalWorkersBrowserTestRun = process.env.PAPELIZ_BROWSER_TEST_SYNC_LOCAL_WORKERS === '1'
+const papelizSyncSignInAcrossAddressesTestFilePattern = '**/papeliz-sync-sign-in-across-addresses.browser-test.ts'
+const papelizSyncSignInProviderBrowserTestStandInOrigin = 'http://127.0.0.1:14211'
 
 export default defineConfig({
   testDir: './browser-tests',
   testMatch: '**/*.browser-test.ts',
+  testIgnore: papelizSyncSignInAcrossAddressesTestFilePattern,
   workers: 1,
   timeout: 60_000,
   expect: { timeout: 10_000 },
@@ -35,6 +46,23 @@ export default defineConfig({
       timeout: 120_000,
       env: { PAPELIZ_WEBAPP_DESKTOP_PLATFORM_ENTRY: papelizDesktopPlatformBrowserTestEntryFilePath },
     },
+    ...(isPapelizSyncLocalWorkersBrowserTestRun
+      ? [
+          {
+            command: 'node browser-tests/papeliz-sync-sign-in-provider-browser-test-stand-in.mjs',
+            url: `${papelizSyncSignInProviderBrowserTestStandInOrigin}/`,
+            reuseExistingServer: false,
+            timeout: 30_000,
+          },
+          {
+            command: `node "${papelizLauncherFilePath}" webapp start auto sync-local --no-open`,
+            url: 'http://127.0.0.1:14202/',
+            reuseExistingServer: false,
+            timeout: 300_000,
+            env: { PAPELIZ_SYNC_LOCAL_BROWSER_TEST_SIGN_IN_PROVIDER_ORIGIN: papelizSyncSignInProviderBrowserTestStandInOrigin },
+          },
+        ]
+      : []),
   ],
   projects: [
     { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
@@ -46,5 +74,16 @@ export default defineConfig({
       grep: [/topbar-widths/, /@papeliz-desktop-app/],
       use: { ...devices['Desktop Edge'], channel: 'msedge', baseURL: 'http://127.0.0.1:14253/' },
     },
+    ...(isPapelizSyncLocalWorkersBrowserTestRun
+      ? [
+          {
+            name: 'msedge-sync-local',
+            testMatch: papelizSyncSignInAcrossAddressesTestFilePattern,
+            testIgnore: [],
+            timeout: 180_000,
+            use: { ...devices['Desktop Edge'], channel: 'msedge', baseURL: 'http://127.0.0.1:14202/' },
+          },
+        ]
+      : []),
   ],
 })

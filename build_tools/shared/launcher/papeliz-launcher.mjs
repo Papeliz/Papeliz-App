@@ -672,6 +672,35 @@ const papelizSyncLocalWorkersRouterPort = 14209
 // The development instance /account/ signs in with away from papeliz.com
 // (site/main/app/account/papeliz-account-config.ts): the Account Worker checks its tokens.
 const papelizSyncLocalSignInProviderOrigin = 'https://certain-cub-9360.clerk.accounts.dev'
+// The cross-address browser test stands in for the sign-in provider on this computer
+// (app/web/browser-tests/papeliz-sync-sign-in-provider-browser-test-stand-in.mjs), so it can sign in
+// without a person. This names the stand-in's loopback address; the local Workers then trust its tokens
+// instead of the development instance's, and /account/'s own sign-in doesn't reach them in that run.
+const papelizSyncLocalBrowserTestSignInProviderOriginVariableName ='PAPELIZ_SYNC_LOCAL_BROWSER_TEST_SIGN_IN_PROVIDER_ORIGIN'
+
+// The sign-in provider the local Workers trust: the development instance, or the browser test's stand-in
+// on a loopback address, never anything else.
+function readPapelizSyncLocalSignInProvider() {
+  const browserTestSignInProviderOriginText = process.env[papelizSyncLocalBrowserTestSignInProviderOriginVariableName]?.trim() ?? ''
+  if (browserTestSignInProviderOriginText === '') return { syncLocalSignInProviderOrigin: papelizSyncLocalSignInProviderOrigin, isBrowserTestSignInProvider: false }
+  let browserTestSignInProviderUrl = null
+  try {
+    browserTestSignInProviderUrl = new URL(browserTestSignInProviderOriginText)
+  } catch {
+    // Refused just below.
+  }
+  if (browserTestSignInProviderUrl === null || browserTestSignInProviderUrl.protocol !== 'http:' || browserTestSignInProviderUrl.hostname !== papelizLoopbackHost) {
+    throw new PapelizLauncherError(`${papelizSyncLocalBrowserTestSignInProviderOriginVariableName} must be a loopback address, such as http://${papelizLoopbackHost}:14211.`)
+  }
+  return { syncLocalSignInProviderOrigin: browserTestSignInProviderUrl.origin, isBrowserTestSignInProvider: true }
+}
+
+function describePapelizSyncLocalSignInProvider() {
+  const { syncLocalSignInProviderOrigin, isBrowserTestSignInProvider } = readPapelizSyncLocalSignInProvider()
+  return isBrowserTestSignInProvider
+    ? ` [note] Sign-ins: the local Workers trust the browser test's stand-in at ${syncLocalSignInProviderOrigin}, so /account/'s own sign-in can't reach them in this run.`
+    : ` [ready] Sign-ins: the sign-in provider's development instance, ${syncLocalSignInProviderOrigin}.`
+}
 const papelizSyncLocalGrantSigningKeyId = 'papeliz-sync-local-workers-grant-key'
 // How the Account Worker binds its account databases (the main index and each place's), and the
 // Templates Worker each shard of its gallery.
@@ -855,8 +884,10 @@ async function preparePapelizSyncLocalWorkers({ webappSyncLocalOrigin, siteSyncL
     throw new PapelizLauncherError('This checkout has no Papeliz Sync Workers (sync/), so there is nothing to run locally.')
   }
   if (!existsSync(path.join(syncWorkspaceRoot, 'node_modules'))) throw new PapelizLauncherError("Papeliz Sync's packages aren't installed. Run: pnpm --dir sync install")
-  // Read first, so a live key or the live API stops the run before any file is written.
+  // Read first, so a live key, the live API or a sign-in provider off this computer stops the run before
+  // any file is written.
   const { paymentDevVars, paymentSettingsStatusLine } = readPapelizSyncLocalPaymentSettings()
+  const { syncLocalSignInProviderOrigin } = readPapelizSyncLocalSignInProvider()
   const requireFromAccountWorker = createRequire(path.join(accountWorkerFolder, 'package.json'))
   const wranglerPackageJsonPath = requireFromAccountWorker.resolve('wrangler/package.json')
   const wranglerCommandFilePath = path.join(path.dirname(wranglerPackageJsonPath), JSON.parse(readFileSync(wranglerPackageJsonPath, 'utf8')).bin.wrangler)
@@ -923,8 +954,8 @@ async function preparePapelizSyncLocalWorkers({ webappSyncLocalOrigin, siteSyncL
     PAPELIZ_SYNC_ALLOWED_SIGN_IN_ORIGINS: siteSyncLocalOrigin,
     // The sign-in page's one-time codes are swapped only from the app's own address.
     PAPELIZ_SYNC_ALLOWED_APP_ORIGINS: webappSyncLocalOrigin,
-    PAPELIZ_SYNC_SIGN_IN_TOKEN_ISSUER: papelizSyncLocalSignInProviderOrigin,
-    PAPELIZ_SYNC_SIGN_IN_JWKS_URL: `${papelizSyncLocalSignInProviderOrigin}/.well-known/jwks.json`,
+    PAPELIZ_SYNC_SIGN_IN_TOKEN_ISSUER: syncLocalSignInProviderOrigin,
+    PAPELIZ_SYNC_SIGN_IN_JWKS_URL: `${syncLocalSignInProviderOrigin}/.well-known/jwks.json`,
     PAPELIZ_SYNC_CHECKOUT_SUCCESS_URL: `${webappSyncLocalOrigin}/`,
     ...paymentDevVars,
     PAPELIZ_SYNC_LOCAL_RUNTIME_WITHOUT_JURISDICTIONS: 'true',
@@ -940,8 +971,8 @@ async function preparePapelizSyncLocalWorkers({ webappSyncLocalOrigin, siteSyncL
     PAPELIZ_TEMPLATE_GALLERY_ACCOUNT_HASH_SECRET: readOrCreatePapelizTemplateGalleryLocalAccountHashSecret(),
     PAPELIZ_TEMPLATE_GALLERY_SNAPSHOT_CACHE_KEY_URL: `${siteSyncLocalOrigin}/api/templates/gallery`,
     PAPELIZ_TEMPLATE_GALLERY_ALLOWED_SIGN_IN_ORIGINS: siteSyncLocalOrigin,
-    PAPELIZ_TEMPLATE_GALLERY_SIGN_IN_TOKEN_ISSUER: papelizSyncLocalSignInProviderOrigin,
-    PAPELIZ_TEMPLATE_GALLERY_SIGN_IN_JWKS_URL: `${papelizSyncLocalSignInProviderOrigin}/.well-known/jwks.json`,
+    PAPELIZ_TEMPLATE_GALLERY_SIGN_IN_TOKEN_ISSUER: syncLocalSignInProviderOrigin,
+    PAPELIZ_TEMPLATE_GALLERY_SIGN_IN_JWKS_URL: `${syncLocalSignInProviderOrigin}/.well-known/jwks.json`,
   })
   return {
     wranglerCommandFilePath,
@@ -1092,6 +1123,7 @@ async function runPapelizSyncLocalWorkersTarget(launcherRequest, launcherTarget,
     console.log(` [plan] Write each Worker's local config and .dev.vars into ${stateDirectoryForDisplay}/ (Git-ignored), with a made-up grant signing key, Standard vault key wrap secret, sign-in link hash secret, ban hash key and pack-transfer signing key kept there; sign-ins accepted from ${siteSyncLocalOrigin}, checkouts back to ${webappSyncLocalOrigin}/`)
     console.log(` [plan] Give the local Account Worker the payment provider's test-mode settings from ${path.relative(papelizRepositoryRoot, papelizSyncLocalPaymentSettingsFilePath)} (Git-ignored), refusing a live key or the live API:`)
     console.log(readPapelizSyncLocalPaymentSettings().paymentSettingsStatusLine)
+    console.log(describePapelizSyncLocalSignInProvider())
     console.log(` [plan] wrangler d1 migrations apply <each account database (the main index and every place's, spares included) and template gallery shard> --local, then wrangler dev with the router, Account, Sync and Templates Workers on ${localWorkersRouterOrigin}`)
     console.log(` [plan] ${papelizSiteAppOriginVariableName}=${papelizSiteDevServerEnvironment[papelizSiteAppOriginVariableName]} pnpm run site:dev ${nextServerArguments(papelizSiteLocalPort).join(' ')} (unless a server already answers on ${papelizSiteLocalPort})`)
     console.log(` [plan] The site's address, ${siteSyncLocalOrigin}/: ${papelizSyncLocalWorkersRoutePathPrefixes.join(', ')} to ${localWorkersRouterOrigin}, everything else to ${siteDevServerOrigin}`)
@@ -1108,6 +1140,7 @@ async function runPapelizSyncLocalWorkersTarget(launcherRequest, launcherTarget,
   const preparedLocalWorkers = await preparePapelizSyncLocalWorkers({ webappSyncLocalOrigin, siteSyncLocalOrigin })
   console.log(` [ready] Local Workers' configs and settings in ${stateDirectoryForDisplay}/`)
   console.log(preparedLocalWorkers.paymentSettingsStatusLine)
+  console.log(describePapelizSyncLocalSignInProvider())
   // Each account database, and each shard of the template gallery, gets the migrations its binding names.
   // CI makes wrangler apply them without asking first.
   const localShardMigrations = [
