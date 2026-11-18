@@ -23,12 +23,12 @@
 | Bonus prizes | [Best Agentic Use-Case](#the-agent-loop) · [Best Creative Build](#features) · [Most Viral on X](https://x.com/AdamNatad/status/2118121029365383634) |
 | Try it (Desktop) | [Papeliz for Windows 1.0.0 Preview 1](https://github.com/AdamNatad/Papeliz/releases/download/v1.0.0-preview.1/Papeliz-1.0.0-preview.1-windows-x64-setup.exe): install, then paste your Meta Model API key in Settings › AI Provider. |
 | Try it (Mobile) | [Papeliz for Android 1.0.0 Preview 1](https://github.com/AdamNatad/Papeliz/releases/download/v1.0.0-preview.1/Papeliz-1.0.0-preview.1-android.apk): install the APK, then paste your Meta Model API key in Settings › AI Provider. |
-| Try it (WebApp) | [papeliz.com/app](https://papeliz.com/app/) → Try Sample → your Meta Model API key in Settings › AI Provider. No account. |
+| Try it (WebApp) | [app.papeliz.com](https://app.papeliz.com/) → Try Sample → your Meta Model API key in Settings › AI Provider. No account. |
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0064D4.svg" alt="License: MIT" /></a>
   <a href="https://papeliz.com"><img src="https://img.shields.io/badge/website-papeliz.com-0064D4.svg" alt="Website: papeliz.com" /></a>
-  <a href="https://papeliz.com/app/"><img src="https://img.shields.io/badge/app-live-5B70FF.svg" alt="App: live" /></a>
+  <a href="https://app.papeliz.com/"><img src="https://img.shields.io/badge/app-live-5B70FF.svg" alt="App: live" /></a>
   <a href="https://dev.meta.ai/docs/quickstart"><img src="https://img.shields.io/badge/built%20on-Meta%20Model%20API-0064D4.svg" alt="Built on Meta Model API" /></a>
 </p>
 
@@ -39,7 +39,7 @@
 
 <p align="center">
   <a href="https://papeliz.com"><strong>Website</strong></a> ·
-  <a href="https://papeliz.com/app/"><strong>Open the app</strong></a> ·
+  <a href="https://app.papeliz.com/"><strong>Open the app</strong></a> ·
   <a href="https://papeliz.com/help/"><strong>Help</strong></a> ·
   <a href="CHANGELOG.md"><strong>Changelog</strong></a>
 </p>
@@ -74,7 +74,7 @@
 
 ## Live app
 
-- **Web:** live at [papeliz.com/app](https://papeliz.com/app/), in any modern browser. Nothing to install, no sign-up.
+- **Web:** live at [app.papeliz.com](https://app.papeliz.com/), in any modern browser. Nothing to install, no sign-up.
 - **Papeliz for Windows and Papeliz for Android, 1.0.0 Preview 1:** download the Windows installer or the Android APK
   from the [release page](https://github.com/AdamNatad/Papeliz/releases/tag/v1.0.0-preview.1), with SHA-256
   checksums.
@@ -148,7 +148,7 @@ kept private and in plain files.
 
 ### Try it in 60 seconds
 
-1. Open **[papeliz.com/app](https://papeliz.com/app/)**. Nothing to install, no sign-up.
+1. Open **[app.papeliz.com](https://app.papeliz.com/)**. Nothing to install, no sign-up.
 2. Choose **Templates** and start a vault from **P1-Workflow**, a workflow template for coding agents, or choose
    **Try Sample**.
 3. Open the gear's **AI Provider**, pick the **Meta Model API** and paste your key from the
@@ -399,7 +399,7 @@ skipped. How to run them is under [Tests](#tests).
 | Page | What it is |
 | --- | --- |
 | [papeliz.com](https://papeliz.com) | The website: what Papeliz is, its features, the AI providers it works with, and the roadmap |
-| [papeliz.com/app](https://papeliz.com/app/) | The Papeliz web app. Nothing to install, no sign-up |
+| [app.papeliz.com](https://app.papeliz.com/) | The Papeliz web app. Nothing to install, no sign-up |
 | [papeliz.com/help](https://papeliz.com/help/) | Help: 35 guides to the app, with search |
 | [papeliz.com/download](https://papeliz.com/download/) | Papeliz for Windows and Android, 1.0.0 Preview 1, the platforms coming soon, and how to install |
 | [papeliz.com/templates](https://papeliz.com/templates/) | The Workflow Templates gallery, with a page for each template |
@@ -553,7 +553,7 @@ The AI Assistant is set up in the app, under the gear's **AI Provider**.
 | Kind | Providers |
 | --- | --- |
 | Hosted | OpenAI, OpenRouter, Groq, Together, Fireworks, Google Gemini (OpenAI-compatible endpoint) |
-| On your computer | Ollama, LM Studio (allow `https://papeliz.com` in their browser settings) |
+| On your computer | Ollama, LM Studio (allow `https://app.papeliz.com` in their browser settings) |
 | Anything else | Custom base URL for any OpenAI-compatible API |
 
 Your key is stored only on your device and is sent only to the provider you picked. Step by step:
@@ -568,16 +568,17 @@ The app, the website and Help are static files, so any static host can serve the
 pnpm deploy:assemble
 ```
 
-This builds the website, the app and Help, then puts them in one folder, `deploy/`, for one domain:
+This builds the website, the app and Help. The app has an address of its own, so it stays in `app/web/dist/`, built
+for the root of that address. The website and Help go in one folder, `deploy/`, for one domain:
 
 | Path | What it serves | Built from |
 | --- | --- | --- |
 | `/` | The website | `site/main/out` |
-| `/app/` | The app | `app/web/dist/app` |
 | `/help/` | Help | `site/help/out` |
 
-- **Headers:** the app's build also writes `app/web/dist/_headers`, with the Content-Security-Policy for every file
-  under `/app/`. Give `/app/` the same headers on your host, so the app's background workers get the policy too.
+- **The app's headers:** the app's build also writes `app/web/dist/_headers`, with the Content-Security-Policy for
+  every file. Give the app's address the same headers on your host, so the app's background workers get the policy too.
+- **`/app` on the website's domain** is sent to `https://app.papeliz.com/` by the website's own `_redirects`.
 - **An earlier `deploy/` folder** goes to the Recycle Bin or Trash through the `trash` command. If that command is
   missing, the old folder is kept and the build stops.
 
@@ -602,7 +603,7 @@ This builds the website, the app and Help, then puts them in one folder, `deploy
 ```mermaid
 flowchart LR
   subgraph device["Your device"]
-    web["Web app<br/>papeliz.com/app"]
+    web["Web app<br/>app.papeliz.com"]
     windows["Papeliz for Windows"]
     android["Papeliz for Android"]
     vault[("Your vault<br/>plain .md files")]
