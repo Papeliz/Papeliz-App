@@ -37,6 +37,7 @@ import {
   papelizSyncAccountBannedWords,
   papelizSyncDeletedCopyLineTitle,
   papelizSyncMissingFilesDialogWords,
+  papelizSyncStoragePlaceDescriptions,
   papelizSyncSyncingSoonTitle,
   papelizSyncSyncingSoonWord,
   papelizSyncVaultEncryptionKindDisplayNames,
@@ -122,10 +123,22 @@ describe('the storage place', () => {
     expect(pickNearestPapelizSyncStoragePlace('Etc/UTC', 0)).toBeNull()
   })
 
-  it('says "guaranteed" only for Europe', () => {
-    expect(describePapelizSyncStoragePlaceLine('eu')).toBe('Stored in Europe, guaranteed to stay in the European Union')
+  it('says "Stored in the EU" for Europe, as the website does, and names every other place', () => {
+    expect(describePapelizSyncStoragePlaceLine('eu')).toBe('Stored in the EU')
     expect(describePapelizSyncStoragePlaceLine('apac')).toBe('Stored in Asia-Pacific')
-    expect(describePapelizSyncStoragePlaceLine('wnam')).not.toContain('guaranteed')
+    expect(describePapelizSyncStoragePlaceLine('enam')).toBe('Stored in Eastern North America')
+    expect(describePapelizSyncStoragePlaceLine('wnam')).toBe('Stored in Western North America')
+    expect(describePapelizSyncStoragePlaceLine('oc')).toBe('Stored in Oceania')
+  })
+
+  it('marks only Europe as held in the EU jurisdiction, and promises nothing more', () => {
+    const storagePlacesInEuJurisdiction = papelizSyncStoragePlaceDescriptions
+      .filter((storagePlaceDescription) => storagePlaceDescription.isStoragePlaceInEuJurisdiction)
+      .map((storagePlaceDescription) => storagePlaceDescription.papelizSyncStoragePlace)
+    expect(storagePlacesInEuJurisdiction).toEqual(['eu'])
+    for (const storagePlaceDescription of papelizSyncStoragePlaceDescriptions) {
+      expect(describePapelizSyncStoragePlaceLine(storagePlaceDescription.papelizSyncStoragePlace)).not.toMatch(/guarantee/i)
+    }
   })
 })
 

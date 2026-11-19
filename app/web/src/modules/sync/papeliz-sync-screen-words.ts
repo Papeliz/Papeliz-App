@@ -67,16 +67,17 @@ export const papelizSyncSignInMethodDisplayNames: Record<PapelizSyncSignInMethod
 export interface PapelizSyncStoragePlaceDescription {
   papelizSyncStoragePlace: PapelizSyncStoragePlace
   storagePlaceDisplayName: string
-  // Only the EU is a guarantee (its jurisdiction); the others are where the data is made and stays.
-  isStoragePlaceGuaranteed: boolean
+  // Europe's account and vault objects, its files bucket and its account database are each made in the EU
+  // jurisdiction. The other places are where the data is made and stays, by location, with no jurisdiction.
+  isStoragePlaceInEuJurisdiction: boolean
 }
 
 export const papelizSyncStoragePlaceDescriptions: readonly PapelizSyncStoragePlaceDescription[] = [
-  { papelizSyncStoragePlace: 'enam', storagePlaceDisplayName: 'Eastern North America', isStoragePlaceGuaranteed: false },
-  { papelizSyncStoragePlace: 'wnam', storagePlaceDisplayName: 'Western North America', isStoragePlaceGuaranteed: false },
-  { papelizSyncStoragePlace: 'eu', storagePlaceDisplayName: 'Europe', isStoragePlaceGuaranteed: true },
-  { papelizSyncStoragePlace: 'apac', storagePlaceDisplayName: 'Asia-Pacific', isStoragePlaceGuaranteed: false },
-  { papelizSyncStoragePlace: 'oc', storagePlaceDisplayName: 'Oceania', isStoragePlaceGuaranteed: false },
+  { papelizSyncStoragePlace: 'enam', storagePlaceDisplayName: 'Eastern North America', isStoragePlaceInEuJurisdiction: false },
+  { papelizSyncStoragePlace: 'wnam', storagePlaceDisplayName: 'Western North America', isStoragePlaceInEuJurisdiction: false },
+  { papelizSyncStoragePlace: 'eu', storagePlaceDisplayName: 'Europe', isStoragePlaceInEuJurisdiction: true },
+  { papelizSyncStoragePlace: 'apac', storagePlaceDisplayName: 'Asia-Pacific', isStoragePlaceInEuJurisdiction: false },
+  { papelizSyncStoragePlace: 'oc', storagePlaceDisplayName: 'Oceania', isStoragePlaceInEuJurisdiction: false },
 ]
 
 export function describePapelizSyncStoragePlace(papelizSyncStoragePlace: PapelizSyncStoragePlace): PapelizSyncStoragePlaceDescription {
@@ -84,17 +85,15 @@ export function describePapelizSyncStoragePlace(papelizSyncStoragePlace: Papeliz
     papelizSyncStoragePlaceDescriptions.find((storagePlaceDescription) => storagePlaceDescription.papelizSyncStoragePlace === papelizSyncStoragePlace) ?? {
       papelizSyncStoragePlace,
       storagePlaceDisplayName: papelizSyncStoragePlace,
-      isStoragePlaceGuaranteed: false,
+      isStoragePlaceInEuJurisdiction: false,
     }
   )
 }
 
-// "Stored in Asia-Pacific"; Europe says what it promises.
+// "Stored in Asia-Pacific"; Europe, held in the EU jurisdiction, reads "Stored in the EU", as the website says.
 export function describePapelizSyncStoragePlaceLine(papelizSyncStoragePlace: PapelizSyncStoragePlace): string {
   const storagePlaceDescription = describePapelizSyncStoragePlace(papelizSyncStoragePlace)
-  return storagePlaceDescription.isStoragePlaceGuaranteed
-    ? `Stored in ${storagePlaceDescription.storagePlaceDisplayName}, guaranteed to stay in the European Union`
-    : `Stored in ${storagePlaceDescription.storagePlaceDisplayName}`
+  return storagePlaceDescription.isStoragePlaceInEuJurisdiction ? 'Stored in the EU' : `Stored in ${storagePlaceDescription.storagePlaceDisplayName}`
 }
 
 // The place nearest to the browser's time zone, worked out on the device with no request. The
