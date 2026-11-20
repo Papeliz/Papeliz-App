@@ -20,6 +20,7 @@ import { PapelizSyncPlanChangeDialog } from './papeliz-sync-plan-change-dialog'
 import {
   describePapelizSyncActionFailureNow,
   describePapelizSyncDay,
+  describePapelizSyncPlanCardName,
   describePapelizSyncPlanDetailLines,
   describePapelizSyncPlanPriceAndStorage,
   describePapelizSyncWaitingPlanDowngrade,
@@ -28,8 +29,10 @@ import {
 } from './papeliz-sync-screen-words'
 import { findPapelizSyncPlanOffersFirstBillingPeriod, usePapelizSyncSettingsGearRequestStore } from './papeliz-sync-settings-gear-request-store'
 
-// The Sync page's Plans tab: Monthly | Yearly (Yearly chosen at first), then Free and each paid plan as a short card (its name,
-// then its price for a month and its storage, "$4 per month · 10 GB") with Sign In, Upgrade or "Current". On Free,
+// The Sync page's Plans tab: Monthly | Yearly (Yearly chosen at first), then Free and each paid plan as a short card: its
+// name ("Sync Plus") with Sign In, Upgrade or "Current" on one row, and under it, across the whole card, its price for a
+// month and its storage ("$4 per month · 10 GB"), always on one row in any currency (cut with an ellipsis, its full
+// text on hover, if it ever can't fit). Every card is the same height, with or without a button. On Free,
 // Free is the blue card and every paid plan reads Upgrade. While a paid plan is live, every other card reads
 // Upgrade or Downgrade, which asks the service and then confirms before anything is charged
 // (papeliz-sync-plan-change-dialog.tsx); a downgrade waits for the end of the period already paid for, and the
@@ -87,23 +90,28 @@ export function PapelizSyncPlanCard({
   return (
     <li
       ref={syncPlanCardRef}
-      className={joinPapelizClassNames('rounded-xl border px-3 py-2', isSyncPlanCardHighlighted ? 'border-papeliz-blue bg-papeliz-blue-soft/60' : 'border-papeliz-line bg-papeliz-surface')}
+      className={joinPapelizClassNames(
+        'rounded-xl border px-3 pt-1.5 pb-[7px]',
+        isSyncPlanCardHighlighted ? 'border-papeliz-blue bg-papeliz-blue-soft/60' : 'border-papeliz-line bg-papeliz-surface',
+      )}
     >
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center">
-            <p className="text-[13px] leading-tight font-semibold">{syncPlanCardName}</p>
-            <PapelizInfoTip
-              infoTipButtonLabel={`About ${syncPlanCardName}`}
-              infoTipTitle={`${syncPlanCardName} plan`}
-              infoTipLines={syncPlanCardDetailLines}
-              infoTipButtonClassName="-my-0.5 ml-1"
-            />
-          </div>
-          <p className="text-[12px] text-papeliz-ink-muted">{syncPlanCardPriceAndStorageLine}</p>
+      {/* The name row is the buttons' height, so a card with no button is as tall as one with a button. */}
+      <div className="flex min-h-[30px] items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center">
+          <p className="text-[13px] leading-tight font-semibold">{syncPlanCardName}</p>
+          <PapelizInfoTip
+            infoTipButtonLabel={`About ${syncPlanCardName}`}
+            infoTipTitle={syncPlanCardName}
+            infoTipLines={syncPlanCardDetailLines}
+            infoTipButtonClassName="-my-0.5 ml-1"
+          />
         </div>
         {syncPlanCardAction}
       </div>
+      {/* One row whatever the currency: the whole card's width, and an ellipsis rather than a second row. */}
+      <p className="-mt-0.5 truncate text-[12px] leading-4 text-papeliz-ink-muted" title={syncPlanCardPriceAndStorageLine}>
+        {syncPlanCardPriceAndStorageLine}
+      </p>
       {children}
     </li>
   )
@@ -230,7 +238,7 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
       <ul className="mt-2 flex flex-col gap-1.5">
         {/* Free, on both billing periods: no price and no checkout, since every account gets it at sign-in. */}
         <PapelizSyncPlanCard
-          syncPlanCardName={papelizSyncPlanDisplayNames.free}
+          syncPlanCardName={describePapelizSyncPlanCardName('free')}
           syncPlanCardPriceAndStorageLine={describePapelizSyncPlanPriceAndStorage(
             syncPlanOffersCurrencyCode === null ? null : formatPapelizSyncFreePlanPrice(syncPlanOffersCurrencyCode),
             papelizSyncEngine.readSyncFreePlanLimits(),
@@ -266,7 +274,7 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
             <PapelizSyncPlanCard
               key={`${syncPlanOffer.syncPlanName}-${syncPlanOffer.syncBillingPeriod}`}
               syncPlanCardRef={isPlanHighlighted ? pickedSyncPlanOfferRef : undefined}
-              syncPlanCardName={syncPlanDisplayName}
+              syncPlanCardName={describePapelizSyncPlanCardName(syncPlanOffer.syncPlanName)}
               syncPlanCardPriceAndStorageLine={describePapelizSyncPlanPriceAndStorage(syncPlanOffer.syncDisplayPricePerMonth, syncPlanOffer.syncVisiblePlanLimits)}
               syncPlanCardDetailLines={describePapelizSyncPlanDetailLines(syncPlanOffer.syncVisiblePlanLimits)}
               isSyncPlanCardHighlighted={isPlanHighlighted}

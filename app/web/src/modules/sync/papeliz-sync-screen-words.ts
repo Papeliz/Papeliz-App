@@ -29,6 +29,11 @@ export const papelizSyncPlanDisplayNames: Record<PapelizSyncPlanName, string> = 
   pro: 'Pro',
 }
 
+// A plan's name on its card on the Plans tab and as its info tip's title: "Sync Pro".
+export function describePapelizSyncPlanCardName(syncPlanName: PapelizSyncPlanName): string {
+  return `Sync ${papelizSyncPlanDisplayNames[syncPlanName]}`
+}
+
 // A synced vault's kind, as each screen names it and says, in one line, who can read its notes.
 export const papelizSyncVaultEncryptionKindDisplayNames: Record<PapelizSyncVaultEncryptionKind, string> = {
   standard: 'Standard',

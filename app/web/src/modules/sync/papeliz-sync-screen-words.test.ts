@@ -15,6 +15,7 @@ import {
   describePapelizSyncNoteVersionDetail,
   describePapelizSyncNotJustNowFailure,
   describePapelizSyncOldVersionCount,
+  describePapelizSyncPlanCardName,
   describePapelizSyncPlanDetailLines,
   describePapelizSyncPlanPriceAndStorage,
   describePapelizSyncStatusForStatusBar,
@@ -169,6 +170,13 @@ describe('the plans', () => {
     expect(describePapelizSyncPlanPriceAndStorage(formatPapelizSyncFreePlanPrice('USD', 'en-US'), exampleFreePlanLimits)).toBe('$0 per month · 10 MB')
     // A build without the engine knows no price: the storage alone.
     expect(describePapelizSyncPlanPriceAndStorage(null, exampleFreePlanLimits)).toBe('10 MB')
+  })
+
+  it('names each plan on its card and in its tooltip as a Sync plan', () => {
+    expect(describePapelizSyncPlanCardName('free')).toBe('Sync Free')
+    expect(describePapelizSyncPlanCardName('standard')).toBe('Sync Standard')
+    expect(describePapelizSyncPlanCardName('plus')).toBe('Sync Plus')
+    expect(describePapelizSyncPlanCardName('pro')).toBe('Sync Pro')
   })
 
   it('lists the details in the plan’s tooltip, one short line each, in decimal units, as the plans count them', () => {

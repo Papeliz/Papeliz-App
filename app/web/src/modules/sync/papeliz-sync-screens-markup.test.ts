@@ -117,22 +117,37 @@ describe('a blocked sign-in tab', () => {
 })
 
 describe('a plan card', () => {
-  it('has an info icon by the plan’s name whose details screen readers get too, and one line of price and storage', () => {
-    const planCardMarkup = renderToStaticMarkup(
+  const renderPlanCard = (syncPlanCardAction: ReturnType<typeof createElement> | null) =>
+    renderToStaticMarkup(
       createElement(PapelizSyncPlanCard, {
-        syncPlanCardName: 'Plus',
+        syncPlanCardName: 'Sync Plus',
         syncPlanCardPriceAndStorageLine: '$8 per month · 100 GB',
         syncPlanCardDetailLines: ['100 GB storage', '20 synced vaults', 'Unlimited devices'],
         isSyncPlanCardHighlighted: true,
-        syncPlanCardAction: null,
+        syncPlanCardAction,
       }),
     )
-    expect(planCardMarkup).toContain('aria-label="About Plus"')
-    expect(planCardMarkup).toContain('Plus plan. 100 GB storage 20 synced vaults Unlimited devices')
+
+  it('has an info icon by the plan’s name whose details screen readers get too, and one line of price and storage', () => {
+    const planCardMarkup = renderPlanCard(null)
+    expect(planCardMarkup).toContain('aria-label="About Sync Plus"')
+    expect(planCardMarkup).toContain('Sync Plus. 100 GB storage 20 synced vaults Unlimited devices')
     expect(planCardMarkup).toContain('>$8 per month · 100 GB</p>')
     // The one line under the name: no "billed yearly" and no line of perks.
     expect(planCardMarkup.match(/<p /g)).toHaveLength(2)
     expect(planCardMarkup).not.toContain('billed yearly')
+  })
+
+  it('keeps the price and storage line on one row under the name row, cut with an ellipsis and whole on hover if it can’t fit', () => {
+    const planCardMarkup = renderPlanCard(createElement(PapelizSyncCurrentPlanPill))
+    const [, planCardLineClassName, planCardLineTitle] = /<p class="([^"]*)" title="([^"]*)">\$8 per month · 100 GB<\/p>/.exec(planCardMarkup) ?? []
+    // truncate is nowrap, hidden overflow and an ellipsis: the line never takes a second row.
+    expect(planCardLineClassName?.split(' ')).toContain('truncate')
+    expect(planCardLineTitle).toBe('$8 per month · 100 GB')
+    // The line sits after the row that holds the name and the pill, not beside the pill.
+    expect(planCardMarkup.indexOf('>Current</span>')).toBeLessThan(planCardMarkup.indexOf('>$8 per month · 100 GB</p>'))
+    // The name row is the pill's height, so every card is as tall with a pill as without.
+    expect(planCardMarkup).toMatch(/<div class="flex min-h-\[30px\] items-center gap-2">/)
   })
 
   it('reads Current in a pill of the cards’ buttons’ own height and width', () => {
