@@ -167,7 +167,7 @@ export function PapelizSyncNoteOldVersionsDialog({
         syncDialogWidthClassName="w-[min(600px,calc(100vw-32px))]"
         syncDialogFooter={
           <>
-            <PapelizPillButton pillButtonVariant="gray" className="mr-auto" onClick={onNoteOldVersionsClose}>
+            <PapelizPillButton pillButtonVariant="dialog-cancel" className="mr-auto" onClick={onNoteOldVersionsClose}>
               {papelizSyncNoteOldVersionsWords.closeButtonLabel}
             </PapelizPillButton>
             <PapelizPillButton

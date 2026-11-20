@@ -67,7 +67,7 @@ export function PapelizSyncSubscribeDialog({ papelizSyncEngine, syncEngineSnapsh
         }
         syncDialogFooter={
           <>
-            <PapelizPillButton pillButtonVariant="gray" onClick={goBackInPapelizSyncSubscribeFlow}>
+            <PapelizPillButton pillButtonVariant="dialog-cancel" onClick={goBackInPapelizSyncSubscribeFlow}>
               {isSigningIn ? 'Back' : 'Cancel'}
             </PapelizPillButton>
             <PapelizPillButton
@@ -133,7 +133,7 @@ export function PapelizSyncSubscribeDialog({ papelizSyncEngine, syncEngineSnapsh
       }
       syncDialogFooter={
         <>
-          <PapelizPillButton pillButtonVariant="gray" onClick={closePapelizSyncSubscribeFlow}>
+          <PapelizPillButton pillButtonVariant="dialog-cancel" onClick={closePapelizSyncSubscribeFlow}>
             Cancel
           </PapelizPillButton>
           <PapelizPillButton pillButtonVariant={isCheckingOut ? 'line' : 'primary'} onClick={() => continuePapelizSyncSubscribeToCheckout(papelizSyncEngine)}>

@@ -77,7 +77,7 @@ describe('the Synced Vaults page of a closed (banned) account', () => {
 })
 
 describe('"Confirm It’s You" before an action that needs a recent sign-in', () => {
-  const renderFreshSignInStep = (freshSignInStepProps: { freshSignInLine?: string; onFreshSignInNotNow?: () => void }) =>
+  const renderFreshSignInStep = (freshSignInStepProps: { freshSignInLine?: string; freshSignInLinePlace?: 'under-title' | 'in-info-tip'; onFreshSignInNotNow?: () => void }) =>
     renderToStaticMarkup(
       createElement(PapelizSyncFreshSignInStep, {
         papelizSyncEngine: createPapelizSyncFakeEngine({ fakeEngineScenario: 'on' }),
@@ -87,21 +87,30 @@ describe('"Confirm It’s You" before an action that needs a recent sign-in', ()
       }),
     )
 
-  it('says why in general, with Sign In Again, as the set-up dialog and Change Encryption show it', () => {
+  it('says why in general, with Sign In Again at the right edge, as the set-up dialog and Change Encryption show it', () => {
     const freshSignInStepMarkup = renderFreshSignInStep({})
     expect(freshSignInStepMarkup).toContain('>Confirm It’s You</p>')
     expect(freshSignInStepMarkup).toContain('This needs a sign-in from the last 10 minutes, so Papeliz knows it’s you. The sign-in page opens in a new tab, then this carries on.')
     expect(freshSignInStepMarkup.match(/<button/g)).toHaveLength(1)
-    expect(freshSignInStepMarkup).toMatch(/<button[^>]*>Sign In Again<\/button>/)
+    // The confirming action on the right, even alone.
+    expect(freshSignInStepMarkup).toMatch(/<div class="mt-2 flex justify-end"><button[^>]*>Sign In Again<\/button><\/div>/)
   })
 
-  it('names the vault Remove from Sync waits on, with Not Now beside Sign In Again', () => {
-    const vaultRemovalStepMarkup = renderFreshSignInStep({ freshSignInLine: describePapelizSyncVaultRemovalFreshSignInLine('Work'), onFreshSignInNotNow: () => undefined })
-    expect(vaultRemovalStepMarkup).toContain(
-      'Removing “Work” from Sync needs a sign-in from the last 10 minutes, so Papeliz knows it’s you. The sign-in page opens in a new tab, then it’s removed.',
-    )
-    expect(vaultRemovalStepMarkup.match(/<button/g)).toHaveLength(2)
-    expect(vaultRemovalStepMarkup).toMatch(/<button[^>]*>Not Now<\/button>/)
+  it('keeps Remove from Sync’s box compact: the title with an ⓘ holding the vault’s line, then Not Now on the left and Sign In Again on the right, half the row each', () => {
+    const vaultRemovalStepMarkup = renderFreshSignInStep({
+      freshSignInLine: describePapelizSyncVaultRemovalFreshSignInLine('Work'),
+      freshSignInLinePlace: 'in-info-tip',
+      onFreshSignInNotNow: () => undefined,
+    })
+    expect(vaultRemovalStepMarkup).toMatch(/<p class="flex items-center font-semibold">Confirm It’s You<button[^>]*aria-label="About Confirm It’s You"/)
+    // The line is the ⓘ's words for screen readers, not a line of its own in the box.
+    expect(vaultRemovalStepMarkup).toContain('class="sr-only">To remove “Work”, confirm it’s you by signing in again. The sign-in page opens in a new tab.</span>')
+    expect(vaultRemovalStepMarkup.match(/To remove “Work”/g)).toHaveLength(1)
+    // Two pills (the ⓘ is the third button), Not Now first, each half the row.
+    expect(vaultRemovalStepMarkup).toMatch(/<div class="mt-2 grid grid-cols-2 gap-2"><button[^>]*>Not Now<\/button><button[^>]*>Sign In Again<\/button><\/div>/)
+    // Not Now and Sign In Again wear the matched pair: an outline in the ink color at 35%, and the darker-blue edge.
+    expect(vaultRemovalStepMarkup).toMatch(/<button[^>]*class="[^"]*border-papeliz-ink\/35[^"]*"[^>]*>Not Now<\/button>/)
+    expect(vaultRemovalStepMarkup).toMatch(/<button[^>]*class="[^"]*border-\[color-mix\(in_srgb,var\(--color-papeliz-gradient-start\)_72%,black\)\][^"]*"[^>]*>Sign In Again<\/button>/)
   })
 })
 
@@ -131,7 +140,8 @@ describe('a plan card', () => {
   it('has an info icon by the plan’s name whose details screen readers get too, and one line of price and storage', () => {
     const planCardMarkup = renderPlanCard(null)
     expect(planCardMarkup).toContain('aria-label="About Sync Plus"')
-    expect(planCardMarkup).toContain('Sync Plus. 100 GB storage 20 synced vaults Unlimited devices')
+    // A full stop after each line, so a reader pauses between them.
+    expect(planCardMarkup).toContain('Sync Plus. 100 GB storage. 20 synced vaults. Unlimited devices.')
     expect(planCardMarkup).toContain('>$8 per month · 100 GB</p>')
     // The one line under the name: no "billed yearly" and no line of perks.
     expect(planCardMarkup.match(/<p /g)).toHaveLength(2)

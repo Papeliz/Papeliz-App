@@ -265,6 +265,7 @@ export function PapelizSyncSyncedVaultsSection({
         <PapelizSyncFreshSignInStep
           papelizSyncEngine={papelizSyncEngine}
           freshSignInLine={describePapelizSyncVaultRemovalFreshSignInLine(freshSignInAccountVault.syncVaultName)}
+          freshSignInLinePlace="in-info-tip"
           className="mt-2"
           onSignedInAgain={() => void deleteAccountVaultFromSync(freshSignInAccountVault)}
           onFreshSignInStopped={(freshSignInStopWords) => {

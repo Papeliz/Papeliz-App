@@ -72,7 +72,7 @@ export interface PapelizSyncPlanOfferReading {
   // billing period.
   syncDisplayPrice: string
   // The same for one month: the monthly price, or the yearly price spread over 12 months. The plan list
-  // shows this, with "a month" and, for yearly, "billed yearly".
+  // shows this, with "per month", on either billing period.
   syncDisplayPricePerMonth: string
   syncPriceCurrencyCode: string
   syncVisiblePlanLimits: PapelizSyncVisiblePlanLimits

@@ -163,7 +163,7 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
     },
   }
   const notNowButton = (
-    <PapelizPillButton pillButtonVariant="gray" disabled={isSetUpActionRunning} onClick={closePapelizSyncSetUpDialog}>
+    <PapelizPillButton pillButtonVariant="dialog-cancel" disabled={isSetUpActionRunning} onClick={closePapelizSyncSetUpDialog}>
       Not Now
     </PapelizPillButton>
   )
@@ -214,7 +214,7 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
         syncDialogIntro={`${papelizSyncVaultPassphraseChangeCurrentAskedLine} ${papelizSyncVaultPassphraseChangeIntro}`}
         syncDialogFooter={
           <>
-            <PapelizPillButton pillButtonVariant="gray" disabled={isSetUpActionRunning} onClick={closePapelizSyncSetUpDialog}>
+            <PapelizPillButton pillButtonVariant="dialog-cancel" disabled={isSetUpActionRunning} onClick={closePapelizSyncSetUpDialog}>
               Cancel
             </PapelizPillButton>
             <PapelizPillButton pillButtonVariant="primary" disabled={!isPassphraseChangeReady || isSetUpActionRunning} onClick={changeVaultPassphrase}>
@@ -384,7 +384,7 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
         syncDialogFooter={
           <>
             <PapelizPillButton
-              pillButtonVariant="gray"
+              pillButtonVariant="dialog-cancel"
               disabled={isSetUpActionRunning}
               onClick={() => {
                 forgetTypedPassphrase()
@@ -437,7 +437,7 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
           : 'You can close this: it goes on in the background, and the status bar shows how far it is.'
       }
       syncDialogFooter={
-        <PapelizPillButton pillButtonVariant={isTransferDone ? 'primary' : 'gray'} onClick={closePapelizSyncSetUpDialog}>
+        <PapelizPillButton pillButtonVariant={isTransferDone ? 'primary' : 'dialog-cancel'} onClick={closePapelizSyncSetUpDialog}>
           {isTransferDone ? 'Done' : 'Close'}
         </PapelizPillButton>
       }

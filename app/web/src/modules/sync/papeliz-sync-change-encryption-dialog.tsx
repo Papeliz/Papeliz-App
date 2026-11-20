@@ -178,7 +178,7 @@ export function PapelizSyncChangeEncryptionDialog({
         syncDialogTitle={`Change “${syncVaultName}” to ${newSyncVaultEncryptionKindName}?`}
         syncDialogFooter={
           <>
-            <PapelizPillButton pillButtonVariant="gray" onClick={closePapelizSyncSetUpDialog}>
+            <PapelizPillButton pillButtonVariant="dialog-cancel" onClick={closePapelizSyncSetUpDialog}>
               Cancel
             </PapelizPillButton>
             {isGoingEndToEnd ? (
@@ -214,7 +214,7 @@ export function PapelizSyncChangeEncryptionDialog({
         syncDialogFooter={
           <>
             <PapelizPillButton
-              pillButtonVariant="gray"
+              pillButtonVariant="dialog-cancel"
               onClick={() => {
                 setTypedSyncVaultPassphrase('')
                 setRepeatedSyncVaultPassphrase('')
@@ -282,7 +282,7 @@ export function PapelizSyncChangeEncryptionDialog({
       syncDialogFooter={
         changeEncryptionRunState.changeEncryptionRunKind === 'failed' ? (
           <>
-            <PapelizPillButton pillButtonVariant="gray" onClick={closePapelizSyncSetUpDialog}>
+            <PapelizPillButton pillButtonVariant="dialog-cancel" onClick={closePapelizSyncSetUpDialog}>
               Close
             </PapelizPillButton>
             {/* Trying again can't change how the vault is kept on disk. */}
@@ -293,7 +293,7 @@ export function PapelizSyncChangeEncryptionDialog({
             )}
           </>
         ) : (
-          <PapelizPillButton pillButtonVariant={isUploadDone ? 'primary' : 'gray'} disabled={isChangeEncryptionRunning} onClick={closePapelizSyncSetUpDialog}>
+          <PapelizPillButton pillButtonVariant={isUploadDone ? 'primary' : 'dialog-cancel'} disabled={isChangeEncryptionRunning} onClick={closePapelizSyncSetUpDialog}>
             {isUploadDone ? 'Done' : 'Close'}
           </PapelizPillButton>
         )

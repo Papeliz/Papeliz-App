@@ -12,10 +12,19 @@ const papelizInfoTipRoomNeededBelowPx = 220
 interface PapelizInfoTipProps {
   // The icon's accessible name, such as "About Temporary in Browser Storage".
   infoTipButtonLabel: string
-  infoTipTitle: string
-  // One short sentence each, shown as spaced points under the title.
+  // Left out where the words beside the icon already name it.
+  infoTipTitle?: string
+  // One short sentence each, shown as spaced points under the title; a lone line shows as a sentence, with no point.
   infoTipLines: readonly string[]
   infoTipButtonClassName?: string
+}
+
+// What screen readers hear: the title and each line, every one ending in a full stop, so a reader pauses between
+// lines that have none of their own ("250 GB storage", "100 synced vaults").
+export function describePapelizInfoTipForScreenReaders(infoTipTitle: string | undefined, infoTipLines: readonly string[]): string {
+  return [...(infoTipTitle === undefined ? [] : [infoTipTitle]), ...infoTipLines]
+    .map((infoTipSentence) => (/[.!?…]$/.test(infoTipSentence) ? infoTipSentence : `${infoTipSentence}.`))
+    .join(' ')
 }
 
 type PapelizInfoTipPlacement = { infoTipLeftPx: number } & ({ infoTipTopPx: number } | { infoTipBottomPx: number })
@@ -103,7 +112,7 @@ export function PapelizInfoTip({ infoTipButtonLabel, infoTipTitle, infoTipLines,
         <Info className="size-[13px]" aria-hidden="true" />
       </button>
       <span id={infoTipTextId} className="sr-only">
-        {`${infoTipTitle}. ${infoTipLines.join(' ')}`}
+        {describePapelizInfoTipForScreenReaders(infoTipTitle, infoTipLines)}
       </span>
       {isInfoTipShown &&
         createPortal(
@@ -117,14 +126,18 @@ export function PapelizInfoTip({ infoTipButtonLabel, infoTipTitle, infoTipLines,
             }}
             className="pointer-events-none fixed z-50 rounded-xl bg-papeliz-ink px-3.5 py-3 text-left font-normal whitespace-normal text-papeliz-surface shadow-papeliz-pop"
           >
-            <p className="text-[12.5px] leading-snug font-semibold">{infoTipTitle}</p>
-            <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-4 text-[12px] leading-[1.45] marker:text-papeliz-surface/50">
-              {infoTipLines.map((infoTipLine) => (
-                <li key={infoTipLine} className="pl-0.5 text-papeliz-surface/90">
-                  {infoTipLine}
-                </li>
-              ))}
-            </ul>
+            {infoTipTitle !== undefined && <p className="mb-2 text-[12.5px] leading-snug font-semibold">{infoTipTitle}</p>}
+            {infoTipLines.length === 1 ? (
+              <p className="text-[12px] leading-[1.45] text-papeliz-surface/90">{infoTipLines[0]}</p>
+            ) : (
+              <ul className="flex list-disc flex-col gap-1.5 pl-4 text-[12px] leading-[1.45] marker:text-papeliz-surface/50">
+                {infoTipLines.map((infoTipLine) => (
+                  <li key={infoTipLine} className="pl-0.5 text-papeliz-surface/90">
+                    {infoTipLine}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>,
           document.body,
         )}

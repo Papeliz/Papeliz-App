@@ -303,9 +303,10 @@ export function describePapelizSyncSignInFailure(syncSignInFailureMessage: strin
   return `Signing in didn’t finish: ${syncSignInFailureReason === undefined ? syncSignInFailureMessage : papelizSyncSignInFailureReasonWords[syncSignInFailureReason]}`
 }
 
-// Remove from Sync's own line, after its confirmation closed: which vault, and that it goes once signed in.
+// Remove from Sync's own line, in the ⓘ of its Confirm It's You box after its confirmation closed: which vault, and
+// that signing in again confirms it.
 export function describePapelizSyncVaultRemovalFreshSignInLine(syncVaultName: string): string {
-  return `Removing “${syncVaultName}” from Sync needs a sign-in from the last 10 minutes, so Papeliz knows it’s you. The sign-in page opens in a new tab, then it’s removed.`
+  return `To remove “${syncVaultName}”, confirm it’s you by signing in again. The sign-in page opens in a new tab.`
 }
 
 // Settings › Sync for an open vault encrypted on disk (papeliz-sync-vault-on-disk-encryption.ts): New

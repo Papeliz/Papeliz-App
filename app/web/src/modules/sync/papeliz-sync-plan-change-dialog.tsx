@@ -49,7 +49,7 @@ export function PapelizSyncPlanChangeDialog({ papelizSyncEngine, planChangeReadi
       syncDialogTitle={planChangeConfirmTitle}
       syncDialogFooter={
         <>
-          <PapelizPillButton pillButtonVariant="gray" disabled={isPlanChangeConfirming} onClick={onPlanChangeDialogClose}>
+          <PapelizPillButton pillButtonVariant="dialog-cancel" disabled={isPlanChangeConfirming} onClick={onPlanChangeDialogClose}>
             Cancel
           </PapelizPillButton>
           <PapelizPillButton pillButtonVariant="primary" disabled={isPlanChangeConfirming} onClick={() => void confirmPlanChange()}>

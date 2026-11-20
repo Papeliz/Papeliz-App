@@ -1231,7 +1231,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                   <PapelizWelcomeAction
                     WelcomeActionIcon={CloudDownload}
                     welcomeActionTitle="Synced Vaults"
-                    welcomeActionDescription="On all your devices."
+                    welcomeActionDescription="Across devices."
                     isWelcomeActionDisabled={isOpeningVault}
                     welcomeActionOffReasonText={syncedVaultsActionOffReasonText}
                     isWelcomeActionCurrent={isSyncedVaultsPageOnScreen}

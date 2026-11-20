@@ -15,7 +15,7 @@ import { openPapelizSyncNewTabFromClick, openPapelizSyncNewTabWhenAddressIsReady
 import { describePapelizSyncActionFailure, describePapelizSyncSignInFailure, pickNearestPapelizSyncStoragePlaceForThisDevice } from './papeliz-sync-screen-words'
 
 // Where Papeliz Sync's flows stand, outside any one screen, so closing the Settings gear midway
-// loses nothing: the subscribe flow (Choose a plan → storage place → sign in → checkout), a sign-in
+// loses nothing: the subscribe flow (Upgrade on a plan → storage place → sign in → checkout), a sign-in
 // whose tab the browser blocked, the set-up dialog and the note clash dialog. Requests for the gear on Sync are in
 // papeliz-sync-settings-gear-request-store.ts.
 
@@ -227,7 +227,7 @@ async function openPapelizSyncCheckoutFromClick(papelizSyncEngine: PapelizSyncEn
   })
 }
 
-// Choose on a plan. Signed in, checkout opens from this click; signed out, the storage place comes
+// Upgrade on a plan. Signed in, checkout opens from this click; signed out, the storage place comes
 // first, with the place nearest this device ticked.
 export function choosePapelizSyncPlan(papelizSyncEngine: PapelizSyncEngine, syncEngineSnapshot: PapelizSyncEngineSnapshot, syncChosenPlan: PapelizSyncChosenPlan): void {
   if (syncEngineSnapshot.syncSignIn.syncSignInKind === 'signed-in') {
