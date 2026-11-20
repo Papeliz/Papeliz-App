@@ -64,6 +64,14 @@ describe('each plan card’s action while Plus monthly is live', () => {
     expect(renderCardAction(createTestPlanOffer('pro', 'yearly'), { isSyncPlanChangeAsked: true })).toContain('>Checking…</button>')
   })
 
+  it('draws Upgrade as the solid-blue main action, and Downgrade and Keep Plan outlined', () => {
+    expect(renderCardAction(createTestPlanOffer('pro', 'monthly'))).toMatch(/class="[^"]*bg-papeliz-gradient-start[^"]*"[^>]*>Upgrade<\/button>/)
+    expect(renderCardAction(createTestPlanOffer('standard', 'yearly'))).toMatch(/class="[^"]*border-papeliz-line-strong[^"]*"[^>]*>Downgrade<\/button>/)
+    expect(renderCardAction(createTestPlanOffer('standard', 'yearly'))).not.toContain('bg-papeliz-gradient-start')
+    const syncWaitingPlanDowngrade = { nextSyncPlanName: 'standard', nextSyncBillingPeriod: 'monthly', syncPlanDowngradeAt: changeDay } as const
+    expect(renderCardAction(createTestPlanOffer('plus', 'monthly'), { syncWaitingPlanDowngrade })).not.toContain('bg-papeliz-gradient-start')
+  })
+
   it('marks the waiting downgrade’s card with its day, and offers Keep Plan on the current card', () => {
     const syncWaitingPlanDowngrade = { nextSyncPlanName: 'standard', nextSyncBillingPeriod: 'monthly', syncPlanDowngradeAt: changeDay } as const
     expect(renderCardAction(createTestPlanOffer('standard', 'monthly'), { syncWaitingPlanDowngrade })).toMatch(/>From [^<]+</)

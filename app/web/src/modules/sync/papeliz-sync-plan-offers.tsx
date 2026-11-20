@@ -33,7 +33,8 @@ import { findPapelizSyncPlanOffersFirstBillingPeriod, usePapelizSyncSettingsGear
 // Free is the blue card and every paid plan reads Upgrade. While a paid plan is live, every other card reads
 // Upgrade or Downgrade, which asks the service and then confirms before anything is charged
 // (papeliz-sync-plan-change-dialog.tsx); a downgrade waits for the end of the period already paid for, and the
-// line over the plans says when. The engine reads the plans from its own table, with no request, so they show
+// line over the plans says when. Upgrade is always the solid-blue main action; Downgrade, Keep Plan and Sign In are
+// outlined, and Current is a soft-blue pill. The engine reads the plans from its own table, with no request, so they show
 // at once, signed out or offline. The info icon by a plan's name shows its details (storage, synced vaults,
 // devices, the largest file, version history) on hover and keyboard focus. A plan picked on the website's
 // pricing page (in the address) is drawn picked, on its billing period, and scrolled to.
@@ -286,7 +287,7 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
                   />
                 ) : (
                   <PapelizPillButton
-                    pillButtonVariant={isPlanHighlighted ? 'primary' : 'line'}
+                    pillButtonVariant="primary"
                     pillButtonSize="small"
                     className={papelizSyncPlanCardPillWidthClassName}
                     aria-label={`Upgrade to ${syncPlanDisplayName}, billed ${syncPlanOffer.syncBillingPeriod}`}
@@ -357,7 +358,7 @@ export function PapelizSyncPlanChangeCardAction({
   const syncPlanChangeButtonLabel = isCurrentPaidPlanCard ? 'Keep Plan' : syncPlanChangeDirection === 'upgrade' ? 'Upgrade' : 'Downgrade'
   return (
     <PapelizPillButton
-      pillButtonVariant="line"
+      pillButtonVariant={syncPlanChangeButtonLabel === 'Upgrade' ? 'primary' : 'line'}
       pillButtonSize="small"
       className={papelizSyncPlanCardPillWidthClassName}
       aria-label={`${syncPlanChangeButtonLabel}: ${syncPlanDisplayName}, billed ${syncPlanOffer.syncBillingPeriod}`}
