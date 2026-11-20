@@ -30,6 +30,7 @@ import {
   describePapelizSyncWaitingForSyncNowWord,
   formatPapelizSyncByteSize,
   formatPapelizSyncFreePlanPrice,
+  papelizSyncPlanPriceDisplayLocale,
   groupPapelizSyncVaultHistoryVersionsByDay,
   introducePapelizSyncMissingFilesDialog,
   isPapelizSyncNotJustNowFailure,
@@ -214,6 +215,11 @@ describe('the plans', () => {
     expect(describePapelizSyncPlanPriceAndStorage('0.00 XTS', examplePaidPlanLimits)).toBe('0.00 XTS per month · 100 GB')
     expect(formatPapelizSyncFreePlanPrice('USD', 'en-US')).toBe('$0')
     expect(formatPapelizSyncFreePlanPrice('EUR', 'de-DE')).toMatch(/^0\s€$/)
+  })
+
+  it('writes Free the US way with no locale given, as the engine writes the paid plans: "$0", never "US$0" or "0 $US"', () => {
+    expect(papelizSyncPlanPriceDisplayLocale).toBe('en-US')
+    expect(formatPapelizSyncFreePlanPrice('USD')).toBe('$0')
   })
 })
 

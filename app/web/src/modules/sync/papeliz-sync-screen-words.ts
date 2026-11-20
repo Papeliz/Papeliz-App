@@ -156,10 +156,14 @@ export function describePapelizSyncPlanPriceAndStorage(syncDisplayPricePerMonth:
   return syncDisplayPricePerMonth === null ? syncStorageWords : `${syncDisplayPricePerMonth} per month · ${syncStorageWords}`
 }
 
-// Free's price, "$0", in the paid plans' currency and the reader's own number format, without cents, as the
-// engine writes a whole-dollar price.
-export function formatPapelizSyncFreePlanPrice(syncPriceCurrencyCode: string, displayLocales?: string | readonly string[]): string {
-  return new Intl.NumberFormat(displayLocales as string | string[] | undefined, {
+// Plan prices are written the US way in every browser ("$16", never "US$16" or "16 $US"), as the engine writes the
+// paid plans' (papelizSyncPriceDisplayLocale in the sync protocol's plan prices).
+export const papelizSyncPlanPriceDisplayLocale = 'en-US'
+
+// Free's price, "$0", in the paid plans' currency, without cents, as the engine writes a whole-dollar price; the US way
+// unless a caller passes other locales.
+export function formatPapelizSyncFreePlanPrice(syncPriceCurrencyCode: string, displayLocales: string | readonly string[] = papelizSyncPlanPriceDisplayLocale): string {
+  return new Intl.NumberFormat(displayLocales as string | string[], {
     style: 'currency',
     currency: syncPriceCurrencyCode,
     minimumFractionDigits: 0,
