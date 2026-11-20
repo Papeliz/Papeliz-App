@@ -148,23 +148,28 @@ describe('a plan card', () => {
     expect(planCardMarkup).not.toContain('billed yearly')
   })
 
-  it('keeps the price and storage line on one row under the name row, cut with an ellipsis and whole on hover if it can’t fit', () => {
+  it('keeps the price and storage line on one row under the name, cut with an ellipsis and whole on hover if it can’t fit', () => {
     const planCardMarkup = renderPlanCard(createElement(PapelizSyncCurrentPlanPill))
     const [, planCardLineClassName, planCardLineTitle] = /<p class="([^"]*)" title="([^"]*)">\$8 per month · 100 GB<\/p>/.exec(planCardMarkup) ?? []
     // truncate is nowrap, hidden overflow and an ellipsis: the line never takes a second row.
     expect(planCardLineClassName?.split(' ')).toContain('truncate')
+    expect(planCardLineClassName?.split(' ')).toContain('text-[12px]')
     expect(planCardLineTitle).toBe('$8 per month · 100 GB')
-    // The line sits after the row that holds the name and the pill, not beside the pill.
-    expect(planCardMarkup.indexOf('>Current</span>')).toBeLessThan(planCardMarkup.indexOf('>$8 per month · 100 GB</p>'))
-    // The name row is the pill's height, so every card is as tall with a pill as without.
-    expect(planCardMarkup).toMatch(/<div class="flex min-h-\[30px\] items-center gap-2">/)
   })
 
-  it('reads Current in a pill of the cards’ buttons’ own height and width', () => {
+  it('puts the name over its line as one block on the left, with the pill centered beside the block', () => {
+    const planCardMarkup = renderPlanCard(createElement(PapelizSyncCurrentPlanPill))
+    expect(planCardMarkup).toMatch(
+      /<div class="flex items-center gap-2\.5"><div class="min-w-0 flex-1"><div class="flex items-center"><p [^>]*>Sync Plus<\/p>.*<p class="mt-0\.5 truncate[^"]*" title="[^"]*">\$8 per month · 100 GB<\/p><\/div><span [^>]*>Current<\/span><\/div>/,
+    )
+  })
+
+  it('reads Current in a pill of the cards’ buttons’ one size, as tall as the name and its line', () => {
     const currentPlanPillMarkup = renderToStaticMarkup(createElement(PapelizSyncCurrentPlanPill))
     expect(currentPlanPillMarkup).toMatch(/^<span[^>]*>Current<\/span>$/)
-    expect(currentPlanPillMarkup).toContain('h-[30px]')
-    expect(currentPlanPillMarkup).toContain('min-w-[77px]')
+    expect(currentPlanPillMarkup).toContain('h-[34px]')
+    expect(currentPlanPillMarkup).toContain('w-[94px]')
+    expect(currentPlanPillMarkup).toContain('text-[14px]')
   })
 })
 

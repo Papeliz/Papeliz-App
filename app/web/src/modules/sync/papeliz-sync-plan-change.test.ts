@@ -55,21 +55,38 @@ function renderCardAction(
 }
 
 describe('each plan card’s action while Plus monthly is live', () => {
-  it('reads Current on Plus monthly, Upgrade above it and Downgrade below it, at the cards’ one pill width', () => {
+  it('reads Current on Plus monthly, Upgrade above it and Downgrade below it, at the cards’ one pill size', () => {
     expect(renderCardAction(createTestPlanOffer('plus', 'monthly'))).toBe('Current')
-    expect(renderCardAction(createTestPlanOffer('standard', 'yearly'))).toContain('min-w-[77px]')
+    for (const planOfferCardAction of [renderCardAction(createTestPlanOffer('standard', 'yearly')), renderCardAction(createTestPlanOffer('pro', 'monthly'))]) {
+      expect(planOfferCardAction).toContain('h-[34px]')
+      expect(planOfferCardAction).toContain('w-[94px]')
+    }
+    // Downgrade, the longest word, is a step smaller so it fits the one width; Upgrade keeps 14 px.
+    expect(renderCardAction(createTestPlanOffer('standard', 'yearly'))).toMatch(/class="[^"]*\btext-\[13px\][^"]*"[^>]*>Downgrade<\/button>/)
+    expect(renderCardAction(createTestPlanOffer('pro', 'monthly'))).toMatch(/class="[^"]*\btext-\[14px\][^"]*"[^>]*>Upgrade<\/button>/)
     expect(renderCardAction(createTestPlanOffer('plus', 'yearly'))).toContain('>Upgrade</button>')
     expect(renderCardAction(createTestPlanOffer('pro', 'monthly'))).toContain('>Upgrade</button>')
     expect(renderCardAction(createTestPlanOffer('standard', 'yearly'))).toContain('>Downgrade</button>')
     expect(renderCardAction(createTestPlanOffer('pro', 'yearly'), { isSyncPlanChangeAsked: true })).toContain('>Checking…</button>')
   })
 
-  it('draws Upgrade as the solid-blue main action, and Downgrade and Keep Plan outlined', () => {
+  it('draws Upgrade as the solid-blue main action, Downgrade as a soft-red pill built as Current is, and Keep Plan outlined', () => {
     expect(renderCardAction(createTestPlanOffer('pro', 'monthly'))).toMatch(/class="[^"]*bg-papeliz-gradient-start[^"]*"[^>]*>Upgrade<\/button>/)
-    expect(renderCardAction(createTestPlanOffer('standard', 'yearly'))).toMatch(/class="[^"]*border-papeliz-line-strong[^"]*"[^>]*>Downgrade<\/button>/)
+    const [, downgradeClassName] = /class="([^"]*)"[^>]*>Downgrade<\/button>/.exec(renderCardAction(createTestPlanOffer('standard', 'yearly'))) ?? []
+    const downgradeClassNames = downgradeClassName?.split(' ') ?? []
+    // A soft red ground, red text and a soft red edge, in place of the outline's grey edge and ink.
+    expect(downgradeClassNames).toContain('bg-papeliz-diff-removed')
+    expect(downgradeClassNames).toContain('text-papeliz-diff-removed-ink')
+    expect(downgradeClassNames).toContain('border-[color:color-mix(in_srgb,var(--color-papeliz-diff-removed-ink)_30%,var(--color-papeliz-surface))]')
+    expect(downgradeClassNames).not.toContain('border-papeliz-line-strong')
+    expect(downgradeClassNames).not.toContain('text-papeliz-ink')
+    expect(downgradeClassNames).not.toContain('hover:bg-papeliz-hover')
     expect(renderCardAction(createTestPlanOffer('standard', 'yearly'))).not.toContain('bg-papeliz-gradient-start')
     const syncWaitingPlanDowngrade = { nextSyncPlanName: 'standard', nextSyncBillingPeriod: 'monthly', syncPlanDowngradeAt: changeDay } as const
-    expect(renderCardAction(createTestPlanOffer('plus', 'monthly'), { syncWaitingPlanDowngrade })).not.toContain('bg-papeliz-gradient-start')
+    const keepPlanCardAction = renderCardAction(createTestPlanOffer('plus', 'monthly'), { syncWaitingPlanDowngrade })
+    expect(keepPlanCardAction).toMatch(/class="[^"]*border-papeliz-line-strong[^"]*"[^>]*>Keep Plan<\/button>/)
+    expect(keepPlanCardAction).not.toContain('bg-papeliz-gradient-start')
+    expect(keepPlanCardAction).not.toContain('bg-papeliz-diff-removed-ink')
   })
 
   it('marks the waiting downgrade’s card with its day, and offers Keep Plan on the current card', () => {

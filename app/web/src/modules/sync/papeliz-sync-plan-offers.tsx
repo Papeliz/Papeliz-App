@@ -29,15 +29,16 @@ import {
 } from './papeliz-sync-screen-words'
 import { findPapelizSyncPlanOffersFirstBillingPeriod, usePapelizSyncSettingsGearRequestStore } from './papeliz-sync-settings-gear-request-store'
 
-// The Sync page's Plans tab: Monthly | Yearly (Yearly chosen at first), then Free and each paid plan as a short card: its
-// name ("Sync Plus") with Sign In, Upgrade or "Current" on one row, and under it, across the whole card, its price for a
-// month and its storage ("$4 per month · 10 GB"), always on one row in any currency (cut with an ellipsis, its full
-// text on hover, if it ever can't fit). Every card is the same height, with or without a button. On Free,
-// Free is the blue card and every paid plan reads Upgrade. While a paid plan is live, every other card reads
-// Upgrade or Downgrade, which asks the service and then confirms before anything is charged
-// (papeliz-sync-plan-change-dialog.tsx); a downgrade waits for the end of the period already paid for, and the
-// line over the plans says when. Upgrade is always the solid-blue main action; Downgrade, Keep Plan and Sign In are
-// outlined, and Current is a soft-blue pill. The engine reads the plans from its own table, with no request, so they show
+// The Sync page's Plans tab: Monthly | Yearly (Yearly chosen at first), then Free and each paid plan as a short card:
+// on the left its name ("Sync Plus") over its price for a month and its storage ("$4 per month · 10 GB"), always on
+// one row in any currency (cut with an ellipsis, its full text on hover, if it ever can't fit); on the right, centered
+// beside them, Sign In, Upgrade or "Current", a pill as tall as the two lines. Every card is the same height, with or
+// without a pill, and every pill the same size. On Free, Free is the blue card and every paid plan reads Upgrade.
+// While a paid plan is live, every other card reads Upgrade or Downgrade, which asks the service and then confirms
+// before anything is charged (papeliz-sync-plan-change-dialog.tsx); a downgrade waits for the end of the period
+// already paid for, and the line over the plans says when. Upgrade is always the solid-blue main action; Current is a
+// soft-blue pill and Downgrade its soft-red counterpart; Keep Plan and Sign In are outlined. The engine reads the
+// plans from its own table, with no request, so they show
 // at once, signed out or offline. The info icon by a plan's name shows its details (storage, synced vaults,
 // devices, the largest file, version history) on hover and keyboard focus. A plan picked on the website's
 // pricing page (in the address) is drawn picked, on its billing period, and scrolled to.
@@ -50,17 +51,23 @@ type PapelizSyncPlanOffersState =
 // The plan drawn picked, in blue, when the address picked none and no paid plan is current.
 const papelizSyncDefaultHighlightedPlanName = 'plus'
 
-// The cards' pills (Current, Upgrade, Downgrade) share one width, Upgrade's own; a longer label keeps its words
-// and grows to fit them.
-const papelizSyncPlanCardPillWidthClassName = 'min-w-[77px]'
+// The cards' pills (Current, Upgrade, Downgrade, Keep Plan, Sign In) are one size: as tall as the name and its line
+// beside them, and one width. Downgrade, the longest word, is a step smaller so it fits that width.
+const papelizSyncPlanCardPillSizeClassName = 'h-[34px] w-[94px] px-2.5 text-[14px]'
+const papelizSyncPlanCardLongPillLabelClassName = 'text-[13px]'
+
+// Downgrade, Current's red counterpart: built as Current is (a soft ground, a soft edge, the color as its text), in
+// the red the app uses for what's taken away, in each theme's own shade. Hovered, its ground deepens a step.
+const papelizSyncPlanCardDowngradePillColorClassName =
+  'border-[color:color-mix(in_srgb,var(--color-papeliz-diff-removed-ink)_30%,var(--color-papeliz-surface))] bg-papeliz-diff-removed text-papeliz-diff-removed-ink hover:bg-[color:color-mix(in_srgb,var(--color-papeliz-diff-removed-ink)_18%,var(--color-papeliz-surface))]'
 
 // "Current", on the card of the plan the account is on: a pill the size of the cards' buttons, in the plan chip's blue.
 export function PapelizSyncCurrentPlanPill() {
   return (
     <span
       className={joinPapelizClassNames(
-        'inline-flex h-[30px] flex-none items-center justify-center rounded-full border border-papeliz-blue-line bg-papeliz-blue-soft px-3 text-[13px] font-medium whitespace-nowrap text-papeliz-blue',
-        papelizSyncPlanCardPillWidthClassName,
+        'inline-flex flex-none items-center justify-center rounded-full border border-papeliz-blue-line bg-papeliz-blue-soft font-medium whitespace-nowrap text-papeliz-blue',
+        papelizSyncPlanCardPillSizeClassName,
       )}
     >
       Current
@@ -90,28 +97,27 @@ export function PapelizSyncPlanCard({
   return (
     <li
       ref={syncPlanCardRef}
-      className={joinPapelizClassNames(
-        'rounded-xl border px-3 pt-1.5 pb-[7px]',
-        isSyncPlanCardHighlighted ? 'border-papeliz-blue bg-papeliz-blue-soft/60' : 'border-papeliz-line bg-papeliz-surface',
-      )}
+      className={joinPapelizClassNames('rounded-xl border px-3 py-2', isSyncPlanCardHighlighted ? 'border-papeliz-blue bg-papeliz-blue-soft/60' : 'border-papeliz-line bg-papeliz-surface')}
     >
-      {/* The name row is the buttons' height, so a card with no button is as tall as one with a button. */}
-      <div className="flex min-h-[30px] items-center gap-2">
-        <div className="flex min-w-0 flex-1 items-center">
-          <p className="text-[13px] leading-tight font-semibold">{syncPlanCardName}</p>
-          <PapelizInfoTip
-            infoTipButtonLabel={`About ${syncPlanCardName}`}
-            infoTipTitle={syncPlanCardName}
-            infoTipLines={syncPlanCardDetailLines}
-            infoTipButtonClassName="-my-0.5 ml-1"
-          />
+      {/* The name over its line, as one block as tall as the pill, and the pill centered beside it. */}
+      <div className="flex items-center gap-2.5">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center">
+            <p className="text-[13px] leading-tight font-semibold">{syncPlanCardName}</p>
+            <PapelizInfoTip
+              infoTipButtonLabel={`About ${syncPlanCardName}`}
+              infoTipTitle={syncPlanCardName}
+              infoTipLines={syncPlanCardDetailLines}
+              infoTipButtonClassName="-my-0.5 ml-1"
+            />
+          </div>
+          {/* One row whatever the currency: an ellipsis rather than a second row, the whole line on hover. */}
+          <p className="mt-0.5 truncate text-[12px] leading-4 text-papeliz-ink-muted" title={syncPlanCardPriceAndStorageLine}>
+            {syncPlanCardPriceAndStorageLine}
+          </p>
         </div>
         {syncPlanCardAction}
       </div>
-      {/* One row whatever the currency: the whole card's width, and an ellipsis rather than a second row. */}
-      <p className="-mt-0.5 truncate text-[12px] leading-4 text-papeliz-ink-muted" title={syncPlanCardPriceAndStorageLine}>
-        {syncPlanCardPriceAndStorageLine}
-      </p>
       {children}
     </li>
   )
@@ -252,7 +258,7 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
                   <PapelizPillButton
                     pillButtonVariant="line"
                     pillButtonSize="small"
-                    className={papelizSyncPlanCardPillWidthClassName}
+                    className={papelizSyncPlanCardPillSizeClassName}
                     aria-label={`Sign In for ${papelizSyncPlanDisplayNames.free}`}
                     disabled={syncSignInKind === 'waiting-for-sign-in-page'}
                     onClick={() => void startPapelizSyncSignInFromClick(papelizSyncEngine, null, 'sync-plan-offers')}
@@ -297,7 +303,7 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
                   <PapelizPillButton
                     pillButtonVariant="primary"
                     pillButtonSize="small"
-                    className={papelizSyncPlanCardPillWidthClassName}
+                    className={papelizSyncPlanCardPillSizeClassName}
                     aria-label={`Upgrade to ${syncPlanDisplayName}, billed ${syncPlanOffer.syncBillingPeriod}`}
                     onClick={() =>
                       choosePapelizSyncPlan(papelizSyncEngine, syncEngineSnapshot, { syncPlanName: syncPlanOffer.syncPlanName, syncBillingPeriod: syncPlanOffer.syncBillingPeriod })
@@ -368,7 +374,10 @@ export function PapelizSyncPlanChangeCardAction({
     <PapelizPillButton
       pillButtonVariant={syncPlanChangeButtonLabel === 'Upgrade' ? 'primary' : 'line'}
       pillButtonSize="small"
-      className={papelizSyncPlanCardPillWidthClassName}
+      className={joinPapelizClassNames(
+        papelizSyncPlanCardPillSizeClassName,
+        syncPlanChangeButtonLabel === 'Downgrade' && [papelizSyncPlanCardLongPillLabelClassName, papelizSyncPlanCardDowngradePillColorClassName],
+      )}
       aria-label={`${syncPlanChangeButtonLabel}: ${syncPlanDisplayName}, billed ${syncPlanOffer.syncBillingPeriod}`}
       disabled={isAnySyncPlanChangeAsked}
       onClick={onSyncPlanChangeAsk}
