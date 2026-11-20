@@ -142,11 +142,24 @@ export function describePapelizSyncOldVersionCount(syncOldVersionCount: number):
   return `${syncOldVersionCount.toLocaleString('en-US')} old ${syncOldVersionCount === 1 ? 'version' : 'versions'}`
 }
 
-// A plan card's one line: its synced vaults ("5 Vaults", "1 Vault") and Version History, which every
-// plan has. Storage and the rest are in the plan's tooltip.
-export function describePapelizSyncPlanCardLine(syncVisiblePlanLimits: PapelizSyncVisiblePlanLimits): string {
-  const { syncedVaultLimit } = syncVisiblePlanLimits
-  return `${syncedVaultLimit.toLocaleString('en-US')} ${syncedVaultLimit === 1 ? 'Vault' : 'Vaults'} · Version History`
+// A plan card's one line: its price for a month and its storage, what differs most between the plans:
+// "$4 per month · 10 GB". With no price known (a build without the engine), the storage alone. The rest is
+// in the plan's tooltip. The size keeps its number and unit together ("10 GB" never breaks between them) when a
+// long price wraps the line.
+export function describePapelizSyncPlanPriceAndStorage(syncDisplayPricePerMonth: string | null, syncVisiblePlanLimits: PapelizSyncVisiblePlanLimits): string {
+  const syncStorageWords = formatPapelizSyncByteSize(syncVisiblePlanLimits.syncStorageByteLimit).replace(' ', ' ')
+  return syncDisplayPricePerMonth === null ? syncStorageWords : `${syncDisplayPricePerMonth} per month · ${syncStorageWords}`
+}
+
+// Free's price, "$0", in the paid plans' currency and the reader's own number format, without cents, as the
+// engine writes a whole-dollar price.
+export function formatPapelizSyncFreePlanPrice(syncPriceCurrencyCode: string, displayLocales?: string | readonly string[]): string {
+  return new Intl.NumberFormat(displayLocales as string | string[] | undefined, {
+    style: 'currency',
+    currency: syncPriceCurrencyCode,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  }).format(0)
 }
 
 // "7 days", "2 weeks", "1 month", "12 months", as the help guide words a plan's version history.
@@ -156,25 +169,20 @@ function describePapelizSyncPlanHistoryLength(syncHistoryMonthCount: number, syn
   return `${syncHistoryDayCount} ${syncHistoryDayCount === 1 ? 'day' : 'days'}`
 }
 
-// A plan's tooltip, one point each: storage, synced vaults, devices, the largest file, and how long notes
-// and attachments keep their old versions, all from the plan's own limits.
+// A plan's tooltip, one short point each, none wrapping: storage, synced vaults, devices, the largest file,
+// and how long notes and attachments keep their old versions, all from the plan's own limits.
 export function describePapelizSyncPlanDetailLines(syncVisiblePlanLimits: PapelizSyncVisiblePlanLimits): string[] {
   const { syncStorageByteLimit, syncedVaultLimit, syncConnectedDeviceLimit, syncLargestFileByteLimit } = syncVisiblePlanLimits
   return [
-    `${formatPapelizSyncByteSize(syncStorageByteLimit)} of storage.`,
-    `${syncedVaultLimit.toLocaleString('en-US')} synced ${syncedVaultLimit === 1 ? 'vault' : 'vaults'}.`,
+    `${formatPapelizSyncByteSize(syncStorageByteLimit)} storage`,
+    `${syncedVaultLimit.toLocaleString('en-US')} synced ${syncedVaultLimit === 1 ? 'vault' : 'vaults'}`,
     syncConnectedDeviceLimit === papelizSyncUnlimitedConnectedDeviceLimit
-      ? 'Unlimited devices.'
-      : `Up to ${syncConnectedDeviceLimit.toLocaleString('en-US')} ${syncConnectedDeviceLimit === 1 ? 'device' : 'devices'}.`,
-    `Files up to ${formatPapelizSyncByteSize(syncLargestFileByteLimit)} each.`,
-    `Notes keep ${describePapelizSyncPlanHistoryLength(syncVisiblePlanLimits.syncNoteHistoryMonthCount, syncVisiblePlanLimits.syncNoteHistoryDayCount)} of version history.`,
-    `Attachments keep ${describePapelizSyncPlanHistoryLength(0, syncVisiblePlanLimits.syncAttachmentHistoryDayCount)} of version history.`,
+      ? 'Unlimited devices'
+      : `Up to ${syncConnectedDeviceLimit.toLocaleString('en-US')} ${syncConnectedDeviceLimit === 1 ? 'device' : 'devices'}`,
+    `${formatPapelizSyncByteSize(syncLargestFileByteLimit)} per file`,
+    `Notes: ${describePapelizSyncPlanHistoryLength(syncVisiblePlanLimits.syncNoteHistoryMonthCount, syncVisiblePlanLimits.syncNoteHistoryDayCount)} of history`,
+    `Attachments: ${describePapelizSyncPlanHistoryLength(0, syncVisiblePlanLimits.syncAttachmentHistoryDayCount)} of history`,
   ]
-}
-
-// The engine's formatted price for a month, shown as it is: "$5 a month", "$4 a month, billed yearly".
-export function describePapelizSyncPlanPrice(syncDisplayPricePerMonth: string, syncBillingPeriod: PapelizSyncBillingPeriod): string {
-  return syncBillingPeriod === 'monthly' ? `${syncDisplayPricePerMonth} a month` : `${syncDisplayPricePerMonth} a month, billed yearly`
 }
 
 // Plan changes for a live paid plan -------------------------------------------------------------------

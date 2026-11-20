@@ -6,7 +6,7 @@ import { PapelizSyncAccountBannedStep } from './papeliz-sync-account-banned-step
 import { createPapelizSyncFakeEngine } from './papeliz-sync-fake-engine'
 import { PapelizSyncFreshSignInStep } from './papeliz-sync-fresh-sign-in-step'
 import { describePapelizSyncVaultRemovalFreshSignInLine } from './papeliz-sync-screen-words'
-import { PapelizSyncPlanCard } from './papeliz-sync-plan-offers'
+import { PapelizSyncCurrentPlanPill, PapelizSyncPlanCard } from './papeliz-sync-plan-offers'
 import { isPapelizSyncSyncedVaultsPageFooterShown, isPapelizSyncSyncedVaultsPageSubtitleShown, PapelizSyncSyncedVaultsSignInStep } from './papeliz-sync-synced-vaults-page'
 import { PapelizSyncVaultSyncModeRow } from './papeliz-sync-vault-sync-mode-and-sync-now'
 
@@ -117,20 +117,29 @@ describe('a blocked sign-in tab', () => {
 })
 
 describe('a plan card', () => {
-  it('has an info icon by the plan’s name whose details screen readers get too, and no storage on its line', () => {
+  it('has an info icon by the plan’s name whose details screen readers get too, and one line of price and storage', () => {
     const planCardMarkup = renderToStaticMarkup(
       createElement(PapelizSyncPlanCard, {
         syncPlanCardName: 'Plus',
-        syncPlanCardPriceLine: '0.00 XTS a month, billed yearly',
-        syncPlanCardLimitLine: '20 Vaults · Version History',
-        syncPlanCardDetailLines: ['100 GB of storage.', '20 synced vaults.', 'Unlimited devices.'],
+        syncPlanCardPriceAndStorageLine: '$8 per month · 100 GB',
+        syncPlanCardDetailLines: ['100 GB storage', '20 synced vaults', 'Unlimited devices'],
         isSyncPlanCardHighlighted: true,
         syncPlanCardAction: null,
       }),
     )
     expect(planCardMarkup).toContain('aria-label="About Plus"')
-    expect(planCardMarkup).toContain('Plus plan. 100 GB of storage. 20 synced vaults. Unlimited devices.')
-    expect(planCardMarkup).toContain('>20 Vaults · Version History</p>')
+    expect(planCardMarkup).toContain('Plus plan. 100 GB storage 20 synced vaults Unlimited devices')
+    expect(planCardMarkup).toContain('>$8 per month · 100 GB</p>')
+    // The one line under the name: no "billed yearly" and no line of perks.
+    expect(planCardMarkup.match(/<p /g)).toHaveLength(2)
+    expect(planCardMarkup).not.toContain('billed yearly')
+  })
+
+  it('reads Current in a pill of the cards’ buttons’ own height and width', () => {
+    const currentPlanPillMarkup = renderToStaticMarkup(createElement(PapelizSyncCurrentPlanPill))
+    expect(currentPlanPillMarkup).toMatch(/^<span[^>]*>Current<\/span>$/)
+    expect(currentPlanPillMarkup).toContain('h-[30px]')
+    expect(currentPlanPillMarkup).toContain('min-w-[77px]')
   })
 })
 

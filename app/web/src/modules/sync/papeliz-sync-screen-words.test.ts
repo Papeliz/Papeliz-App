@@ -15,9 +15,8 @@ import {
   describePapelizSyncNoteVersionDetail,
   describePapelizSyncNotJustNowFailure,
   describePapelizSyncOldVersionCount,
-  describePapelizSyncPlanCardLine,
   describePapelizSyncPlanDetailLines,
-  describePapelizSyncPlanPrice,
+  describePapelizSyncPlanPriceAndStorage,
   describePapelizSyncStatusForStatusBar,
   describePapelizSyncStoragePlaceLine,
   describePapelizSyncVaultHistoryDay,
@@ -29,6 +28,7 @@ import {
   describePapelizSyncWaitingForSyncNowTitle,
   describePapelizSyncWaitingForSyncNowWord,
   formatPapelizSyncByteSize,
+  formatPapelizSyncFreePlanPrice,
   groupPapelizSyncVaultHistoryVersionsByDay,
   introducePapelizSyncMissingFilesDialog,
   isPapelizSyncNotJustNowFailure,
@@ -164,31 +164,34 @@ describe('the plans', () => {
     syncConnectedDeviceLimit: 2,
   }
 
-  it('puts the synced vaults on the card, with a capital V and no storage', () => {
-    expect(describePapelizSyncPlanCardLine(examplePaidPlanLimits)).toBe('5 Vaults · Version History')
-    expect(describePapelizSyncPlanCardLine(exampleFreePlanLimits)).toBe('1 Vault · Version History')
+  it('puts the price for a month and the storage on the card, with "per month" and no "billed yearly"', () => {
+    expect(describePapelizSyncPlanPriceAndStorage('$4', examplePaidPlanLimits)).toBe('$4 per month · 100 GB')
+    expect(describePapelizSyncPlanPriceAndStorage(formatPapelizSyncFreePlanPrice('USD', 'en-US'), exampleFreePlanLimits)).toBe('$0 per month · 10 MB')
+    // A build without the engine knows no price: the storage alone.
+    expect(describePapelizSyncPlanPriceAndStorage(null, exampleFreePlanLimits)).toBe('10 MB')
   })
 
-  it('lists the details in the plan’s tooltip, in decimal units, as the plans count them', () => {
+  it('lists the details in the plan’s tooltip, one short line each, in decimal units, as the plans count them', () => {
     expect(describePapelizSyncPlanDetailLines(examplePaidPlanLimits)).toEqual([
-      '100 GB of storage.',
-      '5 synced vaults.',
-      'Unlimited devices.',
-      'Files up to 1 GB each.',
-      'Notes keep 12 months of version history.',
-      'Attachments keep 2 weeks of version history.',
+      '100 GB storage',
+      '5 synced vaults',
+      'Unlimited devices',
+      '1 GB per file',
+      'Notes: 12 months of history',
+      'Attachments: 2 weeks of history',
     ])
+    expect(describePapelizSyncPlanDetailLines(exampleFreePlanLimits)).toContain('Up to 2 devices')
     expect(describePapelizSyncPlanDetailLines({ ...exampleFreePlanLimits, syncConnectedDeviceLimit: 1 })).toEqual([
-      '10 MB of storage.',
-      '1 synced vault.',
-      'Up to 1 device.',
-      'Files up to 5 MB each.',
-      'Notes keep 7 days of version history.',
-      'Attachments keep 7 days of version history.',
+      '10 MB storage',
+      '1 synced vault',
+      'Up to 1 device',
+      '5 MB per file',
+      'Notes: 7 days of history',
+      'Attachments: 7 days of history',
     ])
-    expect(describePapelizSyncPlanDetailLines({ ...examplePaidPlanLimits, syncNoteHistoryMonthCount: 1, syncNoteHistoryDayCount: 30 })).toContain(
-      'Notes keep 1 month of version history.',
-    )
+    expect(describePapelizSyncPlanDetailLines({ ...examplePaidPlanLimits, syncNoteHistoryMonthCount: 1, syncNoteHistoryDayCount: 30 })).toContain('Notes: 1 month of history')
+    // Short enough for one line each in the 288 px tip.
+    for (const planDetailLine of describePapelizSyncPlanDetailLines(examplePaidPlanLimits)) expect(planDetailLine.length).toBeLessThanOrEqual(32)
     expect(formatPapelizSyncByteSize(24.31e9)).toBe('24.3 GB')
     expect(formatPapelizSyncByteSize(512)).toBe('512 B')
   })
@@ -199,9 +202,10 @@ describe('the plans', () => {
     expect(describePapelizSyncFileCount(1482)).toBe('1,482 files')
   })
 
-  it('shows the price exactly as the engine gives it, with the period added', () => {
-    expect(describePapelizSyncPlanPrice('0.00 XTS', 'monthly')).toBe('0.00 XTS a month')
-    expect(describePapelizSyncPlanPrice('0.00 XTS', 'yearly')).toBe('0.00 XTS a month, billed yearly')
+  it('shows the price exactly as the engine gives it, and Free at 0 in the same currency, without cents', () => {
+    expect(describePapelizSyncPlanPriceAndStorage('0.00 XTS', examplePaidPlanLimits)).toBe('0.00 XTS per month · 100 GB')
+    expect(formatPapelizSyncFreePlanPrice('USD', 'en-US')).toBe('$0')
+    expect(formatPapelizSyncFreePlanPrice('EUR', 'de-DE')).toMatch(/^0\s€$/)
   })
 })
 

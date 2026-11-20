@@ -48,15 +48,16 @@ function renderCardAction(
       isSyncPlanChangeOpen,
       isSyncPlanChangeAsked,
       isAnySyncPlanChangeAsked: isSyncPlanChangeAsked,
-      currentPlanChip: 'Current Plan',
+      currentPlanPill: 'Current',
       onSyncPlanChangeAsk: () => undefined,
     }),
   )
 }
 
 describe('each plan card’s action while Plus monthly is live', () => {
-  it('reads Current Plan on Plus monthly, Upgrade above it and Downgrade below it', () => {
-    expect(renderCardAction(createTestPlanOffer('plus', 'monthly'))).toBe('Current Plan')
+  it('reads Current on Plus monthly, Upgrade above it and Downgrade below it, at the cards’ one pill width', () => {
+    expect(renderCardAction(createTestPlanOffer('plus', 'monthly'))).toBe('Current')
+    expect(renderCardAction(createTestPlanOffer('standard', 'yearly'))).toContain('min-w-[77px]')
     expect(renderCardAction(createTestPlanOffer('plus', 'yearly'))).toContain('>Upgrade</button>')
     expect(renderCardAction(createTestPlanOffer('pro', 'monthly'))).toContain('>Upgrade</button>')
     expect(renderCardAction(createTestPlanOffer('standard', 'yearly'))).toContain('>Downgrade</button>')
@@ -71,7 +72,7 @@ describe('each plan card’s action while Plus monthly is live', () => {
 
   it('offers no change while the subscription ends at its period’s end or retries a payment', () => {
     expect(renderCardAction(createTestPlanOffer('pro', 'monthly'), { isSyncPlanChangeOpen: false })).toBe('')
-    expect(renderCardAction(createTestPlanOffer('plus', 'monthly'), { isSyncPlanChangeOpen: false })).toBe('Current Plan')
+    expect(renderCardAction(createTestPlanOffer('plus', 'monthly'), { isSyncPlanChangeOpen: false })).toBe('Current')
   })
 })
 

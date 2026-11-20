@@ -49,7 +49,7 @@ import {
   readPapelizSyncAccountVaultPlace,
 } from './papeliz-sync-synced-vaults-section'
 import { readPapelizSyncSyncedVaultsPageStep } from './papeliz-sync-synced-vaults-page'
-import { describePapelizSyncPlanCardLine, describePapelizSyncPlanDetailLines } from './papeliz-sync-screen-words'
+import { describePapelizSyncPlanDetailLines, describePapelizSyncPlanPriceAndStorage } from './papeliz-sync-screen-words'
 
 // The screens' flows, run against the fake engine. The browser's new tabs are stood in for by a
 // fake `window.open` that records what each tab was sent to.
@@ -353,34 +353,34 @@ describe('the fake engine, as Turn on Sync and the Sync page drive it', () => {
     expect(planOffersOutcome.syncActionDoneValue).toHaveLength(6)
   })
 
-  it('puts each plan’s synced vaults on its card, and its other details in its tooltip, from its own limits', async () => {
+  it('puts each plan’s price and storage on its card, and its other details in its tooltip, from its own limits', async () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'signed-out' })
     const planOffersOutcome = await papelizSyncFakeEngine.listSyncPlanOffers()
     if (planOffersOutcome.syncActionOutcome !== 'done') throw new Error('The fake refused the plans')
     const yearlyPlusOffer = planOffersOutcome.syncActionDoneValue.find((syncPlanOffer) => syncPlanOffer.syncPlanName === 'plus' && syncPlanOffer.syncBillingPeriod === 'yearly')
     if (yearlyPlusOffer === undefined) throw new Error('The fake has no yearly Plus')
-    expect(describePapelizSyncPlanCardLine(yearlyPlusOffer.syncVisiblePlanLimits)).toBe('20 Vaults · Version History')
+    expect(describePapelizSyncPlanPriceAndStorage(yearlyPlusOffer.syncDisplayPricePerMonth, yearlyPlusOffer.syncVisiblePlanLimits)).toBe('0.00 XTS per month · 100 GB')
     expect(describePapelizSyncPlanDetailLines(yearlyPlusOffer.syncVisiblePlanLimits)).toEqual([
-      '100 GB of storage.',
-      '20 synced vaults.',
-      'Unlimited devices.',
-      'Files up to 1 GB each.',
-      'Notes keep 12 months of version history.',
-      'Attachments keep 2 weeks of version history.',
+      '100 GB storage',
+      '20 synced vaults',
+      'Unlimited devices',
+      '1 GB per file',
+      'Notes: 12 months of history',
+      'Attachments: 2 weeks of history',
     ])
     const freePlanLimits = papelizSyncFakeEngine.readSyncFreePlanLimits()
-    expect(describePapelizSyncPlanCardLine(freePlanLimits)).toBe('1 Vault · Version History')
+    expect(describePapelizSyncPlanPriceAndStorage(null, freePlanLimits)).toBe('10 MB')
     expect(describePapelizSyncPlanDetailLines(freePlanLimits)).toEqual([
-      '10 MB of storage.',
-      '1 synced vault.',
-      'Up to 2 devices.',
-      'Files up to 5 MB each.',
-      'Notes keep 7 days of version history.',
-      'Attachments keep 7 days of version history.',
+      '10 MB storage',
+      '1 synced vault',
+      'Up to 2 devices',
+      '5 MB per file',
+      'Notes: 7 days of history',
+      'Attachments: 7 days of history',
     ])
-    // Storage is in the tooltip only, never on a card's line.
+    // No card's line says "billed yearly": the Monthly | Yearly switch above the cards says it.
     for (const syncPlanOffer of planOffersOutcome.syncActionDoneValue) {
-      expect(describePapelizSyncPlanCardLine(syncPlanOffer.syncVisiblePlanLimits)).not.toMatch(/\b(KB|MB|GB|TB)\b/)
+      expect(describePapelizSyncPlanPriceAndStorage(syncPlanOffer.syncDisplayPricePerMonth, syncPlanOffer.syncVisiblePlanLimits)).not.toMatch(/billed|a month/)
     }
   })
 })

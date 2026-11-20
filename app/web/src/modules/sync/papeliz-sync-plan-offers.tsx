@@ -20,23 +20,23 @@ import { PapelizSyncPlanChangeDialog } from './papeliz-sync-plan-change-dialog'
 import {
   describePapelizSyncActionFailureNow,
   describePapelizSyncDay,
-  describePapelizSyncPlanCardLine,
   describePapelizSyncPlanDetailLines,
-  describePapelizSyncPlanPrice,
+  describePapelizSyncPlanPriceAndStorage,
   describePapelizSyncWaitingPlanDowngrade,
+  formatPapelizSyncFreePlanPrice,
   papelizSyncPlanDisplayNames,
 } from './papeliz-sync-screen-words'
 import { findPapelizSyncPlanOffersFirstBillingPeriod, usePapelizSyncSettingsGearRequestStore } from './papeliz-sync-settings-gear-request-store'
 
 // The Sync page's Plans tab: Monthly | Yearly (Yearly chosen at first), then Free and each paid plan as a short card (its name,
-// its price for a month, one line of what it holds) with Sign In, Choose or "Current Plan". While a paid
-// plan is live, every other card reads Upgrade or Downgrade, which asks the service and then confirms
-// before anything is charged (papeliz-sync-plan-change-dialog.tsx); a downgrade waits for the end of the
-// period already paid for, and the line over the plans says when. The engine
-// reads the plans from its own table, with no request, so they show at once, signed out or offline.
-// The info icon by a plan's name shows its details (storage, synced vaults, devices, the largest file,
-// version history) on hover and keyboard focus. A plan picked on the website's pricing page (in the
-// address) is drawn picked, on its billing period, and scrolled to.
+// then its price for a month and its storage, "$4 per month · 10 GB") with Sign In, Upgrade or "Current". On Free,
+// Free is the blue card and every paid plan reads Upgrade. While a paid plan is live, every other card reads
+// Upgrade or Downgrade, which asks the service and then confirms before anything is charged
+// (papeliz-sync-plan-change-dialog.tsx); a downgrade waits for the end of the period already paid for, and the
+// line over the plans says when. The engine reads the plans from its own table, with no request, so they show
+// at once, signed out or offline. The info icon by a plan's name shows its details (storage, synced vaults,
+// devices, the largest file, version history) on hover and keyboard focus. A plan picked on the website's
+// pricing page (in the address) is drawn picked, on its billing period, and scrolled to.
 
 type PapelizSyncPlanOffersState =
   | { planOffersStateKind: 'loading' }
@@ -46,10 +46,27 @@ type PapelizSyncPlanOffersState =
 // The plan drawn picked, in blue, when the address picked none and no paid plan is current.
 const papelizSyncDefaultHighlightedPlanName = 'plus'
 
+// The cards' pills (Current, Upgrade, Downgrade) share one width, Upgrade's own; a longer label keeps its words
+// and grows to fit them.
+const papelizSyncPlanCardPillWidthClassName = 'min-w-[77px]'
+
+// "Current", on the card of the plan the account is on: a pill the size of the cards' buttons, in the plan chip's blue.
+export function PapelizSyncCurrentPlanPill() {
+  return (
+    <span
+      className={joinPapelizClassNames(
+        'inline-flex h-[30px] flex-none items-center justify-center rounded-full border border-papeliz-blue-line bg-papeliz-blue-soft px-3 text-[13px] font-medium whitespace-nowrap text-papeliz-blue',
+        papelizSyncPlanCardPillWidthClassName,
+      )}
+    >
+      Current
+    </span>
+  )
+}
+
 export interface PapelizSyncPlanCardProps {
   syncPlanCardName: string
-  syncPlanCardPriceLine: string
-  syncPlanCardLimitLine: string
+  syncPlanCardPriceAndStorageLine: string
   syncPlanCardDetailLines: readonly string[]
   isSyncPlanCardHighlighted: boolean
   syncPlanCardAction: ReactNode
@@ -59,8 +76,7 @@ export interface PapelizSyncPlanCardProps {
 
 export function PapelizSyncPlanCard({
   syncPlanCardName,
-  syncPlanCardPriceLine,
-  syncPlanCardLimitLine,
+  syncPlanCardPriceAndStorageLine,
   syncPlanCardDetailLines,
   isSyncPlanCardHighlighted,
   syncPlanCardAction,
@@ -83,11 +99,10 @@ export function PapelizSyncPlanCard({
               infoTipButtonClassName="-my-0.5 ml-1"
             />
           </div>
-          <p className="text-[12px] text-papeliz-ink-muted">{syncPlanCardPriceLine}</p>
+          <p className="text-[12px] text-papeliz-ink-muted">{syncPlanCardPriceAndStorageLine}</p>
         </div>
         {syncPlanCardAction}
       </div>
-      <p className="mt-0.5 text-[11.5px] text-papeliz-ink-subtle">{syncPlanCardLimitLine}</p>
       {children}
     </li>
   )
@@ -127,7 +142,10 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
   const [syncPlanChangeReading, setSyncPlanChangeReading] = useState<PapelizSyncPlanChangeReading | null>(null)
   const [syncPlanChangeFailureWords, setSyncPlanChangeFailureWords] = useState<string | null>(null)
   const isSyncAccountOnFreePlan = syncAccount?.syncPlanName === 'free' && currentPaidSyncPlanName === null
-  const highlightedSyncPlanName = currentPaidSyncPlanName ?? syncPlanPickedFromAddress?.pickedSyncPlanName ?? papelizSyncDefaultHighlightedPlanName
+  // The blue card: the paid plan being paid for, else a plan the website picked, else Free for an account on Free,
+  // else Plus.
+  const highlightedSyncPlanName =
+    currentPaidSyncPlanName ?? syncPlanPickedFromAddress?.pickedSyncPlanName ?? (isSyncAccountOnFreePlan ? 'free' : papelizSyncDefaultHighlightedPlanName)
 
   // Asks the service what a change would do, charging and changing nothing, then shows the confirm.
   const askSyncPlanChange = async (syncPlanOffer: PapelizSyncPlanOfferReading) => {
@@ -181,7 +199,9 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
   if (planOffersState.planOffersStateKind === 'loading') return <PapelizSyncLoadingLine>Loading the plans…</PapelizSyncLoadingLine>
 
   const shownSyncPlanOffers = planOffersState.syncPlanOffers.filter((syncPlanOffer) => syncPlanOffer.syncBillingPeriod === chosenSyncBillingPeriod)
-  const currentPlanChip = <PapelizSyncChip syncChipTone="plan">Current Plan</PapelizSyncChip>
+  // Free at $0, in the paid plans' own currency; with no paid plan listed, its storage alone.
+  const syncPlanOffersCurrencyCode = planOffersState.syncPlanOffers[0]?.syncPriceCurrencyCode ?? null
+  const currentPlanPill = <PapelizSyncCurrentPlanPill />
   return (
     <div>
       <PapelizSlidingChoiceGroup<PapelizSyncBillingPeriod>
@@ -210,17 +230,20 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
         {/* Free, on both billing periods: no price and no checkout, since every account gets it at sign-in. */}
         <PapelizSyncPlanCard
           syncPlanCardName={papelizSyncPlanDisplayNames.free}
-          syncPlanCardPriceLine="No card needed"
-          syncPlanCardLimitLine={describePapelizSyncPlanCardLine(papelizSyncEngine.readSyncFreePlanLimits())}
+          syncPlanCardPriceAndStorageLine={describePapelizSyncPlanPriceAndStorage(
+            syncPlanOffersCurrencyCode === null ? null : formatPapelizSyncFreePlanPrice(syncPlanOffersCurrencyCode),
+            papelizSyncEngine.readSyncFreePlanLimits(),
+          )}
           syncPlanCardDetailLines={describePapelizSyncPlanDetailLines(papelizSyncEngine.readSyncFreePlanLimits())}
-          isSyncPlanCardHighlighted={false}
+          isSyncPlanCardHighlighted={currentPaidSyncPlanName === null && highlightedSyncPlanName === 'free'}
           syncPlanCardAction={
             isSyncAccountOnFreePlan
-              ? currentPlanChip
+              ? currentPlanPill
               : syncSignInKind !== 'signed-in' && (
                   <PapelizPillButton
                     pillButtonVariant="line"
                     pillButtonSize="small"
+                    className={papelizSyncPlanCardPillWidthClassName}
                     aria-label={`Sign In for ${papelizSyncPlanDisplayNames.free}`}
                     disabled={syncSignInKind === 'waiting-for-sign-in-page'}
                     onClick={() => void startPapelizSyncSignInFromClick(papelizSyncEngine, null, 'sync-plan-offers')}
@@ -243,8 +266,7 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
               key={`${syncPlanOffer.syncPlanName}-${syncPlanOffer.syncBillingPeriod}`}
               syncPlanCardRef={isPlanHighlighted ? pickedSyncPlanOfferRef : undefined}
               syncPlanCardName={syncPlanDisplayName}
-              syncPlanCardPriceLine={describePapelizSyncPlanPrice(syncPlanOffer.syncDisplayPricePerMonth, syncPlanOffer.syncBillingPeriod)}
-              syncPlanCardLimitLine={describePapelizSyncPlanCardLine(syncPlanOffer.syncVisiblePlanLimits)}
+              syncPlanCardPriceAndStorageLine={describePapelizSyncPlanPriceAndStorage(syncPlanOffer.syncDisplayPricePerMonth, syncPlanOffer.syncVisiblePlanLimits)}
               syncPlanCardDetailLines={describePapelizSyncPlanDetailLines(syncPlanOffer.syncVisiblePlanLimits)}
               isSyncPlanCardHighlighted={isPlanHighlighted}
               syncPlanCardAction={
@@ -259,19 +281,20 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
                     isSyncPlanChangeOpen={isSyncPlanChangeOpen}
                     isSyncPlanChangeAsked={askingSyncPlanOfferKey === `${syncPlanOffer.syncPlanName}-${syncPlanOffer.syncBillingPeriod}`}
                     isAnySyncPlanChangeAsked={askingSyncPlanOfferKey !== null}
-                    currentPlanChip={currentPlanChip}
+                    currentPlanPill={currentPlanPill}
                     onSyncPlanChangeAsk={() => void askSyncPlanChange(syncPlanOffer)}
                   />
                 ) : (
                   <PapelizPillButton
                     pillButtonVariant={isPlanHighlighted ? 'primary' : 'line'}
                     pillButtonSize="small"
-                    aria-label={`Choose ${syncPlanDisplayName}`}
+                    className={papelizSyncPlanCardPillWidthClassName}
+                    aria-label={`Upgrade to ${syncPlanDisplayName}, billed ${syncPlanOffer.syncBillingPeriod}`}
                     onClick={() =>
                       choosePapelizSyncPlan(papelizSyncEngine, syncEngineSnapshot, { syncPlanName: syncPlanOffer.syncPlanName, syncBillingPeriod: syncPlanOffer.syncBillingPeriod })
                     }
                   >
-                    Choose
+                    Upgrade
                   </PapelizPillButton>
                 )
               }
@@ -303,11 +326,11 @@ interface PapelizSyncPlanChangeCardActionProps {
   isSyncPlanChangeOpen: boolean
   isSyncPlanChangeAsked: boolean
   isAnySyncPlanChangeAsked: boolean
-  currentPlanChip: ReactNode
+  currentPlanPill: ReactNode
   onSyncPlanChangeAsk: () => void
 }
 
-// A card's action while a paid plan is live: Current Plan on its own card (Keep Plan while a downgrade
+// A card's action while a paid plan is live: Current on its own card (Keep Plan while a downgrade
 // waits), the waiting downgrade's own card with its day, and Upgrade or Downgrade on every other.
 export function PapelizSyncPlanChangeCardAction({
   syncPlanOffer,
@@ -319,7 +342,7 @@ export function PapelizSyncPlanChangeCardAction({
   isSyncPlanChangeOpen,
   isSyncPlanChangeAsked,
   isAnySyncPlanChangeAsked,
-  currentPlanChip,
+  currentPlanPill,
   onSyncPlanChangeAsk,
 }: PapelizSyncPlanChangeCardActionProps) {
   const [currentTime] = useState(() => Date.now())
@@ -328,7 +351,7 @@ export function PapelizSyncPlanChangeCardAction({
     syncWaitingPlanDowngrade.nextSyncPlanName === syncPlanOffer.syncPlanName &&
     syncWaitingPlanDowngrade.nextSyncBillingPeriod === syncPlanOffer.syncBillingPeriod
   if (isWaitingDowngradeCard) return <PapelizSyncChip syncChipTone="plan">From {describePapelizSyncDay(syncWaitingPlanDowngrade.syncPlanDowngradeAt, currentTime)}</PapelizSyncChip>
-  if (isCurrentPaidPlanCard && (syncWaitingPlanDowngrade === null || !isSyncPlanChangeOpen)) return currentPlanChip
+  if (isCurrentPaidPlanCard && (syncWaitingPlanDowngrade === null || !isSyncPlanChangeOpen)) return currentPlanPill
   if (!isSyncPlanChangeOpen) return null
   const syncPlanChangeDirection = readPapelizSyncPlanChangeDirection(currentPaidSyncPlanName, currentSyncBillingPeriod, syncPlanOffer.syncPlanName, syncPlanOffer.syncBillingPeriod)
   const syncPlanChangeButtonLabel = isCurrentPaidPlanCard ? 'Keep Plan' : syncPlanChangeDirection === 'upgrade' ? 'Upgrade' : 'Downgrade'
@@ -336,6 +359,7 @@ export function PapelizSyncPlanChangeCardAction({
     <PapelizPillButton
       pillButtonVariant="line"
       pillButtonSize="small"
+      className={papelizSyncPlanCardPillWidthClassName}
       aria-label={`${syncPlanChangeButtonLabel}: ${syncPlanDisplayName}, billed ${syncPlanOffer.syncBillingPeriod}`}
       disabled={isAnySyncPlanChangeAsked}
       onClick={onSyncPlanChangeAsk}
