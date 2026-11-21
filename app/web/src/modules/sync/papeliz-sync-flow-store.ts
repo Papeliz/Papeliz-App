@@ -76,8 +76,8 @@ interface PapelizSyncFlowState {
   // The clash the dialog shows, and the ones put off with Later (until Settle on the Sync page).
   shownSyncNoteClashId: string | null
   laterSyncNoteClashIds: readonly string[]
-  // The note whose Old Versions window is open, in its vault: the open note from the Sync page, or any
-  // note from its right-click menu.
+  // The note whose Version History window is open, in its vault: any note, from its menu in the file
+  // explorer.
   shownSyncOldVersionsVaultNote: PapelizSyncOldVersionsVaultNote | null
   // The open vault whose missing-files dialog shows, and the vaults put off with Not now (until the
   // status bar or the Sync page opens it again).

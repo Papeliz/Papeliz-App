@@ -12,7 +12,8 @@ test('Settings › Sync changes an End-to-end vault’s passphrase, after a wron
   await page.goto('/?papeliz-sync-fake-engine=locked')
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Sync', exact: true }).click()
-  await page.getByRole('button', { name: 'Change the Passphrase for “Travel journal”' }).click()
+  await page.getByRole('button', { name: 'Manage “Travel journal”' }).click()
+  await page.getByRole('menu', { name: 'Manage “Travel journal”' }).getByRole('menuitem', { name: 'Change Passphrase' }).click()
 
   const passphraseDialog = page.getByRole('dialog', { name: 'Change the Passphrase for “Travel journal”' })
   await expect(passphraseDialog).toContainText(

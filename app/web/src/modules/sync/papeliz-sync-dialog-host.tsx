@@ -19,7 +19,7 @@ interface PapelizSyncDialogHostProps {
 // Sync's dialogs, wherever their flow stands (papeliz-sync-flow-store.ts): the subscribe dialog, the
 // set-up dialog (or Change Encryption, which shares its place in the flow), the missing-files dialog (it opens by itself once when the open vault's files went
 // missing here), the clash dialog (it opens by itself for each new clash in the open vault) and a note's
-// Old Versions (from the Sync page, or from the note's right-click menu).
+// Version History (from the note's menu in the file explorer: a right-click, or its ⋯ button).
 export function PapelizSyncDialogHost({ isSyncDialogDrawnInPlace }: PapelizSyncDialogHostProps) {
   const syncEngineReading = usePapelizSyncEngineSnapshot()
   const syncSubscribeStep = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.syncSubscribeStep)
@@ -38,7 +38,7 @@ export function PapelizSyncDialogHost({ isSyncDialogDrawnInPlace }: PapelizSyncD
     if (syncEngineSnapshot !== null) followPapelizSyncSnapshotInFlows(syncEngineSnapshot)
   }, [syncEngineSnapshot])
 
-  // A note's Old Versions belongs to its vault: closing the vault closes the window, so it doesn't come
+  // A note's Version History belongs to its vault: closing the vault closes the window, so it doesn't come
   // back when the vault opens again.
   useEffect(() => {
     if (shownSyncOldVersionsVaultNote !== null && shownSyncOldVersionsVaultNote.papelizVaultId !== openVaultId) closePapelizSyncOldVersions()

@@ -1,7 +1,9 @@
-import { History, KeyRound, Lock, LockOpen, Trash2, TriangleAlert } from 'lucide-react'
+import { ChevronDown, History, KeyRound, Lock, LockOpen, Trash2, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
+import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
+import { PapelizPopoverMenu, type PapelizPopoverMenuItem, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import type { PapelizSyncAccountVaultReading, PapelizSyncActionOutcome, PapelizSyncEngine } from './papeliz-sync-engine-contract'
 import { openPapelizSyncSetUpDialog } from './papeliz-sync-flow-store'
@@ -15,12 +17,12 @@ import {
   formatPapelizSyncByteSize,
   papelizSyncForgottenVaultPassphraseWords,
   papelizSyncVaultEncryptionKindDisplayNames,
-  titlePapelizSyncVaultHistoryDialog,
 } from './papeliz-sync-screen-words'
 
 // The Sync page's "Synced vaults": every vault on the account, with its files, its size, its kind and
-// whether it's this vault or on this device, each with its Version History and Remove from Sync ("Remove" rather than
-// "Delete", as on the account page). Removing takes the synced copy and its old versions off the account; every device keeps its files and
+// whether it's this vault or on this device, each with a Manage menu, as on the account page: its Version History and
+// Remove from Sync ("Remove" rather than "Delete", as on the account page), and Unlock or Change Passphrase where they
+// apply. Removing takes the synced copy and its old versions off the account; every device keeps its files and
 // stops syncing that vault. The confirmation asks for the vault's name, as Delete in the Hidden list
 // does. Removing needs a sign-in from the last 10 minutes: when the service asks one, "Confirm It's You"
 // shows under the list, and the vault is removed once signed in again. Every End-to-end vault has Change passphrase, which also asks the current passphrase when
@@ -52,8 +54,22 @@ export function isPapelizSyncVaultLockedHere(accountVault: PapelizSyncAccountVau
 // Which of a synced vault's dialogs is open; the page opens Unlock too, from its locked notice.
 export type PapelizSyncAccountVaultDialogRequest = { accountVaultDialogKind: 'unlock' | 'delete'; papelizSyncVaultId: string }
 
-const papelizSyncVaultRowButtonClassName =
-  'grid size-7 flex-none place-items-center rounded-full border border-papeliz-line text-papeliz-ink-muted transition-colors disabled:opacity-50'
+// Each row's Manage menu, as on the account page: the row's own actions by name, and Remove from Sync last, in red.
+export const papelizSyncAccountVaultManageWords = {
+  manageButtonLabel: 'Manage',
+  unlockMenuItemLabel: 'Unlock on This Device',
+  versionHistoryMenuItemLabel: 'Version History',
+  changePassphraseMenuItemLabel: 'Change Passphrase',
+  removeMenuItemLabel: 'Remove from Sync',
+} as const
+
+// The Manage button's name, and its menu's, for one vault.
+export function describePapelizSyncAccountVaultManageButtonLabel(syncVaultName: string): string {
+  return `Manage “${syncVaultName}”`
+}
+
+// The menu hangs below its Manage button, its right edge near the button's: the shared menu's narrowest width.
+const papelizSyncManageMenuWidthPixels = 192
 
 interface PapelizSyncSyncedVaultsSectionProps {
   papelizSyncEngine: PapelizSyncEngine
@@ -85,6 +101,8 @@ export function PapelizSyncSyncedVaultsSection({
   const [syncVaultDeleteFailureWords, setSyncVaultDeleteFailureWords] = useState<string | null>(null)
   // The vault whose removal waits for a sign-in from the last 10 minutes.
   const [freshSignInAccountVault, setFreshSignInAccountVault] = useState<PapelizSyncAccountVaultReading | null>(null)
+  // The vault whose Manage menu is open, and where the menu hangs.
+  const [manageMenuRequest, setManageMenuRequest] = useState<{ papelizSyncVaultId: string; manageMenuPosition: PapelizPopoverMenuPosition } | null>(null)
 
   const accountVaults = accountVaultsOutcome?.syncActionOutcome === 'done' ? accountVaultsOutcome.syncActionDoneValue : []
   const accountVaultInDialog =
@@ -156,9 +174,8 @@ export function PapelizSyncSyncedVaultsSection({
           const isAccountVaultDeleting = deletingPapelizSyncVaultId === accountVault.papelizSyncVaultId
           const isAccountVaultEndToEnd = accountVault.syncVaultEncryptionKind === 'end-to-end'
           return (
-            // A long name takes two lines rather than being cut short. In the gear's column, a row with
-            // three buttons (Unlock, Change passphrase, Remove) has its buttons under the name, on the right;
-            // one or two still fit beside it.
+            // A long name takes two lines rather than being cut short. Manage sits beside the name, or under it on
+            // the right where the column is too narrow for both.
             <div key={accountVault.papelizSyncVaultId} className="flex min-h-11 flex-wrap items-center justify-end gap-x-2.5 gap-y-1.5 px-3 py-2">
               <div className="flex min-w-[min(100%,9rem)] flex-1 items-center gap-2.5">
                 <span aria-hidden="true" className="grid size-7 flex-none place-items-center rounded-lg bg-papeliz-blue-soft text-[13px] font-semibold text-papeliz-blue">
@@ -198,58 +215,24 @@ export function PapelizSyncSyncedVaultsSection({
                   </div>
                 </div>
               </div>
-              <div className="flex flex-none items-center gap-2.5">
-                {isPapelizSyncVaultLockedHere(accountVault) && (
-                  <button
-                    type="button"
-                    aria-label={`Unlock “${accountVaultName}” on This Device`}
-                    title={`Unlock “${accountVaultName}” on This Device`}
-                    disabled={deletingPapelizSyncVaultId !== null}
-                    onClick={() => openAccountVaultDialog('unlock', accountVault)}
-                    className={`${papelizSyncVaultRowButtonClassName} hover:border-papeliz-blue-line hover:bg-papeliz-blue-soft hover:text-papeliz-blue`}
-                  >
-                    <LockOpen className="size-3.5" aria-hidden="true" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label={titlePapelizSyncVaultHistoryDialog(accountVaultName)}
-                  title={titlePapelizSyncVaultHistoryDialog(accountVaultName)}
-                  disabled={deletingPapelizSyncVaultId !== null}
-                  onClick={() => onAccountVaultHistoryOpen(accountVault)}
-                  className={`${papelizSyncVaultRowButtonClassName} hover:border-papeliz-blue-line hover:bg-papeliz-blue-soft hover:text-papeliz-blue`}
-                >
-                  <History className="size-3.5" aria-hidden="true" />
-                </button>
-                {canPapelizSyncVaultPassphraseChange(accountVault) && (
-                  <button
-                    type="button"
-                    aria-label={`Change the Passphrase for “${accountVaultName}”`}
-                    title={`Change the Passphrase for “${accountVaultName}”`}
-                    disabled={deletingPapelizSyncVaultId !== null}
-                    onClick={() =>
-                      openPapelizSyncSetUpDialog({
-                        syncSetUpDialogKind: 'change-vault-passphrase',
-                        papelizSyncVaultId: accountVault.papelizSyncVaultId,
-                        syncVaultName: accountVaultName,
-                      })
-                    }
-                    className={`${papelizSyncVaultRowButtonClassName} hover:border-papeliz-blue-line hover:bg-papeliz-blue-soft hover:text-papeliz-blue`}
-                  >
-                    <KeyRound className="size-3.5" aria-hidden="true" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label={`Remove “${accountVaultName}” from Sync`}
-                  title={`Remove “${accountVaultName}” from Sync`}
-                  disabled={deletingPapelizSyncVaultId !== null || freshSignInAccountVault !== null}
-                  onClick={() => openAccountVaultDialog('delete', accountVault)}
-                  className={`${papelizSyncVaultRowButtonClassName} hover:border-papeliz-diff-removed-ink/40 hover:bg-papeliz-diff-removed hover:text-papeliz-diff-removed-ink focus-visible:text-papeliz-diff-removed-ink`}
-                >
-                  {isAccountVaultDeleting ? <PapelizLoadingRing /> : <Trash2 className="size-3.5" aria-hidden="true" />}
-                </button>
-              </div>
+              <PapelizPillButton
+                pillButtonVariant="line"
+                pillButtonSize="small"
+                aria-label={describePapelizSyncAccountVaultManageButtonLabel(accountVaultName)}
+                aria-haspopup="menu"
+                aria-expanded={manageMenuRequest?.papelizSyncVaultId === accountVault.papelizSyncVaultId}
+                disabled={deletingPapelizSyncVaultId !== null}
+                onClick={(clickEvent) => {
+                  const manageButtonRect = clickEvent.currentTarget.getBoundingClientRect()
+                  setManageMenuRequest({
+                    papelizSyncVaultId: accountVault.papelizSyncVaultId,
+                    manageMenuPosition: { menuAnchorLeft: manageButtonRect.right - papelizSyncManageMenuWidthPixels, menuAnchorTop: manageButtonRect.bottom + 4 },
+                  })
+                }}
+              >
+                {papelizSyncAccountVaultManageWords.manageButtonLabel}
+                {isAccountVaultDeleting ? <PapelizLoadingRing /> : <ChevronDown className="size-3.5" aria-hidden="true" />}
+              </PapelizPillButton>
             </div>
           )
         })}
@@ -257,10 +240,59 @@ export function PapelizSyncSyncedVaultsSection({
     )
   }
 
+  // A Manage menu's items: Unlock while it's locked here, Version History, Change Passphrase for an End-to-end vault,
+  // then Remove from Sync, which waits while another removal asks "Confirm It's You".
+  const manageMenuAccountVault = manageMenuRequest === null ? undefined : accountVaults.find((accountVault) => accountVault.papelizSyncVaultId === manageMenuRequest.papelizSyncVaultId)
+  const listAccountVaultManageMenuItems = (accountVault: PapelizSyncAccountVaultReading): PapelizPopoverMenuItem[] => [
+    ...(isPapelizSyncVaultLockedHere(accountVault)
+      ? [
+          {
+            menuItemKey: 'unlock',
+            menuItemLabel: papelizSyncAccountVaultManageWords.unlockMenuItemLabel,
+            MenuItemIcon: LockOpen,
+            onMenuItemSelect: () => openAccountVaultDialog('unlock', accountVault),
+          },
+        ]
+      : []),
+    {
+      menuItemKey: 'version-history',
+      menuItemLabel: papelizSyncAccountVaultManageWords.versionHistoryMenuItemLabel,
+      MenuItemIcon: History,
+      onMenuItemSelect: () => onAccountVaultHistoryOpen(accountVault),
+    },
+    ...(canPapelizSyncVaultPassphraseChange(accountVault)
+      ? [
+          {
+            menuItemKey: 'change-passphrase',
+            menuItemLabel: papelizSyncAccountVaultManageWords.changePassphraseMenuItemLabel,
+            MenuItemIcon: KeyRound,
+            onMenuItemSelect: () =>
+              openPapelizSyncSetUpDialog({ syncSetUpDialogKind: 'change-vault-passphrase', papelizSyncVaultId: accountVault.papelizSyncVaultId, syncVaultName: accountVault.syncVaultName }),
+          },
+        ]
+      : []),
+    {
+      menuItemKey: 'remove-from-sync',
+      menuItemLabel: papelizSyncAccountVaultManageWords.removeMenuItemLabel,
+      MenuItemIcon: Trash2,
+      isDangerousMenuItem: true,
+      isMenuItemDisabled: freshSignInAccountVault !== null,
+      onMenuItemSelect: () => openAccountVaultDialog('delete', accountVault),
+    },
+  ]
+
   return (
     <>
       <PapelizSyncPageLabel>Synced Vaults</PapelizSyncPageLabel>
       {syncedVaultsBody}
+      {manageMenuRequest !== null && manageMenuAccountVault !== undefined && (
+        <PapelizPopoverMenu
+          menuLabel={describePapelizSyncAccountVaultManageButtonLabel(manageMenuAccountVault.syncVaultName)}
+          menuPosition={manageMenuRequest.manageMenuPosition}
+          menuItems={listAccountVaultManageMenuItems(manageMenuAccountVault)}
+          onMenuClose={() => setManageMenuRequest(null)}
+        />
+      )}
       {syncVaultDeleteFailureWords !== null && <PapelizSyncFailureLine className="mt-2">{syncVaultDeleteFailureWords}</PapelizSyncFailureLine>}
       {freshSignInAccountVault !== null && (
         <PapelizSyncFreshSignInStep

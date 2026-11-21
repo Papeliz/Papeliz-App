@@ -3,6 +3,8 @@ import { expect, test, type Page } from '@playwright/test'
 // The Sync page on the development fake engine, with a browser vault synced here:
 // - its foot holds Free Up Space and Pause on This Device, both outlined, and no button for a note's history, which
 //   opens from the note's ⋯ menu in the file explorer as "Version History";
+// - each synced vault's row has one Manage button, whose menu names the row's actions, Remove from Sync last;
+// - the settings panel reaches down to the status bar;
 // - Free Up Space opened from a vault's Version History goes back there and says what it freed;
 // - Sync Now shows only where a press can sync: not while paused on this device;
 // - storage full and an ended plan say it in short words, each with its buttons.
@@ -30,7 +32,8 @@ test('the Sync page’s foot, and Free Up Space from Version History going back 
   await expect(page.getByRole('button', { name: 'Free Up Space', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Old Versions', exact: true })).toHaveCount(0)
 
-  await page.getByRole('button', { name: 'Version History of “Field Notes”' }).click()
+  await page.getByRole('button', { name: 'Manage “Field Notes”' }).click()
+  await page.getByRole('menu', { name: 'Manage “Field Notes”' }).getByRole('menuitem', { name: 'Version History' }).click()
   const vaultHistoryDialog = page.getByRole('dialog', { name: 'Version History of “Field Notes”' })
   await expect(vaultHistoryDialog).toContainText('Restore puts the whole vault back as it was then, on every device.')
   await vaultHistoryDialog.getByRole('button', { name: 'Free Up Space' }).click()
@@ -74,4 +77,28 @@ test('an ended plan says what happens to the synced copy, and See Plans opens th
   await expect(page.getByRole('button', { name: 'Sync “Field Notes” now' })).toHaveCount(0)
   await endedPlanNotice.getByRole('button', { name: 'See Plans' }).click()
   await expect(page.getByRole('tab', { name: 'Plans' })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('each synced vault’s row has one Manage button, whose menu names its actions and Esc closes only the menu', async ({ page }) => {
+  await page.goto('/?papeliz-sync-fake-engine=locked')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Sync', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Manage “Travel journal”' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove “Travel journal” from Sync' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Manage “Travel journal”' }).click()
+  const manageMenu = page.getByRole('menu', { name: 'Manage “Travel journal”' })
+  await expect(manageMenu.getByRole('menuitem')).toHaveText(['Version History', 'Change Passphrase', 'Remove from Sync'])
+  await page.keyboard.press('Escape')
+  await expect(manageMenu).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+  await page.getByRole('button', { name: 'Manage “Travel journal”' }).click()
+  await page.getByRole('menu', { name: 'Manage “Travel journal”' }).getByRole('menuitem', { name: 'Remove from Sync' }).click()
+  await expect(page.getByRole('dialog', { name: /Remove “Travel journal” from Sync/ })).toBeVisible()
+})
+
+test('the settings panel reaches down to the status bar', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'on')
+  const settingsPanelBox = await page.getByRole('dialog', { name: 'Settings' }).boundingBox()
+  const statusBarBox = await page.locator('footer').last().boundingBox()
+  expect(Math.round((statusBarBox?.y ?? 0) - ((settingsPanelBox?.y ?? 0) + (settingsPanelBox?.height ?? 0)))).toBe(8)
 })

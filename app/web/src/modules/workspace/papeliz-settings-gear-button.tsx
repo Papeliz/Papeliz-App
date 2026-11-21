@@ -70,15 +70,31 @@ function PapelizSettingsGearListLine() {
   return <div role="separator" className="mx-1.5 my-1 h-px flex-none bg-papeliz-line" />
 }
 
-// The panel's one height, whichever page shows: the whole list fits, and a longer page (Sync, Export)
-// scrolls inside it. A short window takes what room there is below the gear.
-const papelizSettingsGearPanelHeightPixels = 520
+// The panel's one height, whichever page shows: it reaches down to the status bar (or the window's foot where there is
+// none, as on the start page), keeping this far from it, and a longer page (Sync, Export) scrolls inside it.
+const papelizSettingsGearPanelBottomGapPixels = 8
+
+interface PapelizSettingsGearPanelAnchor {
+  anchorRight: number
+  anchorTop: number
+  // How far the panel stops above the window's foot: the status bar's height, if there is one, and the gap.
+  anchorBottomGap: number
+}
 
 // The panel hangs below the gear, its right edge in line with the gear's (or More's, when the top bar
-// has folded the gear into it).
-function measureSettingsGearPanelAnchor(settingsGearButtonElement: HTMLElement): { anchorRight: number; anchorTop: number } {
+// has folded the gear into it), and reaches the status bar: the footer along the window's foot.
+function measureSettingsGearPanelAnchor(settingsGearButtonElement: HTMLElement): PapelizSettingsGearPanelAnchor {
   const settingsGearButtonRect = findPapelizTopbarPanelAnchorElement(settingsGearButtonElement).getBoundingClientRect()
-  return { anchorRight: window.innerWidth - settingsGearButtonRect.right, anchorTop: settingsGearButtonRect.bottom + 6 }
+  const statusBarElement = [...document.querySelectorAll('footer')].find((footerElement) => {
+    const footerRect = footerElement.getBoundingClientRect()
+    return footerRect.height > 0 && footerRect.bottom >= window.innerHeight - 1
+  })
+  const statusBarHeight = statusBarElement === undefined ? 0 : window.innerHeight - statusBarElement.getBoundingClientRect().top
+  return {
+    anchorRight: window.innerWidth - settingsGearButtonRect.right,
+    anchorTop: settingsGearButtonRect.bottom + 6,
+    anchorBottomGap: statusBarHeight + papelizSettingsGearPanelBottomGapPixels,
+  }
 }
 
 interface PapelizSettingsGearButtonProps {
@@ -97,7 +113,7 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
   const setVaultCloseConfirmationShown = usePapelizWorkspaceStore((workspaceState) => workspaceState.setVaultCloseConfirmationShown)
   const lockOpenEndToEndVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.lockOpenEndToEndVault)
   const isOpenVaultEndToEnd = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault !== null && isPapelizEndToEndVaultAdapter(workspaceState.openVault.papelizVaultAdapter))
-  const [settingsGearPanelAnchor, setSettingsGearPanelAnchor] = useState<{ anchorRight: number; anchorTop: number } | null>(null)
+  const [settingsGearPanelAnchor, setSettingsGearPanelAnchor] = useState<PapelizSettingsGearPanelAnchor | null>(null)
   const [chosenSettingsGearPage, setChosenSettingsGearPage] = useState<PapelizSettingsGearPage>('accessibility')
   // Phones only: a page is open over the list.
   const [isSettingsGearPageOpenOnPhone, setIsSettingsGearPageOpenOnPhone] = useState(false)
@@ -358,7 +374,7 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
               // panel off the left.
               right: `max(8px, min(${settingsGearPanelAnchor.anchorRight}px, calc(100vw - ${isSettingsGearSideBySide ? '474px' : 'min(360px, 100vw - 16px)'} - 8px)))`,
               top: settingsGearPanelAnchor.anchorTop,
-              height: `min(${papelizSettingsGearPanelHeightPixels}px, calc(100dvh - ${settingsGearPanelAnchor.anchorTop + 8}px))`,
+              height: `calc(100dvh - ${settingsGearPanelAnchor.anchorTop + settingsGearPanelAnchor.anchorBottomGap}px)`,
             }}
           >
             {isSettingsGearSideBySide ? (

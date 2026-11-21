@@ -6,7 +6,7 @@ import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links
 import { PapelizSyncAccountBannedStep } from './papeliz-sync-account-banned-step'
 import { createPapelizSyncFakeEngine } from './papeliz-sync-fake-engine'
 import { PapelizSyncFreshSignInStep } from './papeliz-sync-fresh-sign-in-step'
-import { PapelizSyncDialogFrame } from './papeliz-sync-page-parts'
+import { PapelizSyncDialogFrame, PapelizSyncDialogSteps } from './papeliz-sync-page-parts'
 import { describePapelizSyncVaultRemovalFreshSignInLine } from './papeliz-sync-screen-words'
 import { PapelizSyncCurrentPlanPill, PapelizSyncPlanCard } from './papeliz-sync-plan-offers'
 import { isPapelizSyncSyncedVaultsPageFooterShown, isPapelizSyncSyncedVaultsPageSubtitleShown, PapelizSyncSyncedVaultsSignInStep } from './papeliz-sync-synced-vaults-page'
@@ -131,6 +131,15 @@ describe('"Confirm It’s You" before an action that needs a recent sign-in', ()
     // Not Now and Sign In Again wear the matched pair: an outline in the ink color at 35%, and the darker-blue edge.
     expect(vaultRemovalStepMarkup).toMatch(/<button[^>]*class="[^"]*border-papeliz-ink\/35[^"]*"[^>]*>Not Now<\/button>/)
     expect(vaultRemovalStepMarkup).toMatch(/<button[^>]*class="[^"]*border-\[color-mix\(in_srgb,var\(--color-papeliz-gradient-start\)_72%,black\)\][^"]*"[^>]*>Sign In Again<\/button>/)
+  })
+})
+
+describe('a Sync dialog’s steps line', () => {
+  it('draws a done step in the green leaned toward the text color, so it reads in both themes, and the current one in blue', () => {
+    const stepsMarkup = renderToStaticMarkup(createElement(PapelizSyncDialogSteps, { syncDialogStepLabels: ['End-to-end', 'Passphrase', 'Re-Sync'], currentSyncDialogStepIndex: 1 }))
+    expect(stepsMarkup).toContain('<span class="text-[color-mix(in_srgb,var(--color-papeliz-ok)_85%,var(--color-papeliz-ink))]">✓ End-to-end</span>')
+    expect(stepsMarkup).toContain('<span class="text-papeliz-blue">2 Passphrase</span>')
+    expect(stepsMarkup).not.toContain('text-papeliz-ok')
   })
 })
 

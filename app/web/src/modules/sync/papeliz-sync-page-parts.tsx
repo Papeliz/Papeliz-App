@@ -281,7 +281,9 @@ export function PapelizSyncDialogFrame({
   return isSyncDialogDrawnInPlace ? syncDialog : createPortal(syncDialog, document.body)
 }
 
-// The set-up dialog's steps: done, this one, still to come.
+// The set-up dialog's steps: done, this one, still to come. A done step's green leans toward the text color, so it
+// reads at 4.5:1 or more on the blue box and on the dialog's own ground in both themes (darker in light, lighter in
+// dark).
 export function PapelizSyncDialogSteps({ syncDialogStepLabels, currentSyncDialogStepIndex }: { syncDialogStepLabels: readonly string[]; currentSyncDialogStepIndex: number }) {
   return (
     <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] font-semibold text-papeliz-ink-subtle" aria-label="Steps">
@@ -290,7 +292,7 @@ export function PapelizSyncDialogSteps({ syncDialogStepLabels, currentSyncDialog
           {syncDialogStepIndex > 0 && <span aria-hidden="true" className="h-px w-3 bg-papeliz-line-strong" />}
           <span
             className={joinPapelizClassNames(
-              syncDialogStepIndex < currentSyncDialogStepIndex && 'text-papeliz-ok',
+              syncDialogStepIndex < currentSyncDialogStepIndex && 'text-[color-mix(in_srgb,var(--color-papeliz-ok)_85%,var(--color-papeliz-ink))]',
               syncDialogStepIndex === currentSyncDialogStepIndex && 'text-papeliz-blue',
             )}
           >
