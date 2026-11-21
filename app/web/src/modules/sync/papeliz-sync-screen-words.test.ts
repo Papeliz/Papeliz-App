@@ -7,6 +7,7 @@ import {
   describePapelizSyncCopyKeptUntilClause,
   describePapelizSyncDay,
   describePapelizSyncDeletedCopyLineDetail,
+  describePapelizSyncEndedPlanNoticeDetail,
   describePapelizSyncHeldCopyPhrase,
   describePapelizSyncFileCount,
   describePapelizSyncMissingFilesNotice,
@@ -45,8 +46,11 @@ import {
   isPapelizSyncWaitingSyncingSoon,
   papelizSyncAccountBannedWords,
   papelizSyncDeletedCopyLineTitle,
+  papelizSyncEndedPlanNoticeTitle,
   papelizSyncForgottenVaultPassphraseWords,
   papelizSyncMissingFilesDialogWords,
+  papelizSyncNoteOldVersionsWords,
+  papelizSyncStorageFullNoticeWords,
   papelizSyncStoragePlaceDescriptions,
   papelizSyncSyncingSoonTitle,
   papelizSyncSyncingSoonWord,
@@ -66,6 +70,7 @@ import {
   readPapelizSyncVaultHistoryDeletedBeforeTime,
   titlePapelizSyncMissingFilesDeleteConfirm,
   titlePapelizSyncMissingFilesDialog,
+  titlePapelizSyncNoteOldVersionsDialog,
   titlePapelizSyncVaultHistoryDialog,
   readPapelizSyncDeletedCopyAt,
 } from './papeliz-sync-screen-words'
@@ -596,6 +601,11 @@ describe('Vault version history', () => {
 })
 
 describe('A note’s old versions', () => {
+  it('titles its window Version History, as the vault’s, with Current on the newest version', () => {
+    expect(titlePapelizSyncNoteOldVersionsDialog('Untitled')).toBe('Version History of “Untitled”')
+    expect(papelizSyncNoteOldVersionsWords.currentVersionBadge).toBe('Current')
+  })
+
   it('says where each version came from and its size', () => {
     expect(describePapelizSyncNoteVersionDetail('Phone', false, 2048)).toBe('On Phone · 2 KB')
     expect(describePapelizSyncNoteVersionDetail(null, false, 1024)).toBe('On a device · 1 KB')
@@ -663,6 +673,31 @@ describe('an ended plan’s synced copy', () => {
     expect(describePapelizSyncCopyKeptUntilClause(null, testCurrentTime)).toBe('')
     expect(describePapelizSyncHeldCopyPhrase(deletionTime, testCurrentTime)).toBe(`The synced copy is kept until ${describePapelizSyncDay(deletionTime, testCurrentTime)}, then deleted`)
     expect(describePapelizSyncHeldCopyPhrase(null, testCurrentTime)).toBe('The synced copy is kept for a while, then deleted')
+  })
+
+  it('says the Sync page’s ended-plan notice in the account page’s words, with no subscribe-again sentence', () => {
+    const readOnlyUntil = testCurrentTime + 28 * 86_400_000
+    const readOnlyDay = describePapelizSyncDay(readOnlyUntil, testCurrentTime)
+    const deletionDay = describePapelizSyncDay(deletionTime, testCurrentTime)
+    expect(papelizSyncEndedPlanNoticeTitle).toBe('Your subscription ended.')
+    expect(
+      describePapelizSyncEndedPlanNoticeDetail({ syncSubscriptionState: 'ended-read-only', syncReadOnlyUntil: readOnlyUntil, syncSyncedCopyDeletedAt: deletionTime }, testCurrentTime),
+    ).toBe(` Your synced copy is read-only until ${readOnlyDay}, then kept until ${deletionDay}. The notes on your devices are untouched.`)
+    expect(describePapelizSyncEndedPlanNoticeDetail({ syncSubscriptionState: 'ended-read-only', syncReadOnlyUntil: null, syncSyncedCopyDeletedAt: null }, testCurrentTime)).toBe(
+      ' Your synced copy is read-only. The notes on your devices are untouched.',
+    )
+    expect(describePapelizSyncEndedPlanNoticeDetail({ syncSubscriptionState: 'ended-held', syncReadOnlyUntil: null, syncSyncedCopyDeletedAt: deletionTime }, testCurrentTime)).toBe(
+      ` Your synced copy is kept until ${deletionDay}, then deleted. The notes on your devices are untouched.`,
+    )
+    expect(describePapelizSyncEndedPlanNoticeDetail({ syncSubscriptionState: 'ended-held', syncReadOnlyUntil: null, syncSyncedCopyDeletedAt: null }, testCurrentTime)).toBe(
+      ' Your synced copy is kept for now, then deleted. The notes on your devices are untouched.',
+    )
+  })
+
+  it('says a full storage in two short sentences', () => {
+    expect(`${papelizSyncStorageFullNoticeWords.storageFullTitle}${papelizSyncStorageFullNoticeWords.storageFullDetail}`).toBe(
+      'Your Sync storage is full. New changes wait on this device until there’s room; nothing is lost.',
+    )
   })
 
   it('reads the day it was deleted only for an account with no subscription, not closed, whose day has passed', () => {

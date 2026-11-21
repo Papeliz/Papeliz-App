@@ -515,6 +515,28 @@ export function readPapelizSyncDeletedCopyAt(
   return syncSyncedCopyDeletedAt !== null && syncSyncedCopyDeletedAt <= currentTime ? syncSyncedCopyDeletedAt : null
 }
 
+// The Sync page's notice once a plan has ended, in the account page's words: the title in bold, then the synced
+// copy's days; See Plans is its button.
+export const papelizSyncEndedPlanNoticeTitle = 'Your subscription ended.'
+
+export function describePapelizSyncEndedPlanNoticeDetail(
+  syncAccount: Pick<PapelizSyncAccountReading, 'syncSubscriptionState' | 'syncReadOnlyUntil' | 'syncSyncedCopyDeletedAt'>,
+  currentTime: number,
+): string {
+  const deletedDayPiece = syncAccount.syncSyncedCopyDeletedAt === null ? null : describePapelizSyncDay(syncAccount.syncSyncedCopyDeletedAt, currentTime)
+  if (syncAccount.syncSubscriptionState === 'ended-held') {
+    return ` Your synced copy is kept ${deletedDayPiece === null ? 'for now' : `until ${deletedDayPiece}`}, then deleted. The notes on your devices are untouched.`
+  }
+  const readOnlyPiece = syncAccount.syncReadOnlyUntil === null ? '' : ` until ${describePapelizSyncDay(syncAccount.syncReadOnlyUntil, currentTime)}`
+  return ` Your synced copy is read-only${readOnlyPiece}${deletedDayPiece === null ? '' : `, then kept until ${deletedDayPiece}`}. The notes on your devices are untouched.`
+}
+
+// The Sync page's notice when storage is full: the title in bold, then what happens meanwhile.
+export const papelizSyncStorageFullNoticeWords = {
+  storageFullTitle: 'Your Sync storage is full.',
+  storageFullDetail: ' New changes wait on this device until there’s room; nothing is lost.',
+} as const
+
 // The Sync page's line once it was deleted: the title in bold, then the rest of its sentence.
 export const papelizSyncDeletedCopyLineTitle = 'Your synced copy was deleted'
 
@@ -951,7 +973,7 @@ export const papelizSyncNoteOldVersionsWords = {
   noteOldVersionsReadingWords: 'Reading old versions…',
   noteOldVersionsEmptyLine: 'This note has no old versions yet.',
   noteVersionOpeningWords: 'Opening this version…',
-  newestVersionBadge: 'Newest',
+  currentVersionBadge: 'Current',
   deletedVersionLine: 'Deleted',
   lookButtonLabel: 'Look',
   restoreButtonLabel: 'Restore',
@@ -965,11 +987,11 @@ export const papelizSyncNoteOldVersionsWords = {
   deleteConfirmClosingLine: 'The newest version stays, and so does the note on your devices. This can’t be undone.',
 } as const
 
-// A note's right-click menu opens its Old Versions under this name.
+// A note's menu in the file explorer (right-click, or its ⋯ button) opens its Version History under this name.
 export const papelizSyncNoteVersionHistoryMenuItemLabel = 'Version History'
 
 export function titlePapelizSyncNoteOldVersionsDialog(vaultNoteTitle: string): string {
-  return `Old Versions of “${vaultNoteTitle}”`
+  return `Version History of “${vaultNoteTitle}”`
 }
 
 // "On Phone · 2 KB", "Deleted · 0 B".

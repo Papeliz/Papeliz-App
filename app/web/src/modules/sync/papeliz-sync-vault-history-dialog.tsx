@@ -6,11 +6,12 @@ import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { usePapelizSyncClockTime } from './papeliz-sync-clock'
 import { PapelizSyncDialogInfoButton } from './papeliz-sync-dialog-tip-mark'
-import type { PapelizSyncActionOutcome, PapelizSyncVaultHistoryVersionReading } from './papeliz-sync-engine-contract'
+import type { PapelizSyncActionOutcome, PapelizSyncVaultHistoryDeletionReading, PapelizSyncVaultHistoryVersionReading } from './papeliz-sync-engine-contract'
 import {
   describePapelizSyncActionFailure,
   describePapelizSyncActionFailureNow,
   describePapelizSyncClockTime,
+  describePapelizSyncVaultHistoryDeletion,
   describePapelizSyncVaultHistoryVersionDetail,
   describePapelizSyncVaultRestoreConfirm,
   describePapelizSyncVaultRestoreDone,
@@ -23,7 +24,8 @@ import { PapelizSyncDialogFrame, PapelizSyncEscapeKeyBoundary, PapelizSyncFailur
 // A synced vault's version history: every kept version of the whole vault, newest first, grouped by
 // the day it was saved. Restore puts the vault back as it was then, on every device, after a confirm
 // that says the vault as it is now is kept and can be restored too. The newest version is the vault as
-// it is, so it has no Restore. Free Up Space, for this vault, is in the footer.
+// it is, so it has no Restore. Free Up Space, for this vault, is in the footer; once it has deleted, Version History
+// opens again with what was freed in a soft blue line above its buttons.
 
 interface PapelizSyncVaultHistoryDialogProps {
   syncVaultName: string
@@ -35,6 +37,8 @@ interface PapelizSyncVaultHistoryDialogProps {
   isVaultRestoreAllowed: boolean
   // Free Up Space for this vault; left out where it isn't offered.
   onVaultFreeUpSpaceOpen?: () => void
+  // What Free Up Space did, when it was opened from here and has just deleted; null otherwise.
+  vaultFreeUpSpaceOutcome?: PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading> | null
   onVaultHistoryClose: () => void
   isSyncDialogDrawnInPlace: boolean
 }
@@ -45,6 +49,7 @@ export function PapelizSyncVaultHistoryDialog({
   restoreVaultHistoryVersion,
   isVaultRestoreAllowed,
   onVaultFreeUpSpaceOpen,
+  vaultFreeUpSpaceOutcome = null,
   onVaultHistoryClose,
   isSyncDialogDrawnInPlace,
 }: PapelizSyncVaultHistoryDialogProps) {
@@ -172,6 +177,14 @@ export function PapelizSyncVaultHistoryDialog({
             </div>
           )}
           <div aria-live="polite">
+            {vaultFreeUpSpaceOutcome !== null &&
+              (vaultFreeUpSpaceOutcome.syncActionOutcome === 'done' ? (
+                <p className="mt-3 rounded-xl border border-papeliz-blue-line bg-papeliz-blue-soft px-3 py-2 text-[12.5px] leading-[1.45] text-papeliz-ink">
+                  {describePapelizSyncVaultHistoryDeletion(vaultFreeUpSpaceOutcome.syncActionDoneValue)}
+                </p>
+              ) : (
+                <PapelizSyncFailureLine className="mt-3">{describePapelizSyncActionFailureNow(vaultFreeUpSpaceOutcome)}</PapelizSyncFailureLine>
+              ))}
             {vaultRestoreResultWords !== null &&
               (vaultRestoreResultWords.isVaultRestoreFailed ? (
                 <PapelizSyncFailureLine className="mt-2">{vaultRestoreResultWords.vaultRestoreWords}</PapelizSyncFailureLine>

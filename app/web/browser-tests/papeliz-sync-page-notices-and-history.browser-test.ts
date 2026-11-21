@@ -1,0 +1,77 @@
+import { expect, test, type Page } from '@playwright/test'
+
+// The Sync page on the development fake engine, with a browser vault synced here:
+// - its foot holds Free Up Space and Pause on This Device, both outlined, and no button for a note's history, which
+//   opens from the note's ⋯ menu in the file explorer as "Version History";
+// - Free Up Space opened from a vault's Version History goes back there and says what it freed;
+// - Sync Now shows only where a press can sync: not while paused on this device;
+// - storage full and an ended plan say it in short words, each with its buttons.
+
+async function openSyncPageWithBrowserVault(page: Page, fakeEngineScenario: string) {
+  await page.goto(`/?papeliz-sync-fake-engine=${fakeEngineScenario}`)
+  await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ }).click()
+  const newVaultForm = page.getByRole('region', { name: 'New Vault' })
+  await newVaultForm.getByRole('radio', { name: /^Browser Storage/ }).check()
+  await newVaultForm.getByLabel('Vault Name').fill('Field Notes')
+  await newVaultForm.getByRole('button', { name: 'Create Vault' }).click()
+  await expect(page.locator('footer')).toContainText('Field Notes')
+  for (const dismissName of ['Not Now', 'Later']) {
+    const dismissButton = page.locator('dialog[open]').getByRole('button', { name: dismissName, exact: true })
+    if (await dismissButton.isVisible().catch(() => false)) await dismissButton.click()
+  }
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click()
+  await page.getByRole('button', { name: 'Sync', exact: true }).click()
+}
+
+test('the Sync page’s foot, and Free Up Space from Version History going back there with what it freed', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'on')
+  await expect(page.getByRole('button', { name: 'Sync “Field Notes” now' }).last()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Pause on This Device' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Free Up Space', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Old Versions', exact: true })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Version History of “Field Notes”' }).click()
+  const vaultHistoryDialog = page.getByRole('dialog', { name: 'Version History of “Field Notes”' })
+  await expect(vaultHistoryDialog).toContainText('Restore puts the whole vault back as it was then, on every device.')
+  await vaultHistoryDialog.getByRole('button', { name: 'Free Up Space' }).click()
+  const freeUpSpaceDialog = page.locator('dialog[open]').last()
+  await freeUpSpaceDialog.getByRole('radio', { name: /90 Days$/ }).click()
+  await freeUpSpaceDialog.getByRole('button', { name: 'Delete Old Versions' }).click()
+  await expect(vaultHistoryDialog).toBeVisible()
+  await expect(vaultHistoryDialog).toContainText(/Deleted \d+ old versions?/)
+})
+
+test('a note’s Version History opens from its ⋯ menu in the file explorer, with Current on the newest', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'on')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: /^More for / }).first().click()
+  await page.getByRole('menuitem', { name: 'Version History' }).click()
+  const noteHistoryDialog = page.getByRole('dialog', { name: /^Version History of “/ })
+  await expect(noteHistoryDialog).toBeVisible()
+  await expect(noteHistoryDialog).toContainText('Current')
+})
+
+test('Sync Now hides while Sync is paused on this device, and Resume stays', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'paused-on-this-device')
+  await expect(page.getByRole('button', { name: 'Resume on This Device' }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sync “Field Notes” now' })).toHaveCount(0)
+})
+
+test('storage full says it in two short sentences, with Free Up Space and See Plans one width', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'over-storage')
+  const storageFullNotice = page.getByText('Your Sync storage is full.').locator('xpath=ancestor::div[contains(@class, "rounded-xl")][1]')
+  await expect(storageFullNotice).toContainText('Your Sync storage is full. New changes wait on this device until there’s room; nothing is lost.')
+  const freeUpSpaceBox = await storageFullNotice.getByRole('button', { name: 'Free Up Space' }).boundingBox()
+  const seePlansBox = await storageFullNotice.getByRole('button', { name: 'See Plans' }).boundingBox()
+  expect(Math.round(freeUpSpaceBox?.width ?? 0)).toBe(Math.round(seePlansBox?.width ?? -1))
+})
+
+test('an ended plan says what happens to the synced copy, and See Plans opens the Plans tab', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'subscription-ended')
+  const endedPlanNotice = page.getByText('Your subscription ended.').locator('xpath=ancestor::div[contains(@class, "rounded-xl")][1]')
+  await expect(endedPlanNotice).toContainText(/Your subscription ended\. Your synced copy is read-only until .+, then kept until .+\. The notes on your devices are untouched\./)
+  await expect(endedPlanNotice).not.toContainText('Subscribe again')
+  await expect(page.getByRole('button', { name: 'Sync “Field Notes” now' })).toHaveCount(0)
+  await endedPlanNotice.getByRole('button', { name: 'See Plans' }).click()
+  await expect(page.getByRole('tab', { name: 'Plans' })).toHaveAttribute('aria-selected', 'true')
+})

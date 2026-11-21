@@ -198,7 +198,7 @@ export function PapelizSyncNoteOldVersionsDialog({
                       <div className="min-w-[9rem] flex-1">
                         <p className="text-[13px] font-medium">
                           {noteVersionClockTime}
-                          {noteVersionIndex === 0 && <span className="ml-1.5 text-[11.5px] font-semibold text-papeliz-blue">{papelizSyncNoteOldVersionsWords.newestVersionBadge}</span>}
+                          {noteVersionIndex === 0 && <span className="ml-1.5 text-[11.5px] font-semibold text-papeliz-blue">{papelizSyncNoteOldVersionsWords.currentVersionBadge}</span>}
                         </p>
                         <p className="text-[12px] text-papeliz-ink-subtle">
                           {describePapelizSyncNoteVersionDetail(noteVersion.syncNoteVersionDeviceName, noteVersion.isSyncNoteDeletedInVersion, noteVersion.syncNoteVersionStoredByteLength)}

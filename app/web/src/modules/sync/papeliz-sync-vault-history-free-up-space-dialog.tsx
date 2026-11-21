@@ -24,7 +24,8 @@ interface PapelizSyncVaultHistoryFreeUpSpaceDialogProps {
   initialPapelizSyncVaultId: string | null
   readVaultHistorySpace: (papelizSyncVaultId: string, syncVaultHistoryDeletedBeforeTime: number | null) => Promise<PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading>>
   deleteVaultHistory: (papelizSyncVaultId: string, syncVaultHistoryDeletedBeforeTime: number | null) => Promise<PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading>>
-  onFreeUpSpaceDone: (freeUpSpaceOutcome: PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading>) => void
+  // With the vault it deleted from, which may not be the one it started on.
+  onFreeUpSpaceDone: (freeUpSpaceOutcome: PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading>, freedPapelizSyncVaultId: string) => void
   onFreeUpSpaceCancel: () => void
 }
 
@@ -77,7 +78,7 @@ export function PapelizSyncVaultHistoryFreeUpSpaceDialog({
     setIsFreeUpSpaceRunning(true)
     const freeUpSpaceOutcome = await deleteVaultHistory(chosenPapelizSyncVaultId, syncVaultHistoryDeletedBeforeTime)
     setIsFreeUpSpaceRunning(false)
-    onFreeUpSpaceDone(freeUpSpaceOutcome)
+    onFreeUpSpaceDone(freeUpSpaceOutcome, chosenPapelizSyncVaultId)
   }
 
   const isNothingToDelete = chosenVaultHistorySpaceOutcome?.syncActionOutcome !== 'done' || chosenVaultHistorySpaceOutcome.syncActionDoneValue.syncDeletedVaultVersionCount === 0
