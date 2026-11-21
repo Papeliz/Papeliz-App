@@ -163,6 +163,7 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
           currentSyncDialogStepIndex={readTurnOnStepIndex(syncSetUpStep, chosenSyncVaultEncryptionKind)}
         />
       ) : undefined,
+    isSyncDialogDrawnInBlueBox: true,
     isSyncDialogDrawnInPlace,
     onSyncDialogCancel: () => {
       if (!isSetUpActionRunning) closePapelizSyncSetUpDialog()

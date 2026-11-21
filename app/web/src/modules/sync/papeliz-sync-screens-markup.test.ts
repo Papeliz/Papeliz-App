@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react'
-import { createElement } from 'react'
+import { createElement, Fragment } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links'
@@ -135,7 +135,11 @@ describe('"Confirm It’s You" before an action that needs a recent sign-in', ()
 })
 
 describe('a Sync dialog’s frame', () => {
-  const renderDialogFrame = (syncDialogHeaderPlace: 'above-body' | 'in-body' | undefined, syncDialogFooter: ReturnType<typeof createElement> | null) =>
+  const renderDialogFrame = (
+    syncDialogHeaderPlace: 'above-body' | 'in-body' | undefined,
+    syncDialogFooter: ReturnType<typeof createElement> | null,
+    isSyncDialogDrawnInBlueBox?: boolean,
+  ) =>
     renderToStaticMarkup(
       createElement(
         PapelizSyncDialogFrame,
@@ -143,9 +147,11 @@ describe('a Sync dialog’s frame', () => {
           syncDialogTitleId: 'example-dialog-title',
           SyncDialogIcon: RefreshCw,
           syncDialogTitle: 'Changing “Work” to End-to-end',
+          syncDialogIntro: 'Example words',
           syncDialogSteps: createElement('span', null, 'Example steps'),
           syncDialogFooter,
           syncDialogHeaderPlace,
+          isSyncDialogDrawnInBlueBox,
           isSyncDialogDrawnInPlace: true,
           onSyncDialogCancel: () => undefined,
         },
@@ -165,6 +171,24 @@ describe('a Sync dialog’s frame', () => {
     expect(dialogFrameMarkup).toContain('<h2 id="example-dialog-title" class="sr-only">Changing “Work” to End-to-end</h2>')
     expect(dialogFrameMarkup).not.toContain('Example steps')
     expect(dialogFrameMarkup).not.toContain('mt-6 flex')
+    expect(dialogFrameMarkup).toContain('<p>Example body</p>')
+  })
+
+  it('draws an action dialog in one blue box: the title, the words, the body, the steps under a thin line, then the buttons sharing the row', () => {
+    const dialogFrameMarkup = renderDialogFrame(undefined, createElement(Fragment, null, createElement('button', null, 'Back'), createElement('button', null, 'Re-Sync')), true)
+    expect(dialogFrameMarkup).toContain(
+      '<div class="rounded-xl border border-papeliz-blue-line bg-papeliz-blue-soft px-3.5 py-3"><h2 id="example-dialog-title" class="text-[15px] leading-snug font-semibold">Changing “Work” to End-to-end</h2><div class="mt-1 text-[13px] leading-[1.45]">Example words</div><p>Example body</p><div class="mt-3 border-t border-papeliz-blue-line pt-2.5"><span>Example steps</span></div><div class="mt-3 grid auto-cols-fr grid-flow-col gap-2"><button>Back</button><button>Re-Sync</button></div></div>',
+    )
+    // No icon, and nothing drawn twice outside the box.
+    expect(dialogFrameMarkup).not.toContain('size-9')
+    expect(dialogFrameMarkup.match(/Example body/g)).toHaveLength(1)
+    expect(dialogFrameMarkup).not.toContain('mt-6 flex')
+  })
+
+  it('draws the step’s own box, not the blue box, while a step stands in for the header', () => {
+    const dialogFrameMarkup = renderDialogFrame('in-body', null, true)
+    expect(dialogFrameMarkup).toContain('<h2 id="example-dialog-title" class="sr-only">Changing “Work” to End-to-end</h2>')
+    expect(dialogFrameMarkup).not.toContain('bg-papeliz-blue-soft')
     expect(dialogFrameMarkup).toContain('<p>Example body</p>')
   })
 })

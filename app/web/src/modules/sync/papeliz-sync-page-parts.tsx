@@ -178,6 +178,10 @@ interface PapelizSyncDialogFrameProps {
   // You), inside the body, which draws the steps itself. In the body, the title stays only as the dialog's name for
   // screen readers.
   syncDialogHeaderPlace?: 'above-body' | 'in-body'
+  // An action dialog's look, the same as Confirm It's You's box: the title, the words, the body, a thin line and the
+  // steps, then the buttons sharing the row equally, all in one blue box, with no icon. While a step stands in for the
+  // header ('in-body'), that step's own box is drawn instead.
+  isSyncDialogDrawnInBlueBox?: boolean
   // Esc. A click on the backdrop never closes these dialogs, so a stray click loses nothing.
   onSyncDialogCancel: () => void
   // Inside the Settings gear on the start page the dialog stays in the gear's own tree, so a click in
@@ -196,11 +200,13 @@ export function PapelizSyncDialogFrame({
   children,
   syncDialogFooter,
   syncDialogHeaderPlace = 'above-body',
+  isSyncDialogDrawnInBlueBox = false,
   onSyncDialogCancel,
   isSyncDialogDrawnInPlace,
   syncDialogWidthClassName = 'w-[min(520px,calc(100vw-32px))]',
 }: PapelizSyncDialogFrameProps) {
   const syncDialogRef = useRef<HTMLDialogElement>(null)
+  const isSyncDialogBlueBoxShown = isSyncDialogDrawnInBlueBox && syncDialogHeaderPlace === 'above-body'
 
   useEffect(() => {
     const syncDialogElement = syncDialogRef.current
@@ -230,11 +236,22 @@ export function PapelizSyncDialogFrame({
       }}
       className={joinPapelizClassNames(
         'papeliz-dialog-enter m-auto max-h-[calc(100dvh-32px)] overflow-y-auto rounded-3xl border border-papeliz-line bg-papeliz-surface p-6 text-left text-papeliz-ink shadow-papeliz-pop backdrop:bg-papeliz-backdrop max-sm:p-5',
-        syncDialogHeaderPlace === 'in-body' && 'py-4 max-sm:py-4',
+        (syncDialogHeaderPlace === 'in-body' || isSyncDialogBlueBoxShown) && 'py-4 max-sm:py-4',
         syncDialogWidthClassName,
       )}
     >
-      {syncDialogHeaderPlace === 'in-body' ? (
+      {isSyncDialogBlueBoxShown ? (
+        <div className="rounded-xl border border-papeliz-blue-line bg-papeliz-blue-soft px-3.5 py-3">
+          <h2 id={syncDialogTitleId} className="text-[15px] leading-snug font-semibold">
+            {syncDialogTitle}
+          </h2>
+          {syncDialogIntro !== undefined && <div className="mt-1 text-[13px] leading-[1.45]">{syncDialogIntro}</div>}
+          {children}
+          {syncDialogSteps !== undefined && <div className="mt-3 border-t border-papeliz-blue-line pt-2.5">{syncDialogSteps}</div>}
+          {/* One column per button, so two share the row equally and a lone one takes all of it. */}
+          {syncDialogFooter !== null && <div className="mt-3 grid auto-cols-fr grid-flow-col gap-2">{syncDialogFooter}</div>}
+        </div>
+      ) : syncDialogHeaderPlace === 'in-body' ? (
         <h2 id={syncDialogTitleId} className="sr-only">
           {syncDialogTitle}
         </h2>
@@ -252,8 +269,8 @@ export function PapelizSyncDialogFrame({
           </div>
         </div>
       )}
-      {children}
-      {syncDialogFooter !== null && <div className="mt-6 flex flex-wrap items-center justify-end gap-2">{syncDialogFooter}</div>}
+      {!isSyncDialogBlueBoxShown && children}
+      {!isSyncDialogBlueBoxShown && syncDialogFooter !== null && <div className="mt-6 flex flex-wrap items-center justify-end gap-2">{syncDialogFooter}</div>}
     </dialog>
   )
   return isSyncDialogDrawnInPlace ? syncDialog : createPortal(syncDialog, document.body)

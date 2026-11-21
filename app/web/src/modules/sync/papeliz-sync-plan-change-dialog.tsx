@@ -42,6 +42,7 @@ export function PapelizSyncPlanChangeDialog({ papelizSyncEngine, planChangeReadi
     <PapelizSyncDialogFrame
       syncDialogTitleId="papeliz-sync-plan-change-dialog-title"
       SyncDialogIcon={ArrowRightLeft}
+      isSyncDialogDrawnInBlueBox
       isSyncDialogDrawnInPlace
       onSyncDialogCancel={() => {
         if (!isPlanChangeConfirming) onPlanChangeDialogClose()

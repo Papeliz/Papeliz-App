@@ -114,7 +114,7 @@ test('a new Standard vault syncs once made, End-to-end keeps Sync off, and Setti
   const passphraseDialog = page.getByRole('dialog', { name: 'Choose a Passphrase for “Travel Notes”' })
   await passphraseDialog.getByLabel('Passphrase', { exact: true }).fill(testVaultPassphrase)
   await passphraseDialog.getByLabel('Type it again').fill(testVaultPassphrase)
-  await passphraseDialog.getByRole('button', { name: 'Delete and Sync Again' }).click()
+  await passphraseDialog.getByRole('button', { name: 'Re-Sync' }).click()
   // Deleting the synced copy needs a sign-in from the last 10 minutes, and the fake's is two hours old:
   // Sign In Again opens the sign-in tab, the fake hands the sign-in back by itself, and the change goes on.
   const changingDialog = page.getByRole('dialog', { name: 'Changing “Travel Notes” to End-to-end' })

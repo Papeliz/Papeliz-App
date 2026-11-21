@@ -161,14 +161,16 @@ export function PapelizSyncChangeEncryptionDialog({
         }
       />
     ),
+    isSyncDialogDrawnInBlueBox: true,
     isSyncDialogDrawnInPlace,
     onSyncDialogCancel: () => {
       if (!isChangeEncryptionRunning) closePapelizSyncSetUpDialog()
     },
   }
-  const deleteAndSyncAgainButton = (isDeleteAndSyncAgainReady: boolean) => (
-    <PapelizPillButton pillButtonVariant="red-primary" disabled={!isDeleteAndSyncAgainReady} onClick={startChangingEncryption}>
-      Delete and Sync Again
+  // Step 1's list says the synced copy is deleted first, so the button only names the step.
+  const changeEncryptionReSyncButton = (isChangeEncryptionReSyncReady: boolean) => (
+    <PapelizPillButton pillButtonVariant="primary" disabled={!isChangeEncryptionReSyncReady} onClick={startChangingEncryption}>
+      Re-Sync
     </PapelizPillButton>
   )
 
@@ -188,7 +190,7 @@ export function PapelizSyncChangeEncryptionDialog({
                 Continue
               </PapelizPillButton>
             ) : (
-              deleteAndSyncAgainButton(true)
+              changeEncryptionReSyncButton(true)
             )}
           </>
         }
@@ -225,7 +227,7 @@ export function PapelizSyncChangeEncryptionDialog({
             >
               Back
             </PapelizPillButton>
-            {deleteAndSyncAgainButton(isNewPassphraseReady)}
+            {changeEncryptionReSyncButton(isNewPassphraseReady)}
           </>
         }
       >
@@ -274,6 +276,17 @@ export function PapelizSyncChangeEncryptionDialog({
     <PapelizSyncDialogFrame
       {...dialogFrameProps}
       syncDialogTitle={isUploadDone ? `“${syncVaultName}” Is ${newSyncVaultEncryptionKindName} Now` : `Changing “${syncVaultName}” to ${newSyncVaultEncryptionKindName}`}
+      // Done: every step checked, the last one too.
+      syncDialogSteps={
+        isUploadDone ? (
+          <PapelizSyncDialogSteps
+            syncDialogStepLabels={readChangeEncryptionStepLabels(newSyncVaultEncryptionKind)}
+            currentSyncDialogStepIndex={readChangeEncryptionStepLabels(newSyncVaultEncryptionKind).length}
+          />
+        ) : (
+          dialogFrameProps.syncDialogSteps
+        )
+      }
       syncDialogIntro={
         isUploadDone
           ? `It synced again${isGoingEndToEnd ? ', locked with your passphrase' : ''}. On your other devices, download it again from Synced Vaults.`
