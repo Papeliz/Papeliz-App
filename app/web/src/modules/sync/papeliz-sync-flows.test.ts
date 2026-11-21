@@ -350,20 +350,20 @@ describe('the fake engine, as Turn on Sync and the Sync page drive it', () => {
     expect(await papelizSyncFakeEngine.listSyncedVaultsOnAccount()).toEqual({ syncActionOutcome: 'done', syncActionDoneValue: [] })
   })
 
-  it('offers plans only in the test currency', async () => {
+  it('offers plans in US dollars, the real price table’s', async () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'signed-out' })
     expect(papelizSyncFakeEngine.fakeEngineCallNames).toEqual([])
     const planOffersOutcome = await papelizSyncFakeEngine.listSyncPlanOffers()
     if (planOffersOutcome.syncActionOutcome !== 'done') throw new Error('The fake refused the plans')
-    expect(new Set(planOffersOutcome.syncActionDoneValue.map((syncPlanOffer) => syncPlanOffer.syncPriceCurrencyCode))).toEqual(new Set(['XTS']))
+    expect(new Set(planOffersOutcome.syncActionDoneValue.map((syncPlanOffer) => syncPlanOffer.syncPriceCurrencyCode))).toEqual(new Set(['USD']))
     expect(planOffersOutcome.syncActionDoneValue).toHaveLength(6)
     // Its price text is written from its numbers, so the two never disagree: a year spread over 12 months, to the hundredth.
     for (const syncPlanOffer of planOffersOutcome.syncActionDoneValue) {
-      expect(syncPlanOffer.syncDisplayPrice).toBe(formatPapelizSyncPriceInMinorUnits(syncPlanOffer.syncPriceInMinorUnits, 'XTS'))
+      expect(syncPlanOffer.syncDisplayPrice).toBe(formatPapelizSyncPriceInMinorUnits(syncPlanOffer.syncPriceInMinorUnits, 'USD'))
       expect(syncPlanOffer.syncDisplayPricePerMonth).toBe(
-        formatPapelizSyncPriceInMinorUnits(syncPlanOffer.syncBillingPeriod === 'yearly' ? Math.round(syncPlanOffer.syncPriceInMinorUnits / 12) : syncPlanOffer.syncPriceInMinorUnits, 'XTS'),
+        formatPapelizSyncPriceInMinorUnits(syncPlanOffer.syncBillingPeriod === 'yearly' ? Math.round(syncPlanOffer.syncPriceInMinorUnits / 12) : syncPlanOffer.syncPriceInMinorUnits, 'USD'),
       )
-      expect(syncPlanOffer.syncDisplayPrice).toMatch(/^XTS\s\d/)
+      expect(syncPlanOffer.syncDisplayPrice).toMatch(/^\$\d/)
     }
   })
 
@@ -373,7 +373,7 @@ describe('the fake engine, as Turn on Sync and the Sync page drive it', () => {
     if (planOffersOutcome.syncActionOutcome !== 'done') throw new Error('The fake refused the plans')
     const yearlyPlusOffer = planOffersOutcome.syncActionDoneValue.find((syncPlanOffer) => syncPlanOffer.syncPlanName === 'plus' && syncPlanOffer.syncBillingPeriod === 'yearly')
     if (yearlyPlusOffer === undefined) throw new Error('The fake has no yearly Plus')
-    expect(describePapelizSyncPlanPriceAndStorage(yearlyPlusOffer.syncDisplayPricePerMonth, yearlyPlusOffer.syncVisiblePlanLimits)).toBe('XTS 8 per month · 100 GB')
+    expect(describePapelizSyncPlanPriceAndStorage(yearlyPlusOffer.syncDisplayPricePerMonth, yearlyPlusOffer.syncVisiblePlanLimits)).toBe('$8 per month · 100 GB')
     expect(describePapelizSyncPlanDetailLines(yearlyPlusOffer.syncVisiblePlanLimits)).toEqual([
       '100 GB storage',
       '20 synced vaults',

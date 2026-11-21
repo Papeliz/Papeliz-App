@@ -44,7 +44,7 @@ import { isVaultRelativePathInsideFolder, papelizVaultSettingsFolderName } from 
 // A stand-in for the Papeliz Sync engine that keeps everything in memory and talks to no server,
 // for the screens' tests and for the dev server's switch (papeliz-sync-engine-store.ts, dev builds
 // only). Each scenario starts the fake in one of the states the Sync and Account pages show. Its
-// prices are the ISO 4217 test currency, never a real one.
+// prices are the real price table's, in US dollars, so its screens read as the app's do.
 
 export type PapelizSyncFakeEngineScenario =
   | 'signed-out'
@@ -120,9 +120,9 @@ export function isPapelizSyncFakeEngineScenario(fakeEngineScenarioText: string):
 
 // The passphrase of every End-to-end vault the fake starts with.
 export const papelizSyncFakeEngineVaultPassphrase = 'papeliz fake passphrase'
-// The fake's prices, in hundredths of the test currency: the real table's shape (a year is 20% less than twelve months),
-// so the Yearly badge's sums have something to show. Its price text is written from these numbers, so the two agree.
-export const papelizSyncFakeEngineCurrencyCode = 'XTS'
+// The fake's prices in US cents: the real price table's (sync-protocol's papeliz-sync-plan-prices.ts), copied here
+// because the app doesn't import the protocol. Its price text is written from these numbers, so the two agree ("$16").
+export const papelizSyncFakeEngineCurrencyCode = 'USD'
 const papelizSyncFakeEnginePriceInMinorUnits: Readonly<Record<PapelizSyncPaidPlanName, Readonly<Record<PapelizSyncBillingPeriod, number>>>> = {
   standard: { monthly: 500, yearly: 4800 },
   plus: { monthly: 1000, yearly: 9600 },
