@@ -145,7 +145,7 @@ export function PapelizStatusBar() {
   const activeVaultNoteSaveConflict = usePapelizWorkspaceStore((workspaceState) =>
     activeLoadedVaultNote === undefined ? undefined : workspaceState.vaultNoteSaveConflictsByLoadedNoteSessionId[activeLoadedVaultNote.loadedNoteSessionId],
   )
-  // The clash dialog opens by itself for each new clash; Later hides that one until Settle.
+  // The clash dialog opens by itself for each new clash; Not Now hides that one until Settle.
   const [dismissedVaultNoteSaveConflict, setDismissedVaultNoteSaveConflict] = useState<PapelizVaultNoteSaveConflict | null>(null)
 
   const deferredVaultNoteText = useDeferredValue(isVaultTextFileTabInFront ? '' : (activeLoadedVaultNote?.draftVaultNoteText ?? ''))
