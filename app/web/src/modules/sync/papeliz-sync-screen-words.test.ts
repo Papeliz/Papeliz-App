@@ -54,6 +54,8 @@ import {
   papelizSyncStoragePlaceDescriptions,
   papelizSyncSyncingSoonTitle,
   papelizSyncSyncingSoonWord,
+  papelizSyncPauseOnThisDeviceWords,
+  papelizSyncVaultEncryptionChangeButtonLabels,
   papelizSyncVaultEncryptionChangeWaitingLine,
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncVaultEncryptionKindReaderLines,
@@ -106,6 +108,8 @@ describe('encryption, vault by vault', () => {
     expect(papelizSyncVaultEncryptionKindReaderLines.standard).toBe('Papeliz keeps the key, so it could read your notes too. No passphrase to remember.')
     expect(papelizSyncVaultEncryptionKindReaderLines['end-to-end']).toContain('Papeliz never sees it')
     expect(papelizSyncVaultEncryptionChangeWaitingLine).toBe('Once this vault is up to date here.')
+    expect(papelizSyncVaultEncryptionChangeButtonLabels).toEqual({ standard: 'Change to Standard', 'end-to-end': 'Change to End-to-End' })
+    expect([papelizSyncPauseOnThisDeviceWords.pauseButtonLabel, papelizSyncPauseOnThisDeviceWords.resumeButtonLabel]).toEqual(['Pause Here', 'Resume Here'])
   })
 
   it('says what Change passphrase keeps, and asks the current one, or the newer one set elsewhere, when needed', () => {

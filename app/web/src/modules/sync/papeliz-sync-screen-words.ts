@@ -46,8 +46,23 @@ export const papelizSyncVaultEncryptionKindReaderLines: Record<PapelizSyncVaultE
   'end-to-end': 'Only you. A passphrase you choose locks them, and Papeliz never sees it.',
 }
 
-// Under the Sync page's greyed Change to End-to-end (or Standard) button, while the vault catches up here.
+// The Sync page's Encryption button, to the other kind: a button's Title Case, though sentences say "End-to-end".
+export const papelizSyncVaultEncryptionChangeButtonLabels: Record<PapelizSyncVaultEncryptionKind, string> = {
+  standard: 'Change to Standard',
+  'end-to-end': 'Change to End-to-End',
+}
+
+// Under the Sync page's greyed Change to End-to-End (or Standard) button, while the vault catches up here.
 export const papelizSyncVaultEncryptionChangeWaitingLine = 'Once this vault is up to date here.'
+
+// The Sync page's foot: Pause and Resume share a row with Free Up Space, half each, so their labels are short; the
+// title says the rest.
+export const papelizSyncPauseOnThisDeviceWords = {
+  pauseButtonLabel: 'Pause Here',
+  pauseButtonTitle: 'Pause Sync on this device. Your other devices go on syncing.',
+  resumeButtonLabel: 'Resume Here',
+  resumeButtonTitle: 'Resume Sync on this device.',
+} as const
 
 // Set-up says it before Sync is turned on: names aren't encrypted, for either kind.
 export const papelizSyncVaultNameReadableLine = 'The vault’s name isn’t encrypted, so Papeliz can see it.'

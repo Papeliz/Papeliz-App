@@ -109,7 +109,7 @@ test('a new Standard vault syncs once made, End-to-end keeps Sync off, and Setti
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Sync', exact: true }).click()
   await expect(page.getByText('Encryption: Standard')).toBeVisible()
-  await page.getByRole('button', { name: 'Change to End-to-end…' }).click()
+  await page.getByRole('button', { name: 'Change to End-to-End' }).click()
   const changeEncryptionDialog = page.getByRole('dialog', { name: 'Change “Travel Notes” to End-to-end?' })
   await changeEncryptionDialog.getByRole('button', { name: 'Continue' }).click()
   const passphraseDialog = page.getByRole('dialog', { name: 'Choose a Passphrase for “Travel Notes”' })
