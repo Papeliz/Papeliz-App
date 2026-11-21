@@ -10,7 +10,8 @@ import { expect, test, type Page } from '@playwright/test'
 // - storage full and an ended plan say it in short words, each with its buttons;
 // - a clash and Version History put Not Now or Close at the left edge, outlined, and the action at the right;
 // - every button row takes the full width: one button fills it, two share it; Resume and Unlock in green, a notice's
-//   other main actions in the blue, a second button outlined; the Encryption button reads "Change to End-to-End".
+//   other main actions in the blue, a second button outlined; the Encryption button reads "Switch to End-to-End", and
+//   while the vault catches up it waits in soft red, its ⓘ saying why.
 
 async function openSyncPageWithBrowserVault(page: Page, fakeEngineScenario: string) {
   await page.goto(`/?papeliz-sync-fake-engine=${fakeEngineScenario}`)
@@ -168,21 +169,21 @@ test('the paused notice’s Resume fills its row in the green', async ({ page })
   const resumeButton = pausedNotice.getByRole('button', { name: 'Resume' })
   expect(await readRightEdgeGap(resumeButton, pausedNotice)).toBeLessThanOrEqual(14)
   expect(((await resumeButton.boundingBox())?.x ?? 0) - ((await pausedNotice.boundingBox())?.x ?? 0)).toBeLessThanOrEqual(14)
-  await expect(resumeButton).toHaveClass(/var\(--color-papeliz-ok\)_72%,black/)
+  await expect(resumeButton).toHaveClass(/var\(--color-papeliz-ok\)_85%,var\(--color-papeliz-ink\)/)
 })
 
 test('the locked notice’s Unlock fills its row in the green, with its open lock', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'locked')
   const lockedNotice = page.getByText('locked on this device').locator('xpath=ancestor::div[contains(@class, "rounded-xl")][1]')
   const unlockButton = lockedNotice.getByRole('button', { name: 'Unlock' })
-  await expect(unlockButton).toHaveClass(/var\(--color-papeliz-ok\)_72%,black/)
+  await expect(unlockButton).toHaveClass(/var\(--color-papeliz-ok\)_85%,var\(--color-papeliz-ink\)/)
   await expect(unlockButton.locator('svg')).toHaveCount(1)
   expect(await readRightEdgeGap(unlockButton, lockedNotice)).toBeLessThanOrEqual(14)
 })
 
 test('the Encryption row’s button fills its row in the blue, and the foot’s two buttons share one row', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'on')
-  const changeEncryptionButton = page.getByRole('button', { name: 'Change to End-to-End' })
+  const changeEncryptionButton = page.getByRole('button', { name: 'Switch to End-to-End' })
   await expect(changeEncryptionButton).toHaveClass(/bg-papeliz-gradient-start/)
   const encryptionRow = changeEncryptionButton.locator('xpath=ancestor::div[contains(@class, "flex-wrap")][1]')
   expect(await readRightEdgeGap(changeEncryptionButton, encryptionRow)).toBeLessThanOrEqual(14)
@@ -194,4 +195,14 @@ test('the Encryption row’s button fills its row in the blue, and the foot’s 
   const pauseBox = await pauseButton.boundingBox()
   expect(Math.round(footFreeUpSpaceBox?.y ?? 0)).toBe(Math.round(pauseBox?.y ?? -1))
   expect(Math.round(footFreeUpSpaceBox?.width ?? 0)).toBe(Math.round(pauseBox?.width ?? -1))
+})
+
+test('while the vault catches up, the Encryption button waits in soft red, its ⓘ saying why', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'only-when-pressed')
+  await expect(page.getByRole('button', { name: 'Switch to End-to-End' })).toHaveCount(0)
+  const waitingInfoButton = page.getByRole('button', { name: 'Why it waits' })
+  await expect(waitingInfoButton).toHaveAccessibleDescription(/It can switch once this vault is up to date here\./)
+  const waitingBlock = waitingInfoButton.locator('xpath=..')
+  await expect(waitingBlock).toContainText('Switch to End-to-End')
+  await expect(waitingBlock).toHaveClass(/bg-papeliz-diff-removed/)
 })

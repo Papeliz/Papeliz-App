@@ -2,6 +2,7 @@ import { Check, CirclePause, CloudOff, FileSearch, FolderOpen, Lock, LockOpen, P
 import { useEffect, useState, type ReactNode } from 'react'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
+import { PapelizInfoTip } from '../ui/papeliz-info-tip'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import type {
@@ -64,7 +65,7 @@ import {
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncPauseOnThisDeviceWords,
   papelizSyncVaultEncryptionChangeButtonLabels,
-  papelizSyncVaultEncryptionChangeWaitingLine,
+  papelizSyncVaultEncryptionChangeWaitingWords,
   papelizSyncVaultEncryptionKindReaderLines,
 } from './papeliz-sync-screen-words'
 import { papelizSyncStatusIcons } from './papeliz-sync-status-icons'
@@ -90,10 +91,11 @@ import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-syn
 
 // The blue main action in a notice; the outlined button on the Plans tab, under its line. Full width either way, with
 // a failed opening's words under it.
-// A notice's "go on" action, Resume and Unlock: the main action's button in the app's ok green mixed 72% with black,
-// as the plan dialog's sash is, so its white words read at 4.5:1 or more in both themes; full width.
+// A notice's "go on" action, Resume and Unlock: the main action's button in the app's ok green leaned toward the ink
+// colour, its words in the surface colour. In light that is white on a deep green; in dark, near-black on a bright
+// green. Both read at 4.5:1 or more; full width.
 const papelizSyncGoActionButtonClassName =
-  'w-full border-[color-mix(in_srgb,var(--color-papeliz-ok)_72%,black)] bg-[color-mix(in_srgb,var(--color-papeliz-ok)_72%,black)]'
+  'w-full border-[color-mix(in_srgb,var(--color-papeliz-ok)_70%,var(--color-papeliz-ink))] bg-[color-mix(in_srgb,var(--color-papeliz-ok)_85%,var(--color-papeliz-ink))] text-papeliz-surface'
 
 function PapelizSyncManageSubscriptionButton({
   papelizSyncEngine,
@@ -294,6 +296,8 @@ function PapelizSyncOnState({
     reportSyncPageActionOutcome(vaultSwitchOutcome)
   }
   const isOpenVaultLockedHere = openVaultSyncReading?.syncVaultLockState === 'locked'
+  // Switching encryption waits until this vault is up to date here (a read-only account can't switch at all).
+  const isOpenVaultEncryptionChangeWaiting = openVaultSyncReading !== undefined && openVaultSyncReading.syncVaultStatus.syncStatusKind !== 'synced' && !isReadOnly
   // Deleting old versions is a change to the synced copy, so a read-only or paused account can't.
   const accountVaultsForFreeUpSpace = accountVaultsOutcome?.syncActionOutcome === 'done' ? accountVaultsOutcome.syncActionDoneValue : []
   const isFreeUpSpaceOffered = !isReadOnly && !syncAccount.isSyncAccountPaused && accountVaultsForFreeUpSpace.length > 0
@@ -508,12 +512,23 @@ function PapelizSyncOnState({
               <div className="text-[12.5px] font-medium">Encryption: {papelizSyncVaultEncryptionKindDisplayNames[openVaultSyncReading.syncVaultEncryptionKind]}</div>
               <div className="text-[11.5px] leading-[1.35] text-papeliz-ink-subtle">{papelizSyncVaultEncryptionKindReaderLines[openVaultSyncReading.syncVaultEncryptionKind]}</div>
             </div>
-            <div className="flex basis-full flex-col items-stretch gap-1.5">
+            {isOpenVaultEncryptionChangeWaiting ? (
+              // It waits for this vault to be up to date here: the button's place in soft red with a red edge, the
+              // ⓘ inside it saying why. It holds no button of its own to press, so the ⓘ is a real button.
+              <div className="flex h-[30px] basis-full items-center justify-center gap-1.5 rounded-full border border-papeliz-diff-removed-ink bg-papeliz-diff-removed px-3 text-[13px] font-medium text-papeliz-diff-removed-ink">
+                <span>{papelizSyncVaultEncryptionChangeButtonLabels[readPapelizSyncVaultOtherEncryptionKind(openVaultSyncReading.syncVaultEncryptionKind)]}</span>
+                <PapelizInfoTip
+                  infoTipButtonLabel={papelizSyncVaultEncryptionChangeWaitingWords.waitingInfoButtonLabel}
+                  infoTipLines={[papelizSyncVaultEncryptionChangeWaitingWords.waitingInfoLine]}
+                  infoTipButtonClassName="text-papeliz-diff-removed-ink hover:bg-papeliz-diff-removed-ink/10 hover:text-papeliz-diff-removed-ink aria-expanded:bg-papeliz-diff-removed-ink/10 aria-expanded:text-papeliz-diff-removed-ink"
+                />
+              </div>
+            ) : (
               <PapelizPillButton
                 pillButtonVariant="primary"
                 pillButtonSize="small"
-                className="w-full"
-                disabled={openVaultSyncReading.syncVaultStatus.syncStatusKind !== 'synced' || isReadOnly || syncAccount.isSyncAccountPaused}
+                className="basis-full"
+                disabled={isReadOnly || syncAccount.isSyncAccountPaused}
                 onClick={() =>
                   openPapelizSyncSetUpDialog({
                     syncSetUpDialogKind: 'change-vault-encryption',
@@ -526,10 +541,7 @@ function PapelizSyncOnState({
               >
                 {papelizSyncVaultEncryptionChangeButtonLabels[readPapelizSyncVaultOtherEncryptionKind(openVaultSyncReading.syncVaultEncryptionKind)]}
               </PapelizPillButton>
-              {openVaultSyncReading.syncVaultStatus.syncStatusKind !== 'synced' && !isReadOnly && (
-                <p className="text-right text-[11.5px] leading-[1.35] text-papeliz-ink-subtle">{papelizSyncVaultEncryptionChangeWaitingLine}</p>
-              )}
-            </div>
+            )}
           </div>
         )}
         {openVaultSyncReading !== undefined && openVault !== null && (

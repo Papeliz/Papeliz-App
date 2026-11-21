@@ -56,7 +56,7 @@ import {
   papelizSyncSyncingSoonWord,
   papelizSyncPauseOnThisDeviceWords,
   papelizSyncVaultEncryptionChangeButtonLabels,
-  papelizSyncVaultEncryptionChangeWaitingLine,
+  papelizSyncVaultEncryptionChangeWaitingWords,
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncVaultEncryptionKindReaderLines,
   papelizSyncVaultHistoryAgeChoices,
@@ -107,8 +107,10 @@ describe('encryption, vault by vault', () => {
     expect(papelizSyncVaultEncryptionKindDisplayNames).toEqual({ standard: 'Standard', 'end-to-end': 'End-to-end' })
     expect(papelizSyncVaultEncryptionKindReaderLines.standard).toBe('Papeliz keeps the key, so it could read your notes too. No passphrase to remember.')
     expect(papelizSyncVaultEncryptionKindReaderLines['end-to-end']).toContain('Papeliz never sees it')
-    expect(papelizSyncVaultEncryptionChangeWaitingLine).toBe('Once this vault is up to date here.')
-    expect(papelizSyncVaultEncryptionChangeButtonLabels).toEqual({ standard: 'Change to Standard', 'end-to-end': 'Change to End-to-End' })
+    expect(papelizSyncVaultEncryptionChangeWaitingWords.waitingInfoLine).toBe(
+      'It can switch once this vault is up to date here. Switching uploads this device’s notes again, so it waits for the other devices’ changes first.',
+    )
+    expect(papelizSyncVaultEncryptionChangeButtonLabels).toEqual({ standard: 'Switch to Standard', 'end-to-end': 'Switch to End-to-End' })
     expect([papelizSyncPauseOnThisDeviceWords.pauseButtonLabel, papelizSyncPauseOnThisDeviceWords.resumeButtonLabel]).toEqual(['Pause Here', 'Resume Here'])
   })
 

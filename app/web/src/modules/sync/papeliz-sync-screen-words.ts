@@ -48,12 +48,15 @@ export const papelizSyncVaultEncryptionKindReaderLines: Record<PapelizSyncVaultE
 
 // The Sync page's Encryption button, to the other kind: a button's Title Case, though sentences say "End-to-end".
 export const papelizSyncVaultEncryptionChangeButtonLabels: Record<PapelizSyncVaultEncryptionKind, string> = {
-  standard: 'Change to Standard',
-  'end-to-end': 'Change to End-to-End',
+  standard: 'Switch to Standard',
+  'end-to-end': 'Switch to End-to-End',
 }
 
-// Under the Sync page's greyed Change to End-to-End (or Standard) button, while the vault catches up here.
-export const papelizSyncVaultEncryptionChangeWaitingLine = 'Once this vault is up to date here.'
+// While the vault catches up here, the Encryption button waits, drawn in soft red; its ⓘ says why.
+export const papelizSyncVaultEncryptionChangeWaitingWords = {
+  waitingInfoButtonLabel: 'Why it waits',
+  waitingInfoLine: 'It can switch once this vault is up to date here. Switching uploads this device’s notes again, so it waits for the other devices’ changes first.',
+} as const
 
 // The Sync page's foot: Pause and Resume share a row with Free Up Space, half each, so their labels are short; the
 // title says the rest.
