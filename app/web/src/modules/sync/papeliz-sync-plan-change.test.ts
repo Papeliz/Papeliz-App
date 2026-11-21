@@ -7,6 +7,7 @@ import { PapelizSyncPlanChangeCardAction } from './papeliz-sync-plan-offers'
 import { PapelizSyncPlanChangeDialog } from './papeliz-sync-plan-change-dialog'
 import {
   describePapelizSyncDay,
+  describePapelizSyncDowngradeConfirmFacts,
   describePapelizSyncPlanChangeConfirm,
   describePapelizSyncPlanDetailLines,
   describePapelizSyncUpgradeChargeRows,
@@ -184,16 +185,45 @@ describe('the plan change confirm’s words', () => {
 
   it('says when a downgrade starts, that nothing is charged, and how far the account is over', () => {
     const downgradeConfirm = describePapelizSyncPlanChangeConfirm(createTestReading({ syncStorageOverByteLength: 2_400_000_000, syncedVaultOverCount: 2 }), 'plus', currentTime)
-    expect(downgradeConfirm.planChangeConfirmTitle).toBe('Change to Standard, billed monthly?')
+    expect(downgradeConfirm.planChangeConfirmTitle).toBe('Downgrade to Standard?')
+    expect(downgradeConfirm.planChangeConfirmButtonLabel).toBe('Downgrade')
     expect(downgradeConfirm.planChangeConfirmLines).toEqual([
       `You keep Plus until ${changeDayWords}. Then Standard starts.`,
       `Nothing is charged today. From ${changeDayWords}, you pay the Standard price.`,
-      `You’re using 2.4 GB more than Standard allows. From ${changeDayWords}, uploads pause until you free up space, and nothing is deleted.`,
+      `You’re using 2.4 GB more than Standard allows. From ${changeDayWords}, your changes won’t sync until you free up space.`,
       'You have 2 more synced vaults than Standard allows. They keep syncing, but you can’t add another until you’re under the limit.',
     ])
     expect(describePapelizSyncPlanChangeConfirm(createTestReading({}), 'plus', currentTime).planChangeConfirmLines).toHaveLength(2)
     // No line speaks of refunds.
     expect(downgradeConfirm.planChangeConfirmLines.join(' ')).not.toMatch(/refund/i)
+  })
+
+  it('lays a downgrade out fact by fact: when it starts, what is charged, then what is over, with the risk of data loss', () => {
+    const downgradeFacts = describePapelizSyncDowngradeConfirmFacts(createTestReading({ syncStorageOverByteLength: 14_000_000_000, syncedVaultOverCount: 1 }), 'plus', currentTime, {
+      nextSyncDisplayPricePerMonth: '$4',
+      nextSyncStorageByteLimit: 10_000_000_000,
+    })
+    expect(downgradeFacts).toEqual([
+      { downgradeFactKind: 'plan-change-day', downgradeFactTitle: `Standard from ${changeDayWords}`, downgradeFactLine: 'You keep Plus until then. Billed monthly.', downgradeFactRiskLine: null },
+      { downgradeFactKind: 'charge', downgradeFactTitle: 'Nothing charged today', downgradeFactLine: 'Then $4 a month.', downgradeFactRiskLine: null },
+      {
+        downgradeFactKind: 'storage-over',
+        downgradeFactTitle: '14 GB over Standard’s 10 GB',
+        downgradeFactLine: `From ${changeDayWords}, your changes won’t sync until you free up space.`,
+        downgradeFactRiskLine: 'Risk of data loss: changes that don’t sync are only on this device.',
+      },
+      {
+        downgradeFactKind: 'vaults-over',
+        downgradeFactTitle: '1 synced vault over Standard’s limit',
+        downgradeFactLine: 'They keep syncing, but you can’t add another until you’re under the limit.',
+        downgradeFactRiskLine: null,
+      },
+    ])
+    // Within the smaller plan's limits, and with no price from the offers: only when it starts and the charge.
+    expect(describePapelizSyncDowngradeConfirmFacts(createTestReading({}), 'plus', currentTime, { nextSyncDisplayPricePerMonth: null, nextSyncStorageByteLimit: null }).map((downgradeFact) => downgradeFact.downgradeFactLine)).toEqual([
+      'You keep Plus until then. Billed monthly.',
+      'Then the Standard price.',
+    ])
   })
 
   it('says keeping the plan drops the waiting change', () => {
@@ -297,12 +327,17 @@ describe('the plan change confirm', () => {
     expect(currentPeriodMarkup).toMatch(/<button type="button"[^>]*disabled=""[^>]*>Current Plan<\/button>/)
   })
 
-  it('has no switch and no price for a downgrade', () => {
+  it('has no switch and no large price for a downgrade, only its facts with their icons and a Downgrade button', () => {
     const downgradeMarkup = renderPlanChangeDialog({ ...upgradeReading('standard', 'monthly'), syncPlanChangeKind: 'downgrade', syncPlanChangeTakesEffectAt: changeDay })
     expect(downgradeMarkup).not.toContain('role="radiogroup"')
     expect(downgradeMarkup).not.toContain('text-[30px]')
     expect(downgradeMarkup).not.toContain('How you’re charged')
-    expect(downgradeMarkup).toMatch(/<p>You keep Plus until .+\. Then Standard starts\.<\/p>/)
+    expect(downgradeMarkup).toContain('>Downgrade to Standard?</h2>')
+    expect(downgradeMarkup).toMatch(/<p class="[^"]*font-semibold">Standard from .+<\/p><p class="[^"]*">You keep Plus until then\. Billed monthly\.<\/p>/)
+    expect(downgradeMarkup).toContain('>Nothing charged today</p>')
+    expect(downgradeMarkup).toContain('lucide-calendar-clock')
+    expect(downgradeMarkup).toContain('lucide-credit-card')
+    expect(downgradeMarkup).toMatch(/<button type="button"[^>]*>Downgrade<\/button>/)
   })
 })
 

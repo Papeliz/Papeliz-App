@@ -1,4 +1,4 @@
-import { ArrowRightLeft, Check, Info } from 'lucide-react'
+import { ArrowRightLeft, CalendarClock, Check, CreditCard, Info, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { useId, useState, type CSSProperties } from 'react'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
@@ -10,6 +10,7 @@ import type { PapelizSyncBillingPeriod, PapelizSyncEngine, PapelizSyncPaidPlanNa
 import { PapelizSyncDialogFrame, PapelizSyncFailureLine } from './papeliz-sync-page-parts'
 import {
   describePapelizSyncActionFailureNow,
+  describePapelizSyncDowngradeConfirmFacts,
   describePapelizSyncPlanChangeConfirm,
   describePapelizSyncPlanDetailLines,
   describePapelizSyncPlanYearlySaving,
@@ -26,8 +27,17 @@ import {
   papelizSyncUpgradeBillingInfoWords,
   papelizSyncYearlySavingTableWords,
   readPapelizSyncPlanYearlySavings,
+  type PapelizSyncDowngradeConfirmFactKind,
   type PapelizSyncPlanYearlySaving,
 } from './papeliz-sync-screen-words'
+
+// A downgrade fact's icon: a calendar for when it starts, a card for what is charged, a warning for what is over.
+const papelizSyncDowngradeFactIcons: Record<PapelizSyncDowngradeConfirmFactKind, LucideIcon> = {
+  'plan-change-day': CalendarClock,
+  charge: CreditCard,
+  'storage-over': TriangleAlert,
+  'vaults-over': TriangleAlert,
+}
 
 // The confirm before a plan change on the Plans tab, from the service's own answer to the change asked
 // unconfirmed: an upgrade says it is charged now; a downgrade says when the smaller plan starts, that
@@ -290,6 +300,11 @@ export function PapelizSyncPlanChangeDialog({
   const chosenSyncPlanOffer = isUpgradeSwitchShown
     ? (syncPlanOffers.find((syncPlanOffer) => syncPlanOffer.syncPlanName === nextSyncPlanName && syncPlanOffer.syncBillingPeriod === chosenSyncBillingPeriod) ?? null)
     : null
+  // A downgrade's price and storage, for its facts.
+  const downgradeSyncPlanOffer =
+    planChangeReading.syncPlanChangeKind === 'downgrade'
+      ? syncPlanOffers.find((syncPlanOffer) => syncPlanOffer.syncPlanName === nextSyncPlanName && syncPlanOffer.syncBillingPeriod === planChangeReading.nextSyncBillingPeriod)
+      : undefined
   const upgradePrice =
     chosenSyncPlanOffer === null ? null : describePapelizSyncUpgradePrice(chosenSyncPlanOffer.syncDisplayPricePerMonth, chosenSyncPlanOffer.syncPriceCurrencyCode, chosenSyncBillingPeriod)
   // The charge in view, and in full behind the ⓘ.
@@ -416,6 +431,28 @@ export function PapelizSyncPlanChangeDialog({
             ))}
           </ul>
         </div>
+      ) : planChangeReading.syncPlanChangeKind === 'downgrade' ? (
+        // A downgrade, fact by fact with an icon each: when the smaller plan starts, what is charged, then how far over
+        // its limits the account is, in red.
+        <ul className="mt-1 flex flex-col">
+          {describePapelizSyncDowngradeConfirmFacts(planChangeReading, currentSyncPlanName, currentTime, {
+            nextSyncDisplayPricePerMonth: downgradeSyncPlanOffer?.syncDisplayPricePerMonth ?? null,
+            nextSyncStorageByteLimit: downgradeSyncPlanOffer?.syncVisiblePlanLimits.syncStorageByteLimit ?? null,
+          }).map((downgradeConfirmFact) => {
+            const isDowngradeFactWarning = downgradeConfirmFact.downgradeFactKind === 'storage-over' || downgradeConfirmFact.downgradeFactKind === 'vaults-over'
+            const DowngradeFactIcon = papelizSyncDowngradeFactIcons[downgradeConfirmFact.downgradeFactKind]
+            return (
+              <li key={downgradeConfirmFact.downgradeFactKind} className={joinPapelizClassNames('flex items-start gap-2.5 py-2', isDowngradeFactWarning && 'text-papeliz-diff-removed-ink')}>
+                <DowngradeFactIcon className={joinPapelizClassNames('mt-px size-4 flex-none', !isDowngradeFactWarning && 'text-papeliz-blue')} aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-[13px] leading-[1.4] font-semibold">{downgradeConfirmFact.downgradeFactTitle}</p>
+                  <p className={joinPapelizClassNames('text-[12.5px] leading-[1.45]', !isDowngradeFactWarning && 'text-papeliz-ink-muted')}>{downgradeConfirmFact.downgradeFactLine}</p>
+                  {downgradeConfirmFact.downgradeFactRiskLine !== null && <p className="mt-1 text-[12.5px] leading-[1.45] font-semibold">{downgradeConfirmFact.downgradeFactRiskLine}</p>}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
       ) : (
         <div className="mt-3 flex flex-col gap-2 text-[13px] leading-[1.5] text-papeliz-ink-muted">
           {describedPlanChangeConfirm.planChangeConfirmLines.map((planChangeConfirmLine) => (

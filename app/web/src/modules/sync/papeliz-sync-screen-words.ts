@@ -398,7 +398,6 @@ export function describePapelizSyncPlanChangeConfirm(
   currentTime: number,
   planChangeConfirmAccount: PapelizSyncPlanChangeConfirmAccount = { syncSubscriptionRenewsAt: null, currentSyncBillingPeriod: null },
 ): { planChangeConfirmTitle: string; planChangeConfirmLines: string[]; planChangeConfirmButtonLabel: string } {
-  const nextPlanLine = describePapelizSyncPlanAndPeriod(planChangeReading.nextSyncPlanName, planChangeReading.nextSyncBillingPeriod)
   const nextPlanName = papelizSyncPlanDisplayNames[planChangeReading.nextSyncPlanName]
   const currentPlanName = papelizSyncPlanDisplayNames[currentSyncPlanName]
   switch (planChangeReading.syncPlanChangeKind) {
@@ -435,14 +434,14 @@ export function describePapelizSyncPlanChangeConfirm(
       ]
       if (planChangeReading.syncStorageOverByteLength > 0) {
         planChangeConfirmLines.push(
-          `You’re using ${formatPapelizSyncByteSize(planChangeReading.syncStorageOverByteLength)} more than ${nextPlanName} allows. From ${changeDay ?? 'the end of this billing period'}, uploads pause until you free up space, and nothing is deleted.`,
+          `You’re using ${formatPapelizSyncByteSize(planChangeReading.syncStorageOverByteLength)} more than ${nextPlanName} allows. From ${changeDay ?? 'the end of this billing period'}, your changes won’t sync until you free up space.`,
         )
       }
       if (planChangeReading.syncedVaultOverCount > 0) {
         const overVaultWords = planChangeReading.syncedVaultOverCount === 1 ? '1 more synced vault' : `${planChangeReading.syncedVaultOverCount.toLocaleString('en-US')} more synced vaults`
         planChangeConfirmLines.push(`You have ${overVaultWords} than ${nextPlanName} allows. They keep syncing, but you can’t add another until you’re under the limit.`)
       }
-      return { planChangeConfirmTitle: `Change to ${nextPlanLine}?`, planChangeConfirmLines, planChangeConfirmButtonLabel: 'Change Plan' }
+      return { planChangeConfirmTitle: `Downgrade to ${nextPlanName}?`, planChangeConfirmLines, planChangeConfirmButtonLabel: 'Downgrade' }
     }
     case 'downgrade-withdrawn':
       return {
@@ -451,6 +450,72 @@ export function describePapelizSyncPlanChangeConfirm(
         planChangeConfirmButtonLabel: `Keep ${currentPlanName}`,
       }
   }
+}
+
+// A downgrade's confirm, fact by fact, each a short title and a line: when the smaller plan starts, what is charged,
+// then how far over its limits the account is, in red. Past its storage, a change made here waits on this device and
+// isn't backed up until it syncs, which the risk line says.
+export type PapelizSyncDowngradeConfirmFactKind = 'plan-change-day' | 'charge' | 'storage-over' | 'vaults-over'
+
+export interface PapelizSyncDowngradeConfirmFact {
+  downgradeFactKind: PapelizSyncDowngradeConfirmFactKind
+  downgradeFactTitle: string
+  downgradeFactLine: string
+  downgradeFactRiskLine: string | null
+}
+
+export const papelizSyncDowngradeDataLossRiskLine = 'Risk of data loss: changes that don’t sync are only on this device.'
+
+export function describePapelizSyncDowngradeConfirmFacts(
+  planChangeReading: Pick<PapelizSyncPlanChangeReading, 'nextSyncPlanName' | 'nextSyncBillingPeriod' | 'syncPlanChangeTakesEffectAt' | 'syncStorageOverByteLength' | 'syncedVaultOverCount'>,
+  currentSyncPlanName: PapelizSyncPaidPlanName,
+  currentTime: number,
+  // From the plan offers: the smaller plan's price for one month and its storage; null where the offers don't say.
+  nextSyncPlanFacts: { nextSyncDisplayPricePerMonth: string | null; nextSyncStorageByteLimit: number | null },
+): PapelizSyncDowngradeConfirmFact[] {
+  const nextPlanName = papelizSyncPlanDisplayNames[planChangeReading.nextSyncPlanName]
+  const currentPlanName = papelizSyncPlanDisplayNames[currentSyncPlanName]
+  const changeDay = planChangeReading.syncPlanChangeTakesEffectAt === null ? null : keepPapelizSyncDayTogether(describePapelizSyncDay(planChangeReading.syncPlanChangeTakesEffectAt, currentTime))
+  const isBilledYearly = planChangeReading.nextSyncBillingPeriod === 'yearly'
+  const downgradeConfirmFacts: PapelizSyncDowngradeConfirmFact[] = [
+    {
+      downgradeFactKind: 'plan-change-day',
+      downgradeFactTitle: changeDay === null ? `${nextPlanName} from your next renewal` : `${nextPlanName} from ${changeDay}`,
+      downgradeFactLine: `You keep ${currentPlanName} until then. Billed ${isBilledYearly ? 'yearly' : 'monthly'}.`,
+      downgradeFactRiskLine: null,
+    },
+    {
+      downgradeFactKind: 'charge',
+      downgradeFactTitle: 'Nothing charged today',
+      downgradeFactLine:
+        nextSyncPlanFacts.nextSyncDisplayPricePerMonth === null
+          ? `Then the ${nextPlanName} price.`
+          : `Then ${nextSyncPlanFacts.nextSyncDisplayPricePerMonth} a month${isBilledYearly ? ', billed yearly' : ''}.`,
+      downgradeFactRiskLine: null,
+    },
+  ]
+  if (planChangeReading.syncStorageOverByteLength > 0) {
+    const overSizeWords = formatPapelizSyncByteSize(planChangeReading.syncStorageOverByteLength)
+    downgradeConfirmFacts.push({
+      downgradeFactKind: 'storage-over',
+      downgradeFactTitle:
+        nextSyncPlanFacts.nextSyncStorageByteLimit === null
+          ? `${overSizeWords} over ${nextPlanName}’s storage`
+          : `${overSizeWords} over ${nextPlanName}’s ${formatPapelizSyncByteSize(nextSyncPlanFacts.nextSyncStorageByteLimit)}`,
+      downgradeFactLine: `From ${changeDay ?? 'your next renewal'}, your changes won’t sync until you free up space.`,
+      downgradeFactRiskLine: papelizSyncDowngradeDataLossRiskLine,
+    })
+  }
+  if (planChangeReading.syncedVaultOverCount > 0) {
+    const overVaultWords = planChangeReading.syncedVaultOverCount === 1 ? '1 synced vault' : `${planChangeReading.syncedVaultOverCount.toLocaleString('en-US')} synced vaults`
+    downgradeConfirmFacts.push({
+      downgradeFactKind: 'vaults-over',
+      downgradeFactTitle: `${overVaultWords} over ${nextPlanName}’s limit`,
+      downgradeFactLine: 'They keep syncing, but you can’t add another until you’re under the limit.',
+      downgradeFactRiskLine: null,
+    })
+  }
+  return downgradeConfirmFacts
 }
 
 const papelizSyncDayFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
