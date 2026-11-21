@@ -53,7 +53,6 @@ import {
   papelizSyncVaultPassphraseChangeIntro,
   papelizSyncVaultPassphraseNotRecoverableLine,
   papelizSyncVaultSyncModeWords,
-  pickNearestPapelizSyncStoragePlace,
   ratePapelizSyncPassphraseStrength,
   readPapelizSyncVaultHistoryDeletedBeforeTime,
   titlePapelizSyncMissingFilesDeleteConfirm,
@@ -109,22 +108,6 @@ describe('encryption, vault by vault', () => {
 })
 
 describe('the storage place', () => {
-  it('ticks the place nearest the time zone, with no request', () => {
-    expect(pickNearestPapelizSyncStoragePlace('Asia/Manila', 8 * 60)).toBe('apac')
-    expect(pickNearestPapelizSyncStoragePlace('Asia/Kolkata', 5.5 * 60)).toBe('apac')
-    expect(pickNearestPapelizSyncStoragePlace('Asia/Dubai', 4 * 60)).toBe('eu')
-    expect(pickNearestPapelizSyncStoragePlace('Europe/Berlin', 60)).toBe('eu')
-    expect(pickNearestPapelizSyncStoragePlace('Africa/Lagos', 60)).toBe('eu')
-    expect(pickNearestPapelizSyncStoragePlace('America/New_York', -5 * 60)).toBe('enam')
-    expect(pickNearestPapelizSyncStoragePlace('America/Chicago', -6 * 60)).toBe('enam')
-    expect(pickNearestPapelizSyncStoragePlace('America/Denver', -7 * 60)).toBe('wnam')
-    expect(pickNearestPapelizSyncStoragePlace('America/Los_Angeles', -8 * 60)).toBe('wnam')
-    expect(pickNearestPapelizSyncStoragePlace('Pacific/Honolulu', -10 * 60)).toBe('wnam')
-    expect(pickNearestPapelizSyncStoragePlace('Australia/Sydney', 10 * 60)).toBe('oc')
-    expect(pickNearestPapelizSyncStoragePlace('Pacific/Auckland', 12 * 60)).toBe('oc')
-    expect(pickNearestPapelizSyncStoragePlace('Etc/UTC', 0)).toBeNull()
-  })
-
   it('says "Stored in the EU" for Europe, as the website does, and names every other place', () => {
     expect(describePapelizSyncStoragePlaceLine('eu')).toBe('Stored in the EU')
     expect(describePapelizSyncStoragePlaceLine('apac')).toBe('Stored in Asia-Pacific')

@@ -12,10 +12,10 @@ import type {
   PapelizSyncVaultEncryptionKind,
 } from './papeliz-sync-engine-contract'
 import { openPapelizSyncNewTabFromClick, openPapelizSyncNewTabWhenAddressIsReady, papelizSyncBlockedNewTabWords } from './papeliz-sync-new-tab'
-import { describePapelizSyncActionFailure, describePapelizSyncSignInFailure, pickNearestPapelizSyncStoragePlaceForThisDevice } from './papeliz-sync-screen-words'
+import { describePapelizSyncActionFailure, describePapelizSyncSignInFailure } from './papeliz-sync-screen-words'
 
 // Where Papeliz Sync's flows stand, outside any one screen, so closing the Settings gear midway
-// loses nothing: the subscribe flow (Upgrade on a plan → storage place → sign in → checkout), a sign-in
+// loses nothing: the subscribe flow (Upgrade on a plan → sign in → checkout), a sign-in
 // whose tab the browser blocked, the set-up dialog and the note clash dialog. Requests for the gear on Sync are in
 // papeliz-sync-settings-gear-request-store.ts.
 
@@ -25,9 +25,10 @@ export interface PapelizSyncChosenPlan {
 }
 
 export type PapelizSyncSubscribeStep =
-  // Signed out: where the account's synced data goes, picked once, before the account is made.
-  | { syncSubscribeStepKind: 'storage-place'; syncChosenPlan: PapelizSyncChosenPlan; chosenSyncStoragePlace: PapelizSyncStoragePlace | null }
-  | { syncSubscribeStepKind: 'signing-in'; syncChosenPlan: PapelizSyncChosenPlan; chosenSyncStoragePlace: PapelizSyncStoragePlace | null }
+  // Signed out: the sign-in page in a new tab, where a new account picks its server location on the
+  // sign-up card. Waiting for it, or ready to open it again after a sign-in that didn't finish.
+  | { syncSubscribeStepKind: 'sign-in'; syncChosenPlan: PapelizSyncChosenPlan }
+  | { syncSubscribeStepKind: 'signing-in'; syncChosenPlan: PapelizSyncChosenPlan }
   // Signed in: one more click opens checkout, since a browser opens a tab only from a click.
   | { syncSubscribeStepKind: 'ready-for-checkout'; syncChosenPlan: PapelizSyncChosenPlan }
   | { syncSubscribeStepKind: 'checking-out'; syncChosenPlan: PapelizSyncChosenPlan }
@@ -227,37 +228,30 @@ async function openPapelizSyncCheckoutFromClick(papelizSyncEngine: PapelizSyncEn
   })
 }
 
-// Upgrade on a plan. Signed in, checkout opens from this click; signed out, the storage place comes
-// first, with the place nearest this device ticked.
+// Upgrade on a plan. Signed in, checkout opens from this click. Signed out, the sign-in page opens from
+// this click, and checkout follows once signed in. The app never asks for a server location: a new
+// account picks it on the sign-up card there, and an account that exists keeps its own.
 export function choosePapelizSyncPlan(papelizSyncEngine: PapelizSyncEngine, syncEngineSnapshot: PapelizSyncEngineSnapshot, syncChosenPlan: PapelizSyncChosenPlan): void {
   if (syncEngineSnapshot.syncSignIn.syncSignInKind === 'signed-in') {
     void openPapelizSyncCheckoutFromClick(papelizSyncEngine, syncChosenPlan)
     return
   }
-  setSyncFlowState({
-    syncSubscribeStep: { syncSubscribeStepKind: 'storage-place', syncChosenPlan, chosenSyncStoragePlace: pickNearestPapelizSyncStoragePlaceForThisDevice() },
-    syncSubscribeFailureWords: null,
-  })
+  setSyncFlowState({ syncSubscribeStep: { syncSubscribeStepKind: 'sign-in', syncChosenPlan }, syncSubscribeFailureWords: null })
+  void continuePapelizSyncSubscribeToSignIn(papelizSyncEngine)
 }
 
-export function choosePapelizSyncStoragePlace(chosenSyncStoragePlace: PapelizSyncStoragePlace): void {
-  const syncSubscribeStep = getSyncFlowState().syncSubscribeStep
-  if (syncSubscribeStep?.syncSubscribeStepKind !== 'storage-place') return
-  setSyncFlowState({ syncSubscribeStep: { ...syncSubscribeStep, chosenSyncStoragePlace } })
-}
-
-// Continue on the storage place step: the sign-in page opens from this click, with the place for a
-// new account. An account that already exists keeps its own place.
+// The sign-in page opens from this click: Upgrade's, or Continue to Sign In's after a sign-in that didn't
+// finish.
 export async function continuePapelizSyncSubscribeToSignIn(papelizSyncEngine: PapelizSyncEngine): Promise<void> {
   const syncSubscribeStep = getSyncFlowState().syncSubscribeStep
-  if (syncSubscribeStep?.syncSubscribeStepKind !== 'storage-place' || syncSubscribeStep.chosenSyncStoragePlace === null) return
-  const { syncChosenPlan, chosenSyncStoragePlace } = syncSubscribeStep
-  setSyncFlowState({ syncSubscribeStep: { syncSubscribeStepKind: 'signing-in', syncChosenPlan, chosenSyncStoragePlace }, syncSubscribeFailureWords: null })
-  const signInFromClickOutcome = await startPapelizSyncSignInFromClick(papelizSyncEngine, chosenSyncStoragePlace)
+  if (syncSubscribeStep?.syncSubscribeStepKind !== 'sign-in') return
+  const { syncChosenPlan } = syncSubscribeStep
+  setSyncFlowState({ syncSubscribeStep: { syncSubscribeStepKind: 'signing-in', syncChosenPlan }, syncSubscribeFailureWords: null })
+  const signInFromClickOutcome = await startPapelizSyncSignInFromClick(papelizSyncEngine, null)
   if (getSyncFlowState().syncSubscribeStep?.syncSubscribeStepKind !== 'signing-in') return
   if (signInFromClickOutcome.syncSignInOutcome !== 'signed-in') {
     setSyncFlowState({
-      syncSubscribeStep: { syncSubscribeStepKind: 'storage-place', syncChosenPlan, chosenSyncStoragePlace },
+      syncSubscribeStep: { syncSubscribeStepKind: 'sign-in', syncChosenPlan },
       syncSubscribeFailureWords: describePapelizSyncSignInFromClickFailure(signInFromClickOutcome),
     })
     return
@@ -275,16 +269,6 @@ export function continuePapelizSyncSubscribeToCheckout(papelizSyncEngine: Papeli
   const syncSubscribeStep = getSyncFlowState().syncSubscribeStep
   if (syncSubscribeStep?.syncSubscribeStepKind !== 'ready-for-checkout' && syncSubscribeStep?.syncSubscribeStepKind !== 'checking-out') return
   void openPapelizSyncCheckoutFromClick(papelizSyncEngine, syncSubscribeStep.syncChosenPlan)
-}
-
-export function goBackInPapelizSyncSubscribeFlow(): void {
-  const syncSubscribeStep = getSyncFlowState().syncSubscribeStep
-  if (syncSubscribeStep?.syncSubscribeStepKind === 'signing-in') {
-    cancelPapelizSyncSignIn()
-    setSyncFlowState({ syncSubscribeStep: { ...syncSubscribeStep, syncSubscribeStepKind: 'storage-place' }, syncSubscribeFailureWords: null })
-    return
-  }
-  closePapelizSyncSubscribeFlow()
 }
 
 export function closePapelizSyncSubscribeFlow(): void {

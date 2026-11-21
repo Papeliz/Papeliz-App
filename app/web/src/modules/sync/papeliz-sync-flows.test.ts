@@ -13,12 +13,12 @@ import {
 import {
   cancelPapelizSyncSignIn,
   choosePapelizSyncPlan,
+  closePapelizSyncSubscribeFlow,
   continuePapelizSyncSubscribeToCheckout,
   continuePapelizSyncSubscribeToSignIn,
   describePapelizSyncSignInFromClickFailure,
   dismissPapelizSyncSignInFailure,
   followPapelizSyncSnapshotInFlows,
-  goBackInPapelizSyncSubscribeFlow,
   putOffPapelizSyncMissingFiles,
   putOffPapelizSyncNoteClash,
   readPapelizSyncSetUpDialogRequestAfterSubscribing,
@@ -28,7 +28,6 @@ import {
   startPapelizSyncSignInFromClick,
   startPapelizSyncSignInFromClickBeforeEngineLoads,
   usePapelizSyncFlowStore,
-  choosePapelizSyncStoragePlace,
 } from './papeliz-sync-flow-store'
 import { createPapelizSyncLocalVaultFiles } from './papeliz-sync-local-vault-files'
 import { mergePapelizSyncNoteText } from './papeliz-sync-note-merge'
@@ -117,25 +116,19 @@ function expectFakeDone(syncActionOutcome: PapelizSyncActionOutcome): void {
 }
 
 describe('the subscribe flow', () => {
-  it('goes Choose a plan → storage place → sign in in a new tab → checkout in a new tab → Turn on Sync', async () => {
+  it('goes Upgrade → sign in in a new tab → checkout in a new tab → Turn on Sync, never asking for a server location', async () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'signed-out' })
 
     choosePapelizSyncPlan(papelizSyncFakeEngine, papelizSyncFakeEngine.getSyncEngineSnapshot(), { syncPlanName: 'plus', syncBillingPeriod: 'yearly' })
-    expect(usePapelizSyncFlowStore.getState().syncSubscribeStep?.syncSubscribeStepKind).toBe('storage-place')
-    // Nothing opens, and nothing is asked of the service, before the place is chosen.
-    expect(papelizSyncTestTabs).toHaveLength(0)
-    expect(papelizSyncFakeEngine.fakeEngineCallNames).not.toContain('startSyncSignIn')
-
-    choosePapelizSyncStoragePlace('eu')
-    const signInStep = continuePapelizSyncSubscribeToSignIn(papelizSyncFakeEngine)
-    // The sign-in page opens from the click itself, with the place for a new account.
+    // The sign-in page opens from Upgrade's own click, with no place: a new account picks it on the sign-up card.
     expect(papelizSyncTestTabs).toHaveLength(1)
     expect(papelizSyncTestTabs[0]).toMatchObject({ openedUrl: 'about:blank#papeliz-sync-fake-sign-in', opener: null })
-    expect(readPapelizSyncFakeEngineStoragePlaceForNewAccount(papelizSyncFakeEngine)).toBe('eu')
+    expect(papelizSyncFakeEngine.fakeEngineCallNames).toContain('startSyncSignIn')
+    expect(readPapelizSyncFakeEngineStoragePlaceForNewAccount(papelizSyncFakeEngine)).toBeNull()
     expect(usePapelizSyncFlowStore.getState().syncSubscribeStep?.syncSubscribeStepKind).toBe('signing-in')
 
     papelizSyncFakeEngine.finishFakeSyncSignIn()
-    await signInStep
+    await settleFakeCalls()
     expect(usePapelizSyncFlowStore.getState().syncSubscribeStep?.syncSubscribeStepKind).toBe('ready-for-checkout')
 
     continuePapelizSyncSubscribeToCheckout(papelizSyncFakeEngine)
@@ -165,8 +158,6 @@ describe('the subscribe flow', () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'signed-out' })
     isPapelizSyncTestTabBlocked = true
     choosePapelizSyncPlan(papelizSyncFakeEngine, papelizSyncFakeEngine.getSyncEngineSnapshot(), { syncPlanName: 'pro', syncBillingPeriod: 'yearly' })
-    choosePapelizSyncStoragePlace('apac')
-    const signInStep = continuePapelizSyncSubscribeToSignIn(papelizSyncFakeEngine)
     expect(papelizSyncTestTabs).toHaveLength(0)
     expect(usePapelizSyncFlowStore.getState()).toMatchObject({
       syncSubscribeStep: { syncSubscribeStepKind: 'signing-in' },
@@ -175,19 +166,34 @@ describe('the subscribe flow', () => {
     })
     // The person pressed Sign In (or pasted the copied address) and signed in there.
     papelizSyncFakeEngine.finishFakeSyncSignIn()
-    await signInStep
+    await settleFakeCalls()
     expect(usePapelizSyncFlowStore.getState().syncSubscribeStep?.syncSubscribeStepKind).toBe('ready-for-checkout')
     expect(usePapelizSyncFlowStore.getState().blockedSyncSignInPageUrl).toBeNull()
   })
 
-  it('goes back from waiting for sign-in to the place, cancelling the sign-in', async () => {
+  it('offers Continue to Sign In again after a sign-in that didn’t finish, and opens the page again from that click', async () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'signed-out' })
+    choosePapelizSyncPlan(papelizSyncFakeEngine, papelizSyncFakeEngine.getSyncEngineSnapshot(), { syncPlanName: 'plus', syncBillingPeriod: 'monthly' })
+    papelizSyncFakeEngine.finishFakeSyncSignIn(papelizSyncFakeEngineRefusedSignInOutcome)
+    await settleFakeCalls()
+    expect(usePapelizSyncFlowStore.getState().syncSubscribeStep).toEqual({ syncSubscribeStepKind: 'sign-in', syncChosenPlan: { syncPlanName: 'plus', syncBillingPeriod: 'monthly' } })
+    expect(usePapelizSyncFlowStore.getState().syncSubscribeFailureWords).not.toBeNull()
+
+    const signInAgain = continuePapelizSyncSubscribeToSignIn(papelizSyncFakeEngine)
+    expect(papelizSyncTestTabs).toHaveLength(2)
+    expect(usePapelizSyncFlowStore.getState().syncSubscribeFailureWords).toBeNull()
+    papelizSyncFakeEngine.finishFakeSyncSignIn()
+    await signInAgain
+    expect(usePapelizSyncFlowStore.getState().syncSubscribeStep?.syncSubscribeStepKind).toBe('ready-for-checkout')
+    expect(readPapelizSyncFakeEngineStoragePlaceForNewAccount(papelizSyncFakeEngine)).toBeNull()
+  })
+
+  it('cancels the sign-in when the subscribe flow is closed while waiting for it', async () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'signed-out' })
     choosePapelizSyncPlan(papelizSyncFakeEngine, papelizSyncFakeEngine.getSyncEngineSnapshot(), { syncPlanName: 'plus', syncBillingPeriod: 'yearly' })
-    choosePapelizSyncStoragePlace('oc')
-    const signInStep = continuePapelizSyncSubscribeToSignIn(papelizSyncFakeEngine)
-    goBackInPapelizSyncSubscribeFlow()
-    await signInStep
-    expect(usePapelizSyncFlowStore.getState().syncSubscribeStep).toMatchObject({ syncSubscribeStepKind: 'storage-place', chosenSyncStoragePlace: 'oc' })
+    closePapelizSyncSubscribeFlow()
+    await settleFakeCalls()
+    expect(usePapelizSyncFlowStore.getState().syncSubscribeStep).toBeNull()
     expect(papelizSyncFakeEngine.getSyncEngineSnapshot().syncSignIn.syncSignInKind).toBe('signed-out')
   })
 })

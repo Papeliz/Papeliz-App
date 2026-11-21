@@ -101,29 +101,6 @@ export function describePapelizSyncStoragePlaceLine(papelizSyncStoragePlace: Pap
   return storagePlaceDescription.isStoragePlaceInEuJurisdiction ? 'Stored in the EU' : `Stored in ${storagePlaceDescription.storagePlaceDisplayName}`
 }
 
-// The place nearest to the browser's time zone, worked out on the device with no request. The
-// standard-time offset (minutes east of UTC, as in winter) splits the Americas and Asia. Null when
-// the zone says nothing about where the device is (UTC, say): then no place is ticked.
-export function pickNearestPapelizSyncStoragePlace(ianaTimeZoneName: string, standardUtcOffsetMinutesEast: number): PapelizSyncStoragePlace | null {
-  const timeZoneArea = ianaTimeZoneName.split('/')[0]
-  if (timeZoneArea === 'Europe' || timeZoneArea === 'Africa' || timeZoneArea === 'Atlantic') return 'eu'
-  if (timeZoneArea === 'America' || timeZoneArea === 'US' || timeZoneArea === 'Canada') return standardUtcOffsetMinutesEast <= -7 * 60 ? 'wnam' : 'enam'
-  if (timeZoneArea === 'Asia') return standardUtcOffsetMinutesEast >= 5 * 60 ? 'apac' : 'eu'
-  if (timeZoneArea === 'Indian') return 'apac'
-  if (timeZoneArea === 'Australia' || timeZoneArea === 'Antarctica') return 'oc'
-  if (timeZoneArea === 'Pacific') return standardUtcOffsetMinutesEast < 0 ? 'wnam' : 'oc'
-  return null
-}
-
-// The browser's own time zone, read with no request.
-export function pickNearestPapelizSyncStoragePlaceForThisDevice(): PapelizSyncStoragePlace | null {
-  const ianaTimeZoneName = Intl.DateTimeFormat().resolvedOptions().timeZone ?? ''
-  const thisYear = new Date().getFullYear()
-  // getTimezoneOffset counts minutes west of UTC; standard time has the larger of the two.
-  const standardUtcOffsetMinutesWest = Math.max(new Date(thisYear, 0, 1).getTimezoneOffset(), new Date(thisYear, 6, 1).getTimezoneOffset())
-  return pickNearestPapelizSyncStoragePlace(ianaTimeZoneName, -standardUtcOffsetMinutesWest)
-}
-
 // Sizes in decimal units, as the plans count them: "10 GB", "24.3 GB", "512 KB".
 export function formatPapelizSyncByteSize(syncByteLength: number): string {
   const byteSizeUnits = ['B', 'KB', 'MB', 'GB', 'TB'] as const

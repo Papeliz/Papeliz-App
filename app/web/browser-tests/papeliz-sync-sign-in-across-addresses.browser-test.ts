@@ -76,7 +76,8 @@ async function startSignInFromApp(appPage: Page): Promise<PapelizSyncSignInPageA
 
 // What the sign-in page does once the person has signed in at the provider: it asks the Account Worker,
 // from its own address, for a one-time code bound to the app tab's challenge. A new account without a
-// storage place is answered `409 storage-place-required`, and the page asks again with one.
+// storage place is answered `409 storage-place-required`; the real page always sends one (the place picked
+// at sign-up, otherwise the nearest), and this stand-in sends one on that answer.
 async function requestSignInHandOverCodeAsTheSignInPage(
   signInPageAttempt: PapelizSyncSignInPageAttempt,
   syncSignInSubject: string,
