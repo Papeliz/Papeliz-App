@@ -36,7 +36,7 @@ function listMergeChoices(otherSideKeepLabel: string): ReadonlyArray<{ vaultNote
 // changed the same lines: the parts that don't touch are already combined, and each clash shows the
 // saved lines and this tab's, to keep both (the default, so nothing is lost), the saved ones or
 // this tab's. Or the note was moved or trashed: Keep my copy writes it back, Close note lets this
-// tab's changes go. Later closes the dialog; the note waits, unsaved, until it is settled. A Sync
+// tab's changes go. Not Now closes the dialog; the note waits, unsaved, until it is settled. A Sync
 // clash shows the other device's lines and this device's the same way.
 export function PapelizNoteSaveConflictDialog({ loadedNoteSessionId, vaultNoteSaveConflict, onSaveConflictDialogClose, syncNoteClashOtherDevice }: PapelizNoteSaveConflictDialogProps) {
   const saveConflictDialogRef = useRef<HTMLDialogElement>(null)
@@ -136,43 +136,48 @@ export function PapelizNoteSaveConflictDialog({ loadedNoteSessionId, vaultNoteSa
         ))}
       </ol>
 
-      <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
-        <PapelizPillButton pillButtonVariant="gray" onClick={onSaveConflictDialogClose}>
-          Later
+      {/* Not Now at the left edge, outlined; the actions at the right, the main one last, as in the app's confirms. */}
+      <div className="mt-6 flex items-center justify-between gap-2">
+        <PapelizPillButton pillButtonVariant="dialog-cancel" className="min-w-28" onClick={onSaveConflictDialogClose}>
+          Not Now
         </PapelizPillButton>
-        {isVaultNoteDeletedElsewhere && loadedNoteSessionId !== undefined ? (
-          <>
+        <span className="flex flex-wrap items-center justify-end gap-2">
+          {isVaultNoteDeletedElsewhere && loadedNoteSessionId !== undefined ? (
+            <>
+              <PapelizPillButton
+                pillButtonVariant="line"
+                onClick={() => {
+                  onSaveConflictDialogClose()
+                  void resolveVaultNoteDeletedElsewhere(loadedNoteSessionId, 'close-note')
+                }}
+              >
+                Close Note
+              </PapelizPillButton>
+              <PapelizPillButton
+                pillButtonVariant="dialog-confirm"
+                className="min-w-28"
+                onClick={() => {
+                  onSaveConflictDialogClose()
+                  void resolveVaultNoteDeletedElsewhere(loadedNoteSessionId, 'keep-my-copy')
+                }}
+              >
+                Keep My Copy
+              </PapelizPillButton>
+            </>
+          ) : (
             <PapelizPillButton
-              pillButtonVariant="gray"
+              pillButtonVariant="dialog-confirm"
+              className="min-w-28"
               onClick={() => {
                 onSaveConflictDialogClose()
-                void resolveVaultNoteDeletedElsewhere(loadedNoteSessionId, 'close-note')
+                if (syncNoteClashOtherDevice !== undefined) syncNoteClashOtherDevice.onSyncNoteClashSave(mergeChoicesByConflictId)
+                else if (loadedNoteSessionId !== undefined) void resolveVaultNoteSaveConflict(loadedNoteSessionId, mergeChoicesByConflictId)
               }}
             >
-              Close Note
+              Save
             </PapelizPillButton>
-            <PapelizPillButton
-              pillButtonVariant="primary"
-              onClick={() => {
-                onSaveConflictDialogClose()
-                void resolveVaultNoteDeletedElsewhere(loadedNoteSessionId, 'keep-my-copy')
-              }}
-            >
-              Keep My Copy
-            </PapelizPillButton>
-          </>
-        ) : (
-          <PapelizPillButton
-            pillButtonVariant="primary"
-            onClick={() => {
-              onSaveConflictDialogClose()
-              if (syncNoteClashOtherDevice !== undefined) syncNoteClashOtherDevice.onSyncNoteClashSave(mergeChoicesByConflictId)
-              else if (loadedNoteSessionId !== undefined) void resolveVaultNoteSaveConflict(loadedNoteSessionId, mergeChoicesByConflictId)
-            }}
-          >
-            Save
-          </PapelizPillButton>
-        )}
+          )}
+        </span>
       </div>
     </dialog>,
     document.body,

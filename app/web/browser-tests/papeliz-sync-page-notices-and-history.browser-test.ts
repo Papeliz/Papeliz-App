@@ -7,7 +7,8 @@ import { expect, test, type Page } from '@playwright/test'
 // - the settings panel reaches down to the status bar;
 // - Free Up Space opened from a vault's Version History goes back there and says what it freed;
 // - Sync Now shows only where a press can sync: not while paused on this device;
-// - storage full and an ended plan say it in short words, each with its buttons.
+// - storage full and an ended plan say it in short words, each with its buttons;
+// - a clash and Version History put Not Now or Close at the left edge, outlined, and the action at the right.
 
 async function openSyncPageWithBrowserVault(page: Page, fakeEngineScenario: string) {
   await page.goto(`/?papeliz-sync-fake-engine=${fakeEngineScenario}`)
@@ -101,4 +102,36 @@ test('the settings panel reaches down to the status bar', async ({ page }) => {
   const settingsPanelBox = await page.getByRole('dialog', { name: 'Settings' }).boundingBox()
   const statusBarBox = await page.locator('footer').last().boundingBox()
   expect(Math.round((statusBarBox?.y ?? 0) - ((settingsPanelBox?.y ?? 0) + (settingsPanelBox?.height ?? 0)))).toBe(8)
+})
+
+test('a clash from another device has Not Now outlined at the left edge and Save at the right', async ({ page }) => {
+  await page.goto('/?papeliz-sync-fake-engine=to-settle')
+  await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ }).click()
+  const newVaultForm = page.getByRole('region', { name: 'New Vault' })
+  await newVaultForm.getByRole('radio', { name: /^Browser Storage/ }).check()
+  await newVaultForm.getByLabel('Vault Name').fill('Field Notes')
+  await newVaultForm.getByRole('button', { name: 'Create Vault' }).click()
+  const clashDialog = page.locator('dialog[open]').filter({ hasText: 'The lines both changed' })
+  await expect(clashDialog).toBeVisible({ timeout: 20_000 })
+  await expect(clashDialog.getByRole('button', { name: 'Later' })).toHaveCount(0)
+  const dialogBox = await clashDialog.boundingBox()
+  const notNowBox = await clashDialog.getByRole('button', { name: 'Not Now' }).boundingBox()
+  const saveBox = await clashDialog.getByRole('button', { name: 'Save', exact: true }).boundingBox()
+  // Not Now nearer the dialog's left edge, Save nearer its right edge, with room between them.
+  expect((notNowBox?.x ?? 0) - (dialogBox?.x ?? 0)).toBeLessThan(40)
+  expect((dialogBox?.x ?? 0) + (dialogBox?.width ?? 0) - ((saveBox?.x ?? 0) + (saveBox?.width ?? 0))).toBeLessThan(40)
+  await clashDialog.getByRole('button', { name: 'Not Now' }).click()
+  await expect(clashDialog).toHaveCount(0)
+})
+
+test('Version History’s Close is outlined at the dialog’s left edge', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'on')
+  await page.getByRole('button', { name: 'Manage “Field Notes”' }).click()
+  await page.getByRole('menu', { name: 'Manage “Field Notes”' }).getByRole('menuitem', { name: 'Version History' }).click()
+  const vaultHistoryDialog = page.getByRole('dialog', { name: 'Version History of “Field Notes”' })
+  const closeButton = vaultHistoryDialog.getByRole('button', { name: 'Close', exact: true })
+  await expect(closeButton).toBeVisible()
+  expect(await closeButton.evaluate((button) => getComputedStyle(button).borderTopWidth)).toBe('1px')
+  // Its laid-out width, not its box while the dialog scales in.
+  expect(await closeButton.evaluate((button) => button.offsetWidth)).toBeGreaterThanOrEqual(112)
 })

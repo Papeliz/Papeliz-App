@@ -118,7 +118,7 @@ export function PapelizSyncVaultHistoryDialog({
         syncDialogWidthClassName="w-[min(560px,calc(100vw-32px))]"
         syncDialogFooter={
           <>
-            <PapelizPillButton pillButtonVariant="gray" className="mr-auto" onClick={onVaultHistoryClose}>
+            <PapelizPillButton pillButtonVariant="dialog-cancel" className="mr-auto min-w-28" onClick={onVaultHistoryClose}>
               {papelizSyncVaultHistoryWords.closeButtonLabel}
             </PapelizPillButton>
             {onVaultFreeUpSpaceOpen !== undefined && (
