@@ -8,6 +8,7 @@ import type {
   PapelizSyncPaidPlanName,
   PapelizSyncPlanChangeReading,
   PapelizSyncPlanName,
+  PapelizSyncPlanOfferReading,
   PapelizSyncSignInMethod,
   PapelizSyncStatusReading,
   PapelizSyncStoragePlace,
@@ -173,6 +174,115 @@ export function describePapelizSyncPlanDetailLines(syncVisiblePlanLimits: Papeli
 
 // Plan changes for a live paid plan -------------------------------------------------------------------
 
+export const papelizSyncBillingPeriodDisplayNames: Record<PapelizSyncBillingPeriod, string> = {
+  monthly: 'Monthly',
+  yearly: 'Yearly',
+}
+
+// An upgrade's price, as the website's plan cards show it: always the price for one month, large, with its currency
+// ("$16" and "USD", unless the price already names it), then how it is billed. A year's total is never shown here.
+export function describePapelizSyncUpgradePrice(
+  syncDisplayPricePerMonth: string,
+  syncPriceCurrencyCode: string,
+  syncBillingPeriod: PapelizSyncBillingPeriod,
+): { upgradePriceForMonth: string; upgradePriceCurrencyCode: string | null; upgradePriceBillingLine: string } {
+  return {
+    upgradePriceForMonth: syncDisplayPricePerMonth,
+    upgradePriceCurrencyCode: syncDisplayPricePerMonth.includes(syncPriceCurrencyCode) ? null : syncPriceCurrencyCode,
+    upgradePriceBillingLine: syncBillingPeriod === 'yearly' ? 'Per month, billed yearly' : 'Billed monthly',
+  }
+}
+
+// A price from its number, as the engine writes the plans' prices: whole units without decimals ("$16", "$192"),
+// otherwise the currency's own decimals ("$4.50"), the US way unless a caller passes other locales.
+export function formatPapelizSyncPriceInMinorUnits(
+  syncPriceInMinorUnits: number,
+  syncPriceCurrencyCode: string,
+  displayLocales: string | readonly string[] = papelizSyncPlanPriceDisplayLocale,
+): string {
+  const currencyFractionDigitCount = new Intl.NumberFormat(displayLocales as string | string[], { style: 'currency', currency: syncPriceCurrencyCode }).resolvedOptions().maximumFractionDigits ?? 2
+  const minorUnitsPerUnit = 10 ** currencyFractionDigitCount
+  const shownFractionDigitCount = syncPriceInMinorUnits % minorUnitsPerUnit === 0 ? 0 : currencyFractionDigitCount
+  return new Intl.NumberFormat(displayLocales as string | string[], {
+    style: 'currency',
+    currency: syncPriceCurrencyCode,
+    minimumFractionDigits: shownFractionDigitCount,
+    maximumFractionDigits: shownFractionDigitCount,
+  }).format(syncPriceInMinorUnits / minorUnitsPerUnit)
+}
+
+// What one paid plan costs billed monthly and billed yearly, and what yearly saves: the sums the website's pricing page
+// makes, from the same prices. All amounts are in the currency's minor units.
+export interface PapelizSyncPlanYearlySaving {
+  syncPlanName: PapelizSyncPaidPlanName
+  syncPriceCurrencyCode: string
+  monthlyBilledPriceForMonth: number
+  monthlyBilledPriceForTwelveMonths: number
+  // The year spread over its 12 months, to the minor unit, as the plan list shows it.
+  yearlyBilledPriceForMonth: number
+  yearlyBilledPriceForTwelveMonths: number
+  // Twelve months billed monthly, less a year billed yearly.
+  yearlySaving: number
+  // The saving counted in months at the yearly rate, to a tenth: $12 saved at $4 a month is 3 months.
+  yearlyMonthsSaved: number
+}
+
+// Each paid plan offered on both billing periods, in the offers' order.
+export function readPapelizSyncPlanYearlySavings(syncPlanOffers: readonly PapelizSyncPlanOfferReading[]): PapelizSyncPlanYearlySaving[] {
+  const syncPlanYearlySavings: PapelizSyncPlanYearlySaving[] = []
+  for (const monthlySyncPlanOffer of syncPlanOffers) {
+    if (monthlySyncPlanOffer.syncBillingPeriod !== 'monthly') continue
+    const yearlySyncPlanOffer = syncPlanOffers.find((syncPlanOffer) => syncPlanOffer.syncPlanName === monthlySyncPlanOffer.syncPlanName && syncPlanOffer.syncBillingPeriod === 'yearly')
+    if (yearlySyncPlanOffer === undefined || yearlySyncPlanOffer.syncPriceInMinorUnits <= 0) continue
+    const monthlyBilledPriceForTwelveMonths = monthlySyncPlanOffer.syncPriceInMinorUnits * 12
+    const yearlySaving = monthlyBilledPriceForTwelveMonths - yearlySyncPlanOffer.syncPriceInMinorUnits
+    syncPlanYearlySavings.push({
+      syncPlanName: monthlySyncPlanOffer.syncPlanName,
+      syncPriceCurrencyCode: monthlySyncPlanOffer.syncPriceCurrencyCode,
+      monthlyBilledPriceForMonth: monthlySyncPlanOffer.syncPriceInMinorUnits,
+      monthlyBilledPriceForTwelveMonths,
+      yearlyBilledPriceForMonth: Math.round(yearlySyncPlanOffer.syncPriceInMinorUnits / 12),
+      yearlyBilledPriceForTwelveMonths: yearlySyncPlanOffer.syncPriceInMinorUnits,
+      yearlySaving,
+      yearlyMonthsSaved: Math.round((yearlySaving / (yearlySyncPlanOffer.syncPriceInMinorUnits / 12)) * 10) / 10,
+    })
+  }
+  return syncPlanYearlySavings
+}
+
+// The Yearly choice's badge and the table behind its ⓘ, in the website's words.
+export function describePapelizSyncYearlySavingBadge(yearlyMonthsSaved: number): string {
+  return `Save ${yearlyMonthsSaved} ${yearlyMonthsSaved === 1 ? 'Month' : 'Months'}`
+}
+
+export const papelizSyncYearlySavingTableWords = {
+  monthlyTableTitle: 'What You Pay Monthly',
+  monthlyTablePlanHeading: 'Plan: Monthly',
+  yearlyTableTitle: 'What You Pay Yearly',
+  yearlyTablePlanHeading: 'Plan: Yearly',
+  forMonthHeading: 'Monthly',
+  forTwelveMonthsHeading: '12 Months',
+  savingHeading: 'You save',
+  savingInMonthsHeading: 'Same as',
+}
+
+export function describePapelizSyncYearlySavingWhyTitle(yearlyMonthsSaved: number): string {
+  return `Why Yearly Saves You ${yearlyMonthsSaved} ${yearlyMonthsSaved === 1 ? 'Month' : 'Months'}?`
+}
+
+// "3 months at $16".
+export function describePapelizSyncYearlySavingInMonths(syncPlanYearlySaving: PapelizSyncPlanYearlySaving): string {
+  const { yearlyMonthsSaved, yearlyBilledPriceForMonth, syncPriceCurrencyCode } = syncPlanYearlySaving
+  return `${yearlyMonthsSaved} ${yearlyMonthsSaved === 1 ? 'month' : 'months'} at ${formatPapelizSyncPriceInMinorUnits(yearlyBilledPriceForMonth, syncPriceCurrencyCode)}`
+}
+
+// The table's plain-text twin for one plan, read with the price: "Pro: $20 a month billed monthly, $16 a month billed
+// yearly. You save $48 a year, which is 3 months at $16."
+export function describePapelizSyncPlanYearlySaving(syncPlanYearlySaving: PapelizSyncPlanYearlySaving): string {
+  const formatPrice = (syncPriceInMinorUnits: number) => formatPapelizSyncPriceInMinorUnits(syncPriceInMinorUnits, syncPlanYearlySaving.syncPriceCurrencyCode)
+  return `${papelizSyncPlanDisplayNames[syncPlanYearlySaving.syncPlanName]}: ${formatPrice(syncPlanYearlySaving.monthlyBilledPriceForMonth)} a month billed monthly, ${formatPrice(syncPlanYearlySaving.yearlyBilledPriceForMonth)} a month billed yearly. You save ${formatPrice(syncPlanYearlySaving.yearlySaving)} a year, which is ${describePapelizSyncYearlySavingInMonths(syncPlanYearlySaving)}.`
+}
+
 // "Plus, billed yearly".
 export function describePapelizSyncPlanAndPeriod(syncPlanName: PapelizSyncPaidPlanName, syncBillingPeriod: PapelizSyncBillingPeriod): string {
   return `${papelizSyncPlanDisplayNames[syncPlanName]}, billed ${syncBillingPeriod}`
@@ -197,15 +307,21 @@ export function describePapelizSyncPlanChangeConfirm(
   const nextPlanLine = describePapelizSyncPlanAndPeriod(planChangeReading.nextSyncPlanName, planChangeReading.nextSyncBillingPeriod)
   const nextPlanName = papelizSyncPlanDisplayNames[planChangeReading.nextSyncPlanName]
   const currentPlanName = papelizSyncPlanDisplayNames[currentSyncPlanName]
+  const upgradeChargeLine = 'You’re charged the difference for the rest of this billing period today, then the new price at each renewal.'
   switch (planChangeReading.syncPlanChangeKind) {
     case 'upgrade':
+      // The same plan on the other period: only how it is billed changes. The price above says the period.
+      if (planChangeReading.nextSyncPlanName === currentSyncPlanName) {
+        return {
+          planChangeConfirmTitle: `Switch ${nextPlanName} to ${papelizSyncBillingPeriodDisplayNames[planChangeReading.nextSyncBillingPeriod]}`,
+          planChangeConfirmLines: [`${nextPlanName} stays the same, billed ${planChangeReading.nextSyncBillingPeriod} from now on.`, upgradeChargeLine],
+          planChangeConfirmButtonLabel: 'Switch',
+        }
+      }
       return {
-        planChangeConfirmTitle: `Upgrade to ${nextPlanLine}?`,
-        planChangeConfirmLines: [
-          `${nextPlanName} starts now, with its bigger limits.`,
-          'You’re charged the difference for the rest of this billing period today, then the new price at each renewal.',
-        ],
-        planChangeConfirmButtonLabel: 'Upgrade and Pay',
+        planChangeConfirmTitle: `Upgrade to ${nextPlanName}`,
+        planChangeConfirmLines: [`${nextPlanName} starts now, with its bigger limits.`, upgradeChargeLine],
+        planChangeConfirmButtonLabel: 'Upgrade',
       }
     case 'downgrade': {
       const changeDay = planChangeReading.syncPlanChangeTakesEffectAt === null ? 'the end of this billing period' : describePapelizSyncDay(planChangeReading.syncPlanChangeTakesEffectAt, currentTime)

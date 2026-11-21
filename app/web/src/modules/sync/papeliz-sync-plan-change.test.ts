@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest'
 import type { PapelizSyncPlanChangeReading, PapelizSyncPlanOfferReading, PapelizSyncWaitingPlanDowngradeReading } from './papeliz-sync-engine-contract'
 import { createPapelizSyncFakeEngine } from './papeliz-sync-fake-engine'
 import { PapelizSyncPlanChangeCardAction } from './papeliz-sync-plan-offers'
-import { describePapelizSyncPlanChangeConfirm, describePapelizSyncWaitingPlanDowngrade } from './papeliz-sync-screen-words'
+import { PapelizSyncPlanChangeDialog } from './papeliz-sync-plan-change-dialog'
+import { describePapelizSyncPlanChangeConfirm, describePapelizSyncUpgradePrice, describePapelizSyncWaitingPlanDowngrade } from './papeliz-sync-screen-words'
 
 // Plan changes on the Plans tab: each card's action while a paid plan is live, the confirm's words for an
 // upgrade, a downgrade over the smaller plan's limits and keeping the plan, and the fake engine following
@@ -20,6 +21,7 @@ function createTestPlanOffer(syncPlanName: PapelizSyncPlanOfferReading['syncPlan
     syncDisplayPrice: '0.00 XTS',
     syncDisplayPricePerMonth: '0.00 XTS',
     syncPriceCurrencyCode: 'XTS',
+    syncPriceInMinorUnits: 0,
     syncVisiblePlanLimits: {
       syncStorageByteLimit: 1,
       syncedVaultLimit: 1,
@@ -113,15 +115,42 @@ describe('the plan change confirm’s words', () => {
     ...planChangeReadingChanges,
   })
 
-  it('says an upgrade is charged now', () => {
+  it('says an upgrade starts now and is charged now, naming only the plan: the price above it says the period', () => {
     const upgradeConfirm = describePapelizSyncPlanChangeConfirm(
       createTestReading({ syncPlanChangeKind: 'upgrade', nextSyncPlanName: 'pro', nextSyncBillingPeriod: 'yearly', syncPlanChangeTakesEffectAt: null }),
       'plus',
       currentTime,
     )
-    expect(upgradeConfirm.planChangeConfirmTitle).toBe('Upgrade to Pro, billed yearly?')
-    expect(upgradeConfirm.planChangeConfirmLines.join(' ')).toContain('charged the difference for the rest of this billing period today')
-    expect(upgradeConfirm.planChangeConfirmButtonLabel).toBe('Upgrade and Pay')
+    expect(upgradeConfirm).toEqual({
+      planChangeConfirmTitle: 'Upgrade to Pro',
+      planChangeConfirmLines: [
+        'Pro starts now, with its bigger limits.',
+        'You’re charged the difference for the rest of this billing period today, then the new price at each renewal.',
+      ],
+      planChangeConfirmButtonLabel: 'Upgrade',
+    })
+  })
+
+  it('says the same plan on the other period only changes how it is billed', () => {
+    const switchConfirm = describePapelizSyncPlanChangeConfirm(
+      createTestReading({ syncPlanChangeKind: 'upgrade', nextSyncPlanName: 'plus', nextSyncBillingPeriod: 'yearly', syncPlanChangeTakesEffectAt: null }),
+      'plus',
+      currentTime,
+    )
+    expect(switchConfirm.planChangeConfirmTitle).toBe('Switch Plus to Yearly')
+    expect(switchConfirm.planChangeConfirmLines[0]).toBe('Plus stays the same, billed yearly from now on.')
+    expect(switchConfirm.planChangeConfirmButtonLabel).toBe('Switch')
+  })
+
+  it('prices an upgrade for one month, with its currency and how it is billed, never the year’s total', () => {
+    expect(describePapelizSyncUpgradePrice('$16', 'USD', 'yearly')).toEqual({
+      upgradePriceForMonth: '$16',
+      upgradePriceCurrencyCode: 'USD',
+      upgradePriceBillingLine: 'Per month, billed yearly',
+    })
+    expect(describePapelizSyncUpgradePrice('$20', 'USD', 'monthly').upgradePriceBillingLine).toBe('Billed monthly')
+    // A price that already names its currency doesn't name it twice.
+    expect(describePapelizSyncUpgradePrice('0.00 XTS', 'XTS', 'monthly').upgradePriceCurrencyCode).toBeNull()
   })
 
   it('says when a downgrade starts, that nothing is charged, and how far the account is over', () => {
@@ -151,6 +180,68 @@ describe('the plan change confirm’s words', () => {
 
   it('names the waiting change and its day over the plans', () => {
     expect(describePapelizSyncWaitingPlanDowngrade('standard', 'monthly', changeDay, currentTime)).toMatch(/^Changes to Standard, billed monthly, on .+\.$/)
+  })
+})
+
+describe('the plan change confirm', () => {
+  const pricedTestPlanOffers: PapelizSyncPlanOfferReading[] = [
+    { ...createTestPlanOffer('plus', 'monthly'), syncDisplayPrice: '$10', syncDisplayPricePerMonth: '$10', syncPriceCurrencyCode: 'USD', syncPriceInMinorUnits: 1000 },
+    { ...createTestPlanOffer('plus', 'yearly'), syncDisplayPrice: '$96', syncDisplayPricePerMonth: '$8', syncPriceCurrencyCode: 'USD', syncPriceInMinorUnits: 9600 },
+    { ...createTestPlanOffer('pro', 'monthly'), syncDisplayPrice: '$20', syncDisplayPricePerMonth: '$20', syncPriceCurrencyCode: 'USD', syncPriceInMinorUnits: 2000 },
+    { ...createTestPlanOffer('pro', 'yearly'), syncDisplayPrice: '$192', syncDisplayPricePerMonth: '$16', syncPriceCurrencyCode: 'USD', syncPriceInMinorUnits: 19_200 },
+  ]
+  const renderPlanChangeDialog = (planChangeReading: PapelizSyncPlanChangeReading) =>
+    renderToStaticMarkup(
+      createElement(PapelizSyncPlanChangeDialog, {
+        papelizSyncEngine: createPapelizSyncFakeEngine({ fakeEngineScenario: 'on' }),
+        planChangeReading,
+        currentSyncPlanName: 'plus',
+        syncPlanOffers: pricedTestPlanOffers,
+        onPlanChangeDialogClose: () => undefined,
+      }),
+    )
+  const upgradeReading = (nextSyncPlanName: PapelizSyncPlanChangeReading['nextSyncPlanName'], nextSyncBillingPeriod: PapelizSyncPlanChangeReading['nextSyncBillingPeriod']): PapelizSyncPlanChangeReading => ({
+    syncPlanChangeKind: 'upgrade',
+    nextSyncPlanName,
+    nextSyncBillingPeriod,
+    syncPlanChangeTakesEffectAt: null,
+    syncStorageOverByteLength: 0,
+    syncedVaultOverCount: 0,
+    isSyncPlanChanged: false,
+  })
+
+  it('holds Monthly | Yearly for an upgrade to another plan, on the period pressed, with that period’s price for one month', () => {
+    const upgradeMarkup = renderPlanChangeDialog(upgradeReading('pro', 'yearly'))
+    expect(upgradeMarkup).toMatch(/<div role="radiogroup" aria-label="Billing period"[^>]*>/)
+    expect(upgradeMarkup).toMatch(/<button[^>]*role="radio" aria-checked="true"[^>]*><span class="inline-flex items-center gap-1.5">Yearly<span/)
+    expect(upgradeMarkup).toContain('>$16</span><span class="ml-1 text-[14px] text-papeliz-ink-muted">USD</span>')
+    expect(upgradeMarkup).toContain('>Per month, billed yearly<')
+    // The year's total isn't shown: it's only in the badge's table, which opens from its ⓘ.
+    expect(upgradeMarkup).not.toContain('$192')
+    expect(upgradeMarkup).toContain('>Upgrade to Pro</h2>')
+    expect(renderPlanChangeDialog(upgradeReading('pro', 'monthly'))).toContain('>Billed monthly<')
+  })
+
+  it('puts the website’s “Save 3 Months” badge in the switch’s Yearly side, and beside the price’s line on a phone', () => {
+    const upgradeMarkup = renderPlanChangeDialog(upgradeReading('pro', 'monthly'))
+    // In the switch (twice: the side itself, and the words the sliding pill shows over it), hidden on a phone.
+    expect(upgradeMarkup.match(/class="inline-flex items-center gap-\[3px\][^"]*max-sm:hidden"[^>]*>Save 3 Months</g)).toHaveLength(2)
+    // Beside the price's line, on a phone only.
+    expect(upgradeMarkup).toMatch(/>Billed monthly<span class="inline-flex items-center gap-\[3px\][^"]*ml-2 align-\[1px\] sm:hidden"[^>]*>Save 3 Months</)
+    // The table's saving for this plan, in words, for screen readers.
+    expect(upgradeMarkup).toContain('<p class="sr-only">Pro: $20 a month billed monthly, $16 a month billed yearly. You save $48 a year, which is 3 months at $16.</p>')
+  })
+
+  it('has no switch for the same plan on the other period, and none for a downgrade, which shows no price', () => {
+    const switchMarkup = renderPlanChangeDialog(upgradeReading('plus', 'yearly'))
+    expect(switchMarkup).not.toContain('role="radiogroup"')
+    expect(switchMarkup).toContain('>$8</span>')
+    expect(switchMarkup).toContain('>Switch Plus to Yearly</h2>')
+    // Its badge sits beside the yearly price's line, on every screen.
+    expect(switchMarkup).toMatch(/>Per month, billed yearly<span class="inline-flex items-center gap-\[3px\][^"]*ml-2 align-\[1px\]"[^>]*>Save 3 Months</)
+    const downgradeMarkup = renderPlanChangeDialog({ ...upgradeReading('standard', 'monthly'), syncPlanChangeKind: 'downgrade', syncPlanChangeTakesEffectAt: changeDay })
+    expect(downgradeMarkup).not.toContain('role="radiogroup"')
+    expect(downgradeMarkup).not.toContain('text-[30px]')
   })
 })
 

@@ -75,6 +75,10 @@ export interface PapelizSyncPlanOfferReading {
   // shows this, with "per month", on either billing period.
   syncDisplayPricePerMonth: string
   syncPriceCurrencyCode: string
+  // The whole billing period's price as a number, in the minor units of syncPriceCurrencyCode (cents for US dollars),
+  // for the sums the screens make: what a year billed yearly saves over twelve months billed monthly, and how many
+  // months that is.
+  syncPriceInMinorUnits: number
   syncVisiblePlanLimits: PapelizSyncVisiblePlanLimits
 }
 

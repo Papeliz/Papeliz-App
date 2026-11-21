@@ -30,6 +30,12 @@ import {
   describePapelizSyncWaitingForSyncNowWord,
   formatPapelizSyncByteSize,
   formatPapelizSyncFreePlanPrice,
+  formatPapelizSyncPriceInMinorUnits,
+  describePapelizSyncPlanYearlySaving,
+  describePapelizSyncYearlySavingBadge,
+  describePapelizSyncYearlySavingInMonths,
+  describePapelizSyncYearlySavingWhyTitle,
+  readPapelizSyncPlanYearlySavings,
   papelizSyncFreshSignInWords,
   papelizSyncPlanPriceDisplayLocale,
   groupPapelizSyncVaultHistoryVersionsByDay,
@@ -204,6 +210,78 @@ describe('the plans', () => {
   it('writes Free the US way with no locale given, as the engine writes the paid plans: "$0", never "US$0" or "0 $US"', () => {
     expect(papelizSyncPlanPriceDisplayLocale).toBe('en-US')
     expect(formatPapelizSyncFreePlanPrice('USD')).toBe('$0')
+  })
+})
+
+describe('the Yearly badge’s sums', () => {
+  const testPlanLimits = {
+    syncStorageByteLimit: 1,
+    syncedVaultLimit: 1,
+    syncFilesPerVaultLimit: 1,
+    syncLargestFileByteLimit: 1,
+    syncNoteHistoryMonthCount: 1,
+    syncNoteHistoryDayCount: 30,
+    syncAttachmentHistoryDayCount: 30,
+    syncConnectedDeviceLimit: 'unlimited' as const,
+  }
+  // Today's prices in US cents, as the price table holds them (Standard, Plus, Pro; monthly, then a year).
+  const todaysUsdPlanOffers = (
+    [
+      ['standard', 500, 4800],
+      ['plus', 1000, 9600],
+      ['pro', 2000, 19_200],
+    ] as const
+  ).flatMap(([syncPlanName, monthlyPriceInCents, yearlyPriceInCents]) =>
+    (['monthly', 'yearly'] as const).map((syncBillingPeriod) => ({
+      syncPlanName,
+      syncBillingPeriod,
+      syncDisplayPrice: '',
+      syncDisplayPricePerMonth: '',
+      syncPriceCurrencyCode: 'USD',
+      syncPriceInMinorUnits: syncBillingPeriod === 'monthly' ? monthlyPriceInCents : yearlyPriceInCents,
+      syncVisiblePlanLimits: testPlanLimits,
+    })),
+  )
+
+  it('writes a price from its number the US way: whole dollars without cents, otherwise two decimals', () => {
+    expect(formatPapelizSyncPriceInMinorUnits(1600, 'USD')).toBe('$16')
+    expect(formatPapelizSyncPriceInMinorUnits(19_200, 'USD')).toBe('$192')
+    expect(formatPapelizSyncPriceInMinorUnits(450, 'USD')).toBe('$4.50')
+    expect(formatPapelizSyncPriceInMinorUnits(1600, 'XTS')).toBe('XTS 16')
+  })
+
+  it('makes the website’s sums from today’s prices, so the badge and the table read as the pricing page does', () => {
+    const syncPlanYearlySavings = readPapelizSyncPlanYearlySavings(todaysUsdPlanOffers)
+    const formatted = syncPlanYearlySavings.map((syncPlanYearlySaving) => [
+      syncPlanYearlySaving.syncPlanName,
+      formatPapelizSyncPriceInMinorUnits(syncPlanYearlySaving.monthlyBilledPriceForMonth, 'USD'),
+      formatPapelizSyncPriceInMinorUnits(syncPlanYearlySaving.monthlyBilledPriceForTwelveMonths, 'USD'),
+      formatPapelizSyncPriceInMinorUnits(syncPlanYearlySaving.yearlyBilledPriceForMonth, 'USD'),
+      formatPapelizSyncPriceInMinorUnits(syncPlanYearlySaving.yearlyBilledPriceForTwelveMonths, 'USD'),
+      formatPapelizSyncPriceInMinorUnits(syncPlanYearlySaving.yearlySaving, 'USD'),
+      describePapelizSyncYearlySavingInMonths(syncPlanYearlySaving),
+    ])
+    // The website's What You Pay Monthly, What You Pay Yearly and Why Yearly Saves You 3 Months, row by row.
+    expect(formatted).toEqual([
+      ['standard', '$5', '$60', '$4', '$48', '$12', '3 months at $4'],
+      ['plus', '$10', '$120', '$8', '$96', '$24', '3 months at $8'],
+      ['pro', '$20', '$240', '$16', '$192', '$48', '3 months at $16'],
+    ])
+    expect(describePapelizSyncYearlySavingBadge(syncPlanYearlySavings[2]!.yearlyMonthsSaved)).toBe('Save 3 Months')
+    expect(describePapelizSyncYearlySavingWhyTitle(3)).toBe('Why Yearly Saves You 3 Months?')
+    // The website's plain-text twin of the table, for one plan.
+    expect(describePapelizSyncPlanYearlySaving(syncPlanYearlySavings[2]!)).toBe('Pro: $20 a month billed monthly, $16 a month billed yearly. You save $48 a year, which is 3 months at $16.')
+  })
+
+  it('counts the months saved to a tenth, and leaves out a plan not offered on both periods', () => {
+    const [unevenSaving] = readPapelizSyncPlanYearlySavings([
+      { ...todaysUsdPlanOffers[0]!, syncPriceInMinorUnits: 500 },
+      { ...todaysUsdPlanOffers[1]!, syncPriceInMinorUnits: 5000 },
+    ])
+    // $60 less $50 is $10, at $4.1666… a month: 2.4 months.
+    expect(unevenSaving?.yearlyMonthsSaved).toBe(2.4)
+    expect(readPapelizSyncPlanYearlySavings([todaysUsdPlanOffers[0]!])).toEqual([])
+    expect(describePapelizSyncYearlySavingBadge(1)).toBe('Save 1 Month')
   })
 })
 

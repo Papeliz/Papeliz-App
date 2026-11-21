@@ -38,7 +38,7 @@ import type {
   PapelizSyncWhatSyncsChoices,
 } from './papeliz-sync-engine-contract'
 import { papelizSyncUnlimitedConnectedDeviceLimit, readPapelizSyncPlanChangeDirection } from './papeliz-sync-engine-contract'
-import { isPapelizSyncPassphraseLongEnough } from './papeliz-sync-screen-words'
+import { formatPapelizSyncPriceInMinorUnits, isPapelizSyncPassphraseLongEnough } from './papeliz-sync-screen-words'
 import { isVaultRelativePathInsideFolder, papelizVaultSettingsFolderName } from '../vault/papeliz-vault-relative-paths'
 
 // A stand-in for the Papeliz Sync engine that keeps everything in memory and talks to no server,
@@ -120,7 +120,14 @@ export function isPapelizSyncFakeEngineScenario(fakeEngineScenarioText: string):
 
 // The passphrase of every End-to-end vault the fake starts with.
 export const papelizSyncFakeEngineVaultPassphrase = 'papeliz fake passphrase'
-export const papelizSyncFakeEngineDisplayPrice = '0.00 XTS'
+// The fake's prices, in hundredths of the test currency: the real table's shape (a year is 20% less than twelve months),
+// so the Yearly badge's sums have something to show. Its price text is written from these numbers, so the two agree.
+export const papelizSyncFakeEngineCurrencyCode = 'XTS'
+const papelizSyncFakeEnginePriceInMinorUnits: Readonly<Record<PapelizSyncPaidPlanName, Readonly<Record<PapelizSyncBillingPeriod, number>>>> = {
+  standard: { monthly: 500, yearly: 4800 },
+  plus: { monthly: 1000, yearly: 9600 },
+  pro: { monthly: 2000, yearly: 19_200 },
+}
 
 // The scenarios where this device already syncs whatever vault it opens (Standard, or End-to-end and
 // locked); the others sync only what is turned on or downloaded.
@@ -885,12 +892,18 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     const syncPlanOffers: PapelizSyncPlanOfferReading[] = []
     for (const syncPlanName of ['standard', 'plus', 'pro'] as const) {
       for (const syncBillingPeriod of ['yearly', 'monthly'] as const) {
+        const syncPriceInMinorUnits = papelizSyncFakeEnginePriceInMinorUnits[syncPlanName][syncBillingPeriod]
         syncPlanOffers.push({
           syncPlanName,
           syncBillingPeriod,
-          syncDisplayPrice: papelizSyncFakeEngineDisplayPrice,
-          syncDisplayPricePerMonth: papelizSyncFakeEngineDisplayPrice,
-          syncPriceCurrencyCode: 'XTS',
+          syncDisplayPrice: formatPapelizSyncPriceInMinorUnits(syncPriceInMinorUnits, papelizSyncFakeEngineCurrencyCode),
+          // A year spread over its 12 months, to the hundredth, as the real engine does.
+          syncDisplayPricePerMonth: formatPapelizSyncPriceInMinorUnits(
+            syncBillingPeriod === 'yearly' ? Math.round(syncPriceInMinorUnits / 12) : syncPriceInMinorUnits,
+            papelizSyncFakeEngineCurrencyCode,
+          ),
+          syncPriceCurrencyCode: papelizSyncFakeEngineCurrencyCode,
+          syncPriceInMinorUnits,
           syncVisiblePlanLimits: papelizSyncFakeEnginePlanLimits[syncPlanName],
         })
       }
