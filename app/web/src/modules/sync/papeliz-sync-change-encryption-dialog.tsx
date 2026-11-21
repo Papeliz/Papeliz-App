@@ -62,8 +62,10 @@ interface PapelizSyncChangeEncryptionDialogProps {
   isSyncDialogDrawnInPlace: boolean
 }
 
+// The same labels on every step: the kind the vault changes to, its passphrase when it's End-to-end, then Re-Sync.
 function readChangeEncryptionStepLabels(newSyncVaultEncryptionKind: PapelizSyncVaultEncryptionKind): readonly string[] {
-  return newSyncVaultEncryptionKind === 'end-to-end' ? ['What Happens', 'Passphrase', 'Sync Again'] : ['What Happens', 'Sync Again']
+  const newSyncVaultEncryptionKindName = papelizSyncVaultEncryptionKindDisplayNames[newSyncVaultEncryptionKind]
+  return newSyncVaultEncryptionKind === 'end-to-end' ? [newSyncVaultEncryptionKindName, 'Passphrase', 'Re-Sync'] : [newSyncVaultEncryptionKindName, 'Re-Sync']
 }
 
 export function PapelizSyncChangeEncryptionDialog({
@@ -279,8 +281,10 @@ export function PapelizSyncChangeEncryptionDialog({
             ? 'You can close this: it goes on in the background, and the status bar shows how far it is.'
             : undefined
       }
+      // While Confirm It's You shows, its box holds the steps and the buttons in place of the header and footer.
+      syncDialogHeaderPlace={isFreshSignInNeeded ? 'in-body' : 'above-body'}
       syncDialogFooter={
-        changeEncryptionRunState.changeEncryptionRunKind === 'failed' ? (
+        isFreshSignInNeeded ? null : changeEncryptionRunState.changeEncryptionRunKind === 'failed' ? (
           <>
             <PapelizPillButton pillButtonVariant="dialog-cancel" onClick={closePapelizSyncSetUpDialog}>
               Close
@@ -302,8 +306,9 @@ export function PapelizSyncChangeEncryptionDialog({
       {isFreshSignInNeeded && (
         <PapelizSyncFreshSignInStep
           papelizSyncEngine={papelizSyncEngine}
-          className="mt-4"
+          freshSignInDialogContext={dialogFrameProps.syncDialogSteps}
           signInCancelledWords={papelizSyncFreshSignInWords.signInCancelledShortWords}
+          onFreshSignInNotNow={closePapelizSyncSetUpDialog}
           onSignedInAgain={startChangingEncryption}
           onFreshSignInStopped={(freshSignInStopWords) =>
             setChangeEncryptionRunState({

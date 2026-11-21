@@ -249,7 +249,10 @@ export function describePapelizSyncDay(syncTime: number, currentTime: number): s
 // a sign-in from the last 10 minutes says, and its button.
 export const papelizSyncFreshSignInWords = {
   freshSignInTitle: 'Confirm It’s You',
-  freshSignInLine: 'This needs a sign-in from the last 10 minutes, so Papeliz knows it’s you. The sign-in page opens in a new tab, then this carries on.',
+  // "sign‑in" carries a non-breaking hyphen (U+2011), so it never splits across two lines on a narrow screen.
+  freshSignInLine: 'To finalize this change, we need a recent sign‑in to confirm it’s you.',
+  // Turn On Sync's own line, since turning Sync on isn't a change to finalize.
+  freshSignInTurnOnSyncLine: 'To turn on Sync for this vault, we need a recent sign‑in to confirm it’s you.',
   signInAgainButtonLabel: 'Sign In Again',
   signInWaitingButtonLabel: 'Waiting for the sign-in…',
   signInCancelledWords: 'Signing in was cancelled, so nothing changed.',

@@ -30,6 +30,7 @@ import {
   describePapelizSyncWaitingForSyncNowWord,
   formatPapelizSyncByteSize,
   formatPapelizSyncFreePlanPrice,
+  papelizSyncFreshSignInWords,
   papelizSyncPlanPriceDisplayLocale,
   groupPapelizSyncVaultHistoryVersionsByDay,
   introducePapelizSyncMissingFilesDialog,
@@ -293,6 +294,17 @@ describe('the status bar', () => {
 
   it('counts a first upload as it goes', () => {
     expect(describePapelizSyncStatusForStatusBar({ syncStatusKind: 'syncing', syncingFileCount: 1362 }, 120, 1482, testCurrentTime).syncStatusWord).toBe('Syncing 120 of 1,482…')
+  })
+})
+
+describe('Confirm It’s You', () => {
+  it('asks for a recent sign-in in one professional sentence, with "sign-in" kept whole on one line', () => {
+    expect(papelizSyncFreshSignInWords.freshSignInLine).toBe('To finalize this change, we need a recent sign‑in to confirm it’s you.')
+    expect(papelizSyncFreshSignInWords.freshSignInTurnOnSyncLine).toBe('To turn on Sync for this vault, we need a recent sign‑in to confirm it’s you.')
+    // A non-breaking hyphen (U+2011), never the plain one a line may break at.
+    for (const freshSignInSentence of [papelizSyncFreshSignInWords.freshSignInLine, papelizSyncFreshSignInWords.freshSignInTurnOnSyncLine]) {
+      expect(freshSignInSentence).not.toContain('sign-in')
+    }
   })
 })
 

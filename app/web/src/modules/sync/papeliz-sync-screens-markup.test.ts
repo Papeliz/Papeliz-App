@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -5,6 +6,7 @@ import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links
 import { PapelizSyncAccountBannedStep } from './papeliz-sync-account-banned-step'
 import { createPapelizSyncFakeEngine } from './papeliz-sync-fake-engine'
 import { PapelizSyncFreshSignInStep } from './papeliz-sync-fresh-sign-in-step'
+import { PapelizSyncDialogFrame } from './papeliz-sync-page-parts'
 import { describePapelizSyncVaultRemovalFreshSignInLine } from './papeliz-sync-screen-words'
 import { PapelizSyncCurrentPlanPill, PapelizSyncPlanCard } from './papeliz-sync-plan-offers'
 import { isPapelizSyncSyncedVaultsPageFooterShown, isPapelizSyncSyncedVaultsPageSubtitleShown, PapelizSyncSyncedVaultsSignInStep } from './papeliz-sync-synced-vaults-page'
@@ -77,7 +79,12 @@ describe('the Synced Vaults page of a closed (banned) account', () => {
 })
 
 describe('"Confirm It’s You" before an action that needs a recent sign-in', () => {
-  const renderFreshSignInStep = (freshSignInStepProps: { freshSignInLine?: string; freshSignInLinePlace?: 'under-title' | 'in-info-tip'; onFreshSignInNotNow?: () => void }) =>
+  const renderFreshSignInStep = (freshSignInStepProps: {
+    freshSignInLine?: string
+    freshSignInLinePlace?: 'under-title' | 'in-info-tip'
+    freshSignInDialogContext?: ReturnType<typeof createElement>
+    onFreshSignInNotNow?: () => void
+  }) =>
     renderToStaticMarkup(
       createElement(PapelizSyncFreshSignInStep, {
         papelizSyncEngine: createPapelizSyncFakeEngine({ fakeEngineScenario: 'on' }),
@@ -87,10 +94,23 @@ describe('"Confirm It’s You" before an action that needs a recent sign-in', ()
       }),
     )
 
-  it('says why in general, with Sign In Again at the right edge, as the set-up dialog and Change Encryption show it', () => {
+  it('stands in for a dialog’s header and footer: the title, the line, what the dialog is doing under a thin line, then Not Now and Sign In Again at the dialog’s size', () => {
+    const dialogStepMarkup = renderFreshSignInStep({
+      freshSignInDialogContext: createElement('span', null, '✓ End-to-end — ✓ Passphrase — 3 Re-Sync'),
+      onFreshSignInNotNow: () => undefined,
+    })
+    expect(dialogStepMarkup).toMatch(
+      /^<div class="[^"]*bg-papeliz-blue-soft[^"]*"><p class="text-\[15px\] leading-snug font-semibold">Confirm It’s You<\/p><p class="mt-1 text-\[13px\] leading-\[1\.45\]">To finalize this change, we need a recent sign‑in to confirm it’s you\.<\/p><div class="mt-2\.5 border-t border-papeliz-blue-line pt-2\.5"><span>✓ End-to-end — ✓ Passphrase — 3 Re-Sync<\/span><\/div><div class="mt-3 grid grid-cols-2 gap-2"><button[^>]*>Not Now<\/button><button[^>]*>Sign In Again<\/button><\/div><\/div>$/,
+    )
+    // The dialog's own button size (36 px), not the page box's small pills, in the matched pair.
+    expect(dialogStepMarkup).toMatch(/<button[^>]*class="[^"]*\bh-9\b[^"]*border-papeliz-ink\/35|<button[^>]*class="[^"]*border-papeliz-ink\/35[^"]*\bh-9\b/)
+    expect(dialogStepMarkup).not.toContain('h-[30px]')
+  })
+
+  it('says why in general, with Sign In Again at the right edge, where no dialog hands it its header', () => {
     const freshSignInStepMarkup = renderFreshSignInStep({})
     expect(freshSignInStepMarkup).toContain('>Confirm It’s You</p>')
-    expect(freshSignInStepMarkup).toContain('This needs a sign-in from the last 10 minutes, so Papeliz knows it’s you. The sign-in page opens in a new tab, then this carries on.')
+    expect(freshSignInStepMarkup).toContain('To finalize this change, we need a recent sign‑in to confirm it’s you.')
     expect(freshSignInStepMarkup.match(/<button/g)).toHaveLength(1)
     // The confirming action on the right, even alone.
     expect(freshSignInStepMarkup).toMatch(/<div class="mt-2 flex justify-end"><button[^>]*>Sign In Again<\/button><\/div>/)
@@ -111,6 +131,41 @@ describe('"Confirm It’s You" before an action that needs a recent sign-in', ()
     // Not Now and Sign In Again wear the matched pair: an outline in the ink color at 35%, and the darker-blue edge.
     expect(vaultRemovalStepMarkup).toMatch(/<button[^>]*class="[^"]*border-papeliz-ink\/35[^"]*"[^>]*>Not Now<\/button>/)
     expect(vaultRemovalStepMarkup).toMatch(/<button[^>]*class="[^"]*border-\[color-mix\(in_srgb,var\(--color-papeliz-gradient-start\)_72%,black\)\][^"]*"[^>]*>Sign In Again<\/button>/)
+  })
+})
+
+describe('a Sync dialog’s frame', () => {
+  const renderDialogFrame = (syncDialogHeaderPlace: 'above-body' | 'in-body' | undefined, syncDialogFooter: ReturnType<typeof createElement> | null) =>
+    renderToStaticMarkup(
+      createElement(
+        PapelizSyncDialogFrame,
+        {
+          syncDialogTitleId: 'example-dialog-title',
+          SyncDialogIcon: RefreshCw,
+          syncDialogTitle: 'Changing “Work” to End-to-end',
+          syncDialogSteps: createElement('span', null, 'Example steps'),
+          syncDialogFooter,
+          syncDialogHeaderPlace,
+          isSyncDialogDrawnInPlace: true,
+          onSyncDialogCancel: () => undefined,
+        },
+        createElement('p', null, 'Example body'),
+      ),
+    )
+
+  it('draws its icon, steps and title above the body, and its footer, as every dialog does by default', () => {
+    const dialogFrameMarkup = renderDialogFrame(undefined, createElement('button', null, 'Close'))
+    expect(dialogFrameMarkup).toContain('Example steps')
+    expect(dialogFrameMarkup).toMatch(/<h2 id="example-dialog-title" class="text-lg[^"]*">Changing “Work” to End-to-end<\/h2>/)
+    expect(dialogFrameMarkup).toContain('<div class="mt-6 flex flex-wrap items-center justify-end gap-2"><button>Close</button></div>')
+  })
+
+  it('keeps the title only as the dialog’s name for screen readers when its header is in the body, and draws no footer it isn’t given', () => {
+    const dialogFrameMarkup = renderDialogFrame('in-body', null)
+    expect(dialogFrameMarkup).toContain('<h2 id="example-dialog-title" class="sr-only">Changing “Work” to End-to-end</h2>')
+    expect(dialogFrameMarkup).not.toContain('Example steps')
+    expect(dialogFrameMarkup).not.toContain('mt-6 flex')
+    expect(dialogFrameMarkup).toContain('<p>Example body</p>')
   })
 })
 

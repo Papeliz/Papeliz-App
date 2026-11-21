@@ -13,6 +13,7 @@ import { isPapelizSyncNewPassphraseReady, PapelizSyncNewPassphraseFields, Papeli
 import { PapelizSyncDialogFrame, PapelizSyncDialogSteps, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncTransferReadout } from './papeliz-sync-page-parts'
 import {
   describePapelizSyncActionFailureNow,
+  papelizSyncFreshSignInWords,
   papelizSyncVaultEncryptedOnDiskWords,
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncVaultEncryptionKindReaderLines,
@@ -123,16 +124,21 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
     setSetUpActionState({ setUpActionKind: 'failed', setUpFailureWords: readSetUpFailureWords(setUpActionOutcome) ?? describePapelizSyncActionFailureNow(setUpActionOutcome) })
   }
 
-  const setUpActionLine =
+  // While Confirm It's You shows, its box is the whole dialog: the header, the fields and the footer step aside (what's
+  // typed is kept for when the sign-in comes back), and the box says what the dialog is doing.
+  const isFreshSignInShown = setUpActionState.setUpActionKind === 'fresh-sign-in-needed'
+  const drawSetUpActionLine = (freshSignInDialogContext: ReactNode) =>
     setUpActionState.setUpActionKind === 'failed' ? (
       <PapelizSyncFailureLine className="mt-3">{setUpActionState.setUpFailureWords}</PapelizSyncFailureLine>
     ) : setUpActionState.setUpActionKind === 'fresh-sign-in-needed' ? (
       <PapelizSyncFreshSignInStep
         papelizSyncEngine={papelizSyncEngine}
-        className="mt-3"
+        freshSignInLine={isTurnOnDialog ? papelizSyncFreshSignInWords.freshSignInTurnOnSyncLine : undefined}
+        freshSignInDialogContext={freshSignInDialogContext}
         onFreshSignInStarted={() => setSetUpActionState({ setUpActionKind: 'running' })}
         onSignedInAgain={() => void setUpActionState.retrySetUpActionAfterSignIn()}
         onFreshSignInStopped={(freshSignInStopWords) => setSetUpActionState({ setUpActionKind: 'failed', setUpFailureWords: freshSignInStopWords })}
+        onFreshSignInNotNow={closePapelizSyncSetUpDialog}
       />
     ) : null
 
@@ -207,50 +213,60 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
         },
       )
     }
+    const changePassphraseTitle = `Change the Passphrase for “${syncVaultName}”`
+    // No steps here, so the box says the title.
+    const changePassphraseActionLine = drawSetUpActionLine(<p className="text-[13px] leading-snug font-medium text-papeliz-ink-muted">{changePassphraseTitle}</p>)
     return (
       <PapelizSyncDialogFrame
         {...dialogFrameProps}
-        syncDialogTitle={`Change the Passphrase for “${syncVaultName}”`}
+        syncDialogTitle={changePassphraseTitle}
         syncDialogIntro={`${papelizSyncVaultPassphraseChangeCurrentAskedLine} ${papelizSyncVaultPassphraseChangeIntro}`}
+        syncDialogHeaderPlace={isFreshSignInShown ? 'in-body' : 'above-body'}
         syncDialogFooter={
-          <>
-            <PapelizPillButton pillButtonVariant="dialog-cancel" disabled={isSetUpActionRunning} onClick={closePapelizSyncSetUpDialog}>
-              Cancel
-            </PapelizPillButton>
-            <PapelizPillButton pillButtonVariant="primary" disabled={!isPassphraseChangeReady || isSetUpActionRunning} onClick={changeVaultPassphrase}>
-              {runningButtonContent('Change Passphrase')}
-            </PapelizPillButton>
-          </>
+          isFreshSignInShown ? null : (
+            <>
+              <PapelizPillButton pillButtonVariant="dialog-cancel" disabled={isSetUpActionRunning} onClick={closePapelizSyncSetUpDialog}>
+                Cancel
+              </PapelizPillButton>
+              <PapelizPillButton pillButtonVariant="primary" disabled={!isPassphraseChangeReady || isSetUpActionRunning} onClick={changeVaultPassphrase}>
+                {runningButtonContent('Change Passphrase')}
+              </PapelizPillButton>
+            </>
+          )
         }
       >
-        <form
-          onSubmit={(submitEvent) => {
-            submitEvent.preventDefault()
-            if (isPassphraseChangeReady && !isSetUpActionRunning) changeVaultPassphrase()
-          }}
-        >
-          <div className="mt-4">
-            <PapelizSyncPassphraseField
-              syncPassphraseFieldLabel="Current passphrase"
-              syncPassphrase={typedCurrentSyncVaultPassphrase}
-              onSyncPassphraseChange={setTypedCurrentSyncVaultPassphrase}
-              isSyncPassphraseShown={false}
-              syncPassphraseAutoComplete="current-password"
-              isSyncPassphraseFieldFocusedFirst
-            />
-          </div>
-          <PapelizSyncNewPassphraseFields
-            newSyncPassphrase={typedSyncVaultPassphrase}
-            onNewSyncPassphraseChange={setTypedSyncVaultPassphrase}
-            repeatedSyncPassphrase={repeatedSyncVaultPassphrase}
-            onRepeatedSyncPassphraseChange={setRepeatedSyncVaultPassphrase}
-            newSyncPassphraseFieldLabel="New passphrase"
-            isNewSyncPassphraseFieldFocusedFirst={false}
-          />
-          <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
-        </form>
-        <PapelizSyncPassphraseNotRecoverableNote />
-        {setUpActionLine}
+        {isFreshSignInShown ? changePassphraseActionLine : (
+          <>
+            <form
+              onSubmit={(submitEvent) => {
+                submitEvent.preventDefault()
+                if (isPassphraseChangeReady && !isSetUpActionRunning) changeVaultPassphrase()
+              }}
+            >
+              <div className="mt-4">
+                <PapelizSyncPassphraseField
+                  syncPassphraseFieldLabel="Current passphrase"
+                  syncPassphrase={typedCurrentSyncVaultPassphrase}
+                  onSyncPassphraseChange={setTypedCurrentSyncVaultPassphrase}
+                  isSyncPassphraseShown={false}
+                  syncPassphraseAutoComplete="current-password"
+                  isSyncPassphraseFieldFocusedFirst
+                />
+              </div>
+              <PapelizSyncNewPassphraseFields
+                newSyncPassphrase={typedSyncVaultPassphrase}
+                onNewSyncPassphraseChange={setTypedSyncVaultPassphrase}
+                repeatedSyncPassphrase={repeatedSyncVaultPassphrase}
+                onRepeatedSyncPassphraseChange={setRepeatedSyncVaultPassphrase}
+                newSyncPassphraseFieldLabel="New passphrase"
+                isNewSyncPassphraseFieldFocusedFirst={false}
+              />
+              <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+            </form>
+            <PapelizSyncPassphraseNotRecoverableNote />
+            {changePassphraseActionLine}
+          </>
+        )}
       </PapelizSyncDialogFrame>
     )
   }
@@ -307,6 +323,9 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
     )
   }
 
+  // Turn On Sync's steps say what the dialog is doing, in Confirm It's You's box too.
+  const turnOnActionLine = drawSetUpActionLine(dialogFrameProps.syncDialogSteps)
+
   // 1. Who can read it: Standard (selected) or End-to-end.
   if (syncSetUpStep.syncSetUpStepKind === 'encryption-kind') {
     return (
@@ -314,61 +333,68 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
         {...dialogFrameProps}
         syncDialogTitle="Turn On Sync for This Vault"
         syncDialogIntro={`“${openVaultName}” uploads encrypted, and your other devices can download it. Choose who can read it.`}
+        syncDialogHeaderPlace={isFreshSignInShown ? 'in-body' : 'above-body'}
         syncDialogFooter={
-          <>
-            {notNowButton}
-            <PapelizPillButton
-              pillButtonVariant="primary"
-              disabled={isSetUpActionRunning}
-              onClick={() => {
-                if (chosenSyncVaultEncryptionKind === 'standard') {
-                  startSyncingOpenVault()
-                  return
-                }
-                setSetUpActionState({ setUpActionKind: 'idle' })
-                setSyncSetUpStep({ syncSetUpStepKind: 'vault-passphrase' })
-              }}
-            >
-              {runningButtonContent(chosenSyncVaultEncryptionKind === 'standard' ? 'Start Syncing' : 'Continue')}
-            </PapelizPillButton>
-          </>
+          isFreshSignInShown ? null : (
+            <>
+              {notNowButton}
+              <PapelizPillButton
+                pillButtonVariant="primary"
+                disabled={isSetUpActionRunning}
+                onClick={() => {
+                  if (chosenSyncVaultEncryptionKind === 'standard') {
+                    startSyncingOpenVault()
+                    return
+                  }
+                  setSetUpActionState({ setUpActionKind: 'idle' })
+                  setSyncSetUpStep({ syncSetUpStepKind: 'vault-passphrase' })
+                }}
+              >
+                {runningButtonContent(chosenSyncVaultEncryptionKind === 'standard' ? 'Start Syncing' : 'Continue')}
+              </PapelizPillButton>
+            </>
+          )
         }
       >
-        <div className="mt-4 flex flex-col gap-2" role="radiogroup" aria-label={`Who can read “${openVaultName}”`}>
-          {(['standard', 'end-to-end'] as const).map((syncVaultEncryptionKind) => {
-            const EncryptionKindIcon = papelizSyncEncryptionKindIcons[syncVaultEncryptionKind]
-            const isEncryptionKindChosen = syncVaultEncryptionKind === chosenSyncVaultEncryptionKind
-            return (
-              <label
-                key={syncVaultEncryptionKind}
-                className={joinPapelizClassNames(
-                  'flex cursor-pointer items-start gap-2.5 rounded-2xl border px-3 py-2.5 transition-colors',
-                  isEncryptionKindChosen ? 'border-papeliz-blue-line bg-papeliz-blue-soft' : 'border-papeliz-line bg-papeliz-surface hover:bg-papeliz-hover',
-                )}
-              >
-                <input
-                  type="radio"
-                  name="papeliz-sync-vault-encryption-kind"
-                  checked={isEncryptionKindChosen}
-                  disabled={isSetUpActionRunning}
-                  onChange={() => setChosenSyncVaultEncryptionKind(syncVaultEncryptionKind)}
-                  className="mt-[3px] size-[15px] flex-none accent-papeliz-blue"
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5 text-[13.5px] font-semibold">
-                    <EncryptionKindIcon className="size-[15px] flex-none text-papeliz-blue" aria-hidden="true" />
-                    {papelizSyncVaultEncryptionKindDisplayNames[syncVaultEncryptionKind]}
-                  </span>
-                  <span className="mt-0.5 block text-[12.5px] leading-[1.45] text-papeliz-ink-muted">{papelizSyncVaultEncryptionKindReaderLines[syncVaultEncryptionKind]}</span>
-                </span>
-              </label>
-            )
-          })}
-        </div>
-        <p className="mt-3 text-[12px] leading-[1.45] text-papeliz-ink-subtle">
-          {papelizSyncVaultNameReadableLine} To switch later, remove it from Sync and turn Sync on again.
-        </p>
-        {setUpActionLine}
+        {isFreshSignInShown ? turnOnActionLine : (
+          <>
+            <div className="mt-4 flex flex-col gap-2" role="radiogroup" aria-label={`Who can read “${openVaultName}”`}>
+              {(['standard', 'end-to-end'] as const).map((syncVaultEncryptionKind) => {
+                const EncryptionKindIcon = papelizSyncEncryptionKindIcons[syncVaultEncryptionKind]
+                const isEncryptionKindChosen = syncVaultEncryptionKind === chosenSyncVaultEncryptionKind
+                return (
+                  <label
+                    key={syncVaultEncryptionKind}
+                    className={joinPapelizClassNames(
+                      'flex cursor-pointer items-start gap-2.5 rounded-2xl border px-3 py-2.5 transition-colors',
+                      isEncryptionKindChosen ? 'border-papeliz-blue-line bg-papeliz-blue-soft' : 'border-papeliz-line bg-papeliz-surface hover:bg-papeliz-hover',
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="papeliz-sync-vault-encryption-kind"
+                      checked={isEncryptionKindChosen}
+                      disabled={isSetUpActionRunning}
+                      onChange={() => setChosenSyncVaultEncryptionKind(syncVaultEncryptionKind)}
+                      className="mt-[3px] size-[15px] flex-none accent-papeliz-blue"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 text-[13.5px] font-semibold">
+                        <EncryptionKindIcon className="size-[15px] flex-none text-papeliz-blue" aria-hidden="true" />
+                        {papelizSyncVaultEncryptionKindDisplayNames[syncVaultEncryptionKind]}
+                      </span>
+                      <span className="mt-0.5 block text-[12.5px] leading-[1.45] text-papeliz-ink-muted">{papelizSyncVaultEncryptionKindReaderLines[syncVaultEncryptionKind]}</span>
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+            <p className="mt-3 text-[12px] leading-[1.45] text-papeliz-ink-subtle">
+              {papelizSyncVaultNameReadableLine} To switch later, remove it from Sync and turn Sync on again.
+            </p>
+            {turnOnActionLine}
+          </>
+        )}
       </PapelizSyncDialogFrame>
     )
   }
@@ -381,42 +407,49 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
         {...dialogFrameProps}
         syncDialogTitle={`Choose a Passphrase for “${openVaultName}”`}
         syncDialogIntro="It locks this vault before anything leaves this device. You type it once on each device that downloads the vault."
+        syncDialogHeaderPlace={isFreshSignInShown ? 'in-body' : 'above-body'}
         syncDialogFooter={
-          <>
-            <PapelizPillButton
-              pillButtonVariant="dialog-cancel"
-              disabled={isSetUpActionRunning}
-              onClick={() => {
-                forgetTypedPassphrase()
-                setSetUpActionState({ setUpActionKind: 'idle' })
-                setSyncSetUpStep({ syncSetUpStepKind: 'encryption-kind' })
-              }}
-            >
-              Back
-            </PapelizPillButton>
-            <PapelizPillButton pillButtonVariant="primary" disabled={!isNewPassphraseReady || isSetUpActionRunning} onClick={startSyncingOpenVault}>
-              {runningButtonContent('Start Syncing')}
-            </PapelizPillButton>
-          </>
+          isFreshSignInShown ? null : (
+            <>
+              <PapelizPillButton
+                pillButtonVariant="dialog-cancel"
+                disabled={isSetUpActionRunning}
+                onClick={() => {
+                  forgetTypedPassphrase()
+                  setSetUpActionState({ setUpActionKind: 'idle' })
+                  setSyncSetUpStep({ syncSetUpStepKind: 'encryption-kind' })
+                }}
+              >
+                Back
+              </PapelizPillButton>
+              <PapelizPillButton pillButtonVariant="primary" disabled={!isNewPassphraseReady || isSetUpActionRunning} onClick={startSyncingOpenVault}>
+                {runningButtonContent('Start Syncing')}
+              </PapelizPillButton>
+            </>
+          )
         }
       >
-        <form
-          onSubmit={(submitEvent) => {
-            submitEvent.preventDefault()
-            if (isNewPassphraseReady && !isSetUpActionRunning) startSyncingOpenVault()
-          }}
-        >
-          <PapelizSyncNewPassphraseFields
-            newSyncPassphrase={typedSyncVaultPassphrase}
-            onNewSyncPassphraseChange={setTypedSyncVaultPassphrase}
-            repeatedSyncPassphrase={repeatedSyncVaultPassphrase}
-            onRepeatedSyncPassphraseChange={setRepeatedSyncVaultPassphrase}
-            newSyncPassphraseFieldLabel="Passphrase"
-          />
-          <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
-        </form>
-        <PapelizSyncPassphraseNotRecoverableNote />
-        {setUpActionLine}
+        {isFreshSignInShown ? turnOnActionLine : (
+          <>
+            <form
+              onSubmit={(submitEvent) => {
+                submitEvent.preventDefault()
+                if (isNewPassphraseReady && !isSetUpActionRunning) startSyncingOpenVault()
+              }}
+            >
+              <PapelizSyncNewPassphraseFields
+                newSyncPassphrase={typedSyncVaultPassphrase}
+                onNewSyncPassphraseChange={setTypedSyncVaultPassphrase}
+                repeatedSyncPassphrase={repeatedSyncVaultPassphrase}
+                onRepeatedSyncPassphraseChange={setRepeatedSyncVaultPassphrase}
+                newSyncPassphraseFieldLabel="Passphrase"
+              />
+              <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+            </form>
+            <PapelizSyncPassphraseNotRecoverableNote />
+            {turnOnActionLine}
+          </>
+        )}
       </PapelizSyncDialogFrame>
     )
   }
