@@ -324,6 +324,8 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
           papelizSyncEngine={papelizSyncEngine}
           planChangeReading={syncPlanChangeReading}
           currentSyncPlanName={currentPaidSyncPlanName}
+          currentSyncBillingPeriod={currentSyncBillingPeriod}
+          syncSubscriptionRenewsAt={syncAccount?.syncSubscriptionRenewsAt ?? null}
           syncPlanOffers={planOffersState.syncPlanOffers}
           onPlanChangeDialogClose={() => setSyncPlanChangeReading(null)}
         />

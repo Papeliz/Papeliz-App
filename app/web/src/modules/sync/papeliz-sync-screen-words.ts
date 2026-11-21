@@ -298,40 +298,72 @@ export function describePapelizSyncWaitingPlanDowngrade(
   return `Changes to ${describePapelizSyncPlanAndPeriod(nextSyncPlanName, nextSyncBillingPeriod)}, on ${describePapelizSyncDay(syncPlanDowngradeAt, currentTime)}.`
 }
 
-// The confirm's title, its lines and its button, before anything is charged or changed.
+// A day in a sentence, kept on one line: its spaces become no-break spaces (U+00A0).
+function keepPapelizSyncDayTogether(syncDayWords: string): string {
+  return syncDayWords.replaceAll(' ', '\u00a0')
+}
+
+// What the plan change confirm knows of the account beyond the service's answer: the next billing day and the period
+// paid now. Unknown, the lines don't name a day.
+export interface PapelizSyncPlanChangeConfirmAccount {
+  syncSubscriptionRenewsAt: number | null
+  currentSyncBillingPeriod: PapelizSyncBillingPeriod | null
+}
+
+// The upgrade confirm on the current plan and period (the same plan's switch on its own period): nothing to change.
+export const papelizSyncPlanChangeCurrentPlanWords = {
+  currentPlanLine: 'This is your current plan.',
+  currentPlanButtonLabel: 'Current Plan',
+}
+
+// The confirm's title, its lines and its button, before anything is charged or changed. They follow how the service
+// bills a change: an upgrade starts at once and charges only the prorated difference today, then the new price from
+// the next billing day, which doesn't move; a downgrade waits for the end of the period paid for and charges nothing.
+// No line speaks of refunds. A change of billing period may move the billing day, so its line names none.
 export function describePapelizSyncPlanChangeConfirm(
   planChangeReading: PapelizSyncPlanChangeReading,
   currentSyncPlanName: PapelizSyncPaidPlanName,
   currentTime: number,
+  planChangeConfirmAccount: PapelizSyncPlanChangeConfirmAccount = { syncSubscriptionRenewsAt: null, currentSyncBillingPeriod: null },
 ): { planChangeConfirmTitle: string; planChangeConfirmLines: string[]; planChangeConfirmButtonLabel: string } {
   const nextPlanLine = describePapelizSyncPlanAndPeriod(planChangeReading.nextSyncPlanName, planChangeReading.nextSyncBillingPeriod)
   const nextPlanName = papelizSyncPlanDisplayNames[planChangeReading.nextSyncPlanName]
   const currentPlanName = papelizSyncPlanDisplayNames[currentSyncPlanName]
-  const upgradeChargeLine = 'You’re charged the difference for the rest of this billing period today, then the new price at each renewal.'
   switch (planChangeReading.syncPlanChangeKind) {
-    case 'upgrade':
-      // The same plan on the other period: only how it is billed changes. The price above says the period.
+    case 'upgrade': {
+      const { syncSubscriptionRenewsAt, currentSyncBillingPeriod } = planChangeConfirmAccount
+      const isBillingPeriodKept = currentSyncBillingPeriod !== null && planChangeReading.nextSyncBillingPeriod === currentSyncBillingPeriod
+      const upgradeChargeLine =
+        isBillingPeriodKept && syncSubscriptionRenewsAt !== null
+          ? (() => {
+              const renewalDay = keepPapelizSyncDayTogether(describePapelizSyncDay(syncSubscriptionRenewsAt, currentTime))
+              return `Today you’re charged only the difference for the days left until ${renewalDay}. From ${renewalDay}, you pay the price above.`
+            })()
+          : 'Today you’re charged only the difference for the rest of your current billing period. After that, you pay the price above at each renewal.'
+      // The same plan on the other period: only how it is billed changes.
       if (planChangeReading.nextSyncPlanName === currentSyncPlanName) {
         return {
           planChangeConfirmTitle: `Switch ${nextPlanName} to ${papelizSyncBillingPeriodDisplayNames[planChangeReading.nextSyncBillingPeriod]}`,
-          planChangeConfirmLines: [`${nextPlanName} stays the same, billed ${planChangeReading.nextSyncBillingPeriod} from now on.`, upgradeChargeLine],
+          planChangeConfirmLines: [`You keep ${nextPlanName}, now billed ${planChangeReading.nextSyncBillingPeriod}.`, upgradeChargeLine],
           planChangeConfirmButtonLabel: 'Switch',
         }
       }
       return {
         planChangeConfirmTitle: `Upgrade to ${nextPlanName}`,
-        planChangeConfirmLines: [`${nextPlanName} starts now, with its bigger limits.`, upgradeChargeLine],
+        planChangeConfirmLines: [`${nextPlanName} starts right away, with its higher limits.`, upgradeChargeLine],
         planChangeConfirmButtonLabel: 'Upgrade',
       }
+    }
     case 'downgrade': {
-      const changeDay = planChangeReading.syncPlanChangeTakesEffectAt === null ? 'the end of this billing period' : describePapelizSyncDay(planChangeReading.syncPlanChangeTakesEffectAt, currentTime)
+      const changeDay =
+        planChangeReading.syncPlanChangeTakesEffectAt === null ? null : keepPapelizSyncDayTogether(describePapelizSyncDay(planChangeReading.syncPlanChangeTakesEffectAt, currentTime))
       const planChangeConfirmLines = [
-        `You keep ${currentPlanName} until ${changeDay}, then ${nextPlanName} starts.`,
-        'Nothing is charged or refunded now. Your next renewal bills the new price.',
+        changeDay === null ? `You keep ${currentPlanName} until the end of this billing period. Then ${nextPlanName} starts.` : `You keep ${currentPlanName} until ${changeDay}. Then ${nextPlanName} starts.`,
+        changeDay === null ? `Nothing is charged today. Your next renewal is at the ${nextPlanName} price.` : `Nothing is charged today. From ${changeDay}, you pay the ${nextPlanName} price.`,
       ]
       if (planChangeReading.syncStorageOverByteLength > 0) {
         planChangeConfirmLines.push(
-          `You’re storing ${formatPapelizSyncByteSize(planChangeReading.syncStorageOverByteLength)} more than ${nextPlanName} holds. From ${changeDay}, uploads pause until you free up space. Nothing is deleted.`,
+          `You’re using ${formatPapelizSyncByteSize(planChangeReading.syncStorageOverByteLength)} more than ${nextPlanName} allows. From ${changeDay ?? 'the end of this billing period'}, uploads pause until you free up space, and nothing is deleted.`,
         )
       }
       if (planChangeReading.syncedVaultOverCount > 0) {

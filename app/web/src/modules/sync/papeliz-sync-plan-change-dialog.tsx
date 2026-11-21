@@ -18,6 +18,7 @@ import {
   describePapelizSyncYearlySavingWhyTitle,
   formatPapelizSyncPriceInMinorUnits,
   papelizSyncBillingPeriodDisplayNames,
+  papelizSyncPlanChangeCurrentPlanWords,
   papelizSyncPlanDisplayNames,
   papelizSyncYearlySavingTableWords,
   readPapelizSyncPlanYearlySavings,
@@ -29,11 +30,11 @@ import {
 // nothing is charged, and how far the account is over the smaller plan's limits; keeping the current
 // plan says the waiting change is dropped. Nothing is charged or changed until its button is pressed.
 // An upgrade shows its price for one month, large, as the website's plan cards do; a year's total shows only in the
-// Yearly badge's table. An upgrade to another plan also holds Monthly | Yearly, the Plans tab's own sliding switch:
-// it opens on the period pressed, and choosing the other asks the service about that period too (both are upgrades,
-// since the plan is bigger). The Yearly side carries the website's green "Save 3 Months" badge; where the side is too
-// narrow (a phone), the badge sits beside the price's line instead. The same plan on the other period has only that
-// one change, so it has no switch, and its badge sits beside the price's line.
+// Yearly badge's table. Every upgrade holds Monthly | Yearly, the Plans tab's own sliding switch: it opens on the
+// period pressed, and choosing the other asks the service about that period too. To another plan, both periods are
+// upgrades; on the same plan, the other side is the period paid now, which shows its price, says it is the current plan
+// and offers nothing to press. The Yearly side carries the website's green "Save 3 Months" badge; where the side is
+// too narrow (a phone), the badge sits beside the price's line instead.
 // A modal <dialog> sits above the page wherever it is drawn, so it is drawn in place.
 
 const papelizSyncBillingPeriodChoiceOrder: readonly PapelizSyncBillingPeriod[] = ['monthly', 'yearly']
@@ -277,29 +278,53 @@ interface PapelizSyncPlanChangeDialogProps {
   papelizSyncEngine: PapelizSyncEngine
   planChangeReading: PapelizSyncPlanChangeReading
   currentSyncPlanName: PapelizSyncPaidPlanName
+  // The period paid now (null when Sync doesn't know it, counted as monthly, as the cards count it) and the next billing
+  // day, for the lines.
+  currentSyncBillingPeriod: PapelizSyncBillingPeriod | null
+  syncSubscriptionRenewsAt: number | null
   // Every plan on both periods, for the price of the period chosen.
   syncPlanOffers: readonly PapelizSyncPlanOfferReading[]
   onPlanChangeDialogClose: () => void
 }
 
-export function PapelizSyncPlanChangeDialog({ papelizSyncEngine, planChangeReading, currentSyncPlanName, syncPlanOffers, onPlanChangeDialogClose }: PapelizSyncPlanChangeDialogProps) {
+export function PapelizSyncPlanChangeDialog({
+  papelizSyncEngine,
+  planChangeReading,
+  currentSyncPlanName,
+  currentSyncBillingPeriod,
+  syncSubscriptionRenewsAt,
+  syncPlanOffers,
+  onPlanChangeDialogClose,
+}: PapelizSyncPlanChangeDialogProps) {
   const [isPlanChangeConfirming, setIsPlanChangeConfirming] = useState(false)
   const [planChangeFailureWords, setPlanChangeFailureWords] = useState<string | null>(null)
   const [currentTime] = useState(() => Date.now())
   const nextSyncPlanName = planChangeReading.nextSyncPlanName
-  const isUpgradePeriodChosenHere = planChangeReading.syncPlanChangeKind === 'upgrade' && nextSyncPlanName !== currentSyncPlanName
+  // Every upgrade holds the switch: to another plan, both periods are upgrades; on the same plan, one period is the
+  // one paid now.
+  const isUpgradeSwitchShown = planChangeReading.syncPlanChangeKind === 'upgrade'
+  const isCurrentPlanPeriod = (syncBillingPeriod: PapelizSyncBillingPeriod) => nextSyncPlanName === currentSyncPlanName && syncBillingPeriod === (currentSyncBillingPeriod ?? 'monthly')
   // The service's answer for each period asked so far, and the period being asked about.
   const [chosenSyncBillingPeriod, setChosenSyncBillingPeriod] = useState<PapelizSyncBillingPeriod>(planChangeReading.nextSyncBillingPeriod)
   const [planChangeReadingsByPeriod, setPlanChangeReadingsByPeriod] = useState<Partial<Record<PapelizSyncBillingPeriod, PapelizSyncPlanChangeReading>>>({
     [planChangeReading.nextSyncBillingPeriod]: planChangeReading,
   })
   const [askingSyncBillingPeriod, setAskingSyncBillingPeriod] = useState<PapelizSyncBillingPeriod | null>(null)
-  const chosenPlanChangeReading = planChangeReadingsByPeriod[chosenSyncBillingPeriod] ?? null
-  const { planChangeConfirmTitle, planChangeConfirmLines, planChangeConfirmButtonLabel } = describePapelizSyncPlanChangeConfirm(
-    chosenPlanChangeReading ?? planChangeReading,
+  const isCurrentPlanChosen = isUpgradeSwitchShown && isCurrentPlanPeriod(chosenSyncBillingPeriod)
+  const chosenPlanChangeReading = isCurrentPlanChosen ? null : (planChangeReadingsByPeriod[chosenSyncBillingPeriod] ?? null)
+  const describedPlanChangeConfirm = describePapelizSyncPlanChangeConfirm(
+    // While the chosen period is being asked about, its words come from the first answer, on the chosen period.
+    { ...(chosenPlanChangeReading ?? planChangeReading), nextSyncBillingPeriod: isUpgradeSwitchShown ? chosenSyncBillingPeriod : planChangeReading.nextSyncBillingPeriod },
     currentSyncPlanName,
     currentTime,
+    { syncSubscriptionRenewsAt, currentSyncBillingPeriod },
   )
+  // On the period paid now, the title stays the dialog's own (the first answer's); nothing is offered to change.
+  const planChangeConfirmTitle = isCurrentPlanChosen
+    ? describePapelizSyncPlanChangeConfirm(planChangeReading, currentSyncPlanName, currentTime).planChangeConfirmTitle
+    : describedPlanChangeConfirm.planChangeConfirmTitle
+  const planChangeConfirmLines = isCurrentPlanChosen ? [papelizSyncPlanChangeCurrentPlanWords.currentPlanLine] : describedPlanChangeConfirm.planChangeConfirmLines
+  const planChangeConfirmButtonLabel = isCurrentPlanChosen ? papelizSyncPlanChangeCurrentPlanWords.currentPlanButtonLabel : describedPlanChangeConfirm.planChangeConfirmButtonLabel
   const chosenSyncPlanOffer =
     planChangeReading.syncPlanChangeKind === 'upgrade'
       ? (syncPlanOffers.find((syncPlanOffer) => syncPlanOffer.syncPlanName === nextSyncPlanName && syncPlanOffer.syncBillingPeriod === chosenSyncBillingPeriod) ?? null)
@@ -318,18 +343,14 @@ export function PapelizSyncPlanChangeDialog({ papelizSyncEngine, planChangeReadi
         className={yearlySavingBadgeClassName}
       />
     )
-  // With the switch, the badge is in its Yearly side, or beside the price's line on a phone, where that side is too
-  // narrow; without it, beside the line on the yearly price.
-  const priceLineYearlySavingBadge = isUpgradePeriodChosenHere
-    ? drawYearlySavingBadge('ml-2 align-[1px] sm:hidden')
-    : chosenSyncBillingPeriod === 'yearly'
-      ? drawYearlySavingBadge('ml-2 align-[1px]')
-      : null
+  // The badge is in the switch's Yearly side, or beside the price's line on a phone, where that side is too narrow.
+  const priceLineYearlySavingBadge = isUpgradeSwitchShown ? drawYearlySavingBadge('ml-2 align-[1px] sm:hidden') : null
 
   const chooseUpgradeBillingPeriod = async (nextSyncBillingPeriod: PapelizSyncBillingPeriod) => {
     setChosenSyncBillingPeriod(nextSyncBillingPeriod)
     setPlanChangeFailureWords(null)
-    if (planChangeReadingsByPeriod[nextSyncBillingPeriod] !== undefined) return
+    // The period paid now has nothing to ask about.
+    if (isCurrentPlanPeriod(nextSyncBillingPeriod) || planChangeReadingsByPeriod[nextSyncBillingPeriod] !== undefined) return
     setAskingSyncBillingPeriod(nextSyncBillingPeriod)
     const planChangeOutcome = await papelizSyncEngine.changeSyncPlan(nextSyncPlanName, nextSyncBillingPeriod, false)
     setAskingSyncBillingPeriod((askedSyncBillingPeriod) => (askedSyncBillingPeriod === nextSyncBillingPeriod ? null : askedSyncBillingPeriod))
@@ -377,7 +398,7 @@ export function PapelizSyncPlanChangeDialog({ papelizSyncEngine, planChangeReadi
         </>
       }
     >
-      {isUpgradePeriodChosenHere && (
+      {isUpgradeSwitchShown && (
         <PapelizSlidingChoiceGroup<PapelizSyncBillingPeriod>
           slidingChoiceGroupLabel="Billing period"
           slidingChoiceGroupRole="radiogroup"
