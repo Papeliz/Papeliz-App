@@ -54,9 +54,10 @@ import {
   papelizSyncStoragePlaceDescriptions,
   papelizSyncSyncingSoonTitle,
   papelizSyncSyncingSoonWord,
+  papelizSyncPauseOnThisDeviceConfirmWords,
   papelizSyncPauseOnThisDeviceWords,
-  papelizSyncVaultEncryptionChangeButtonLabels,
-  papelizSyncVaultEncryptionChangeWaitingWords,
+  papelizSyncPausedNoticeWords,
+  papelizSyncVaultEncryptionRowWords,
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncVaultEncryptionKindReaderLines,
   papelizSyncVaultHistoryAgeChoices,
@@ -107,11 +108,24 @@ describe('encryption, vault by vault', () => {
     expect(papelizSyncVaultEncryptionKindDisplayNames).toEqual({ standard: 'Standard', 'end-to-end': 'End-to-end' })
     expect(papelizSyncVaultEncryptionKindReaderLines.standard).toBe('Papeliz keeps the key, so it could read your notes too. No passphrase to remember.')
     expect(papelizSyncVaultEncryptionKindReaderLines['end-to-end']).toContain('Papeliz never sees it')
-    expect(papelizSyncVaultEncryptionChangeWaitingWords.waitingInfoLine).toBe(
-      'It can switch once this vault is up to date here. Switching uploads this device’s notes again, so it waits for the other devices’ changes first.',
-    )
-    expect(papelizSyncVaultEncryptionChangeButtonLabels).toEqual({ standard: 'Switch to Standard', 'end-to-end': 'Switch to End-to-End' })
-    expect([papelizSyncPauseOnThisDeviceWords.pauseButtonLabel, papelizSyncPauseOnThisDeviceWords.resumeButtonLabel]).toEqual(['Pause Here', 'Resume Here'])
+  })
+
+  it('says on the Sync page only which encryption the open vault uses', () => {
+    expect(papelizSyncVaultEncryptionRowWords.encryptionRowTitle).toBe('Encryption')
+    expect(papelizSyncVaultEncryptionRowWords.encryptionKindUsesLines).toEqual({ standard: 'Uses Standard Encryption', 'end-to-end': 'Uses End-to-End Encryption' })
+  })
+
+  it('names the one Pause/Resume button, its confirm, and the paused notice', () => {
+    expect([papelizSyncPauseOnThisDeviceWords.pauseButtonLabel, papelizSyncPauseOnThisDeviceWords.resumeButtonLabel]).toEqual(['Pause Sync', 'Resume Sync'])
+    expect(papelizSyncPauseOnThisDeviceConfirmWords).toEqual({
+      pauseConfirmTitle: 'Pause Sync on This Device?',
+      pauseConfirmLine: 'Your changes wait here until you resume. Other devices keep syncing.',
+      resumeConfirmTitle: 'Resume Sync on This Device?',
+      resumeConfirmLine: 'Your changes sync again.',
+      confirmButtonLabel: 'Confirm',
+      cancelButtonLabel: 'Cancel',
+    })
+    expect(papelizSyncPausedNoticeWords).toEqual({ pausedNoticeTitle: 'Sync Paused on This Device', pausedNoticeLine: 'Your changes stay on this device until you resume Sync.' })
   })
 
   it('says what Change passphrase keeps, and asks the current one, or the newer one set elsewhere, when needed', () => {
@@ -685,25 +699,27 @@ describe('an ended plan’s synced copy', () => {
     const readOnlyUntil = testCurrentTime + 28 * 86_400_000
     const readOnlyDay = describePapelizSyncDay(readOnlyUntil, testCurrentTime)
     const deletionDay = describePapelizSyncDay(deletionTime, testCurrentTime)
-    expect(papelizSyncEndedPlanNoticeTitle).toBe('Your subscription ended.')
+    expect(papelizSyncEndedPlanNoticeTitle).toBe('Your Subscription Ended')
     expect(
       describePapelizSyncEndedPlanNoticeDetail({ syncSubscriptionState: 'ended-read-only', syncReadOnlyUntil: readOnlyUntil, syncSyncedCopyDeletedAt: deletionTime }, testCurrentTime),
-    ).toBe(` Your synced copy is read-only until ${readOnlyDay}, then kept until ${deletionDay}. The notes on your devices are untouched.`)
+    ).toBe(`Your synced copy is read-only until ${readOnlyDay}, then kept until ${deletionDay}. The notes on your devices are untouched.`)
     expect(describePapelizSyncEndedPlanNoticeDetail({ syncSubscriptionState: 'ended-read-only', syncReadOnlyUntil: null, syncSyncedCopyDeletedAt: null }, testCurrentTime)).toBe(
-      ' Your synced copy is read-only. The notes on your devices are untouched.',
+      'Your synced copy is read-only. The notes on your devices are untouched.',
     )
     expect(describePapelizSyncEndedPlanNoticeDetail({ syncSubscriptionState: 'ended-held', syncReadOnlyUntil: null, syncSyncedCopyDeletedAt: deletionTime }, testCurrentTime)).toBe(
-      ` Your synced copy is kept until ${deletionDay}, then deleted. The notes on your devices are untouched.`,
+      `Your synced copy is kept until ${deletionDay}, then deleted. The notes on your devices are untouched.`,
     )
     expect(describePapelizSyncEndedPlanNoticeDetail({ syncSubscriptionState: 'ended-held', syncReadOnlyUntil: null, syncSyncedCopyDeletedAt: null }, testCurrentTime)).toBe(
-      ' Your synced copy is kept for now, then deleted. The notes on your devices are untouched.',
+      'Your synced copy is kept for now, then deleted. The notes on your devices are untouched.',
     )
   })
 
-  it('says a full storage in two short sentences', () => {
-    expect(`${papelizSyncStorageFullNoticeWords.storageFullTitle}${papelizSyncStorageFullNoticeWords.storageFullDetail}`).toBe(
-      'Your Sync storage is full. New changes wait on this device until there’s room; nothing is lost.',
-    )
+  it('says a full storage as a title, what happens meanwhile, and that the waiting changes aren’t backed up', () => {
+    expect(papelizSyncStorageFullNoticeWords).toEqual({
+      storageFullTitle: 'Your Sync Storage Is Full',
+      storageFullDetail: 'Changes you make stay on this device and sync once there’s room.',
+      storageFullNotBackedUpLine: 'Until then, they’re only on this device, not backed up.',
+    })
   })
 
   it('reads the day it was deleted only for an account with no subscription, not closed, whose day has passed', () => {

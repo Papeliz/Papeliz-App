@@ -1,17 +1,19 @@
 import { expect, test, type Page } from '@playwright/test'
 
 // The Sync page on the development fake engine, with a browser vault synced here:
-// - its foot holds Free Up Space and Pause Here, both outlined, half each, and no button for a note's history, which
-//   opens from the note's ⋯ menu in the file explorer as "Version History";
-// - each synced vault's row has one Manage button, whose menu names the row's actions, Remove from Sync last;
+// - Storage has Free Up Space beside its numbers and says where the synced copy is stored; under it, one button that
+//   pauses Sync on this device in red and resumes it in green, each after a confirm whose Cancel and Esc change
+//   nothing; there is no button for a note's history, which opens from the note's ⋯ menu as "Version History";
+// - each synced vault's row has one quiet ⋯ Manage button, whose menu names the row's actions, Remove from Sync last,
+//   and for the open vault Change Encryption…, which waits while the vault catches up;
+// - the Encryption row says only which encryption the vault uses;
 // - the settings panel reaches down to the status bar;
 // - Free Up Space opened from a vault's Version History goes back there and says what it freed;
 // - Sync Now shows only where a press can sync: not while paused on this device;
-// - storage full and an ended plan say it in short words, each with its buttons;
+// - storage full is red, with a title, See Plans over Free Up Space; paused is red with a title and no button; an
+//   ended plan has a title, then its days;
 // - a clash and Version History put Not Now or Close at the left edge, outlined, and the action at the right;
-// - every button row takes the full width: one button fills it, two share it; Resume and Unlock in green, a notice's
-//   other main actions in the blue, a second button outlined; the Encryption button reads "Switch to End-to-End", and
-//   while the vault catches up it waits in soft red, its ⓘ saying why.
+// - Unlock fills the locked notice's row in green.
 
 async function openSyncPageWithBrowserVault(page: Page, fakeEngineScenario: string) {
   await page.goto(`/?papeliz-sync-fake-engine=${fakeEngineScenario}`)
@@ -29,11 +31,17 @@ async function openSyncPageWithBrowserVault(page: Page, fakeEngineScenario: stri
   await page.getByRole('button', { name: 'Sync', exact: true }).click()
 }
 
-test('the Sync page’s foot, and Free Up Space from Version History going back there with what it freed', async ({ page }) => {
+// The notice holding these words: its rounded box.
+function readSyncPageNotice(page: Page, noticeWords: string) {
+  return page.getByText(noticeWords).locator('xpath=ancestor::div[contains(@class, "rounded-xl")][1]')
+}
+
+test('the Sync page’s Storage, and Free Up Space from Version History going back there with what it freed', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'on')
   await expect(page.getByRole('button', { name: 'Sync “Field Notes” now' }).last()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Pause Here' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Pause Sync', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Free Up Space', exact: true })).toBeVisible()
+  await expect(page.getByText(/^Stored in /)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Old Versions', exact: true })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Manage “Field Notes”' }).click()
@@ -58,25 +66,67 @@ test('a note’s Version History opens from its ⋯ menu in the file explorer, w
   await expect(noteHistoryDialog).toContainText('Current')
 })
 
-test('Sync Now hides while Sync is paused on this device, and Resume stays', async ({ page }) => {
+test('one button pauses and resumes Sync here, each after a confirm whose Cancel and Esc change nothing', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'on')
+  const pauseButton = page.getByRole('button', { name: 'Pause Sync', exact: true })
+  await expect(pauseButton).toHaveClass(/bg-papeliz-diff-removed/)
+  // Pressing asks first; Cancel leaves Sync as it was.
+  await pauseButton.click()
+  const pauseConfirm = page.getByRole('dialog', { name: 'Pause Sync on This Device?' })
+  await expect(pauseConfirm).toContainText('Your changes wait here until you resume. Other devices keep syncing.')
+  await pauseConfirm.getByRole('button', { name: 'Cancel' }).click()
+  await expect(pauseConfirm).toHaveCount(0)
+  await expect(pauseButton).toBeVisible()
+  // Esc leaves it as it was too.
+  await pauseButton.click()
+  await expect(pauseConfirm).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(pauseConfirm).toHaveCount(0)
+  await expect(pauseButton).toBeVisible()
+  // Confirm pauses: the same button reads Resume Sync, in green, and the red paused notice says so with no button.
+  await pauseButton.click()
+  await pauseConfirm.getByRole('button', { name: 'Confirm' }).click()
+  const resumeButton = page.getByRole('button', { name: 'Resume Sync', exact: true })
+  await expect(resumeButton).toHaveClass(/var\(--color-papeliz-ok\)_85%,var\(--color-papeliz-ink\)/)
+  const pausedNotice = readSyncPageNotice(page, 'Sync Paused on This Device')
+  await expect(pausedNotice).toContainText('Your changes stay on this device until you resume Sync.')
+  await expect(pausedNotice.getByRole('button')).toHaveCount(0)
+  await expect(pausedNotice).toHaveClass(/bg-papeliz-diff-removed/)
+  // And back.
+  await resumeButton.click()
+  const resumeConfirm = page.getByRole('dialog', { name: 'Resume Sync on This Device?' })
+  await expect(resumeConfirm).toContainText('Your changes sync again.')
+  await resumeConfirm.getByRole('button', { name: 'Confirm' }).click()
+  await expect(pauseButton).toBeVisible()
+  await expect(page.getByText('Sync Paused on This Device')).toHaveCount(0)
+})
+
+test('Sync Now hides while Sync is paused on this device, and Resume Sync stays', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'paused-on-this-device')
-  await expect(page.getByRole('button', { name: 'Resume Here' }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Resume Sync', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Sync “Field Notes” now' })).toHaveCount(0)
 })
 
-test('storage full says it in two short sentences, with Free Up Space and See Plans one width', async ({ page }) => {
+test('storage full is red, with a title, then See Plans over Free Up Space, each full width', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'over-storage')
-  const storageFullNotice = page.getByText('Your Sync storage is full.').locator('xpath=ancestor::div[contains(@class, "rounded-xl")][1]')
-  await expect(storageFullNotice).toContainText('Your Sync storage is full. New changes wait on this device until there’s room; nothing is lost.')
-  const freeUpSpaceBox = await storageFullNotice.getByRole('button', { name: 'Free Up Space' }).boundingBox()
-  const seePlansBox = await storageFullNotice.getByRole('button', { name: 'See Plans' }).boundingBox()
-  expect(Math.round(freeUpSpaceBox?.width ?? 0)).toBe(Math.round(seePlansBox?.width ?? -1))
+  const storageFullNotice = readSyncPageNotice(page, 'Your Sync Storage Is Full')
+  await expect(storageFullNotice).toHaveClass(/bg-papeliz-diff-removed/)
+  await expect(storageFullNotice).toContainText('Changes you make stay on this device and sync once there’s room.')
+  await expect(storageFullNotice).toContainText('Until then, they’re only on this device, not backed up.')
+  const seePlansButton = storageFullNotice.getByRole('button', { name: 'See Plans' })
+  const freeUpSpaceButton = storageFullNotice.getByRole('button', { name: 'Free Up Space' })
+  await expect(seePlansButton).toHaveClass(/bg-papeliz-gradient-start/)
+  const seePlansBox = await seePlansButton.boundingBox()
+  const freeUpSpaceBox = await freeUpSpaceButton.boundingBox()
+  // See Plans on top, Free Up Space under it, one width.
+  expect((seePlansBox?.y ?? 0) < (freeUpSpaceBox?.y ?? 0)).toBe(true)
+  expect(Math.round(seePlansBox?.width ?? 0)).toBe(Math.round(freeUpSpaceBox?.width ?? -1))
 })
 
-test('an ended plan says what happens to the synced copy, and See Plans opens the Plans tab', async ({ page }) => {
+test('an ended plan says it as a title, then what happens to the synced copy, and See Plans opens the Plans tab', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'subscription-ended')
-  const endedPlanNotice = page.getByText('Your subscription ended.').locator('xpath=ancestor::div[contains(@class, "rounded-xl")][1]')
-  await expect(endedPlanNotice).toContainText(/Your subscription ended\. Your synced copy is read-only until .+, then kept until .+\. The notes on your devices are untouched\./)
+  const endedPlanNotice = readSyncPageNotice(page, 'Your Subscription Ended')
+  await expect(endedPlanNotice).toContainText(/Your synced copy is read-only until .+, then kept until .+\. The notes on your devices are untouched\./)
   await expect(endedPlanNotice).not.toContainText('Subscribe again')
   await expect(page.getByRole('button', { name: 'Sync “Field Notes” now' })).toHaveCount(0)
   await endedPlanNotice.getByRole('button', { name: 'See Plans' }).click()
@@ -146,63 +196,30 @@ async function readRightEdgeGap(buttonLocator: ReturnType<Page['locator']>, cont
   return Math.round((containerBox?.x ?? 0) + (containerBox?.width ?? 0) - ((buttonBox?.x ?? 0) + (buttonBox?.width ?? 0)))
 }
 
-test('a notice’s two buttons share its full width, the main action at the right in the blue, the other outlined', async ({ page }) => {
-  await openSyncPageWithBrowserVault(page, 'over-storage')
-  const storageFullNotice = page.getByText('Your Sync storage is full.').locator('xpath=ancestor::div[contains(@class, "rounded-xl")][1]')
-  const seePlansButton = storageFullNotice.getByRole('button', { name: 'See Plans' })
-  const freeUpSpaceButton = storageFullNotice.getByRole('button', { name: 'Free Up Space' })
-  expect(await readRightEdgeGap(seePlansButton, storageFullNotice)).toBeLessThanOrEqual(14)
-  expect(((await freeUpSpaceButton.boundingBox())?.x ?? 0) < ((await seePlansButton.boundingBox())?.x ?? 0)).toBe(true)
-  await expect(seePlansButton).toHaveClass(/bg-papeliz-gradient-start/)
-  await expect(freeUpSpaceButton).toHaveClass(/bg-papeliz-surface/)
-  // Half the row each: Free Up Space from the left edge, See Plans to the right edge, one width.
-  const noticeBox = await storageFullNotice.boundingBox()
-  const freeUpSpaceBox = await freeUpSpaceButton.boundingBox()
-  const seePlansBox = await seePlansButton.boundingBox()
-  expect((freeUpSpaceBox?.x ?? 0) - (noticeBox?.x ?? 0)).toBeLessThanOrEqual(14)
-  expect(Math.round(freeUpSpaceBox?.width ?? 0)).toBe(Math.round(seePlansBox?.width ?? -1))
-})
-
-test('the paused notice’s Resume fills its row in the green', async ({ page }) => {
-  await openSyncPageWithBrowserVault(page, 'paused-on-this-device')
-  const pausedNotice = page.getByText('Sync is paused on this device').locator('xpath=ancestor::div[contains(@class, "rounded-xl")][1]')
-  const resumeButton = pausedNotice.getByRole('button', { name: 'Resume' })
-  expect(await readRightEdgeGap(resumeButton, pausedNotice)).toBeLessThanOrEqual(14)
-  expect(((await resumeButton.boundingBox())?.x ?? 0) - ((await pausedNotice.boundingBox())?.x ?? 0)).toBeLessThanOrEqual(14)
-  await expect(resumeButton).toHaveClass(/var\(--color-papeliz-ok\)_85%,var\(--color-papeliz-ink\)/)
-})
-
 test('the locked notice’s Unlock fills its row in the green, with its open lock', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'locked')
-  const lockedNotice = page.getByText('locked on this device').locator('xpath=ancestor::div[contains(@class, "rounded-xl")][1]')
+  const lockedNotice = readSyncPageNotice(page, 'locked on this device')
   const unlockButton = lockedNotice.getByRole('button', { name: 'Unlock' })
   await expect(unlockButton).toHaveClass(/var\(--color-papeliz-ok\)_85%,var\(--color-papeliz-ink\)/)
   await expect(unlockButton.locator('svg')).toHaveCount(1)
   expect(await readRightEdgeGap(unlockButton, lockedNotice)).toBeLessThanOrEqual(14)
 })
 
-test('the Encryption row’s button fills its row in the blue, and the foot’s two buttons share one row', async ({ page }) => {
+test('the Encryption row says which encryption it uses, and Change Encryption… is in the open vault’s menu', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'on')
-  const changeEncryptionButton = page.getByRole('button', { name: 'Switch to End-to-End' })
-  await expect(changeEncryptionButton).toHaveClass(/bg-papeliz-gradient-start/)
-  const encryptionRow = changeEncryptionButton.locator('xpath=ancestor::div[contains(@class, "flex-wrap")][1]')
-  expect(await readRightEdgeGap(changeEncryptionButton, encryptionRow)).toBeLessThanOrEqual(14)
-  const pauseButton = page.getByRole('button', { name: 'Pause Here' })
-  const footRow = pauseButton.locator('xpath=..')
-  expect(await readRightEdgeGap(pauseButton, footRow)).toBeLessThanOrEqual(1)
-  // One row, in the computer's narrow panel too: Free Up Space and Pause Here side by side, one width.
-  const footFreeUpSpaceBox = await footRow.getByRole('button', { name: 'Free Up Space' }).boundingBox()
-  const pauseBox = await pauseButton.boundingBox()
-  expect(Math.round(footFreeUpSpaceBox?.y ?? 0)).toBe(Math.round(pauseBox?.y ?? -1))
-  expect(Math.round(footFreeUpSpaceBox?.width ?? 0)).toBe(Math.round(pauseBox?.width ?? -1))
+  await expect(page.getByText('Uses Standard Encryption')).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Switch to / })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Manage “Field Notes”' }).click()
+  const manageMenu = page.getByRole('menu', { name: 'Manage “Field Notes”' })
+  await expect(manageMenu.getByRole('menuitem')).toHaveText(['Version History', 'Change Encryption…', 'Remove from Sync'])
+  await manageMenu.getByRole('menuitem', { name: 'Change Encryption…' }).click()
+  await expect(page.getByRole('dialog', { name: 'Change “Field Notes” to End-to-end?' })).toBeVisible()
 })
 
-test('while the vault catches up, the Encryption button waits in soft red, its ⓘ saying why', async ({ page }) => {
+test('while the vault catches up, Change Encryption… waits, greyed, saying why', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'only-when-pressed')
-  await expect(page.getByRole('button', { name: 'Switch to End-to-End' })).toHaveCount(0)
-  const waitingInfoButton = page.getByRole('button', { name: 'Why it waits' })
-  await expect(waitingInfoButton).toHaveAccessibleDescription(/It can switch once this vault is up to date here\./)
-  const waitingBlock = waitingInfoButton.locator('xpath=..')
-  await expect(waitingBlock).toContainText('Switch to End-to-End')
-  await expect(waitingBlock).toHaveClass(/bg-papeliz-diff-removed/)
+  await page.getByRole('button', { name: 'Manage “Field Notes”' }).click()
+  const changeEncryptionItem = page.getByRole('menu', { name: 'Manage “Field Notes”' }).getByRole('menuitem', { name: /^Change Encryption…/ })
+  await expect(changeEncryptionItem).toHaveAttribute('aria-disabled', 'true')
+  await expect(changeEncryptionItem).toContainText('Waits until this vault is up to date here')
 })

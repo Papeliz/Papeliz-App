@@ -1,8 +1,7 @@
-import { Check, CirclePause, CloudOff, FileSearch, FolderOpen, Lock, LockOpen, Play, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { CalendarClock, Check, CirclePause, CloudAlert, CloudOff, Eraser, FileSearch, FolderOpen, Lock, LockOpen, Play, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
-import { PapelizInfoTip } from '../ui/papeliz-info-tip'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import type {
@@ -63,17 +62,16 @@ import {
   formatPapelizSyncByteSize,
   papelizSyncMissingFilesDialogWords,
   papelizSyncVaultEncryptionKindDisplayNames,
+  papelizSyncPausedNoticeWords,
   papelizSyncPauseOnThisDeviceWords,
-  papelizSyncVaultEncryptionChangeButtonLabels,
-  papelizSyncVaultEncryptionChangeWaitingWords,
-  papelizSyncVaultEncryptionKindReaderLines,
+  papelizSyncVaultEncryptionRowWords,
 } from './papeliz-sync-screen-words'
+import { PapelizSyncPauseOnThisDeviceDialog } from './papeliz-sync-pause-on-this-device-dialog'
 import { papelizSyncStatusIcons } from './papeliz-sync-status-icons'
 import { PapelizSyncSyncedVaultsSection, type PapelizSyncAccountVaultDialogRequest } from './papeliz-sync-synced-vaults-section'
 import { usePapelizSyncClockTime } from './papeliz-sync-clock'
 import { getVaultNoteTitle } from '../vault/papeliz-vault-relative-paths'
 import { usePapelizSyncSettingsGearRequestStore } from './papeliz-sync-settings-gear-request-store'
-import { readPapelizSyncVaultOtherEncryptionKind } from './papeliz-sync-vault-encryption-change'
 import { PapelizSyncVaultHistoryDialog } from './papeliz-sync-vault-history-dialog'
 import { PapelizSyncVaultHistoryFreeUpSpaceDialog } from './papeliz-sync-vault-history-free-up-space-dialog'
 import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-sync-vault-sync-mode-and-sync-now'
@@ -81,11 +79,12 @@ import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-syn
 // The gear's Sync page, in two tabs. Plans: Free and the paid plans, with Sign In, Choose or Current
 // Plan. Settings: signed out, Sign In; signed in on Free or a plan, the open vault's status with Sync
 // Now, this vault's switch (turning it on opens Turn on Sync, which asks Standard or End-to-end) and
-// whether it syncs automatically, the synced vaults with their kinds and Version History, what
-// syncs, storage with Free Up Space and Pause on this device in one row, with what to do when storage is
-// full (Free Up Space and See Plans, one width), a payment failed, the subscription ended (See Plans) or an
-// End-to-end vault is locked here, with an ended plan's dates (read-only until a day, kept until another,
-// then deleted, and once deleted, the day it was). A note's own Version History opens from its menu in the
+// whether it syncs automatically, which encryption it uses, the synced vaults with their kinds, Version History and
+// Change Encryption, what syncs, storage with Free Up Space beside its numbers and where it's stored, then one
+// button that pauses or resumes Sync on this device, after a confirm. Notices say what to do when storage is full
+// (See Plans, then Free Up Space), a payment failed, the subscription ended (See Plans), Sync is paused here or an
+// End-to-end vault is locked here, with an ended plan's dates (read-only until a day, kept until another, then
+// deleted, and once deleted, the day it was). A note's own Version History opens from its menu in the
 // file explorer, so the page has no button for it. It opens on Settings once signed in, on Plans otherwise, or when a plan
 // in the address asks. A closed (banned) account has no tabs: only why, and Sign Out.
 
@@ -96,6 +95,10 @@ import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-syn
 // green. Both read at 4.5:1 or more; full width.
 const papelizSyncGoActionButtonClassName =
   'w-full border-[color-mix(in_srgb,var(--color-papeliz-ok)_70%,var(--color-papeliz-ink))] bg-[color-mix(in_srgb,var(--color-papeliz-ok)_85%,var(--color-papeliz-ink))] text-papeliz-surface'
+// The foot's Pause Sync: soft red, its words and edge red, so pausing reads as a stop; Resume Sync takes the green
+// above. Both read at 4.5:1 or more in both themes.
+const papelizSyncPauseActionButtonClassName =
+  'w-full border-[color-mix(in_srgb,var(--color-papeliz-diff-removed-ink)_45%,var(--color-papeliz-surface))] bg-papeliz-diff-removed text-papeliz-diff-removed-ink'
 
 function PapelizSyncManageSubscriptionButton({
   papelizSyncEngine,
@@ -188,13 +191,14 @@ function readSyncEndedNotice(syncAccount: PapelizSyncAccountReading, currentTime
   if (syncAccount.syncSubscriptionState !== 'ended-read-only' && syncAccount.syncSubscriptionState !== 'ended-held') return undefined
   return (
     <PapelizSyncPageNotice
+      syncPageNoticeTitle={papelizSyncEndedPlanNoticeTitle}
+      SyncPageNoticeTitleIcon={CalendarClock}
       syncPageNoticeAction={
         <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" className="w-full" onClick={onSyncPlansTabShow}>
           See Plans
         </PapelizPillButton>
       }
     >
-      <b>{papelizSyncEndedPlanNoticeTitle}</b>
       {describePapelizSyncEndedPlanNoticeDetail(syncAccount, currentTime)}
     </PapelizSyncPageNotice>
   )
@@ -229,6 +233,8 @@ function PapelizSyncOnState({
   const [freeUpSpaceOutcome, setFreeUpSpaceOutcome] = useState<PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading> | null>(null)
   const [vaultHistoryFreeUpSpaceOutcome, setVaultHistoryFreeUpSpaceOutcome] = useState<PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading> | null>(null)
   const [vaultHistoryPapelizSyncVaultId, setVaultHistoryPapelizSyncVaultId] = useState<string | null>(null)
+  // The foot's Pause/Resume button asks first: what Confirm will do, while its dialog is open.
+  const [syncPauseConfirmRequest, setSyncPauseConfirmRequest] = useState<{ isSyncResumeAsked: boolean } | null>(null)
   const currentTime = usePapelizSyncClockTime()
   const isOpenVaultSyncable = openVault !== null && openVault.papelizVaultAdapter.papelizVaultKind !== 'sample-vault-in-memory'
   // A vault encrypted on disk is never attached to the engine (papeliz-sync-vault-on-disk-encryption.ts):
@@ -306,9 +312,10 @@ function PapelizSyncOnState({
     setVaultHistoryFreeUpSpaceOutcome(null)
     setFreeUpSpaceDialogRequest({ initialPapelizSyncVaultId, isOpenedFromVaultHistory })
   }
-  // Outlined beside the storage-full notice's main action; in the foot row, as Pause Here.
-  const freeUpSpaceButton = (freeUpSpaceButtonVariant: 'outline' | 'line') => (
-    <PapelizPillButton pillButtonVariant={freeUpSpaceButtonVariant} pillButtonSize="small" className="w-full" onClick={() => openFreeUpSpaceDialog(openVaultSyncedVaultId)}>
+  // Outlined under the storage-full notice's See Plans, full width; beside Storage's numbers, its own width.
+  const freeUpSpaceButton = (freeUpSpaceButtonVariant: 'outline' | 'line', freeUpSpaceButtonWidthClassName = 'w-full') => (
+    <PapelizPillButton pillButtonVariant={freeUpSpaceButtonVariant} pillButtonSize="small" className={freeUpSpaceButtonWidthClassName} onClick={() => openFreeUpSpaceDialog(openVaultSyncedVaultId)}>
+      <Eraser className="size-3.5" aria-hidden="true" />
       Free Up Space
     </PapelizPillButton>
   )
@@ -359,7 +366,6 @@ function PapelizSyncOnState({
           )}
         </div>
       ) : null}
-      <PapelizSyncPageSmallText className="mt-0.5">{describePapelizSyncStoragePlaceLine(syncAccount.papelizSyncStoragePlace)}</PapelizSyncPageSmallText>
 
       {syncAccount.syncSubscriptionState === 'payment-past-due' && (
         <PapelizSyncPageNotice syncPageNoticeAction={<PapelizSyncManageSubscriptionButton papelizSyncEngine={papelizSyncEngine} manageButtonLabel="Update Payment" manageButtonVariant="primary" />}>
@@ -380,33 +386,31 @@ function PapelizSyncOnState({
       )}
       {isOverStorage && !isReadOnly && (
         <PapelizSyncPageNotice
+          syncPageNoticeTone="alert"
+          syncPageNoticeTitle={papelizSyncStorageFullNoticeWords.storageFullTitle}
+          SyncPageNoticeTitleIcon={CloudAlert}
+          isSyncPageNoticeActionStacked
           syncPageNoticeAction={
             <>
-              {isFreeUpSpaceOffered && freeUpSpaceButton('outline')}
               {/* Every plan's bigger plans are on the Plans tab, where a paid plan changes plan too. */}
               <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" className="w-full" onClick={onSyncPlansTabShow}>
                 See Plans
               </PapelizPillButton>
+              {isFreeUpSpaceOffered && freeUpSpaceButton('outline')}
             </>
           }
         >
-          <b>{papelizSyncStorageFullNoticeWords.storageFullTitle}</b>
           {papelizSyncStorageFullNoticeWords.storageFullDetail}
+          <span className="mt-1 block font-semibold">{papelizSyncStorageFullNoticeWords.storageFullNotBackedUpLine}</span>
         </PapelizSyncPageNotice>
       )}
       {syncAccount.isSyncAccountPaused && (
         <PapelizSyncPageNotice>Papeliz paused uploads for this account. Your changes are saved here and go up once it’s lifted.</PapelizSyncPageNotice>
       )}
+      {/* Paused here: the notice says so, with no button of its own; the foot's one button resumes. */}
       {syncEngineSnapshot.isSyncPausedOnThisDevice && (
-        <PapelizSyncPageNotice
-          syncPageNoticeAction={
-            <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" className={papelizSyncGoActionButtonClassName} onClick={() => void papelizSyncEngine.setSyncPausedOnThisDevice(false)}>
-              <Play className="size-3.5" aria-hidden="true" />
-              Resume
-            </PapelizPillButton>
-          }
-        >
-          Sync is paused on this device. Changes wait here; other devices go on syncing.
+        <PapelizSyncPageNotice syncPageNoticeTone="alert" syncPageNoticeTitle={papelizSyncPausedNoticeWords.pausedNoticeTitle} SyncPageNoticeTitleIcon={CirclePause}>
+          {papelizSyncPausedNoticeWords.pausedNoticeLine}
         </PapelizSyncPageNotice>
       )}
       {isOpenVaultLockedHere && openVaultSyncReading !== undefined && openVault !== null && (
@@ -497,52 +501,14 @@ function PapelizSyncOnState({
             syncPageRowDetail="Open a folder or a browser vault to sync it."
           />
         )}
-        {openVaultSyncReading !== undefined && openVault !== null && (
-          // Change Encryption deletes the synced copy and uploads this device's notes again, so it waits
-          // until this device is up to date: nothing from another device is lost with the copy. Who can read the
-          // notes stays in view meanwhile, and a small line under the greyed button says what it waits for.
-          // The button goes under the words when the gear is narrow, so neither is squeezed.
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 px-3 py-2">
-            {openVaultSyncReading.syncVaultEncryptionKind === 'end-to-end' ? (
-              <Lock className="size-4 flex-none text-papeliz-ink-muted" aria-hidden="true" />
-            ) : (
-              <ShieldCheck className="size-4 flex-none text-papeliz-ink-muted" aria-hidden="true" />
-            )}
-            <div className="min-w-[12rem] flex-1">
-              <div className="text-[12.5px] font-medium">Encryption: {papelizSyncVaultEncryptionKindDisplayNames[openVaultSyncReading.syncVaultEncryptionKind]}</div>
-              <div className="text-[11.5px] leading-[1.35] text-papeliz-ink-subtle">{papelizSyncVaultEncryptionKindReaderLines[openVaultSyncReading.syncVaultEncryptionKind]}</div>
-            </div>
-            {isOpenVaultEncryptionChangeWaiting ? (
-              // It waits for this vault to be up to date here: the button's place in soft red with a red edge, the
-              // ⓘ inside it saying why. It holds no button of its own to press, so the ⓘ is a real button.
-              <div className="flex h-[30px] basis-full items-center justify-center gap-1.5 rounded-full border border-papeliz-diff-removed-ink bg-papeliz-diff-removed px-3 text-[13px] font-medium text-papeliz-diff-removed-ink">
-                <span>{papelizSyncVaultEncryptionChangeButtonLabels[readPapelizSyncVaultOtherEncryptionKind(openVaultSyncReading.syncVaultEncryptionKind)]}</span>
-                <PapelizInfoTip
-                  infoTipButtonLabel={papelizSyncVaultEncryptionChangeWaitingWords.waitingInfoButtonLabel}
-                  infoTipLines={[papelizSyncVaultEncryptionChangeWaitingWords.waitingInfoLine]}
-                  infoTipButtonClassName="text-papeliz-diff-removed-ink hover:bg-papeliz-diff-removed-ink/10 hover:text-papeliz-diff-removed-ink aria-expanded:bg-papeliz-diff-removed-ink/10 aria-expanded:text-papeliz-diff-removed-ink"
-                />
-              </div>
-            ) : (
-              <PapelizPillButton
-                pillButtonVariant="primary"
-                pillButtonSize="small"
-                className="basis-full"
-                disabled={isReadOnly || syncAccount.isSyncAccountPaused}
-                onClick={() =>
-                  openPapelizSyncSetUpDialog({
-                    syncSetUpDialogKind: 'change-vault-encryption',
-                    papelizVaultId: openVault.papelizVaultId,
-                    papelizSyncVaultId: openVaultSyncReading.papelizSyncVaultId,
-                    syncVaultName: openVault.papelizVaultDisplayName,
-                    currentSyncVaultEncryptionKind: openVaultSyncReading.syncVaultEncryptionKind,
-                  })
-                }
-              >
-                {papelizSyncVaultEncryptionChangeButtonLabels[readPapelizSyncVaultOtherEncryptionKind(openVaultSyncReading.syncVaultEncryptionKind)]}
-              </PapelizPillButton>
-            )}
-          </div>
+        {openVaultSyncReading !== undefined && (
+          // Which encryption the open vault uses, and nothing to press: switching it is rare and uploads the vault
+          // again, so it is Change Encryption… in the vault's Manage menu under Synced Vaults.
+          <PapelizSyncPageRow
+            SyncPageRowIcon={openVaultSyncReading.syncVaultEncryptionKind === 'end-to-end' ? Lock : ShieldCheck}
+            syncPageRowTitle={papelizSyncVaultEncryptionRowWords.encryptionRowTitle}
+            syncPageRowDetail={papelizSyncVaultEncryptionRowWords.encryptionKindUsesLines[openVaultSyncReading.syncVaultEncryptionKind]}
+          />
         )}
         {openVaultSyncReading !== undefined && openVault !== null && (
           <PapelizSyncVaultSyncModeRow
@@ -581,6 +547,24 @@ function PapelizSyncOnState({
         accountVaultDialogRequest={accountVaultDialogRequest}
         onAccountVaultDialogRequest={setAccountVaultDialogRequest}
         onAccountVaultHistoryOpen={(accountVault) => setVaultHistoryPapelizSyncVaultId(accountVault.papelizSyncVaultId)}
+        openVaultEncryptionChange={
+          // Change Encryption… for the open vault only: it deletes the synced copy and uploads this device's notes
+          // again, so it waits until this device is up to date, and a read-only or paused account can't change it.
+          openVaultSyncReading !== undefined && openVault !== null && !isReadOnly && !syncAccount.isSyncAccountPaused
+            ? {
+                papelizSyncVaultId: openVaultSyncReading.papelizSyncVaultId,
+                isOpenVaultEncryptionChangeWaiting,
+                onOpenVaultEncryptionChangeOpen: () =>
+                  openPapelizSyncSetUpDialog({
+                    syncSetUpDialogKind: 'change-vault-encryption',
+                    papelizVaultId: openVault.papelizVaultId,
+                    papelizSyncVaultId: openVaultSyncReading.papelizSyncVaultId,
+                    syncVaultName: openVault.papelizVaultDisplayName,
+                    currentSyncVaultEncryptionKind: openVaultSyncReading.syncVaultEncryptionKind,
+                  }),
+              }
+            : null
+        }
       />
       {vaultHistoryAccountVault !== undefined && (
         <PapelizSyncVaultHistoryDialog
@@ -636,26 +620,40 @@ function PapelizSyncOnState({
         <>
           <PapelizSyncPageLabel>Storage</PapelizSyncPageLabel>
           <PapelizSyncProgressBar syncProgressLabel="Storage used" syncProgressFraction={syncAccount.syncStorageUsedByteLength / syncVisiblePlanLimits.syncStorageByteLimit} />
-          <PapelizSyncPageSmallText className="mt-1">
-            {formatPapelizSyncByteSize(syncAccount.syncStorageUsedByteLength)} of {formatPapelizSyncByteSize(syncVisiblePlanLimits.syncStorageByteLimit)}
-          </PapelizSyncPageSmallText>
+          {/* The numbers, with Free Up Space at their right, its own width. */}
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+            <PapelizSyncPageSmallText>
+              {formatPapelizSyncByteSize(syncAccount.syncStorageUsedByteLength)} of {formatPapelizSyncByteSize(syncVisiblePlanLimits.syncStorageByteLimit)}
+            </PapelizSyncPageSmallText>
+            {isFreeUpSpaceOffered && freeUpSpaceButton('line', 'flex-none')}
+          </div>
         </>
       )}
-      {/* Free Up Space (with storage shown) and Pause Here, outlined, sharing one row half each, the computer's
-          narrow panel included; alone, Pause Here fills the row. */}
-      <div className={joinPapelizClassNames(syncVisiblePlanLimits === null ? 'mt-3' : 'mt-2', 'grid auto-cols-fr grid-flow-col gap-1.5')}>
-        {syncVisiblePlanLimits !== null && isFreeUpSpaceOffered && freeUpSpaceButton('line')}
-        <PapelizPillButton
-          pillButtonVariant="line"
-          pillButtonSize="small"
-          className="w-full"
-          title={syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncPauseOnThisDeviceWords.resumeButtonTitle : papelizSyncPauseOnThisDeviceWords.pauseButtonTitle}
-          onClick={() => void papelizSyncEngine.setSyncPausedOnThisDevice(!syncEngineSnapshot.isSyncPausedOnThisDevice)}
-        >
-          {syncEngineSnapshot.isSyncPausedOnThisDevice ? <Play className="size-3.5" aria-hidden="true" /> : <CirclePause className="size-3.5" aria-hidden="true" />}
-          {syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncPauseOnThisDeviceWords.resumeButtonLabel : papelizSyncPauseOnThisDeviceWords.pauseButtonLabel}
-        </PapelizPillButton>
-      </div>
+      {/* Where the synced copy is stored: a detail, so it sits here rather than under the status. */}
+      <PapelizSyncPageSmallText className="mt-1">{describePapelizSyncStoragePlaceLine(syncAccount.papelizSyncStoragePlace)}</PapelizSyncPageSmallText>
+      {/* One button that pauses Sync on this device while it syncs (in red) and resumes it while paused (in green), on
+          a row of its own; it asks first. */}
+      <PapelizPillButton
+        pillButtonVariant="primary"
+        pillButtonSize="small"
+        className={joinPapelizClassNames('mt-3', syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncGoActionButtonClassName : papelizSyncPauseActionButtonClassName)}
+        title={syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncPauseOnThisDeviceWords.resumeButtonTitle : papelizSyncPauseOnThisDeviceWords.pauseButtonTitle}
+        onClick={() => setSyncPauseConfirmRequest({ isSyncResumeAsked: syncEngineSnapshot.isSyncPausedOnThisDevice })}
+      >
+        {syncEngineSnapshot.isSyncPausedOnThisDevice ? <Play className="size-3.5" aria-hidden="true" /> : <CirclePause className="size-3.5" aria-hidden="true" />}
+        {syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncPauseOnThisDeviceWords.resumeButtonLabel : papelizSyncPauseOnThisDeviceWords.pauseButtonLabel}
+      </PapelizPillButton>
+      {syncPauseConfirmRequest !== null && (
+        <PapelizSyncPauseOnThisDeviceDialog
+          isSyncResumeAsked={syncPauseConfirmRequest.isSyncResumeAsked}
+          isSyncDialogDrawnInPlace
+          onSyncPauseCancel={() => setSyncPauseConfirmRequest(null)}
+          onSyncPauseConfirm={async () => {
+            await papelizSyncEngine.setSyncPausedOnThisDevice(!syncPauseConfirmRequest.isSyncResumeAsked)
+            setSyncPauseConfirmRequest(null)
+          }}
+        />
+      )}
       {freeUpSpaceOutcome !== null &&
         (freeUpSpaceOutcome.syncActionOutcome === 'done' ? (
           <PapelizSyncPageSmallText className="mt-1.5">{describePapelizSyncVaultHistoryDeletion(freeUpSpaceOutcome.syncActionDoneValue)}</PapelizSyncPageSmallText>

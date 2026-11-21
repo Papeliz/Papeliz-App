@@ -46,25 +46,39 @@ export const papelizSyncVaultEncryptionKindReaderLines: Record<PapelizSyncVaultE
   'end-to-end': 'Only you. A passphrase you choose locks them, and Papeliz never sees it.',
 }
 
-// The Sync page's Encryption button, to the other kind: a button's Title Case, though sentences say "End-to-end".
-export const papelizSyncVaultEncryptionChangeButtonLabels: Record<PapelizSyncVaultEncryptionKind, string> = {
-  standard: 'Switch to Standard',
-  'end-to-end': 'Switch to End-to-End',
-}
-
-// While the vault catches up here, the Encryption button waits, drawn in soft red; its ⓘ says why.
-export const papelizSyncVaultEncryptionChangeWaitingWords = {
-  waitingInfoButtonLabel: 'Why it waits',
-  waitingInfoLine: 'It can switch once this vault is up to date here. Switching uploads this device’s notes again, so it waits for the other devices’ changes first.',
+// The Sync page's Encryption row says only which encryption the open vault uses. Switching it is in the vault's
+// Manage menu, since it is rare and uploads the vault again.
+export const papelizSyncVaultEncryptionRowWords = {
+  encryptionRowTitle: 'Encryption',
+  encryptionKindUsesLines: {
+    standard: 'Uses Standard Encryption',
+    'end-to-end': 'Uses End-to-End Encryption',
+  } satisfies Record<PapelizSyncVaultEncryptionKind, string>,
 } as const
 
-// The Sync page's foot: Pause and Resume share a row with Free Up Space, half each, so their labels are short; the
+// The Sync page's foot: one button that pauses Sync on this device while it syncs and resumes it while paused. Its
 // title says the rest.
 export const papelizSyncPauseOnThisDeviceWords = {
-  pauseButtonLabel: 'Pause Here',
+  pauseButtonLabel: 'Pause Sync',
   pauseButtonTitle: 'Pause Sync on this device. Your other devices go on syncing.',
-  resumeButtonLabel: 'Resume Here',
+  resumeButtonLabel: 'Resume Sync',
   resumeButtonTitle: 'Resume Sync on this device.',
+} as const
+
+// Pressing Pause Sync or Resume Sync asks first.
+export const papelizSyncPauseOnThisDeviceConfirmWords = {
+  pauseConfirmTitle: 'Pause Sync on This Device?',
+  pauseConfirmLine: 'Your changes wait here until you resume. Other devices keep syncing.',
+  resumeConfirmTitle: 'Resume Sync on This Device?',
+  resumeConfirmLine: 'Your changes sync again.',
+  confirmButtonLabel: 'Confirm',
+  cancelButtonLabel: 'Cancel',
+} as const
+
+// The notice while Sync is paused on this device: a title line, then what that means.
+export const papelizSyncPausedNoticeWords = {
+  pausedNoticeTitle: 'Sync Paused on This Device',
+  pausedNoticeLine: 'Your changes stay on this device until you resume Sync.',
 } as const
 
 // Set-up says it before Sync is turned on: names aren't encrypted, for either kind.
@@ -533,9 +547,9 @@ export function readPapelizSyncDeletedCopyAt(
   return syncSyncedCopyDeletedAt !== null && syncSyncedCopyDeletedAt <= currentTime ? syncSyncedCopyDeletedAt : null
 }
 
-// The Sync page's notice once a plan has ended, in the account page's words: the title in bold, then the synced
-// copy's days; See Plans is its button.
-export const papelizSyncEndedPlanNoticeTitle = 'Your subscription ended.'
+// The Sync page's notice once a plan has ended: a title line, then the synced copy's days on a line of their own;
+// See Plans is its button.
+export const papelizSyncEndedPlanNoticeTitle = 'Your Subscription Ended'
 
 export function describePapelizSyncEndedPlanNoticeDetail(
   syncAccount: Pick<PapelizSyncAccountReading, 'syncSubscriptionState' | 'syncReadOnlyUntil' | 'syncSyncedCopyDeletedAt'>,
@@ -543,16 +557,18 @@ export function describePapelizSyncEndedPlanNoticeDetail(
 ): string {
   const deletedDayPiece = syncAccount.syncSyncedCopyDeletedAt === null ? null : describePapelizSyncDay(syncAccount.syncSyncedCopyDeletedAt, currentTime)
   if (syncAccount.syncSubscriptionState === 'ended-held') {
-    return ` Your synced copy is kept ${deletedDayPiece === null ? 'for now' : `until ${deletedDayPiece}`}, then deleted. The notes on your devices are untouched.`
+    return `Your synced copy is kept ${deletedDayPiece === null ? 'for now' : `until ${deletedDayPiece}`}, then deleted. The notes on your devices are untouched.`
   }
   const readOnlyPiece = syncAccount.syncReadOnlyUntil === null ? '' : ` until ${describePapelizSyncDay(syncAccount.syncReadOnlyUntil, currentTime)}`
-  return ` Your synced copy is read-only${readOnlyPiece}${deletedDayPiece === null ? '' : `, then kept until ${deletedDayPiece}`}. The notes on your devices are untouched.`
+  return `Your synced copy is read-only${readOnlyPiece}${deletedDayPiece === null ? '' : `, then kept until ${deletedDayPiece}`}. The notes on your devices are untouched.`
 }
 
-// The Sync page's notice when storage is full: the title in bold, then what happens meanwhile.
+// The Sync page's notice when storage is full, in red: a title line, what happens meanwhile, then that the waiting
+// changes aren't backed up yet.
 export const papelizSyncStorageFullNoticeWords = {
-  storageFullTitle: 'Your Sync storage is full.',
-  storageFullDetail: ' New changes wait on this device until there’s room; nothing is lost.',
+  storageFullTitle: 'Your Sync Storage Is Full',
+  storageFullDetail: 'Changes you make stay on this device and sync once there’s room.',
+  storageFullNotBackedUpLine: 'Until then, they’re only on this device, not backed up.',
 } as const
 
 // The Sync page's line once it was deleted: the title in bold, then the rest of its sentence.

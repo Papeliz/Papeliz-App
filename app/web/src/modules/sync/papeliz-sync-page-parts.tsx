@@ -1,4 +1,4 @@
-import type { LucideIcon } from 'lucide-react'
+import { ArrowRight, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
@@ -119,12 +119,47 @@ export function PapelizSyncFailureLine({ children, className }: { children: Reac
 }
 
 // A note in the page about something to act on: storage full, a payment, a pause.
-export function PapelizSyncPageNotice({ children, syncPageNoticeAction }: { children: ReactNode; syncPageNoticeAction?: ReactNode }) {
+interface PapelizSyncPageNoticeProps {
+  children: ReactNode
+  syncPageNoticeAction?: ReactNode
+  // A title on a line of its own, with its icon; the words follow on the next line.
+  syncPageNoticeTitle?: ReactNode
+  SyncPageNoticeTitleIcon?: LucideIcon
+  // Amber for what to know; red for what needs doing (storage full, paused here).
+  syncPageNoticeTone?: 'warning' | 'alert'
+  // Its buttons on rows of their own, each full width, the main action first; otherwise they share one row.
+  isSyncPageNoticeActionStacked?: boolean
+}
+
+export function PapelizSyncPageNotice({
+  children,
+  syncPageNoticeAction,
+  syncPageNoticeTitle,
+  SyncPageNoticeTitleIcon,
+  syncPageNoticeTone = 'warning',
+  isSyncPageNoticeActionStacked = false,
+}: PapelizSyncPageNoticeProps) {
   return (
-    <div className="mt-3 rounded-xl border border-papeliz-warning-ink/25 bg-papeliz-warning px-3 py-2.5 text-[12px] leading-[1.45] text-papeliz-warning-ink">
+    <div
+      className={joinPapelizClassNames(
+        'mt-3 rounded-xl border px-3 py-2.5 text-[12px] leading-[1.45]',
+        syncPageNoticeTone === 'alert'
+          ? 'border-papeliz-diff-removed-ink/30 bg-papeliz-diff-removed text-papeliz-diff-removed-ink'
+          : 'border-papeliz-warning-ink/25 bg-papeliz-warning text-papeliz-warning-ink',
+      )}
+    >
+      {syncPageNoticeTitle !== undefined && (
+        <p className="mb-0.5 flex items-center gap-1.5 text-[13px] leading-[1.35] font-semibold">
+          {SyncPageNoticeTitleIcon !== undefined && <SyncPageNoticeTitleIcon className="size-4 flex-none" aria-hidden="true" />}
+          {syncPageNoticeTitle}
+        </p>
+      )}
       <div>{children}</div>
-      {/* Its buttons take the notice's full width: one fills it, two share it half each, the main action last. */}
-      {syncPageNoticeAction !== undefined && <div className="mt-2.5 grid auto-cols-fr grid-flow-col gap-2">{syncPageNoticeAction}</div>}
+      {/* Its buttons take the notice's full width: one fills it, two share it half each with the main action last, or
+          each has a row of its own with the main action first. */}
+      {syncPageNoticeAction !== undefined && (
+        <div className={joinPapelizClassNames('mt-2.5', isSyncPageNoticeActionStacked ? 'flex flex-col gap-2' : 'grid auto-cols-fr grid-flow-col gap-2')}>{syncPageNoticeAction}</div>
+      )}
     </div>
   )
 }
@@ -287,10 +322,11 @@ export function PapelizSyncDialogFrame({
 // dark).
 export function PapelizSyncDialogSteps({ syncDialogStepLabels, currentSyncDialogStepIndex }: { syncDialogStepLabels: readonly string[]; currentSyncDialogStepIndex: number }) {
   return (
-    <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] font-semibold text-papeliz-ink-subtle" aria-label="Steps">
+    // Centered, with an arrow between each step.
+    <ol className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-[11.5px] font-semibold text-papeliz-ink-subtle" aria-label="Steps">
       {syncDialogStepLabels.map((syncDialogStepLabel, syncDialogStepIndex) => (
         <li key={syncDialogStepLabel} className="flex items-center gap-1.5" aria-current={syncDialogStepIndex === currentSyncDialogStepIndex ? 'step' : undefined}>
-          {syncDialogStepIndex > 0 && <span aria-hidden="true" className="h-px w-3 bg-papeliz-line-strong" />}
+          {syncDialogStepIndex > 0 && <ArrowRight className="size-3.5 flex-none text-papeliz-ink-subtle" aria-hidden="true" />}
           <span
             className={joinPapelizClassNames(
               syncDialogStepIndex < currentSyncDialogStepIndex && 'text-[color-mix(in_srgb,var(--color-papeliz-ok)_85%,var(--color-papeliz-ink))]',

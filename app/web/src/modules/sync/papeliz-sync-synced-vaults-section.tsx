@@ -1,6 +1,5 @@
-import { ChevronDown, History, KeyRound, Lock, LockOpen, Trash2, TriangleAlert } from 'lucide-react'
+import { Ellipsis, History, KeyRound, Lock, LockOpen, ShieldCheck, Trash2, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
-import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { PapelizPopoverMenu, type PapelizPopoverMenuItem, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
@@ -19,10 +18,11 @@ import {
   papelizSyncVaultEncryptionKindDisplayNames,
 } from './papeliz-sync-screen-words'
 
-// The Sync page's "Synced vaults": every vault on the account, with its files, its size, its kind and
-// whether it's this vault or on this device, each with a Manage menu, as on the account page: its Version History and
-// Remove from Sync ("Remove" rather than "Delete", as on the account page), and Unlock or Change Passphrase where they
-// apply. Removing takes the synced copy and its old versions off the account; every device keeps its files and
+// The Sync page's "Synced vaults": every vault on the account in two lines, its name with a lock if End-to-end and
+// whether it's this vault or on this device, then its files, its size and whether it's locked here or only in Sync,
+// each with a quiet ⋯ Manage menu, as on the account page: its Version History and Remove from Sync ("Remove" rather
+// than "Delete", as on the account page), Unlock or Change Passphrase where they apply, and for the open vault Change
+// Encryption…. Removing takes the synced copy and its old versions off the account; every device keeps its files and
 // stops syncing that vault. The confirmation asks for the vault's name, as Delete in the Hidden list
 // does. Removing needs a sign-in from the last 10 minutes: when the service asks one, "Confirm It's You"
 // shows under the list, and the vault is removed once signed in again. Every End-to-end vault has Change passphrase, which also asks the current passphrase when
@@ -60,8 +60,23 @@ export const papelizSyncAccountVaultManageWords = {
   unlockMenuItemLabel: 'Unlock on This Device',
   versionHistoryMenuItemLabel: 'Version History',
   changePassphraseMenuItemLabel: 'Change Passphrase',
+  changeEncryptionMenuItemLabel: 'Change Encryption…',
+  changeEncryptionWaitingDetail: 'Waits until this vault is up to date here',
   removeMenuItemLabel: 'Remove from Sync',
 } as const
+
+// A row's state, after its files and size: a vault locked on this device, or one that isn't on it.
+export const papelizSyncAccountVaultStateWords = {
+  lockedHereWords: 'Locked here',
+  notOnThisDeviceWords: 'Only in Sync',
+} as const
+
+// Change Encryption… in the open vault's Manage menu; the page says whether it can open now or waits.
+export interface PapelizSyncOpenVaultEncryptionChange {
+  papelizSyncVaultId: string
+  isOpenVaultEncryptionChangeWaiting: boolean
+  onOpenVaultEncryptionChangeOpen: () => void
+}
 
 // The Manage button's name, and its menu's, for one vault.
 export function describePapelizSyncAccountVaultManageButtonLabel(syncVaultName: string): string {
@@ -81,6 +96,8 @@ interface PapelizSyncSyncedVaultsSectionProps {
   onAccountVaultDialogRequest: (accountVaultDialogRequest: PapelizSyncAccountVaultDialogRequest | null) => void
   // The page opens a vault's Version History, here or not.
   onAccountVaultHistoryOpen: (accountVault: PapelizSyncAccountVaultReading) => void
+  // The open vault's Change Encryption…; null where it can't be changed from here.
+  openVaultEncryptionChange?: PapelizSyncOpenVaultEncryptionChange | null
 }
 
 export function PapelizSyncSyncedVaultsSection({
@@ -91,6 +108,7 @@ export function PapelizSyncSyncedVaultsSection({
   accountVaultDialogRequest,
   onAccountVaultDialogRequest,
   onAccountVaultHistoryOpen,
+  openVaultEncryptionChange = null,
 }: PapelizSyncSyncedVaultsSectionProps) {
   const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
   const [typedSyncVaultName, setTypedSyncVaultName] = useState('')
@@ -174,50 +192,42 @@ export function PapelizSyncSyncedVaultsSection({
           const isAccountVaultDeleting = deletingPapelizSyncVaultId === accountVault.papelizSyncVaultId
           const isAccountVaultEndToEnd = accountVault.syncVaultEncryptionKind === 'end-to-end'
           return (
-            // A long name takes two lines rather than being cut short. Manage sits beside the name, or under it on
-            // the right where the column is too narrow for both.
-            <div key={accountVault.papelizSyncVaultId} className="flex min-h-11 flex-wrap items-center justify-end gap-x-2.5 gap-y-1.5 px-3 py-2">
-              <div className="flex min-w-[min(100%,9rem)] flex-1 items-center gap-2.5">
-                <span aria-hidden="true" className="grid size-7 flex-none place-items-center rounded-lg bg-papeliz-blue-soft text-[13px] font-semibold text-papeliz-blue">
-                  {accountVaultName.trim().charAt(0).toUpperCase() || '·'}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                    <span className="line-clamp-2 min-w-0 text-[12.5px] leading-[1.3] font-medium [overflow-wrap:anywhere]" title={accountVaultName}>
-                      {accountVaultName}
+            // Two lines that never wrap in the gear's narrow panel: the name, a lock for End-to-end and where it is;
+            // then its files, its size and its state in words. A quiet ⋯ opens its Manage menu.
+            <div key={accountVault.papelizSyncVaultId} className="flex min-h-11 items-center gap-2.5 py-2 pr-1.5 pl-3">
+              <span aria-hidden="true" className="grid size-7 flex-none place-items-center rounded-lg bg-papeliz-blue-soft text-[13px] font-semibold text-papeliz-blue">
+                {accountVaultName.trim().charAt(0).toUpperCase() || '·'}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 truncate text-[12.5px] leading-[1.3] font-medium" title={accountVaultName}>
+                    {accountVaultName}
+                  </span>
+                  {isAccountVaultEndToEnd && (
+                    <Lock className="size-3 flex-none text-papeliz-ink-subtle" aria-label={papelizSyncVaultEncryptionKindDisplayNames[accountVault.syncVaultEncryptionKind]} />
+                  )}
+                  {accountVaultPlace !== 'not-on-this-device' && (
+                    <span className="inline-flex h-[18px] flex-none items-center rounded-full bg-papeliz-surface-gray px-[7px] text-[10.5px] font-semibold text-papeliz-ink-muted">
+                      {accountVaultPlace === 'this-vault' ? 'This vault' : 'On this device'}
                     </span>
-                    {accountVaultPlace !== 'not-on-this-device' && (
-                      <span className="inline-flex h-[18px] flex-none items-center rounded-full bg-papeliz-surface-gray px-[7px] text-[10.5px] font-semibold text-papeliz-ink-muted">
-                        {accountVaultPlace === 'this-vault' ? 'This vault' : 'On this device'}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-1 text-[11.5px] leading-[1.35] text-papeliz-ink-subtle tabular-nums">
-                    <PapelizSyncDetailPieces
-                      syncDetailPieces={[
-                        {
-                          syncDetailPieceKey: 'encryption-kind',
-                          syncDetailPieceContent: (
-                            <>
-                              {isAccountVaultEndToEnd && <Lock className="size-3 flex-none" aria-hidden="true" />}
-                              {papelizSyncVaultEncryptionKindDisplayNames[accountVault.syncVaultEncryptionKind]}
-                            </>
-                          ),
-                        },
-                        ...(isPapelizSyncVaultLockedHere(accountVault)
-                          ? [{ syncDetailPieceKey: 'locked-here', syncDetailPieceContent: 'locked here', syncDetailPieceClassName: 'font-medium text-papeliz-warning-ink' }]
-                          : []),
-                        { syncDetailPieceKey: 'file-count', syncDetailPieceContent: describePapelizSyncFileCount(accountVault.syncVaultFileCount) },
-                        { syncDetailPieceKey: 'stored-size', syncDetailPieceContent: formatPapelizSyncByteSize(accountVault.syncVaultStoredByteLength) },
-                        ...(accountVaultPlace === 'not-on-this-device' ? [{ syncDetailPieceKey: 'not-here', syncDetailPieceContent: 'not on this device' }] : []),
-                      ]}
-                    />
-                  </div>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-1 text-[11.5px] leading-[1.35] text-papeliz-ink-subtle tabular-nums">
+                  <PapelizSyncDetailPieces
+                    syncDetailPieces={[
+                      { syncDetailPieceKey: 'file-count', syncDetailPieceContent: describePapelizSyncFileCount(accountVault.syncVaultFileCount) },
+                      { syncDetailPieceKey: 'stored-size', syncDetailPieceContent: formatPapelizSyncByteSize(accountVault.syncVaultStoredByteLength) },
+                      ...(isPapelizSyncVaultLockedHere(accountVault)
+                        ? [{ syncDetailPieceKey: 'locked-here', syncDetailPieceContent: papelizSyncAccountVaultStateWords.lockedHereWords, syncDetailPieceClassName: 'font-semibold text-papeliz-diff-removed-ink' }]
+                        : []),
+                      ...(accountVaultPlace === 'not-on-this-device' ? [{ syncDetailPieceKey: 'not-here', syncDetailPieceContent: papelizSyncAccountVaultStateWords.notOnThisDeviceWords }] : []),
+                    ]}
+                  />
                 </div>
               </div>
-              <PapelizPillButton
-                pillButtonVariant="line"
-                pillButtonSize="small"
+              <button
+                type="button"
+                className="grid size-[30px] flex-none place-items-center rounded-full text-papeliz-ink-muted hover:bg-papeliz-hover hover:text-papeliz-ink disabled:opacity-50"
                 aria-label={describePapelizSyncAccountVaultManageButtonLabel(accountVaultName)}
                 aria-haspopup="menu"
                 aria-expanded={manageMenuRequest?.papelizSyncVaultId === accountVault.papelizSyncVaultId}
@@ -230,9 +240,8 @@ export function PapelizSyncSyncedVaultsSection({
                   })
                 }}
               >
-                {papelizSyncAccountVaultManageWords.manageButtonLabel}
-                {isAccountVaultDeleting ? <PapelizLoadingRing /> : <ChevronDown className="size-3.5" aria-hidden="true" />}
-              </PapelizPillButton>
+                {isAccountVaultDeleting ? <PapelizLoadingRing /> : <Ellipsis className="size-[18px]" aria-hidden="true" />}
+              </button>
             </div>
           )
         })}
@@ -268,6 +277,20 @@ export function PapelizSyncSyncedVaultsSection({
             MenuItemIcon: KeyRound,
             onMenuItemSelect: () =>
               openPapelizSyncSetUpDialog({ syncSetUpDialogKind: 'change-vault-passphrase', papelizSyncVaultId: accountVault.papelizSyncVaultId, syncVaultName: accountVault.syncVaultName }),
+          },
+        ]
+      : []),
+    // The open vault's encryption, switched from here: it waits, greyed with a line saying so, until this vault is up
+    // to date here.
+    ...(openVaultEncryptionChange !== null && openVaultEncryptionChange.papelizSyncVaultId === accountVault.papelizSyncVaultId
+      ? [
+          {
+            menuItemKey: 'change-encryption',
+            menuItemLabel: papelizSyncAccountVaultManageWords.changeEncryptionMenuItemLabel,
+            MenuItemIcon: accountVault.syncVaultEncryptionKind === 'end-to-end' ? Lock : ShieldCheck,
+            isMenuItemDisabled: openVaultEncryptionChange.isOpenVaultEncryptionChangeWaiting,
+            ...(openVaultEncryptionChange.isOpenVaultEncryptionChangeWaiting ? { menuItemDetailText: papelizSyncAccountVaultManageWords.changeEncryptionWaitingDetail } : {}),
+            onMenuItemSelect: openVaultEncryptionChange.onOpenVaultEncryptionChangeOpen,
           },
         ]
       : []),
