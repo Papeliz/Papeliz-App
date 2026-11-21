@@ -13,6 +13,7 @@ import {
   describePapelizSyncFileCount,
   describePapelizSyncVaultRemovalFreshSignInLine,
   formatPapelizSyncByteSize,
+  papelizSyncForgottenVaultPassphraseWords,
   papelizSyncVaultEncryptionKindDisplayNames,
   titlePapelizSyncVaultHistoryDialog,
 } from './papeliz-sync-screen-words'
@@ -299,11 +300,11 @@ export function PapelizSyncSyncedVaultsSection({
               </form>
               {syncVaultUnlockFailureWords !== null && <PapelizSyncFailureLine className="mt-2">{syncVaultUnlockFailureWords}</PapelizSyncFailureLine>}
               <p className="mt-3 text-[13px] leading-[1.45]">
-                Forgot it? Papeliz can’t recover it.{' '}
+                {papelizSyncForgottenVaultPassphraseWords.forgottenPassphraseOpening}{' '}
                 <PapelizSyncTextButton disabled={isSyncVaultUnlockRunning} onClick={() => openAccountVaultDialog('delete', accountVaultInDialog)}>
-                  Remove It from Sync
+                  {papelizSyncForgottenVaultPassphraseWords.removeFromSyncLinkLabel}
                 </PapelizSyncTextButton>
-                , then turn Sync on again from a device that still has the notes.
+                {papelizSyncForgottenVaultPassphraseWords.forgottenPassphraseEnding}
               </p>
             </>
           }

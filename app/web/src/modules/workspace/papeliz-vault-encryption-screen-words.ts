@@ -24,7 +24,10 @@ export const papelizEndToEndVaultPassphraseNotRecoverableLine =
 // New Vault's "Sync This Vault": a Standard vault uploads encrypted with a key Papeliz keeps; Sync
 // doesn't carry an End-to-end vault yet.
 export const papelizNewStandardVaultSyncThisVaultLine = 'Uploads encrypted with a key Papeliz keeps, so it could read them too.'
-export const papelizNewEndToEndVaultNotSyncedYetLine = 'Sync doesn’t carry End-to-end vaults yet. Pick Standard to sync this one.'
+export const papelizNewEndToEndVaultNotSyncedYetLine = 'Sync doesn’t carry vaults encrypted on this device yet. Pick Standard to sync this one.'
+// Its ⓘ: what Sync can still do for this vault later.
+export const papelizNewEndToEndVaultNotSyncedYetInfoButtonLabel = 'About End-to-end and Sync'
+export const papelizNewEndToEndVaultNotSyncedYetInfoLine = 'Sync can still lock it End-to-end later, in Settings › Sync.'
 
 // The badge on an End-to-end vault's row, and on Unlock.
 export const papelizEndToEndVaultBadgeWords = 'End-to-End Encryption'

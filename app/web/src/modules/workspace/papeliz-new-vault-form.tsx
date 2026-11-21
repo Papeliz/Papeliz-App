@@ -46,6 +46,8 @@ import {
 import {
   papelizEndToEndVaultPassphraseNotRecoverableLine,
   papelizNewEndToEndVaultPassphraseFieldLabel,
+  papelizNewEndToEndVaultNotSyncedYetInfoButtonLabel,
+  papelizNewEndToEndVaultNotSyncedYetInfoLine,
   papelizNewEndToEndVaultNotSyncedYetLine,
   papelizNewStandardVaultSyncThisVaultLine,
   papelizVaultEncryptionKindDisplayNames,
@@ -881,7 +883,14 @@ export function PapelizNewVaultForm({
                       </button>
                     </>
                   ) : !canPapelizSyncCarryNewVault(chosenNewVaultEncryptionKind) ? (
-                    papelizNewEndToEndVaultNotSyncedYetLine
+                    <>
+                      {papelizNewEndToEndVaultNotSyncedYetLine}{' '}
+                      <PapelizInfoTip
+                        infoTipButtonLabel={papelizNewEndToEndVaultNotSyncedYetInfoButtonLabel}
+                        infoTipLines={[papelizNewEndToEndVaultNotSyncedYetInfoLine]}
+                        infoTipButtonClassName="-my-0.5"
+                      />
+                    </>
                   ) : isSyncThisVaultOn ? (
                     papelizNewStandardVaultSyncThisVaultLine
                   ) : (

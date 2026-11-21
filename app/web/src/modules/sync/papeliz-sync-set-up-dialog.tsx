@@ -93,6 +93,7 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
   const [repeatedSyncVaultPassphrase, setRepeatedSyncVaultPassphrase] = useState('')
   // Change passphrase for a vault whose key this device doesn't hold: its current passphrase.
   const [typedCurrentSyncVaultPassphrase, setTypedCurrentSyncVaultPassphrase] = useState('')
+  const [isCurrentSyncVaultPassphraseShown, setIsCurrentSyncVaultPassphraseShown] = useState(false)
   const isSetUpActionRunning = setUpActionState.setUpActionKind === 'running'
 
   const forgetTypedPassphrase = () => {
@@ -249,7 +250,8 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
                   syncPassphraseFieldLabel="Current passphrase"
                   syncPassphrase={typedCurrentSyncVaultPassphrase}
                   onSyncPassphraseChange={setTypedCurrentSyncVaultPassphrase}
-                  isSyncPassphraseShown={false}
+                  isSyncPassphraseShown={isCurrentSyncVaultPassphraseShown}
+                  onSyncPassphraseShownToggle={() => setIsCurrentSyncVaultPassphraseShown(!isCurrentSyncVaultPassphraseShown)}
                   syncPassphraseAutoComplete="current-password"
                   isSyncPassphraseFieldFocusedFirst
                 />

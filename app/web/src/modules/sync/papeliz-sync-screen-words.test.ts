@@ -45,10 +45,12 @@ import {
   isPapelizSyncWaitingSyncingSoon,
   papelizSyncAccountBannedWords,
   papelizSyncDeletedCopyLineTitle,
+  papelizSyncForgottenVaultPassphraseWords,
   papelizSyncMissingFilesDialogWords,
   papelizSyncStoragePlaceDescriptions,
   papelizSyncSyncingSoonTitle,
   papelizSyncSyncingSoonWord,
+  papelizSyncVaultEncryptionChangeWaitingLine,
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncVaultEncryptionKindReaderLines,
   papelizSyncVaultHistoryAgeChoices,
@@ -96,16 +98,23 @@ describe('the Sync passphrase rule', () => {
 describe('encryption, vault by vault', () => {
   it('names both kinds and says plainly who can read each one', () => {
     expect(papelizSyncVaultEncryptionKindDisplayNames).toEqual({ standard: 'Standard', 'end-to-end': 'End-to-end' })
-    expect(papelizSyncVaultEncryptionKindReaderLines.standard).toContain('Papeliz keeps the key, so it could read them')
+    expect(papelizSyncVaultEncryptionKindReaderLines.standard).toBe('Papeliz keeps the key, so it could read your notes too. No passphrase to remember.')
     expect(papelizSyncVaultEncryptionKindReaderLines['end-to-end']).toContain('Papeliz never sees it')
+    expect(papelizSyncVaultEncryptionChangeWaitingLine).toBe('Once this vault is up to date here.')
   })
 
   it('says what Change passphrase keeps, and asks the current one, or the newer one set elsewhere, when needed', () => {
-    expect(papelizSyncVaultPassphraseChangeIntro).toContain('Devices that already have this vault keep working')
-    expect(papelizSyncVaultPassphraseChangeIntro).toContain('a new device asks the new passphrase')
-    expect(papelizSyncVaultPassphraseChangeIntro).toContain('The change happens on this device, and the passphrases are never sent.')
-    expect(papelizSyncVaultPassphraseChangeCurrentAskedLine).toBe('Enter its current passphrase first, then the new one twice.')
+    expect(`${papelizSyncVaultPassphraseChangeCurrentAskedLine} ${papelizSyncVaultPassphraseChangeIntro}`).toBe(
+      'Enter the current passphrase, then the new one twice. Devices that already have this vault keep working; nothing uploads again.',
+    )
     expect(papelizSyncVaultPassphraseChangedElsewhereWords).toContain('Enter the passphrase it set as the current one')
+  })
+
+  it('says Forgot it? the same way wherever an End-to-end vault’s passphrase is asked', () => {
+    const { forgottenPassphraseOpening, removeFromSyncLinkLabel, forgottenPassphraseEnding } = papelizSyncForgottenVaultPassphraseWords
+    expect(`${forgottenPassphraseOpening} ${removeFromSyncLinkLabel}${forgottenPassphraseEnding}`).toBe(
+      'Forgot it? Papeliz can’t recover it. Remove the vault from Sync, then turn Sync on again from a device that still has the notes.',
+    )
   })
 
   it('says the vault name is readable, and that an End-to-end passphrase can’t be recovered', () => {
@@ -421,6 +430,12 @@ describe('a closed (banned) account', () => {
       describePapelizSyncActionFailure({ syncActionOutcome: 'failed', syncActionFailureKind: 'account-banned', syncActionFailureMessage: 'closed', syncRetryAt: null }, testCurrentTime),
     ).toBe('This Sync account is closed. The notes on this device stay.')
   })
+
+  it('names an action that needs a plan', () => {
+    expect(
+      describePapelizSyncActionFailure({ syncActionOutcome: 'failed', syncActionFailureKind: 'subscription-required', syncActionFailureMessage: 'no plan', syncRetryAt: null }, testCurrentTime),
+    ).toBe('This needs a Sync plan.')
+  })
 })
 
 describe('the missing-files dialog', () => {
@@ -433,6 +448,7 @@ describe('the missing-files dialog', () => {
     expect(papelizSyncMissingFilesDialogWords.deletedChoiceText).toBe('removes them from Sync and from your other devices, which move them to their trash.')
     expect(titlePapelizSyncMissingFilesDeleteConfirm(14)).toBe('Delete 14 Files from Sync?')
     expect(describePapelizSyncMissingFilesNotice(2, 'Field Notes')).toBe('2 synced files are missing from “Field Notes” on this device. They’re still on Sync, and nothing is deleted until you choose.')
+    expect(papelizSyncMissingFilesDialogWords.noticeButtonLabel).toBe('Review Missing Files…')
   })
 })
 
@@ -473,7 +489,7 @@ function listEverySyncHistoryAndModeSentence(): string[] {
     describePapelizSyncWaitingForSyncNowTitle(3),
     describePapelizSyncNotJustNowFailure(null, packSyncTestCurrentTime),
     describePapelizSyncNotJustNowFailure(packSyncTestCurrentTime + 10 * 60_000, packSyncTestCurrentTime),
-    ...Object.values(papelizSyncVaultHistoryWords),
+    ...Object.values(papelizSyncVaultHistoryWords).flatMap((vaultHistoryWord) => (typeof vaultHistoryWord === 'string' ? [vaultHistoryWord] : vaultHistoryWord)),
     titlePapelizSyncVaultHistoryDialog('Work'),
     describePapelizSyncVaultHistoryVersionDetail(exampleVersion, packSyncTestCurrentTime),
     ...describePapelizSyncVaultRestoreConfirm('Work', exampleVersion.syncVaultVersionSavedAt, packSyncTestCurrentTime),
@@ -529,6 +545,12 @@ describe('Vault version history', () => {
   it('titles the dialog with the vault, and the restore confirm asks to bring the vault back as it was then', () => {
     expect(titlePapelizSyncVaultHistoryDialog('Work')).toBe('Version History of “Work”')
     expect(papelizSyncVaultHistoryWords.restoreConfirmTitle).toBe('Restore This Vault as It Was Then?')
+  })
+
+  it('says what Restore does, and keeps what is kept in the intro’s ⓘ', () => {
+    expect(papelizSyncVaultHistoryWords.vaultHistoryIntro).toBe('Restore puts the whole vault back as it was then, on every device.')
+    expect(papelizSyncVaultHistoryWords.vaultHistoryKeptInfoTitle).toBe('What’s kept')
+    expect(papelizSyncVaultHistoryWords.vaultHistoryKeptInfoLines).toEqual(['Every sync for the last hour', 'Then one an hour for a week', 'Then one a day'])
   })
 
   it('groups the versions by day, newest first: Today, Yesterday, then dates', () => {
@@ -653,10 +675,10 @@ describe('an ended plan’s synced copy', () => {
     expect(readPapelizSyncDeletedCopyAt({ syncSubscriptionState: 'not-subscribed', syncSyncedCopyDeletedAt: deletedThreeDaysAgo }, true, testCurrentTime)).toBeNull()
   })
 
-  it('says it was deleted on that day, in the website account page’s words', () => {
+  it('says it was deleted on that day, and that the notes on the devices are untouched', () => {
     const deletedThreeDaysAgo = testCurrentTime - 3 * 86_400_000
     expect(`${papelizSyncDeletedCopyLineTitle}${describePapelizSyncDeletedCopyLineDetail(deletedThreeDaysAgo, testCurrentTime)}`).toBe(
-      `Your synced copy was deleted on ${describePapelizSyncDay(deletedThreeDaysAgo, testCurrentTime)}, after your subscription ended. The notes on your devices are untouched; subscribe again to sync them.`,
+      `Your synced copy was deleted on ${describePapelizSyncDay(deletedThreeDaysAgo, testCurrentTime)}, after your subscription ended. The notes on your devices are untouched.`,
     )
   })
 })

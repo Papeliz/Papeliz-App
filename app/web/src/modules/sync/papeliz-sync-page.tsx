@@ -62,6 +62,7 @@ import {
   formatPapelizSyncByteSize,
   papelizSyncMissingFilesDialogWords,
   papelizSyncVaultEncryptionKindDisplayNames,
+  papelizSyncVaultEncryptionChangeWaitingLine,
   papelizSyncVaultEncryptionKindReaderLines,
 } from './papeliz-sync-screen-words'
 import { papelizSyncStatusIcons } from './papeliz-sync-status-icons'
@@ -475,7 +476,8 @@ function PapelizSyncOnState({
         )}
         {openVaultSyncReading !== undefined && openVault !== null && (
           // Change Encryption deletes the synced copy and uploads this device's notes again, so it waits
-          // until this device is up to date: nothing from another device is lost with the copy.
+          // until this device is up to date: nothing from another device is lost with the copy. Who can read the
+          // notes stays in view meanwhile, and a small line under the greyed button says what it waits for.
           // The button goes under the words when the gear is narrow, so neither is squeezed.
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 px-3 py-2">
             {openVaultSyncReading.syncVaultEncryptionKind === 'end-to-end' ? (
@@ -485,28 +487,29 @@ function PapelizSyncOnState({
             )}
             <div className="min-w-[12rem] flex-1">
               <div className="text-[12.5px] font-medium">Encryption: {papelizSyncVaultEncryptionKindDisplayNames[openVaultSyncReading.syncVaultEncryptionKind]}</div>
-              <div className="text-[11.5px] leading-[1.35] text-papeliz-ink-subtle">
-                {openVaultSyncReading.syncVaultStatus.syncStatusKind === 'synced' || isReadOnly
-                  ? papelizSyncVaultEncryptionKindReaderLines[openVaultSyncReading.syncVaultEncryptionKind]
-                  : 'It can change once this vault is up to date here.'}
-              </div>
+              <div className="text-[11.5px] leading-[1.35] text-papeliz-ink-subtle">{papelizSyncVaultEncryptionKindReaderLines[openVaultSyncReading.syncVaultEncryptionKind]}</div>
             </div>
-            <PapelizPillButton
-              pillButtonVariant="line"
-              pillButtonSize="small"
-              disabled={openVaultSyncReading.syncVaultStatus.syncStatusKind !== 'synced' || isReadOnly || syncAccount.isSyncAccountPaused}
-              onClick={() =>
-                openPapelizSyncSetUpDialog({
-                  syncSetUpDialogKind: 'change-vault-encryption',
-                  papelizVaultId: openVault.papelizVaultId,
-                  papelizSyncVaultId: openVaultSyncReading.papelizSyncVaultId,
-                  syncVaultName: openVault.papelizVaultDisplayName,
-                  currentSyncVaultEncryptionKind: openVaultSyncReading.syncVaultEncryptionKind,
-                })
-              }
-            >
-              Change to {papelizSyncVaultEncryptionKindDisplayNames[readPapelizSyncVaultOtherEncryptionKind(openVaultSyncReading.syncVaultEncryptionKind)]}…
-            </PapelizPillButton>
+            <div className="flex flex-col items-start gap-1.5">
+              <PapelizPillButton
+                pillButtonVariant="line"
+                pillButtonSize="small"
+                disabled={openVaultSyncReading.syncVaultStatus.syncStatusKind !== 'synced' || isReadOnly || syncAccount.isSyncAccountPaused}
+                onClick={() =>
+                  openPapelizSyncSetUpDialog({
+                    syncSetUpDialogKind: 'change-vault-encryption',
+                    papelizVaultId: openVault.papelizVaultId,
+                    papelizSyncVaultId: openVaultSyncReading.papelizSyncVaultId,
+                    syncVaultName: openVault.papelizVaultDisplayName,
+                    currentSyncVaultEncryptionKind: openVaultSyncReading.syncVaultEncryptionKind,
+                  })
+                }
+              >
+                Change to {papelizSyncVaultEncryptionKindDisplayNames[readPapelizSyncVaultOtherEncryptionKind(openVaultSyncReading.syncVaultEncryptionKind)]}…
+              </PapelizPillButton>
+              {openVaultSyncReading.syncVaultStatus.syncStatusKind !== 'synced' && !isReadOnly && (
+                <p className="text-[11.5px] leading-[1.35] text-papeliz-ink-subtle">{papelizSyncVaultEncryptionChangeWaitingLine}</p>
+              )}
+            </div>
           </div>
         )}
         {openVaultSyncReading !== undefined && openVault !== null && (

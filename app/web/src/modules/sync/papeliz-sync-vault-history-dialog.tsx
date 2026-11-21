@@ -5,6 +5,7 @@ import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { usePapelizSyncClockTime } from './papeliz-sync-clock'
+import { PapelizSyncDialogInfoButton } from './papeliz-sync-dialog-tip-mark'
 import type { PapelizSyncActionOutcome, PapelizSyncVaultHistoryVersionReading } from './papeliz-sync-engine-contract'
 import {
   describePapelizSyncActionFailure,
@@ -98,7 +99,17 @@ export function PapelizSyncVaultHistoryDialog({
           if (vaultVersionToRestore === null) onVaultHistoryClose()
         }}
         syncDialogTitle={titlePapelizSyncVaultHistoryDialog(syncVaultName)}
-        syncDialogIntro={papelizSyncVaultHistoryWords.vaultHistoryIntro}
+        syncDialogIntro={
+          <>
+            {papelizSyncVaultHistoryWords.vaultHistoryIntro}{' '}
+            <PapelizSyncDialogInfoButton
+              infoButtonLabel={papelizSyncVaultHistoryWords.vaultHistoryKeptInfoButtonLabel}
+              infoTipTitle={papelizSyncVaultHistoryWords.vaultHistoryKeptInfoTitle}
+              infoTipLines={papelizSyncVaultHistoryWords.vaultHistoryKeptInfoLines}
+              infoButtonClassName="-my-0.5"
+            />
+          </>
+        }
         syncDialogWidthClassName="w-[min(560px,calc(100vw-32px))]"
         syncDialogFooter={
           <>

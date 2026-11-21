@@ -43,6 +43,7 @@ import {
   describePapelizSyncHeldCopyPhrase,
   describePapelizSyncFileCount,
   formatPapelizSyncByteSize,
+  papelizSyncForgottenVaultPassphraseWords,
   papelizSyncVaultEncryptionKindDisplayNames,
 } from './papeliz-sync-screen-words'
 import { isPapelizSyncVaultCopiedHere, mapPapelizSyncVaultIdsToCopiesHere } from './papeliz-sync-fetched-copies'
@@ -453,7 +454,7 @@ export function PapelizSyncSyncedVaultsPage({
   }
 
   // The page's heading line, body and footer action, for the step it's on.
-  let syncedVaultsPageSubtitle = 'Download a vault from your Papeliz Sync Account.'
+  let syncedVaultsPageSubtitle = 'Download a vault from your Papeliz Sync account.'
   let syncedVaultsPageBody: ReactNode = null
   // Its icon is the solid check for an action that confirms a choice (Sign in, Pick Folder, Download,
   // Unlock); Try again and See plans have their own.
@@ -727,8 +728,9 @@ export function PapelizSyncSyncedVaultsPage({
               />
               <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
               <p className="mt-1.5 px-0.5 text-[12px] leading-[1.45] text-papeliz-ink-subtle">
-                It’s End-to-end, so it’s asked once on this device. Forgot it? Papeliz can’t recover it:{' '}
-                <PapelizSyncTextButton onClick={requestPapelizSettingsGearSyncPage}>remove it from Sync in Settings</PapelizSyncTextButton>.
+                It’s End-to-end, so it’s asked once on this device. {papelizSyncForgottenVaultPassphraseWords.forgottenPassphraseOpening}{' '}
+                <PapelizSyncTextButton onClick={requestPapelizSettingsGearSyncPage}>{papelizSyncForgottenVaultPassphraseWords.removeFromSyncLinkLabel}</PapelizSyncTextButton>
+                {papelizSyncForgottenVaultPassphraseWords.forgottenPassphraseEnding}
               </p>
             </form>
           )}

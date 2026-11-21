@@ -42,9 +42,12 @@ export const papelizSyncVaultEncryptionKindDisplayNames: Record<PapelizSyncVault
 }
 
 export const papelizSyncVaultEncryptionKindReaderLines: Record<PapelizSyncVaultEncryptionKind, string> = {
-  standard: 'You, on your devices. Papeliz keeps the key, so it could read them too. No passphrase.',
+  standard: 'Papeliz keeps the key, so it could read your notes too. No passphrase to remember.',
   'end-to-end': 'Only you. A passphrase you choose locks them, and Papeliz never sees it.',
 }
+
+// Under the Sync page's greyed Change to End-to-end (or Standard) button, while the vault catches up here.
+export const papelizSyncVaultEncryptionChangeWaitingLine = 'Once this vault is up to date here.'
 
 // Set-up says it before Sync is turned on: names aren't encrypted, for either kind.
 export const papelizSyncVaultNameReadableLine = 'The vault’s name isn’t encrypted, so Papeliz can see it.'
@@ -53,11 +56,18 @@ export const papelizSyncVaultNameReadableLine = 'The vault’s name isn’t encr
 export const papelizSyncVaultPassphraseNotRecoverableLine =
   'Papeliz can’t recover it. If you forget it, the vault can only be removed from Sync and synced again from a device that still has the notes.'
 
+// Where an End-to-end vault's passphrase is asked, one "Forgot it?" line: its middle is the link to Remove from Sync.
+export const papelizSyncForgottenVaultPassphraseWords = {
+  forgottenPassphraseOpening: 'Forgot it? Papeliz can’t recover it.',
+  removeFromSyncLinkLabel: 'Remove the vault from Sync',
+  forgottenPassphraseEnding: ', then turn Sync on again from a device that still has the notes.',
+} as const
+
 // Change passphrase, for any End-to-end vault: the vault's key stays the same, only its wrap changes.
 // Without the key on this device, the current passphrase opens it first.
 export const papelizSyncVaultPassphraseChangeIntro =
-  'Devices that already have this vault keep working, and a new device asks the new passphrase. Nothing uploads again. The change happens on this device, and the passphrases are never sent.'
-export const papelizSyncVaultPassphraseChangeCurrentAskedLine = 'Enter its current passphrase first, then the new one twice.'
+  'Devices that already have this vault keep working; nothing uploads again.'
+export const papelizSyncVaultPassphraseChangeCurrentAskedLine = 'Enter the current passphrase, then the new one twice.'
 
 // Another device changed the passphrase after this one read the vault: the next try reads it again,
 // so a current passphrase typed here has to be the one that device set.
@@ -474,8 +484,8 @@ export function describePapelizSyncVaultRemovalFreshSignInLine(syncVaultName: st
 // Settings › Sync for an open vault encrypted on disk (papeliz-sync-vault-on-disk-encryption.ts): New
 // Vault's words for it, and for one that synced before it was encrypted, what became of it.
 export const papelizSyncVaultEncryptedOnDiskWords = {
-  notCarriedLine: 'Sync doesn’t carry End-to-end vaults yet.',
-  stoppedSyncingLine: 'Sync doesn’t carry End-to-end vaults yet, so it no longer syncs here. Its synced copy stays as it was.',
+  notCarriedLine: 'Sync doesn’t carry vaults encrypted on this device yet.',
+  stoppedSyncingLine: 'Sync doesn’t carry vaults encrypted on this device yet, so it no longer syncs here. Its synced copy stays as it was.',
 } as const
 
 // What the status bar's title and New Vault's "Sync This Vault" start with once the plan has ended.
@@ -509,7 +519,7 @@ export function readPapelizSyncDeletedCopyAt(
 export const papelizSyncDeletedCopyLineTitle = 'Your synced copy was deleted'
 
 export function describePapelizSyncDeletedCopyLineDetail(syncDeletedCopyAt: number, currentTime: number): string {
-  return ` on ${describePapelizSyncDay(syncDeletedCopyAt, currentTime)}, after your subscription ended. The notes on your devices are untouched; subscribe again to sync them.`
+  return ` on ${describePapelizSyncDay(syncDeletedCopyAt, currentTime)}, after your subscription ended. The notes on your devices are untouched.`
 }
 
 // "3:10 PM" today, otherwise "Nov 30, 3:10 PM".
@@ -581,7 +591,7 @@ export const papelizSyncMissingFilesDialogWords = {
   deleteConfirmIntro: 'They’ll be removed from Sync, and your other devices will move them to their trash.',
   deleteConfirmButtonLabel: 'Delete from Sync',
   deleteConfirmBackButtonLabel: 'Back',
-  noticeButtonLabel: 'Choose',
+  noticeButtonLabel: 'Review Missing Files…',
 } as const
 
 export function titlePapelizSyncMissingFilesDialog(syncMissingFileCount: number): string {
@@ -748,7 +758,7 @@ const papelizSyncActionFailureWords: Record<PapelizSyncActionFailureKind, string
   'account-banned': 'This Sync account is closed. The notes on this device stay.',
   'fresh-sign-in-required': 'Confirm it’s you: this needs a sign-in from the last 10 minutes.',
   locked: 'Enter this vault’s passphrase on this device first.',
-  'subscription-required': 'This needs a Papeliz Sync subscription.',
+  'subscription-required': 'This needs a Sync plan.',
   'read-only': 'Your subscription ended, so Sync can only be read.',
   'limit-reached': 'Not just now. Try again in a moment.',
   'wrong-passphrase': 'That passphrase doesn’t open this vault.',
@@ -757,7 +767,7 @@ const papelizSyncActionFailureWords: Record<PapelizSyncActionFailureKind, string
   'standard-vaults-unavailable': 'This Sync service keeps only End-to-end vaults. Choose End-to-end.',
   'not-found': 'That isn’t there any more.',
   'service-error': 'Papeliz Sync didn’t answer. Try again in a moment.',
-  'vault-encrypted-on-disk': 'Sync doesn’t carry End-to-end vaults yet.',
+  'vault-encrypted-on-disk': 'Sync doesn’t carry vaults encrypted on this device yet.',
 }
 
 export function describePapelizSyncActionFailure(failedOutcome: Extract<PapelizSyncActionOutcome<unknown>, { syncActionOutcome: 'failed' }>, currentTime: number): string {
@@ -850,7 +860,10 @@ export function isPapelizSyncNotJustNowFailure(syncActionFailureKind: PapelizSyn
 
 // Vault history: a synced vault's kept versions, by day, each restorable.
 export const papelizSyncVaultHistoryWords = {
-  vaultHistoryIntro: 'Each one is the whole vault as a sync left it. Every sync is kept for an hour, then one an hour for a week, then one a day.',
+  vaultHistoryIntro: 'Restore puts the whole vault back as it was then, on every device.',
+  vaultHistoryKeptInfoButtonLabel: 'What Version History keeps',
+  vaultHistoryKeptInfoTitle: 'What’s kept',
+  vaultHistoryKeptInfoLines: ['Every sync for the last hour', 'Then one an hour for a week', 'Then one a day'],
   vaultHistoryReadingWords: 'Reading this vault’s history…',
   vaultHistoryEmptyLine: 'No history yet. It starts with this vault’s next sync.',
   currentVersionBadge: 'Current',

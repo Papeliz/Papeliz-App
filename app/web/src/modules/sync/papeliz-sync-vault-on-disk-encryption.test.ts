@@ -35,9 +35,9 @@ describe('Sync and a vault encrypted on disk', () => {
   it('keeps the switch off with New Vault’s words, and says when one stopped syncing after it was encrypted', () => {
     const encryptedOpenVault = { papelizVaultId: 'vault-a', papelizVaultAdapter: encryptedVaultAdapter }
     expect(readPapelizSyncOpenVaultEncryptedOnDiskLine({ papelizVaultId: 'vault-a', papelizVaultAdapter: plainVaultAdapter }, [])).toBeNull()
-    expect(readPapelizSyncOpenVaultEncryptedOnDiskLine(encryptedOpenVault, [{ papelizVaultId: 'vault-b' }])).toBe('Sync doesn’t carry End-to-end vaults yet.')
+    expect(readPapelizSyncOpenVaultEncryptedOnDiskLine(encryptedOpenVault, [{ papelizVaultId: 'vault-b' }])).toBe('Sync doesn’t carry vaults encrypted on this device yet.')
     expect(readPapelizSyncOpenVaultEncryptedOnDiskLine(encryptedOpenVault, [{ papelizVaultId: 'vault-a' }])).toBe(
-      'Sync doesn’t carry End-to-end vaults yet, so it no longer syncs here. Its synced copy stays as it was.',
+      'Sync doesn’t carry vaults encrypted on this device yet, so it no longer syncs here. Its synced copy stays as it was.',
     )
   })
 
@@ -46,7 +46,7 @@ describe('Sync and a vault encrypted on disk', () => {
     for (const syncVaultEncryptionChoice of [{ syncVaultEncryptionKind: 'standard' }, { syncVaultEncryptionKind: 'end-to-end', syncVaultPassphrase: 'maple river cloud lantern' }] as const) {
       const refusedOutcome = await turnPapelizSyncOnForVault(papelizSyncFakeEngine, { papelizVaultId: 'vault-a', papelizVaultAdapter: encryptedVaultAdapter }, syncVaultEncryptionChoice)
       expect(refusedOutcome).toMatchObject({ syncActionOutcome: 'failed', syncActionFailureKind: 'vault-encrypted-on-disk' })
-      if (refusedOutcome.syncActionOutcome === 'failed') expect(describePapelizSyncActionFailureNow(refusedOutcome)).toBe('Sync doesn’t carry End-to-end vaults yet.')
+      if (refusedOutcome.syncActionOutcome === 'failed') expect(describePapelizSyncActionFailureNow(refusedOutcome)).toBe('Sync doesn’t carry vaults encrypted on this device yet.')
     }
     expect(papelizSyncFakeEngine.fakeEngineCallNames).not.toContain('turnSyncOnForVault')
     expect(papelizSyncFakeEngine.getSyncEngineSnapshot().syncLocalVaults).toEqual([])

@@ -72,8 +72,8 @@ interface PapelizSyncNewPassphraseFieldsProps {
   isNewSyncPassphraseFieldFocusedFirst?: boolean
 }
 
-// A new passphrase, typed twice, with the strength meter. The rule is the engine's: 12 characters
-// or more, counted after NFC.
+// A new passphrase, typed twice, with the strength meter. Each field has its own eye button, which shows only that
+// field. The rule is the engine's: 12 characters or more, counted after NFC.
 export function PapelizSyncNewPassphraseFields({
   newSyncPassphrase,
   onNewSyncPassphraseChange,
@@ -82,7 +82,8 @@ export function PapelizSyncNewPassphraseFields({
   newSyncPassphraseFieldLabel = 'Sync passphrase',
   isNewSyncPassphraseFieldFocusedFirst = true,
 }: PapelizSyncNewPassphraseFieldsProps) {
-  const [isSyncPassphraseShown, setIsSyncPassphraseShown] = useState(false)
+  const [isNewSyncPassphraseShown, setIsNewSyncPassphraseShown] = useState(false)
+  const [isRepeatedSyncPassphraseShown, setIsRepeatedSyncPassphraseShown] = useState(false)
   const syncPassphraseStrength = ratePapelizSyncPassphraseStrength(newSyncPassphrase)
   const isRepeatedPassphraseDifferent = repeatedSyncPassphrase !== '' && repeatedSyncPassphrase.normalize('NFC') !== newSyncPassphrase.normalize('NFC')
   return (
@@ -92,8 +93,8 @@ export function PapelizSyncNewPassphraseFields({
           syncPassphraseFieldLabel={newSyncPassphraseFieldLabel}
           syncPassphrase={newSyncPassphrase}
           onSyncPassphraseChange={onNewSyncPassphraseChange}
-          isSyncPassphraseShown={isSyncPassphraseShown}
-          onSyncPassphraseShownToggle={() => setIsSyncPassphraseShown(!isSyncPassphraseShown)}
+          isSyncPassphraseShown={isNewSyncPassphraseShown}
+          onSyncPassphraseShownToggle={() => setIsNewSyncPassphraseShown(!isNewSyncPassphraseShown)}
           syncPassphraseAutoComplete="new-password"
           isSyncPassphraseFieldFocusedFirst={isNewSyncPassphraseFieldFocusedFirst}
         />
@@ -117,7 +118,8 @@ export function PapelizSyncNewPassphraseFields({
           syncPassphraseFieldLabel="Type it again"
           syncPassphrase={repeatedSyncPassphrase}
           onSyncPassphraseChange={onRepeatedSyncPassphraseChange}
-          isSyncPassphraseShown={isSyncPassphraseShown}
+          isSyncPassphraseShown={isRepeatedSyncPassphraseShown}
+          onSyncPassphraseShownToggle={() => setIsRepeatedSyncPassphraseShown(!isRepeatedSyncPassphraseShown)}
           syncPassphraseAutoComplete="new-password"
         />
         {isRepeatedPassphraseDifferent && <p className="mt-1 text-[11.5px] text-papeliz-diff-removed-ink">The two don’t match yet.</p>}
