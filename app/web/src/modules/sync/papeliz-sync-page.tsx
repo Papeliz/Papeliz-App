@@ -86,12 +86,21 @@ import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-syn
 // file explorer, so the page has no button for it. It opens on Settings once signed in, on Plans otherwise, or when a plan
 // in the address asks. A closed (banned) account has no tabs: only why, and Sign Out.
 
-function PapelizSyncManageSubscriptionButton({ papelizSyncEngine, manageButtonLabel = 'Manage Subscription' }: { papelizSyncEngine: PapelizSyncEngine; manageButtonLabel?: string }) {
+// The blue main action in a notice; the outlined button on the Plans tab, beside its line.
+function PapelizSyncManageSubscriptionButton({
+  papelizSyncEngine,
+  manageButtonLabel = 'Manage Subscription',
+  manageButtonVariant,
+}: {
+  papelizSyncEngine: PapelizSyncEngine
+  manageButtonLabel?: string
+  manageButtonVariant: 'primary' | 'line'
+}) {
   const [manageFailureWords, setManageFailureWords] = useState<string | null>(null)
   return (
     <>
       <PapelizPillButton
-        pillButtonVariant="line"
+        pillButtonVariant={manageButtonVariant}
         pillButtonSize="small"
         onClick={() => {
           setManageFailureWords(null)
@@ -139,9 +148,11 @@ function PapelizSyncPlansTab({ papelizSyncEngine, syncEngineSnapshot }: { papeli
         papelizSyncEngine={papelizSyncEngine}
         syncEngineSnapshot={syncEngineSnapshot}
         planOffersFooter={
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <PapelizSyncManageSubscriptionButton papelizSyncEngine={papelizSyncEngine} manageButtonLabel="Manage Subscription" />
-            <span className="text-[11.5px] text-papeliz-ink-subtle">Cancel or update your payment method there.</span>
+          // Its line on the left, Manage Subscription at the right; where both don't fit on one line, the button goes
+          // under the line, still at the right.
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-x-2.5 gap-y-1.5">
+            <span className="min-w-[14rem] flex-1 text-[11.5px] text-papeliz-ink-subtle">Cancel or update your payment method there.</span>
+            <PapelizSyncManageSubscriptionButton papelizSyncEngine={papelizSyncEngine} manageButtonLabel="Manage Subscription" manageButtonVariant="line" />
           </div>
         }
       />
@@ -168,7 +179,7 @@ function readSyncEndedNotice(syncAccount: PapelizSyncAccountReading, currentTime
   return (
     <PapelizSyncPageNotice
       syncPageNoticeAction={
-        <PapelizPillButton pillButtonVariant="line" pillButtonSize="small" onClick={onSyncPlansTabShow}>
+        <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" onClick={onSyncPlansTabShow}>
           See Plans
         </PapelizPillButton>
       }
@@ -283,8 +294,9 @@ function PapelizSyncOnState({
     setVaultHistoryFreeUpSpaceOutcome(null)
     setFreeUpSpaceDialogRequest({ initialPapelizSyncVaultId, isOpenedFromVaultHistory })
   }
-  const freeUpSpaceButton = (
-    <PapelizPillButton pillButtonVariant="line" pillButtonSize="small" onClick={() => openFreeUpSpaceDialog(openVaultSyncedVaultId)}>
+  // Outlined beside the storage-full notice's main action; in the foot row, as Pause on This Device.
+  const freeUpSpaceButton = (freeUpSpaceButtonVariant: 'outline' | 'line') => (
+    <PapelizPillButton pillButtonVariant={freeUpSpaceButtonVariant} pillButtonSize="small" onClick={() => openFreeUpSpaceDialog(openVaultSyncedVaultId)}>
       Free Up Space
     </PapelizPillButton>
   )
@@ -338,12 +350,12 @@ function PapelizSyncOnState({
       <PapelizSyncPageSmallText className="mt-0.5">{describePapelizSyncStoragePlaceLine(syncAccount.papelizSyncStoragePlace)}</PapelizSyncPageSmallText>
 
       {syncAccount.syncSubscriptionState === 'payment-past-due' && (
-        <PapelizSyncPageNotice syncPageNoticeAction={<PapelizSyncManageSubscriptionButton papelizSyncEngine={papelizSyncEngine} manageButtonLabel="Update Payment" />}>
+        <PapelizSyncPageNotice syncPageNoticeAction={<PapelizSyncManageSubscriptionButton papelizSyncEngine={papelizSyncEngine} manageButtonLabel="Update Payment" manageButtonVariant="primary" />}>
           Your last payment didn’t go through. Update it to keep syncing; your changes are saved here meanwhile.
         </PapelizSyncPageNotice>
       )}
       {syncAccount.syncSubscriptionState === 'ends-at-period-end' && syncAccount.syncSubscriptionEndsAt !== null && (
-        <PapelizSyncPageNotice syncPageNoticeAction={<PapelizSyncManageSubscriptionButton papelizSyncEngine={papelizSyncEngine} />}>
+        <PapelizSyncPageNotice syncPageNoticeAction={<PapelizSyncManageSubscriptionButton papelizSyncEngine={papelizSyncEngine} manageButtonVariant="primary" />}>
           Your subscription ends on {describePapelizSyncDay(syncAccount.syncSubscriptionEndsAt, currentTime)}. After that the synced copy stays readable for a while.
         </PapelizSyncPageNotice>
       )}
@@ -359,9 +371,9 @@ function PapelizSyncOnState({
           syncPageNoticeAction={
             // Both buttons as wide as the wider one.
             <div className="grid auto-cols-fr grid-flow-col gap-2">
-              {isFreeUpSpaceOffered && freeUpSpaceButton}
+              {isFreeUpSpaceOffered && freeUpSpaceButton('outline')}
               {/* Every plan's bigger plans are on the Plans tab, where a paid plan changes plan too. */}
-              <PapelizPillButton pillButtonVariant="line" pillButtonSize="small" onClick={onSyncPlansTabShow}>
+              <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" onClick={onSyncPlansTabShow}>
                 See Plans
               </PapelizPillButton>
             </div>
@@ -377,7 +389,7 @@ function PapelizSyncOnState({
       {syncEngineSnapshot.isSyncPausedOnThisDevice && (
         <PapelizSyncPageNotice
           syncPageNoticeAction={
-            <PapelizPillButton pillButtonVariant="line" pillButtonSize="small" onClick={() => void papelizSyncEngine.setSyncPausedOnThisDevice(false)}>
+            <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" onClick={() => void papelizSyncEngine.setSyncPausedOnThisDevice(false)}>
               <Play className="size-3.5" aria-hidden="true" />
               Resume
             </PapelizPillButton>
@@ -390,7 +402,7 @@ function PapelizSyncOnState({
         <PapelizSyncPageNotice
           syncPageNoticeAction={
             <PapelizPillButton
-              pillButtonVariant="line"
+              pillButtonVariant="primary"
               pillButtonSize="small"
               onClick={() => setAccountVaultDialogRequest({ accountVaultDialogKind: 'unlock', papelizSyncVaultId: openVaultSyncReading.papelizSyncVaultId })}
             >
@@ -404,7 +416,7 @@ function PapelizSyncOnState({
       {openVaultSyncReading?.syncVaultStatus.syncStatusKind === 'files-missing' && openVault !== null && (
         <PapelizSyncPageNotice
           syncPageNoticeAction={
-            <PapelizPillButton pillButtonVariant="line" pillButtonSize="small" onClick={() => showPapelizSyncMissingFiles(openVault.papelizVaultId)}>
+            <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" onClick={() => showPapelizSyncMissingFiles(openVault.papelizVaultId)}>
               {papelizSyncMissingFilesDialogWords.noticeButtonLabel}
             </PapelizPillButton>
           }
@@ -486,7 +498,7 @@ function PapelizSyncOnState({
               <div className="text-[12.5px] font-medium">Encryption: {papelizSyncVaultEncryptionKindDisplayNames[openVaultSyncReading.syncVaultEncryptionKind]}</div>
               <div className="text-[11.5px] leading-[1.35] text-papeliz-ink-subtle">{papelizSyncVaultEncryptionKindReaderLines[openVaultSyncReading.syncVaultEncryptionKind]}</div>
             </div>
-            <div className="flex flex-col items-start gap-1.5">
+            <div className="ml-auto flex flex-col items-end gap-1.5">
               <PapelizPillButton
                 pillButtonVariant="line"
                 pillButtonSize="small"
@@ -504,7 +516,7 @@ function PapelizSyncOnState({
                 Change to {papelizSyncVaultEncryptionKindDisplayNames[readPapelizSyncVaultOtherEncryptionKind(openVaultSyncReading.syncVaultEncryptionKind)]}…
               </PapelizPillButton>
               {openVaultSyncReading.syncVaultStatus.syncStatusKind !== 'synced' && !isReadOnly && (
-                <p className="text-[11.5px] leading-[1.35] text-papeliz-ink-subtle">{papelizSyncVaultEncryptionChangeWaitingLine}</p>
+                <p className="text-right text-[11.5px] leading-[1.35] text-papeliz-ink-subtle">{papelizSyncVaultEncryptionChangeWaitingLine}</p>
               )}
             </div>
           </div>
@@ -608,8 +620,8 @@ function PapelizSyncOnState({
       )}
       {/* Free Up Space (with storage shown) and Pause on This Device, outlined, in one row that wraps where the
           gear is narrow. */}
-      <div className={joinPapelizClassNames(syncVisiblePlanLimits === null ? 'mt-3' : 'mt-2', 'flex flex-wrap gap-1.5')}>
-        {syncVisiblePlanLimits !== null && isFreeUpSpaceOffered && freeUpSpaceButton}
+      <div className={joinPapelizClassNames(syncVisiblePlanLimits === null ? 'mt-3' : 'mt-2', 'flex flex-wrap justify-end gap-1.5')}>
+        {syncVisiblePlanLimits !== null && isFreeUpSpaceOffered && freeUpSpaceButton('line')}
         <PapelizPillButton
           pillButtonVariant="line"
           pillButtonSize="small"
@@ -685,14 +697,11 @@ function PapelizSyncSettingsTab({
         {syncSignIn.syncSignInKind === 'waiting-for-sign-in-page' ? (
           <PapelizSyncSignInWaitingLine className="mt-2" />
         ) : (
-          <PapelizPillButton
-            pillButtonVariant="primary"
-            pillButtonSize="small"
-            className="mt-2.5"
-            onClick={() => void startPapelizSyncSignInFromClick(papelizSyncEngine, null, 'sync-page')}
-          >
-            Sign In
-          </PapelizPillButton>
+          <div className="mt-2.5 flex justify-end">
+            <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" onClick={() => void startPapelizSyncSignInFromClick(papelizSyncEngine, null, 'sync-page')}>
+              Sign In
+            </PapelizPillButton>
+          </div>
         )}
         <PapelizSyncSignInFailureLine syncSignInStartPlace="sync-page" className="mt-1.5" />
       </div>

@@ -123,7 +123,8 @@ export function PapelizSyncPageNotice({ children, syncPageNoticeAction }: { chil
   return (
     <div className="mt-3 rounded-xl border border-papeliz-warning-ink/25 bg-papeliz-warning px-3 py-2.5 text-[12px] leading-[1.45] text-papeliz-warning-ink">
       <div>{children}</div>
-      {syncPageNoticeAction !== undefined && <div className="mt-2 flex flex-wrap gap-2">{syncPageNoticeAction}</div>}
+      {/* Its buttons sit at the notice's right, the main action last, as in the dialogs. */}
+      {syncPageNoticeAction !== undefined && <div className="mt-2.5 flex flex-wrap justify-end gap-2">{syncPageNoticeAction}</div>}
     </div>
   )
 }

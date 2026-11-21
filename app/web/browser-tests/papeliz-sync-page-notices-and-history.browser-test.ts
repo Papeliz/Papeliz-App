@@ -8,7 +8,8 @@ import { expect, test, type Page } from '@playwright/test'
 // - Free Up Space opened from a vault's Version History goes back there and says what it freed;
 // - Sync Now shows only where a press can sync: not while paused on this device;
 // - storage full and an ended plan say it in short words, each with its buttons;
-// - a clash and Version History put Not Now or Close at the left edge, outlined, and the action at the right.
+// - a clash and Version History put Not Now or Close at the left edge, outlined, and the action at the right;
+// - every button row on the page sits at the right: a notice's main action in the blue, a second button outlined.
 
 async function openSyncPageWithBrowserVault(page: Page, fakeEngineScenario: string) {
   await page.goto(`/?papeliz-sync-fake-engine=${fakeEngineScenario}`)
@@ -134,4 +135,40 @@ test('Version History’s Close is outlined at the dialog’s left edge', async 
   expect(await closeButton.evaluate((button) => getComputedStyle(button).borderTopWidth)).toBe('1px')
   // Its laid-out width, not its box while the dialog scales in.
   expect(await closeButton.evaluate((button) => button.offsetWidth)).toBeGreaterThanOrEqual(112)
+})
+
+// How far a button's right edge sits from its container's right edge, in pixels.
+async function readRightEdgeGap(buttonLocator: ReturnType<Page['locator']>, containerLocator: ReturnType<Page['locator']>): Promise<number> {
+  const buttonBox = await buttonLocator.boundingBox()
+  const containerBox = await containerLocator.boundingBox()
+  return Math.round((containerBox?.x ?? 0) + (containerBox?.width ?? 0) - ((buttonBox?.x ?? 0) + (buttonBox?.width ?? 0)))
+}
+
+test('every notice’s main action sits at its right edge in the blue, a second button outlined beside it', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'over-storage')
+  const storageFullNotice = page.getByText('Your Sync storage is full.').locator('xpath=ancestor::div[contains(@class, "rounded-xl")][1]')
+  const seePlansButton = storageFullNotice.getByRole('button', { name: 'See Plans' })
+  const freeUpSpaceButton = storageFullNotice.getByRole('button', { name: 'Free Up Space' })
+  expect(await readRightEdgeGap(seePlansButton, storageFullNotice)).toBeLessThanOrEqual(14)
+  expect(((await freeUpSpaceButton.boundingBox())?.x ?? 0) < ((await seePlansButton.boundingBox())?.x ?? 0)).toBe(true)
+  await expect(seePlansButton).toHaveClass(/bg-papeliz-gradient-start/)
+  await expect(freeUpSpaceButton).toHaveClass(/bg-papeliz-surface/)
+})
+
+test('the paused notice’s Resume sits at its right edge in the blue', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'paused-on-this-device')
+  const pausedNotice = page.getByText('Sync is paused on this device').locator('xpath=ancestor::div[contains(@class, "rounded-xl")][1]')
+  const resumeButton = pausedNotice.getByRole('button', { name: 'Resume' })
+  expect(await readRightEdgeGap(resumeButton, pausedNotice)).toBeLessThanOrEqual(14)
+  await expect(resumeButton).toHaveClass(/bg-papeliz-gradient-start/)
+})
+
+test('the Encryption row’s button and the foot row’s buttons sit at the right', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'on')
+  const changeEncryptionButton = page.getByRole('button', { name: 'Change to End-to-end…' })
+  const encryptionRow = changeEncryptionButton.locator('xpath=ancestor::div[contains(@class, "flex-wrap")][1]')
+  expect(await readRightEdgeGap(changeEncryptionButton, encryptionRow)).toBeLessThanOrEqual(14)
+  const pauseButton = page.getByRole('button', { name: 'Pause on This Device' })
+  const footRow = pauseButton.locator('xpath=..')
+  expect(await readRightEdgeGap(pauseButton, footRow)).toBeLessThanOrEqual(1)
 })
