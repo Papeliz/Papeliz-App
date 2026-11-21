@@ -182,6 +182,9 @@ interface PapelizSyncDialogFrameProps {
   // steps, then the buttons sharing the row equally, all in one blue box, with no icon. While a step stands in for the
   // header ('in-body'), that step's own box is drawn instead.
   isSyncDialogDrawnInBlueBox?: boolean
+  // Drawn over the blue box's top right corner (the upgrade confirm's sash on a phone): the box holds it in place and
+  // it positions itself there. Only with the blue box.
+  syncDialogBlueBoxCornerContent?: ReactNode
   // Esc. A click on the backdrop never closes these dialogs, so a stray click loses nothing.
   onSyncDialogCancel: () => void
   // Inside the Settings gear on the start page the dialog stays in the gear's own tree, so a click in
@@ -201,6 +204,7 @@ export function PapelizSyncDialogFrame({
   syncDialogFooter,
   syncDialogHeaderPlace = 'above-body',
   isSyncDialogDrawnInBlueBox = false,
+  syncDialogBlueBoxCornerContent,
   onSyncDialogCancel,
   isSyncDialogDrawnInPlace,
   syncDialogWidthClassName = 'w-[min(520px,calc(100vw-32px))]',
@@ -241,7 +245,8 @@ export function PapelizSyncDialogFrame({
       )}
     >
       {isSyncDialogBlueBoxShown ? (
-        <div className="rounded-xl border border-papeliz-blue-line bg-papeliz-blue-soft px-3.5 py-3">
+        <div className={joinPapelizClassNames('rounded-xl border border-papeliz-blue-line bg-papeliz-blue-soft px-3.5 py-3', syncDialogBlueBoxCornerContent !== undefined && 'relative')}>
+          {syncDialogBlueBoxCornerContent}
           <h2 id={syncDialogTitleId} className="text-[15px] leading-snug font-semibold">
             {syncDialogTitle}
           </h2>

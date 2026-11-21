@@ -185,6 +185,26 @@ describe('a Sync dialog’s frame', () => {
     expect(dialogFrameMarkup).not.toContain('mt-6 flex')
   })
 
+  it('draws corner content over the blue box’s top right corner only when given, and the box stays as it is without it', () => {
+    const renderBlueBoxWithCorner = (syncDialogBlueBoxCornerContent: ReturnType<typeof createElement> | undefined) =>
+      renderToStaticMarkup(
+        createElement(PapelizSyncDialogFrame, {
+          syncDialogTitleId: 'example-dialog-title',
+          SyncDialogIcon: RefreshCw,
+          syncDialogTitle: 'Upgrade to Pro',
+          syncDialogFooter: null,
+          isSyncDialogDrawnInBlueBox: true,
+          syncDialogBlueBoxCornerContent,
+          isSyncDialogDrawnInPlace: true,
+          onSyncDialogCancel: () => undefined,
+        }),
+      )
+    expect(renderBlueBoxWithCorner(createElement('span', null, 'Example sash'))).toContain(
+      '<div class="rounded-xl border border-papeliz-blue-line bg-papeliz-blue-soft px-3.5 py-3 relative"><span>Example sash</span><h2 id="example-dialog-title"',
+    )
+    expect(renderBlueBoxWithCorner(undefined)).toContain('<div class="rounded-xl border border-papeliz-blue-line bg-papeliz-blue-soft px-3.5 py-3"><h2 id="example-dialog-title"')
+  })
+
   it('draws the step’s own box, not the blue box, while a step stands in for the header', () => {
     const dialogFrameMarkup = renderDialogFrame('in-body', null, true)
     expect(dialogFrameMarkup).toContain('<h2 id="example-dialog-title" class="sr-only">Changing “Work” to End-to-end</h2>')

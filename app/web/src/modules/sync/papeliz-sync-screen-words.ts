@@ -316,6 +316,36 @@ export const papelizSyncPlanChangeCurrentPlanWords = {
   currentPlanButtonLabel: 'Current Plan',
 }
 
+// The ⓘ beside an upgrade's billing line, which holds what happens and what is charged in full.
+export const papelizSyncUpgradeBillingInfoWords = {
+  billingInfoButtonLabel: 'How you’re charged',
+  currentPlanBillingInfoLines: ['This is your current plan.', 'Nothing is charged or changed.'],
+}
+
+// The charge kept in view under an upgrade's price, in two parts: on a phone each takes its own row, so the line always
+// takes two; on a computer they read as one row. The day is named only where the confirm's own lines name it.
+export function describePapelizSyncUpgradeChargeRows(
+  planChangeReading: PapelizSyncPlanChangeReading,
+  currentTime: number,
+  planChangeConfirmAccount: PapelizSyncPlanChangeConfirmAccount,
+  isCurrentPlanChosen: boolean,
+): readonly [string, string] {
+  if (isCurrentPlanChosen) return [papelizSyncPlanChangeCurrentPlanWords.currentPlanLine, 'Nothing is charged today.']
+  const { syncSubscriptionRenewsAt, currentSyncBillingPeriod } = planChangeConfirmAccount
+  const isBillingPeriodKept = currentSyncBillingPeriod !== null && planChangeReading.nextSyncBillingPeriod === currentSyncBillingPeriod
+  return [
+    'You’re charged only the difference',
+    isBillingPeriodKept && syncSubscriptionRenewsAt !== null
+      ? `today, until ${keepPapelizSyncDayTogether(describePapelizSyncDay(syncSubscriptionRenewsAt, currentTime))}.`
+      : 'today, for this billing period.',
+  ]
+}
+
+// The green sash on a phone's upgrade confirm, which opens the savings table: its name for screen readers.
+export function describePapelizSyncYearlySavingSashLabel(yearlyMonthsSaved: number): string {
+  return `${describePapelizSyncYearlySavingBadge(yearlyMonthsSaved)}: what each plan costs monthly and yearly`
+}
+
 // The confirm's title, its lines and its button, before anything is charged or changed. They follow how the service
 // bills a change: an upgrade starts at once and charges only the prorated difference today, then the new price from
 // the next billing day, which doesn't move; a downgrade waits for the end of the period paid for and charges nothing.
