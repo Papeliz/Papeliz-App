@@ -190,7 +190,7 @@ describe('the plan change confirm’s words', () => {
     expect(downgradeConfirm.planChangeConfirmLines).toEqual([
       `You keep Plus until ${changeDayWords}. Then Standard starts.`,
       `Nothing is charged today. From ${changeDayWords}, you pay the Standard price.`,
-      `You’re using 2.4 GB more than Standard allows. From ${changeDayWords}, your changes won’t sync until you free up space.`,
+      `You’re using 2.4 GB more than Standard allows. From ${changeDayWords}, your changes won’t sync until you free enough space.`,
       'You have 2 more synced vaults than Standard allows. They keep syncing, but you can’t add another until you’re under the limit.',
     ])
     expect(describePapelizSyncPlanChangeConfirm(createTestReading({}), 'plus', currentTime).planChangeConfirmLines).toHaveLength(2)
@@ -198,25 +198,23 @@ describe('the plan change confirm’s words', () => {
     expect(downgradeConfirm.planChangeConfirmLines.join(' ')).not.toMatch(/refund/i)
   })
 
-  it('lays a downgrade out fact by fact: when it starts, what is charged, then what is over, with the risk of data loss', () => {
+  it('lays a downgrade out fact by fact: when it starts, what is charged, then what is over', () => {
     const downgradeFacts = describePapelizSyncDowngradeConfirmFacts(createTestReading({ syncStorageOverByteLength: 14_000_000_000, syncedVaultOverCount: 1 }), 'plus', currentTime, {
       nextSyncDisplayPricePerMonth: '$4',
       nextSyncStorageByteLimit: 10_000_000_000,
     })
     expect(downgradeFacts).toEqual([
-      { downgradeFactKind: 'plan-change-day', downgradeFactTitle: `Standard from ${changeDayWords}`, downgradeFactLine: 'You keep Plus until then. Billed monthly.', downgradeFactRiskLine: null },
-      { downgradeFactKind: 'charge', downgradeFactTitle: 'Nothing charged today', downgradeFactLine: 'Then $4 a month.', downgradeFactRiskLine: null },
+      { downgradeFactKind: 'plan-change-day', downgradeFactTitle: `Standard from ${changeDayWords}`, downgradeFactLine: 'You keep Plus until then. Billed monthly.' },
+      { downgradeFactKind: 'charge', downgradeFactTitle: 'Nothing charged today', downgradeFactLine: 'Then $4 a month.' },
       {
         downgradeFactKind: 'storage-over',
         downgradeFactTitle: '14 GB over Standard’s 10 GB',
-        downgradeFactLine: `From ${changeDayWords}, your changes won’t sync until you free up space.`,
-        downgradeFactRiskLine: 'Risk of data loss: changes that don’t sync are only on this device.',
+        downgradeFactLine: `From ${changeDayWords}, your changes won’t sync until you free enough space.`,
       },
       {
         downgradeFactKind: 'vaults-over',
         downgradeFactTitle: '1 synced vault over Standard’s limit',
         downgradeFactLine: 'They keep syncing, but you can’t add another until you’re under the limit.',
-        downgradeFactRiskLine: null,
       },
     ])
     // Within the smaller plan's limits, and with no price from the offers: only when it starts and the charge.

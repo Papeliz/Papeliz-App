@@ -47,7 +47,10 @@ describe('New Vault’s Encryption part', () => {
     expect(endToEndPartMarkup).not.toContain('inert=""')
     expect(endToEndPartMarkup).toContain('>Vault passphrase</label>')
     expect(endToEndPartMarkup).toContain('>Type it again</label>')
-    expect(endToEndPartMarkup).toContain('At least 12 characters.')
+    expect(endToEndPartMarkup).toContain('>A few unrelated words make a strong passphrase.</p>')
+    // Typed but under the minimum, the minimum shows in red.
+    const tooShortPartMarkup = renderNewVaultEncryptionPart({ chosenNewVaultEncryptionKind: 'end-to-end', typedNewVaultPassphrase: 'too short', repeatedNewVaultPassphrase: '' })
+    expect(tooShortPartMarkup).toMatch(/text-papeliz-diff-removed-ink" aria-live="polite">Too short\. Use 12 characters or more\.<\/p>/)
     expect(endToEndPartMarkup).toContain(
       'Keep your passphrase safe, as neither Papeliz nor any third party can reset or recover it. If you lose or forget it, your encrypted data may become permanently inaccessible. Your passphrase works exclusively across Papeliz Apps.',
     )

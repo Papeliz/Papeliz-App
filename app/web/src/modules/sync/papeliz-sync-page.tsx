@@ -89,15 +89,17 @@ import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-syn
 
 // The blue main action in a notice; the outlined button on the Plans tab, under its line. Full width either way, with
 // a failed opening's words under it.
-// A notice's "go on" action, Resume and Unlock: the main action's button in the app's ok green leaned toward the ink
+// A notice's "go on" action, Unlock: the main action's button in the app's ok green leaned toward the ink
 // colour, its words in the surface colour. In light that is white on a deep green; in dark, near-black on a bright
 // green. Both read at 4.5:1 or more; full width.
 const papelizSyncGoActionButtonClassName =
   'w-full border-[color-mix(in_srgb,var(--color-papeliz-ok)_70%,var(--color-papeliz-ink))] bg-[color-mix(in_srgb,var(--color-papeliz-ok)_85%,var(--color-papeliz-ink))] text-papeliz-surface'
-// The foot's Pause Sync: soft red, its words and edge red, so pausing reads as a stop; Resume Sync takes the green
-// above. Both read at 4.5:1 or more in both themes.
+// The foot's Pause Sync: soft red, its words and edge red, so pausing reads as a stop. Resume Sync is its twin in soft
+// green. Both read at 4.5:1 or more in both themes (Resume 6.2:1 in light, 8.1:1 in dark).
 const papelizSyncPauseActionButtonClassName =
   'w-full border-[color-mix(in_srgb,var(--color-papeliz-diff-removed-ink)_45%,var(--color-papeliz-surface))] bg-papeliz-diff-removed text-papeliz-diff-removed-ink'
+const papelizSyncResumeActionButtonClassName =
+  'w-full border-[color-mix(in_srgb,var(--color-papeliz-diff-added-ink)_45%,var(--color-papeliz-surface))] bg-papeliz-diff-added text-papeliz-diff-added-ink'
 
 function PapelizSyncManageSubscriptionButton({
   papelizSyncEngine,
@@ -632,7 +634,7 @@ function PapelizSyncOnState({
         <PapelizPillButton
           pillButtonVariant="primary"
           pillButtonSize="small"
-          className={syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncGoActionButtonClassName : papelizSyncPauseActionButtonClassName}
+          className={syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncResumeActionButtonClassName : papelizSyncPauseActionButtonClassName}
           title={syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncPauseOnThisDeviceWords.resumeButtonTitle : papelizSyncPauseOnThisDeviceWords.pauseButtonTitle}
           onClick={() => setSyncPauseConfirmRequest({ isSyncResumeAsked: syncEngineSnapshot.isSyncPausedOnThisDevice })}
         >

@@ -434,7 +434,7 @@ export function describePapelizSyncPlanChangeConfirm(
       ]
       if (planChangeReading.syncStorageOverByteLength > 0) {
         planChangeConfirmLines.push(
-          `You’re using ${formatPapelizSyncByteSize(planChangeReading.syncStorageOverByteLength)} more than ${nextPlanName} allows. From ${changeDay ?? 'the end of this billing period'}, your changes won’t sync until you free up space.`,
+          `You’re using ${formatPapelizSyncByteSize(planChangeReading.syncStorageOverByteLength)} more than ${nextPlanName} allows. From ${changeDay ?? 'the end of this billing period'}, your changes won’t sync until you free enough space.`,
         )
       }
       if (planChangeReading.syncedVaultOverCount > 0) {
@@ -461,10 +461,7 @@ export interface PapelizSyncDowngradeConfirmFact {
   downgradeFactKind: PapelizSyncDowngradeConfirmFactKind
   downgradeFactTitle: string
   downgradeFactLine: string
-  downgradeFactRiskLine: string | null
 }
-
-export const papelizSyncDowngradeDataLossRiskLine = 'Risk of data loss: changes that don’t sync are only on this device.'
 
 export function describePapelizSyncDowngradeConfirmFacts(
   planChangeReading: Pick<PapelizSyncPlanChangeReading, 'nextSyncPlanName' | 'nextSyncBillingPeriod' | 'syncPlanChangeTakesEffectAt' | 'syncStorageOverByteLength' | 'syncedVaultOverCount'>,
@@ -482,7 +479,6 @@ export function describePapelizSyncDowngradeConfirmFacts(
       downgradeFactKind: 'plan-change-day',
       downgradeFactTitle: changeDay === null ? `${nextPlanName} from your next renewal` : `${nextPlanName} from ${changeDay}`,
       downgradeFactLine: `You keep ${currentPlanName} until then. Billed ${isBilledYearly ? 'yearly' : 'monthly'}.`,
-      downgradeFactRiskLine: null,
     },
     {
       downgradeFactKind: 'charge',
@@ -491,7 +487,6 @@ export function describePapelizSyncDowngradeConfirmFacts(
         nextSyncPlanFacts.nextSyncDisplayPricePerMonth === null
           ? `Then the ${nextPlanName} price.`
           : `Then ${nextSyncPlanFacts.nextSyncDisplayPricePerMonth} a month${isBilledYearly ? ', billed yearly' : ''}.`,
-      downgradeFactRiskLine: null,
     },
   ]
   if (planChangeReading.syncStorageOverByteLength > 0) {
@@ -502,8 +497,7 @@ export function describePapelizSyncDowngradeConfirmFacts(
         nextSyncPlanFacts.nextSyncStorageByteLimit === null
           ? `${overSizeWords} over ${nextPlanName}’s storage`
           : `${overSizeWords} over ${nextPlanName}’s ${formatPapelizSyncByteSize(nextSyncPlanFacts.nextSyncStorageByteLimit)}`,
-      downgradeFactLine: `From ${changeDay ?? 'your next renewal'}, your changes won’t sync until you free up space.`,
-      downgradeFactRiskLine: papelizSyncDowngradeDataLossRiskLine,
+      downgradeFactLine: `From ${changeDay ?? 'your next renewal'}, your changes won’t sync until you free enough space.`,
     })
   }
   if (planChangeReading.syncedVaultOverCount > 0) {
@@ -512,7 +506,6 @@ export function describePapelizSyncDowngradeConfirmFacts(
       downgradeFactKind: 'vaults-over',
       downgradeFactTitle: `${overVaultWords} over ${nextPlanName}’s limit`,
       downgradeFactLine: 'They keep syncing, but you can’t add another until you’re under the limit.',
-      downgradeFactRiskLine: null,
     })
   }
   return downgradeConfirmFacts

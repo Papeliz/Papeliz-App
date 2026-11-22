@@ -447,7 +447,6 @@ export function PapelizSyncPlanChangeDialog({
                 <div className="min-w-0">
                   <p className="text-[13px] leading-[1.4] font-semibold">{downgradeConfirmFact.downgradeFactTitle}</p>
                   <p className={joinPapelizClassNames('text-[12.5px] leading-[1.45]', !isDowngradeFactWarning && 'text-papeliz-ink-muted')}>{downgradeConfirmFact.downgradeFactLine}</p>
-                  {downgradeConfirmFact.downgradeFactRiskLine !== null && <p className="mt-1 text-[12.5px] leading-[1.45] font-semibold">{downgradeConfirmFact.downgradeFactRiskLine}</p>}
                 </div>
               </li>
             )

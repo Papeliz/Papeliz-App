@@ -83,11 +83,11 @@ test('one button pauses and resumes Sync here, each after a confirm whose Cancel
   await page.keyboard.press('Escape')
   await expect(pauseConfirm).toHaveCount(0)
   await expect(pauseButton).toBeVisible()
-  // Confirm pauses: the same button reads Resume Sync, in green, and the red paused notice says so with no button.
+  // Confirm pauses: the same button reads Resume Sync, in soft green, and the red paused notice says so with no button.
   await pauseButton.click()
   await pauseConfirm.getByRole('button', { name: 'Confirm' }).click()
   const resumeButton = page.getByRole('button', { name: 'Resume Sync', exact: true })
-  await expect(resumeButton).toHaveClass(/var\(--color-papeliz-ok\)_85%,var\(--color-papeliz-ink\)/)
+  await expect(resumeButton).toHaveClass(/(^|\s)bg-papeliz-diff-added(\s|$)/)
   const pausedNotice = readSyncPageNotice(page, 'Sync Paused on This Device')
   await expect(pausedNotice).toContainText('Your changes stay on this device until you resume Sync.')
   await expect(pausedNotice.getByRole('button')).toHaveCount(0)

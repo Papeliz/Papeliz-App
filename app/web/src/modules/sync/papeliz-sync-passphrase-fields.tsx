@@ -109,8 +109,12 @@ export function PapelizSyncNewPassphraseFields({
             />
           ))}
         </div>
-        <p className="mt-1 text-[11.5px] text-papeliz-ink-subtle" aria-live="polite">
-          {newSyncPassphrase === '' ? 'At least 12 characters. A few unrelated words make a strong one.' : papelizSyncPassphraseStrengthWords[syncPassphraseStrength]}
+        {/* Empty, a hint; typed but under the minimum, the minimum in red, as the mismatch below is; then the strength. */}
+        <p
+          className={joinPapelizClassNames('mt-1 text-[11.5px]', newSyncPassphrase !== '' && syncPassphraseStrength === 0 ? 'text-papeliz-diff-removed-ink' : 'text-papeliz-ink-subtle')}
+          aria-live="polite"
+        >
+          {newSyncPassphrase === '' ? 'A few unrelated words make a strong passphrase.' : papelizSyncPassphraseStrengthWords[syncPassphraseStrength]}
         </p>
       </div>
       <div>
