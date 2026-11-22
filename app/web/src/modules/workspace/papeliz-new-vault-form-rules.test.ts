@@ -37,7 +37,7 @@ function createTestSyncEngineSnapshot(syncSignIn: PapelizSyncSignInReading, isSy
     syncSignIn,
     syncAccount: null,
     isSyncPausedOnThisDevice: false,
-    syncWhatSyncsChoices: { isAssistantChatSyncOn: true, isAppSettingSyncOn: true },
+    syncWhatSyncsChoices: { isAttachmentSyncOn: true, isAssistantChatSyncOn: true, isAppSettingSyncOn: true },
     syncLocalVaults: [],
     syncLinkedLocalVaults: [],
     syncNoteClashesToSettle: [],

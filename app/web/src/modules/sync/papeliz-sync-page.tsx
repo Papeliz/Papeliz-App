@@ -207,7 +207,9 @@ function readSyncEndedNotice(syncAccount: PapelizSyncAccountReading, currentTime
 }
 
 // Each follows its vault's kind. AI provider keys never sync; they're pasted on each device.
+// Notes always sync; Attachments are every other file in the vault.
 const papelizSyncWhatSyncsSwitchRows: ReadonlyArray<{ whatSyncsChoiceName: keyof PapelizSyncWhatSyncsChoices; whatSyncsTitle: string; whatSyncsDetail?: string }> = [
+  { whatSyncsChoiceName: 'isAttachmentSyncOn', whatSyncsTitle: 'Attachments', whatSyncsDetail: 'Images, PDFs, Audio and Videos' },
   { whatSyncsChoiceName: 'isAppSettingSyncOn', whatSyncsTitle: 'Settings', whatSyncsDetail: 'Theme, text, key bindings' },
   { whatSyncsChoiceName: 'isAssistantChatSyncOn', whatSyncsTitle: 'Assistant Chats' },
 ]
@@ -597,7 +599,7 @@ function PapelizSyncOnState({
 
       <PapelizSyncPageLabel>What Syncs</PapelizSyncPageLabel>
       <PapelizSyncPageBox>
-        <PapelizSyncPageRow syncPageRowTitle="Notes and Attachments" syncPageRowDetail="Always" syncPageRowEnd={<Check className="size-4 flex-none text-papeliz-ok" aria-label="Always on" />} />
+        <PapelizSyncPageRow syncPageRowTitle="Notes" syncPageRowDetail="Always" syncPageRowEnd={<Check className="size-4 flex-none text-papeliz-ok" aria-label="Always on" />} />
         {papelizSyncWhatSyncsSwitchRows.map((whatSyncsSwitchRow) => (
           <PapelizSyncPageRow
             key={whatSyncsSwitchRow.whatSyncsChoiceName}

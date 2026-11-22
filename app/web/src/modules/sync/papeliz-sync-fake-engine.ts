@@ -530,7 +530,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
         : { syncSignInKind: 'signed-out' },
       syncAccount: isSignedIn ? this.buildFakeAccountReading(readPapelizSyncFakeEngineStartingPlanName(fakeEngineScenario)) : null,
       isSyncPausedOnThisDevice: fakeEngineScenario === 'paused-on-this-device',
-      syncWhatSyncsChoices: { isAssistantChatSyncOn: true, isAppSettingSyncOn: true },
+      syncWhatSyncsChoices: { isAttachmentSyncOn: true, isAssistantChatSyncOn: true, isAppSettingSyncOn: true },
       syncLocalVaults: [],
       syncLinkedLocalVaults: [],
       syncNoteClashesToSettle: [],

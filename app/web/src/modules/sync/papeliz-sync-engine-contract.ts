@@ -307,9 +307,14 @@ export interface PapelizSyncDeviceReading {
   isThisSyncDevice: boolean
 }
 
-// What syncs besides notes, attachments and the vault's own `.papeliz/` files (which always sync).
+// What syncs besides notes and the vault's own `.papeliz/` files (which always sync), kept on each device.
 // Each follows its vault's kind. AI provider keys never sync: they're pasted on each device.
+// - Attachments: every file that isn't a note, outside `.papeliz/` and `.csessions/`. Off, they neither go up
+//   nor come down on this device; what is here and in Sync stays, and deleting or renaming one here changes
+//   nothing in Sync. Back on, they come up to date both ways.
+// - Assistant chats: the vault's `.csessions/` folder, the same way.
 export interface PapelizSyncWhatSyncsChoices {
+  isAttachmentSyncOn: boolean
   isAssistantChatSyncOn: boolean
   isAppSettingSyncOn: boolean
 }

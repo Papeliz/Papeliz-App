@@ -7,7 +7,7 @@ function createTestSyncEngineSnapshot(syncSignIn: PapelizSyncSignInReading, isSy
     syncSignIn,
     syncAccount: null,
     isSyncPausedOnThisDevice: false,
-    syncWhatSyncsChoices: { isAssistantChatSyncOn: true, isAppSettingSyncOn: true },
+    syncWhatSyncsChoices: { isAttachmentSyncOn: true, isAssistantChatSyncOn: true, isAppSettingSyncOn: true },
     syncLocalVaults: [],
     syncLinkedLocalVaults: [
       { papelizVaultId: 'work-vault', papelizSyncVaultId: 'pzvault_work', syncVaultEncryptionKind: 'standard', syncVaultLockState: 'unlocked', isFirstDownloadUnfinished: false },
