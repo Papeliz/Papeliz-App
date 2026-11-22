@@ -95,10 +95,10 @@ import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-syn
 // green. Both read at 4.5:1 or more; full width.
 const papelizSyncGoActionButtonClassName =
   'w-full border-[color-mix(in_srgb,var(--color-papeliz-ok)_70%,var(--color-papeliz-ink))] bg-[color-mix(in_srgb,var(--color-papeliz-ok)_85%,var(--color-papeliz-ink))] text-papeliz-surface'
-// The foot's Pause Sync: soft red, its words and edge red, so pausing reads as a stop; Resume Sync takes the green
-// above. Both read at 4.5:1 or more in both themes.
+// The foot's Pause Sync: solid red, its words in the surface colour, so pausing reads as a stop: white on red in light,
+// dark words on a bright red in dark (7.0:1 and 8.2:1). Resume Sync takes the solid green above.
 const papelizSyncPauseActionButtonClassName =
-  'w-full border-[color-mix(in_srgb,var(--color-papeliz-diff-removed-ink)_45%,var(--color-papeliz-surface))] bg-papeliz-diff-removed text-papeliz-diff-removed-ink'
+  'w-full border-[color-mix(in_srgb,var(--color-papeliz-diff-removed-ink)_72%,black)] bg-papeliz-diff-removed-ink text-papeliz-surface'
 
 function PapelizSyncManageSubscriptionButton({
   papelizSyncEngine,

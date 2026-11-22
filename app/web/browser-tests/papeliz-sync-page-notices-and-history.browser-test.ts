@@ -69,7 +69,7 @@ test('a note’s Version History opens from its ⋯ menu in the file explorer, w
 test('one button pauses and resumes Sync here, each after a confirm whose Cancel and Esc change nothing', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'on')
   const pauseButton = page.getByRole('button', { name: 'Pause Sync', exact: true })
-  await expect(pauseButton).toHaveClass(/bg-papeliz-diff-removed/)
+  await expect(pauseButton).toHaveClass(/bg-papeliz-diff-removed-ink/)
   // Pressing asks first; Cancel leaves Sync as it was.
   await pauseButton.click()
   const pauseConfirm = page.getByRole('dialog', { name: 'Pause Sync on This Device?' })
