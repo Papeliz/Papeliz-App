@@ -11,19 +11,21 @@
 
 export type PapelizVaultNoteMergeChoice = 'both' | 'saved' | 'mine'
 
-interface PapelizMergeStableChunk {
+// A merge's pieces in order: stable lines every side agrees on once merged, and spots both sides changed
+// differently. Exported so other merges built on this one can read where each spot falls.
+export interface PapelizMergeStableChunk {
   mergeChunkKind: 'stable'
   mergeChunkLines: string[]
 }
 
-interface PapelizMergeConflictChunk {
+export interface PapelizMergeConflictChunk {
   mergeChunkKind: 'conflict'
   baseLines: string[]
   theirLines: string[]
   myLines: string[]
 }
 
-type PapelizMergeChunk = PapelizMergeStableChunk | PapelizMergeConflictChunk
+export type PapelizMergeChunk = PapelizMergeStableChunk | PapelizMergeConflictChunk
 
 // One spot both sides changed differently, as the user sees it.
 export interface PapelizVaultNoteMergeConflict {

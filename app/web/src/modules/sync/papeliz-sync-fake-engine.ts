@@ -12,6 +12,8 @@ import type {
   PapelizSyncLinkedLocalVaultReading,
   PapelizSyncLocalVaultFiles,
   PapelizSyncLocalVaultReading,
+  PapelizSyncNoteClashSettlement,
+  PapelizSyncNoteClashSettlementReading,
   PapelizSyncNoteClashSummary,
   PapelizSyncNoteClashTexts,
   PapelizSyncNoteVersionReading,
@@ -153,6 +155,9 @@ const papelizSyncFakeEngineMissingFileCount = 14
 
 const papelizSyncFakeEngineAccountId = 'pzacct_apac_aaaaaaaaaaaaaaaaaaaaaaaaaa'
 const papelizSyncFakeEngineThisDeviceId = 'pzdev_aaaaaaaaaaaaaaaaaaaaaaaaaa'
+// The other devices with a version in the `to-settle` scenario's note conflict.
+const papelizSyncFakeEnginePhoneVersionId = 'pzdev_bbbbbbbbbbbbbbbbbbbbbbbbbb'
+const papelizSyncFakeEngineWorkLaptopVersionId = 'pzdev_cccccccccccccccccccccccccc'
 const papelizSyncFakeEngineFreshSignInMilliseconds = 10 * 60_000
 
 const papelizSyncFakeEnginePlanLimits: Record<PapelizSyncPlanName, PapelizSyncVisiblePlanLimits> = {
@@ -842,14 +847,40 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     })
   }
 
+  // A note changed on three devices in the same lines, as the conflict screens draw it: the Phone's
+  // version 5 minutes ago (the newest), this device's 20 minutes ago and the Work Laptop's an hour ago.
   addFakeSyncNoteClash(papelizVaultId: string, vaultNoteRelativePath: string): PapelizSyncNoteClashSummary {
+    const currentTime = this.fakeCurrentTime()
     const syncNoteClash: PapelizSyncNoteClashSummary = {
       papelizSyncClashId: `pzclash-fake-${this.fakeEngineSnapshot.syncNoteClashesToSettle.length + 1}`,
       papelizVaultId,
       vaultNoteRelativePath,
       otherSyncDeviceName: 'Phone',
       otherSyncDevicePlatform: 'mobile',
-      syncClashFoundAt: this.fakeCurrentTime(),
+      syncClashFoundAt: currentTime,
+      syncNoteClashVersions: [
+        {
+          papelizSyncNoteClashVersionId: papelizSyncFakeEnginePhoneVersionId,
+          syncNoteClashVersionDeviceName: 'Phone',
+          syncNoteClashVersionDevicePlatform: 'mobile',
+          isSyncNoteClashVersionFromThisDevice: false,
+          syncNoteClashVersionMadeAt: currentTime - 5 * 60_000,
+        },
+        {
+          papelizSyncNoteClashVersionId: papelizSyncFakeEngineThisDeviceId,
+          syncNoteClashVersionDeviceName: this.fakeThisDeviceName,
+          syncNoteClashVersionDevicePlatform: 'web',
+          isSyncNoteClashVersionFromThisDevice: true,
+          syncNoteClashVersionMadeAt: currentTime - 20 * 60_000,
+        },
+        {
+          papelizSyncNoteClashVersionId: papelizSyncFakeEngineWorkLaptopVersionId,
+          syncNoteClashVersionDeviceName: 'Work Laptop',
+          syncNoteClashVersionDevicePlatform: 'desktop',
+          isSyncNoteClashVersionFromThisDevice: false,
+          syncNoteClashVersionMadeAt: currentTime - 60 * 60_000,
+        },
+      ],
     }
     this.changeFakeSnapshot({ syncNoteClashesToSettle: [...this.fakeEngineSnapshot.syncNoteClashesToSettle, syncNoteClash] })
     this.refreshFakeLocalVaultStatuses()
@@ -1487,10 +1518,17 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   async readSyncNoteClashTexts(papelizSyncClashId: string): Promise<PapelizSyncNoteClashTexts | null> {
     await this.waitForFakeCall('readSyncNoteClashTexts')
     if (!this.fakeEngineSnapshot.syncNoteClashesToSettle.some((syncNoteClash) => syncNoteClash.papelizSyncClashId === papelizSyncClashId)) return null
+    const otherDeviceNoteText = '# Plan\n\nGoals for the quarter.\n\nLaunch the beta in the second week.\n'
+    const thisDeviceNoteText = '# Plan\n\nGoals for the quarter, the beta and the review.\n\nLaunch the beta after the security review.\n'
     return {
       baseNoteText: '# Plan\n\nGoals for the quarter.\n\nLaunch the beta.\n',
-      otherDeviceNoteText: '# Plan\n\nGoals for the quarter.\n\nLaunch the beta in the second week.\n',
-      thisDeviceNoteText: '# Plan\n\nGoals for the quarter, the beta and the review.\n\nLaunch the beta after the security review.\n',
+      otherDeviceNoteText,
+      thisDeviceNoteText,
+      syncNoteClashVersionTexts: [
+        { papelizSyncNoteClashVersionId: papelizSyncFakeEnginePhoneVersionId, syncNoteClashVersionText: otherDeviceNoteText },
+        { papelizSyncNoteClashVersionId: papelizSyncFakeEngineThisDeviceId, syncNoteClashVersionText: thisDeviceNoteText },
+        { papelizSyncNoteClashVersionId: papelizSyncFakeEngineWorkLaptopVersionId, syncNoteClashVersionText: '# Plan\n\nGoals for the quarter.\n\nLaunch the beta next month.\n' },
+      ],
     }
   }
 
@@ -1498,12 +1536,31 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
 
   async settleSyncNoteClash(papelizSyncClashId: string, settledNoteText: string): Promise<PapelizSyncActionOutcome> {
     await this.waitForFakeCall('settleSyncNoteClash')
-    this.fakeSettledSyncNoteTexts.push({ papelizSyncClashId, settledNoteText })
+    this.settleFakeSyncNoteClashes([{ papelizSyncClashId, settledNoteText }])
+    return createFakeDoneOutcome(null)
+  }
+
+  async settleSyncNoteClashes(syncNoteClashSettlements: readonly PapelizSyncNoteClashSettlement[]): Promise<PapelizSyncActionOutcome<PapelizSyncNoteClashSettlementReading>> {
+    await this.waitForFakeCall('settleSyncNoteClashes')
+    const settledSyncClashIds = this.settleFakeSyncNoteClashes(syncNoteClashSettlements)
+    if (settledSyncClashIds.length === 0) return createFakeFailedOutcome('not-found')
+    return createFakeDoneOutcome({ settledSyncClashIds })
+  }
+
+  // Each open one is settled at once, in one go, as the engine's one sync does.
+  private settleFakeSyncNoteClashes(syncNoteClashSettlements: readonly Pick<PapelizSyncNoteClashSettlement, 'papelizSyncClashId' | 'settledNoteText'>[]): string[] {
+    const openSyncClashIds = new Set(this.fakeEngineSnapshot.syncNoteClashesToSettle.map((syncNoteClash) => syncNoteClash.papelizSyncClashId))
+    const settledSyncClashIds: string[] = []
+    for (const syncNoteClashSettlement of syncNoteClashSettlements) {
+      if (!openSyncClashIds.has(syncNoteClashSettlement.papelizSyncClashId)) continue
+      this.fakeSettledSyncNoteTexts.push({ papelizSyncClashId: syncNoteClashSettlement.papelizSyncClashId, settledNoteText: syncNoteClashSettlement.settledNoteText })
+      settledSyncClashIds.push(syncNoteClashSettlement.papelizSyncClashId)
+    }
     this.changeFakeSnapshot({
-      syncNoteClashesToSettle: this.fakeEngineSnapshot.syncNoteClashesToSettle.filter((syncNoteClash) => syncNoteClash.papelizSyncClashId !== papelizSyncClashId),
+      syncNoteClashesToSettle: this.fakeEngineSnapshot.syncNoteClashesToSettle.filter((syncNoteClash) => !settledSyncClashIds.includes(syncNoteClash.papelizSyncClashId)),
     })
     this.refreshFakeLocalVaultStatuses()
-    return createFakeDoneOutcome(null)
+    return settledSyncClashIds
   }
 
   // Download them again shows Syncing while the files come back (at once in tests); They were deleted

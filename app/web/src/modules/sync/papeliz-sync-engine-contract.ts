@@ -319,22 +319,62 @@ export interface PapelizSyncWhatSyncsChoices {
   isAppSettingSyncOn: boolean
 }
 
-// A note both this device and another changed on the same lines. The clash dialog settles it.
+// One device's version of a note in conflict.
+export interface PapelizSyncNoteClashVersionReading {
+  papelizSyncNoteClashVersionId: string
+  // "Phone"; null when the device has no name or is no longer on the account.
+  syncNoteClashVersionDeviceName: string | null
+  syncNoteClashVersionDevicePlatform: PapelizSyncDevicePlatform | null
+  isSyncNoteClashVersionFromThisDevice: boolean
+  // When it was made on its device, never later than when it reached Sync.
+  syncNoteClashVersionMadeAt: number
+}
+
+// A note changed on more than one device in the same lines: every device's version, until one is kept.
+// Every device that syncs the vault sees it, and the first to keep a version settles it everywhere.
 export interface PapelizSyncNoteClashSummary {
   papelizSyncClashId: string
   papelizVaultId: string
   vaultNoteRelativePath: string
-  // "On Phone"; null when the other device has no name yet.
+  // The newest version from another device: "On Phone"; null when that device has no name yet. Kept for
+  // the two-version dialog until the screens list every version.
   otherSyncDeviceName: string | null
   otherSyncDevicePlatform: PapelizSyncDevicePlatform | null
   syncClashFoundAt: number
+  // Two or more, newest first.
+  syncNoteClashVersions: readonly PapelizSyncNoteClashVersionReading[]
+}
+
+export interface PapelizSyncNoteClashVersionText {
+  papelizSyncNoteClashVersionId: string
+  syncNoteClashVersionText: string
 }
 
 export interface PapelizSyncNoteClashTexts {
-  // The last text both devices had.
+  // What every version started from.
   baseNoteText: string
+  // The newest version from another device, and this device's note as it is here now. Kept for the
+  // two-version dialog until the screens list every version.
   otherDeviceNoteText: string
   thisDeviceNoteText: string
+  // Each version's text, newest first; this device's is the note as it is here now.
+  syncNoteClashVersionTexts: readonly PapelizSyncNoteClashVersionText[]
+}
+
+// One note's conflict settled: the version the user kept, and the note's text once kept.
+export interface PapelizSyncNoteClashSettlement {
+  papelizSyncClashId: string
+  keptSyncNoteClashVersionId: string
+  settledNoteText: string
+  // The versions the settled text was built from: only these close. A version that joined after the screen
+  // read them stays open, against the kept text. Left out, the versions the two-version dialog last showed
+  // close; with no such read since the vault's session opened, nothing closes and the settle is refused
+  // (`changed-elsewhere`), so the versions are read again.
+  settledFromSyncNoteClashVersionIds?: readonly string[]
+}
+
+export interface PapelizSyncNoteClashSettlementReading {
+  settledSyncClashIds: string[]
 }
 
 export interface PapelizSyncEngineSnapshot {
@@ -620,8 +660,12 @@ export interface PapelizSyncEngine {
 
   // Clashes to settle.
   readSyncNoteClashTexts(papelizSyncClashId: string): Promise<PapelizSyncNoteClashTexts | null>
-  // The note's text once the user settled it in the clash dialog (Keep both by default).
+  // The note's text once the user settled it in the clash dialog (Keep both by default). The versions that
+  // dialog showed close; `changed-elsewhere` when it showed none since the vault's session opened.
   settleSyncNoteClash(papelizSyncClashId: string, settledNoteText: string): Promise<PapelizSyncActionOutcome>
+  // Keep, or Keep Newest for All: every note given, in one sync. A note settled meanwhile on another device
+  // is left out of `settledSyncClashIds`; the others still go. `not-found` when none of them is open here.
+  settleSyncNoteClashes(syncNoteClashSettlements: readonly PapelizSyncNoteClashSettlement[]): Promise<PapelizSyncActionOutcome<PapelizSyncNoteClashSettlementReading>>
 
   // Version history (old versions count toward storage). Reading it is a fetch; a restore or a delete
   // is one sync, however many files it touches.
