@@ -7,6 +7,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 // - each synced vault's row has one quiet ⋯ Manage button, whose menu names the row's actions, Remove from Sync last,
 //   and for the open vault Change Encryption…, which, while the vault catches up, says it must sync first, with Sync
 //   Now;
+// - a synced vault's box starts with its status, "Up to Date" over when it last synced, with Sync Now as a round icon
+//   button, then Encryption with its Standard / End-to-End switch, which opens the same change, and Sync Automatically
+//   with one line for both modes; it has no Sync this vault;
 // - the open vault's row is tinted green with "Active Vault" over its name, and an outlined round mark says each row's
 //   state, with a tooltip: the open vault, a vault locked here, or one only in Sync;
 // - the Encryption row says only which encryption the vault uses;
@@ -53,7 +56,7 @@ function readSyncPageNotice(page: Page, noticeWords: string) {
 
 test('the Sync page’s Storage, and Free Up Space from Version History going back there with what it freed', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'on')
-  await expect(page.getByRole('button', { name: 'Sync “Field Notes” now' }).last()).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Sync Now', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Pause Sync', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Free Up Space', exact: true })).toBeVisible()
   await expect(page.getByText(/^Stored in /)).toHaveCount(0)
@@ -144,6 +147,7 @@ test('Synced Vaults marks a vault locked here in red and one only in Sync in blu
 test('Sync Now hides while Sync is paused on this device, and Resume Sync stays', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'paused-on-this-device')
   await expect(page.getByRole('button', { name: 'Resume Sync', exact: true })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Sync Now', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Sync “Field Notes” now' })).toHaveCount(0)
 })
 
@@ -181,7 +185,10 @@ test('an ended plan says it as a title, then until when its synced data is read-
   await expectTitledNoticeWithNoStatusLine(page, endedPlanNotice)
   await expect(endedPlanNotice.getByRole('button', { name: 'See Plans' }).locator('svg')).toHaveCount(1)
   await expect(endedPlanNotice).not.toContainText('Subscribe again')
+  await expect(page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Sync Now', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Sync “Field Notes” now' })).toHaveCount(0)
+  // Read-only: the Encryption switch can't change it.
+  await expect(page.getByRole('radiogroup', { name: 'Encryption' }).getByRole('radio', { name: 'End-to-End' })).toBeDisabled()
   await endedPlanNotice.getByRole('button', { name: 'See Plans' }).click()
   await expect(page.getByRole('tab', { name: 'Plans' })).toHaveAttribute('aria-selected', 'true')
 })
@@ -276,15 +283,52 @@ test('the locked notice’s Unlock fills its row in the green, with its open loc
   expect(await readRightEdgeGap(unlockButton, lockedNotice)).toBeLessThanOrEqual(14)
 })
 
-test('the Encryption row says which encryption it uses, and Change Encryption… is in the open vault’s menu', async ({ page }) => {
+test('the open vault’s box starts with its status and Sync Now, then Encryption’s switch and Sync Automatically', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'on')
-  await expect(page.getByText('Uses Standard Encryption')).toBeVisible()
+  const settingsPanel = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settingsPanel.getByText('Sync this vault', { exact: true })).toHaveCount(0)
+  // The status row: Up to Date over when it last synced, and Sync Now as a round button named in its tooltip.
+  const upToDateTitle = settingsPanel.getByText('Up to Date', { exact: true })
+  await expect(upToDateTitle).toBeVisible()
+  const statusRow = upToDateTitle.locator('xpath=ancestor::div[contains(@class, "min-h-11")][1]')
+  await expect(statusRow).toContainText(/Up to DateSynced .+/)
+  await expect(statusRow.getByRole('button', { name: 'Sync Now', exact: true })).toHaveAttribute('title', 'Sync Now')
+  // Encryption: what it is for, then the switch on the vault's own, which opens the change and doesn't move until it's done.
+  await expect(settingsPanel.getByText('Protect your vault with your preferred encryption method.', { exact: true })).toBeVisible()
+  const encryptionSwitch = settingsPanel.getByRole('radiogroup', { name: 'Encryption' })
+  await expect(encryptionSwitch.getByRole('radio', { name: 'Standard' })).toHaveAttribute('aria-checked', 'true')
+  await encryptionSwitch.getByRole('radio', { name: 'End-to-End' }).click()
+  const changeEncryptionDialog = page.getByRole('dialog', { name: 'Change “Field Notes” to End-to-End?' })
+  await expect(changeEncryptionDialog).toBeVisible()
+  await changeEncryptionDialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(changeEncryptionDialog).toHaveCount(0)
+  // The dialog sits on the page, outside the Settings gear, which a press there closes.
+  if ((await page.getByRole('button', { name: 'Sync', exact: true }).count()) === 0) await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Sync', exact: true }).click()
+  await expect(encryptionSwitch.getByRole('radio', { name: 'Standard' })).toHaveAttribute('aria-checked', 'true')
+  // Sync Automatically says the same in both modes; its switch says which is on.
+  const syncAutomaticallyLine = settingsPanel.getByText('Automatically sync your vault as you make changes.', { exact: true })
+  await expect(syncAutomaticallyLine).toBeVisible()
+  await settingsPanel.getByRole('switch', { name: 'Sync “Field Notes” automatically' }).click()
+  await expect(settingsPanel.getByRole('switch', { name: 'Sync “Field Notes” automatically' })).toHaveAttribute('aria-checked', 'false')
+  await expect(syncAutomaticallyLine).toBeVisible()
+})
+
+test('the Encryption switch says which encryption it uses, and Change Encryption… is in the open vault’s menu', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'on')
+  await expect(page.getByRole('radiogroup', { name: 'Encryption' }).getByRole('radio', { name: 'Standard' })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('button', { name: /^Switch to / })).toHaveCount(0)
   await page.getByRole('button', { name: 'Manage “Field Notes”' }).click()
   const manageMenu = page.getByRole('menu', { name: 'Manage “Field Notes”' })
   await expect(manageMenu.getByRole('menuitem')).toHaveText(['Version History', 'Change Encryption…', 'Remove from Sync'])
   await manageMenu.getByRole('menuitem', { name: 'Change Encryption…' }).click()
   await expect(page.getByRole('dialog', { name: 'Change “Field Notes” to End-to-End?' })).toBeVisible()
+})
+
+test('while the vault catches up, choosing End-to-End on the Encryption switch says it must sync first too', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'only-when-pressed')
+  await page.getByRole('radiogroup', { name: 'Encryption' }).getByRole('radio', { name: 'End-to-End' }).click()
+  await expect(page.getByRole('dialog', { name: 'Sync Vault Before Changing Encryption' })).toBeVisible()
 })
 
 test('while the vault catches up, Change Encryption… says it must sync first, and Sync Now syncs it so the change can open', async ({ page }) => {
@@ -301,7 +345,7 @@ test('while the vault catches up, Change Encryption… says it must sync first, 
   await page.getByRole('menu', { name: 'Manage “Field Notes”' }).getByRole('menuitem', { name: 'Change Encryption…', exact: true }).click()
   await changeEncryptionWaitsDialog.getByRole('button', { name: 'Sync Now' }).click()
   await expect(changeEncryptionWaitsDialog).toHaveCount(0)
-  await expect(page.getByRole('dialog', { name: 'Settings' }).getByText('Up to date', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('dialog', { name: 'Settings' }).getByText('Up to Date', { exact: true })).toBeVisible({ timeout: 15_000 })
   await page.getByRole('button', { name: 'Manage “Field Notes”' }).click()
   await page.getByRole('menu', { name: 'Manage “Field Notes”' }).getByRole('menuitem', { name: 'Change Encryption…', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Change “Field Notes” to End-to-End?' })).toBeVisible()

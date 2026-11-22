@@ -1,4 +1,4 @@
-import { RefreshCw } from 'lucide-react'
+import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { createElement, Fragment } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -6,11 +6,11 @@ import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links
 import { PapelizSyncAccountBannedStep } from './papeliz-sync-account-banned-step'
 import { createPapelizSyncFakeEngine } from './papeliz-sync-fake-engine'
 import { PapelizSyncFreshSignInStep } from './papeliz-sync-fresh-sign-in-step'
-import { PapelizSyncDialogFrame, PapelizSyncDialogSteps } from './papeliz-sync-page-parts'
+import { PapelizSyncDialogFrame, PapelizSyncDialogSteps, PapelizSyncPageRow } from './papeliz-sync-page-parts'
 import { describePapelizSyncVaultRemovalFreshSignInLine } from './papeliz-sync-screen-words'
 import { PapelizSyncCurrentPlanPill, PapelizSyncPlanCard } from './papeliz-sync-plan-offers'
 import { isPapelizSyncSyncedVaultsPageFooterShown, isPapelizSyncSyncedVaultsPageSubtitleShown, PapelizSyncSyncedVaultsSignInStep } from './papeliz-sync-synced-vaults-page'
-import { PapelizSyncVaultSyncModeRow } from './papeliz-sync-vault-sync-mode-and-sync-now'
+import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-sync-vault-sync-mode-and-sync-now'
 
 // The start page's Synced Vaults before sign-in, the links a blocked sign-in tab leaves, a plan card on
 // the Plans tab, and the Sync page of a closed (banned) account, as markup.
@@ -308,12 +308,42 @@ describe('the Sync page of a closed (banned) account', () => {
 })
 
 describe('a synced vault’s sync mode', () => {
-  it('draws the switch on for automatic and off for only when pressed, with the vault in its label', () => {
+  it('draws the switch on for automatic and off for only when pressed, with the vault in its label and one line for both', () => {
     const renderSyncModeRow = (syncVaultSyncMode: 'automatic' | 'when-pressed') =>
       renderToStaticMarkup(createElement(PapelizSyncVaultSyncModeRow, { papelizVaultDisplayName: 'Work', syncVaultSyncMode, onSyncVaultSyncModeChoose: async () => null }))
     expect(renderSyncModeRow('automatic')).toContain('aria-checked="true"')
     expect(renderSyncModeRow('automatic')).toContain('aria-label="Sync “Work” automatically"')
     expect(renderSyncModeRow('when-pressed')).toContain('aria-checked="false"')
-    expect(renderSyncModeRow('when-pressed')).toContain('Only when you press Sync Now.')
+    for (const syncVaultSyncMode of ['automatic', 'when-pressed'] as const) {
+      expect(renderSyncModeRow(syncVaultSyncMode)).toContain('>Automatically sync your vault as you make changes.<')
+    }
+  })
+})
+
+describe('the open vault’s rows', () => {
+  it('draws a control under a row’s words, lined up with them, past the icon, and keeps the icon on the words’ line', () => {
+    const rowMarkup = renderToStaticMarkup(
+      createElement(PapelizSyncPageRow, {
+        SyncPageRowIcon: ShieldCheck,
+        syncPageRowTitle: 'Encryption',
+        syncPageRowDetail: 'Example detail',
+        isSyncPageRowSpacious: true,
+        syncPageRowBelow: createElement('span', null, 'Example switch'),
+      }),
+    )
+    expect(rowMarkup.startsWith('<div class="flex min-h-11 items-center gap-x-2.5 px-3 py-3.5 flex-wrap gap-y-2">')).toBe(true)
+    expect(rowMarkup).toContain('<div class="text-[11.5px] leading-[1.35] text-papeliz-ink-subtle mt-0.5">Example detail</div>')
+    expect(rowMarkup.endsWith('<div class="basis-full pl-[26px]"><span>Example switch</span></div></div>')).toBe(true)
+  })
+
+  it('draws the status row’s Sync Now as a round icon button named Sync Now, its name its tooltip, turning while it syncs', () => {
+    const renderStatusRowSyncNow = (isVaultSyncing: boolean) =>
+      renderToStaticMarkup(
+        createElement(PapelizSyncNowButton, { papelizVaultDisplayName: 'Work', isVaultSyncing, onSyncNowPress: async () => null, syncNowButtonPlace: 'vault-status-row' }),
+      )
+    expect(renderStatusRowSyncNow(false).startsWith('<button type="button" aria-label="Sync Now" title="Sync Now" class="grid size-[34px] flex-none place-items-center rounded-full border')).toBe(true)
+    expect(renderStatusRowSyncNow(false)).not.toContain('animate-spin')
+    expect(renderStatusRowSyncNow(true)).toContain('disabled=""')
+    expect(renderStatusRowSyncNow(true)).toContain('animate-spin')
   })
 })

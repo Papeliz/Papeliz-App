@@ -108,7 +108,7 @@ test('a new Standard vault syncs once made, End-to-end keeps Sync off, and Setti
   // Settings › Sync: its encryption, and Change Encryption… in its Manage menu, which syncs it again with a passphrase.
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Sync', exact: true }).click()
-  await expect(page.getByText('Uses Standard Encryption')).toBeVisible()
+  await expect(page.getByRole('radiogroup', { name: 'Encryption' }).getByRole('radio', { name: 'Standard' })).toHaveAttribute('aria-checked', 'true')
   await page.getByRole('button', { name: 'Manage “Travel Notes”' }).click()
   await page.getByRole('menu', { name: 'Manage “Travel Notes”' }).getByRole('menuitem', { name: 'Change Encryption…' }).click()
   const changeEncryptionDialog = page.getByRole('dialog', { name: 'Change “Travel Notes” to End-to-End?' })
@@ -130,7 +130,7 @@ test('a new Standard vault syncs once made, End-to-end keeps Sync off, and Setti
   // The dialog sits on the page, outside the Settings gear, which a press there closes.
   if ((await page.getByRole('button', { name: 'Sync', exact: true }).count()) === 0) await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Sync', exact: true }).click()
-  await expect(page.getByText('Uses End-to-End Encryption')).toBeVisible()
+  await expect(page.getByRole('radiogroup', { name: 'Encryption' }).getByRole('radio', { name: 'End-to-End' })).toHaveAttribute('aria-checked', 'true')
 })
 
 test('choosing End-to-end opens its passphrase with motion, and reduced motion changes it at once', async ({ page }) => {

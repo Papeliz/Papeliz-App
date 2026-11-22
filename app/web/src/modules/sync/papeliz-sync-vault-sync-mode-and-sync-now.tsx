@@ -1,6 +1,6 @@
 import { RefreshCw, Timer } from 'lucide-react'
 import { useState } from 'react'
-import { PapelizIconButton, PapelizPillButton } from '../ui/papeliz-buttons'
+import { PapelizIconButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import type { PapelizSyncVaultSyncMode } from './papeliz-sync-engine-contract'
 import { PapelizSyncFailureLine, PapelizSyncPageRow, PapelizSyncSwitch } from './papeliz-sync-page-parts'
@@ -8,17 +8,25 @@ import { labelPapelizSyncNowButton, labelPapelizSyncVaultSyncModeSwitch, papeliz
 
 // A synced vault's sync mode and its Sync Now button. The mode is one switch in the vault's own rows on
 // the Sync page: on (the default) syncs automatically; off syncs only when Sync Now is pressed. Sync Now
-// sits beside the sync status, on the Sync page and in the status bar, in both modes.
+// sits beside the sync status, in the open vault's status row on the Sync page and in the status bar, in both modes.
 
 interface PapelizSyncVaultSyncModeRowProps {
   papelizVaultDisplayName: string
   syncVaultSyncMode: PapelizSyncVaultSyncMode
   isSyncModeRowDisabled?: boolean
+  // The open vault's own rows have more room (papeliz-sync-page-parts.tsx).
+  isSyncModeRowSpacious?: boolean
   // Resolves to failure words, or null once the mode changed.
   onSyncVaultSyncModeChoose: (chosenSyncVaultSyncMode: PapelizSyncVaultSyncMode) => Promise<string | null>
 }
 
-export function PapelizSyncVaultSyncModeRow({ papelizVaultDisplayName, syncVaultSyncMode, isSyncModeRowDisabled = false, onSyncVaultSyncModeChoose }: PapelizSyncVaultSyncModeRowProps) {
+export function PapelizSyncVaultSyncModeRow({
+  papelizVaultDisplayName,
+  syncVaultSyncMode,
+  isSyncModeRowDisabled = false,
+  isSyncModeRowSpacious = false,
+  onSyncVaultSyncModeChoose,
+}: PapelizSyncVaultSyncModeRowProps) {
   const [isSyncModeChangeRunning, setIsSyncModeChangeRunning] = useState(false)
   const [syncModeFailureWords, setSyncModeFailureWords] = useState<string | null>(null)
   const isSyncAutomatic = syncVaultSyncMode === 'automatic'
@@ -33,7 +41,8 @@ export function PapelizSyncVaultSyncModeRow({ papelizVaultDisplayName, syncVault
       <PapelizSyncPageRow
         SyncPageRowIcon={Timer}
         syncPageRowTitle={papelizSyncVaultSyncModeWords.syncModeSwitchTitle}
-        syncPageRowDetail={papelizSyncVaultSyncModeWords.syncModeDetailLines[syncVaultSyncMode]}
+        syncPageRowDetail={papelizSyncVaultSyncModeWords.syncModeDetail}
+        isSyncPageRowSpacious={isSyncModeRowSpacious}
         syncPageRowEnd={
           <PapelizSyncSwitch
             syncSwitchLabel={labelPapelizSyncVaultSyncModeSwitch(papelizVaultDisplayName)}
@@ -55,8 +64,9 @@ interface PapelizSyncNowButtonProps {
   isSyncNowDisabled?: boolean
   // Resolves to failure words, or null once the sync went or is queued.
   onSyncNowPress: () => Promise<string | null>
-  // The Sync page shows a pill with its words; the status bar, white on blue, only the icon.
-  syncNowButtonPlace: 'sync-page' | 'status-bar'
+  // The open vault's status row shows a round outlined icon button named Sync Now, its name in its tooltip; the status
+  // bar, white on blue, only the icon.
+  syncNowButtonPlace: 'vault-status-row' | 'status-bar'
   className?: string
 }
 
@@ -70,7 +80,7 @@ export function PapelizSyncNowButton({ papelizVaultDisplayName, isVaultSyncing, 
     setSyncNowFailureWords(await onSyncNowPress())
     setIsSyncNowRunning(false)
   }
-  const syncNowIcon = <RefreshCw className={joinPapelizClassNames('size-3.5', isSyncNowBusy && 'animate-spin [animation-duration:2s]')} aria-hidden="true" />
+  const syncNowSpinClassName = isSyncNowBusy && 'animate-spin [animation-duration:2s]'
   if (syncNowButtonPlace === 'status-bar') {
     return (
       <PapelizIconButton
@@ -81,24 +91,24 @@ export function PapelizSyncNowButton({ papelizVaultDisplayName, isVaultSyncing, 
         onClick={() => void pressSyncNow()}
         className={joinPapelizClassNames('disabled:opacity-60', className)}
       >
-        {syncNowIcon}
+        <RefreshCw className={joinPapelizClassNames('size-3.5', syncNowSpinClassName)} aria-hidden="true" />
       </PapelizIconButton>
     )
   }
+  // A failure shows under the open vault's box, where the page's other failures show (onSyncNowPress says it there).
   return (
-    <>
-      <PapelizPillButton
-        pillButtonVariant="line"
-        pillButtonSize="small"
-        aria-label={labelPapelizSyncNowButton(papelizVaultDisplayName)}
-        disabled={isSyncNowDisabled || isSyncNowBusy}
-        onClick={() => void pressSyncNow()}
-        className={className}
-      >
-        {syncNowIcon}
-        {isSyncNowBusy ? papelizSyncVaultSyncModeWords.syncNowRunningButtonLabel : papelizSyncVaultSyncModeWords.syncNowButtonLabel}
-      </PapelizPillButton>
-      {syncNowFailureWords !== null && <PapelizSyncFailureLine className="w-full">{syncNowFailureWords}</PapelizSyncFailureLine>}
-    </>
+    <button
+      type="button"
+      aria-label={papelizSyncVaultSyncModeWords.syncNowButtonLabel}
+      title={syncNowFailureWords ?? papelizSyncVaultSyncModeWords.syncNowButtonLabel}
+      disabled={isSyncNowDisabled || isSyncNowBusy}
+      onClick={() => void pressSyncNow()}
+      className={joinPapelizClassNames(
+        'grid size-[34px] flex-none place-items-center rounded-full border border-papeliz-line-strong text-papeliz-ink transition-colors enabled:hover:bg-papeliz-hover disabled:opacity-50',
+        className,
+      )}
+    >
+      <RefreshCw className={joinPapelizClassNames('size-[15px]', syncNowSpinClassName)} aria-hidden="true" />
+    </button>
   )
 }

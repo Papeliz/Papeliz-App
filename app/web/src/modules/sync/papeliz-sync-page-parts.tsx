@@ -47,18 +47,51 @@ interface PapelizSyncPageRowProps {
   // A title that can be long (a device's name) takes up to two lines, breaking anywhere, rather than
   // being cut short on one.
   isSyncPageRowTitleTwoLines?: boolean
+  // More room above and below, and between the title and its detail: the open vault's own rows.
+  isSyncPageRowSpacious?: boolean
+  // The icon turns while something runs (the open vault syncing).
+  isSyncPageRowIconSpinning?: boolean
+  // A control on a line of its own under the title and detail, lined up with them (the Encryption switch). The icon
+  // stays centred on the title and detail.
+  syncPageRowBelow?: ReactNode
   className?: string
 }
 
-export function PapelizSyncPageRow({ SyncPageRowIcon, syncPageRowTitle, syncPageRowDetail, syncPageRowEnd, isSyncPageRowTitleTwoLines = false, className }: PapelizSyncPageRowProps) {
+export function PapelizSyncPageRow({
+  SyncPageRowIcon,
+  syncPageRowTitle,
+  syncPageRowDetail,
+  syncPageRowEnd,
+  isSyncPageRowTitleTwoLines = false,
+  isSyncPageRowSpacious = false,
+  isSyncPageRowIconSpinning = false,
+  syncPageRowBelow,
+  className,
+}: PapelizSyncPageRowProps) {
   return (
-    <div className={joinPapelizClassNames('flex min-h-11 items-center gap-2.5 px-3 py-2', className)}>
-      {SyncPageRowIcon !== undefined && <SyncPageRowIcon className="size-4 flex-none text-papeliz-ink-muted" aria-hidden="true" />}
+    <div
+      className={joinPapelizClassNames(
+        'flex min-h-11 items-center gap-x-2.5 px-3',
+        isSyncPageRowSpacious ? 'py-3.5' : 'py-2',
+        syncPageRowBelow !== undefined && 'flex-wrap gap-y-2',
+        className,
+      )}
+    >
+      {SyncPageRowIcon !== undefined && (
+        <SyncPageRowIcon
+          className={joinPapelizClassNames('size-4 flex-none text-papeliz-ink-muted', isSyncPageRowIconSpinning && 'animate-spin [animation-duration:2s]')}
+          aria-hidden="true"
+        />
+      )}
       <div className="min-w-0 flex-1">
         <div className={joinPapelizClassNames('text-[12.5px] font-medium', isSyncPageRowTitleTwoLines ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate')}>{syncPageRowTitle}</div>
-        {syncPageRowDetail !== undefined && <div className="text-[11.5px] leading-[1.35] text-papeliz-ink-subtle">{syncPageRowDetail}</div>}
+        {syncPageRowDetail !== undefined && (
+          <div className={joinPapelizClassNames('text-[11.5px] leading-[1.35] text-papeliz-ink-subtle', isSyncPageRowSpacious && 'mt-0.5')}>{syncPageRowDetail}</div>
+        )}
       </div>
       {syncPageRowEnd}
+      {/* Past the icon and its gap, so it lines up with the words. */}
+      {syncPageRowBelow !== undefined && <div className={joinPapelizClassNames('basis-full', SyncPageRowIcon !== undefined && 'pl-[26px]')}>{syncPageRowBelow}</div>}
     </div>
   )
 }

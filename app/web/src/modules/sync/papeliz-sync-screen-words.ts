@@ -15,7 +15,6 @@ import type {
   PapelizSyncVaultEncryptionKind,
   PapelizSyncVaultHistoryDeletionReading,
   PapelizSyncVaultHistoryVersionReading,
-  PapelizSyncVaultSyncMode,
   PapelizSyncVisiblePlanLimits,
   PapelizSyncWaitingReason,
 } from './papeliz-sync-engine-contract'
@@ -46,15 +45,16 @@ export const papelizSyncVaultEncryptionKindReaderLines: Record<PapelizSyncVaultE
   'end-to-end': 'Your vault is encrypted using a passphrase you create, ensuring only you can unlock and access its contents.',
 }
 
-// The Sync page's Encryption row says only which encryption the open vault uses. Switching it is in the vault's
-// Manage menu, since it is rare and uploads the vault again.
+// The open vault's Encryption row: what it is for, then a Standard / End-to-End switch that says which one the vault
+// uses. Choosing the other opens the same change as Change Encryption… in the vault's Manage menu.
 export const papelizSyncVaultEncryptionRowWords = {
   encryptionRowTitle: 'Encryption',
-  encryptionKindUsesLines: {
-    standard: 'Uses Standard Encryption',
-    'end-to-end': 'Uses End-to-End Encryption',
-  } satisfies Record<PapelizSyncVaultEncryptionKind, string>,
+  encryptionRowDetail: 'Protect your vault with your preferred encryption method.',
+  encryptionKindSwitchLabel: 'Encryption',
 } as const
+
+// The open vault's status row, first in its box, once it is up to date: this title over when it last synced.
+export const papelizSyncOpenVaultUpToDateTitle = 'Up to Date'
 
 // The Sync page's foot: one button that pauses Sync on this device while it syncs and resumes it while paused. Its
 // title says the rest.
@@ -965,12 +965,9 @@ export const papelizSyncPassphraseStrengthWords = ['Too short. Use 12 characters
 // pressed.
 export const papelizSyncVaultSyncModeWords = {
   syncModeSwitchTitle: 'Sync Automatically',
-  syncModeDetailLines: {
-    automatic: 'Soon after each change, and when you leave a note or close Papeliz.',
-    'when-pressed': 'Only when you press Sync Now. Changes wait on this device until then.',
-  } satisfies Record<PapelizSyncVaultSyncMode, string>,
+  // The same line in both modes: the switch says which one is on.
+  syncModeDetail: 'Automatically sync your vault as you make changes.',
   syncNowButtonLabel: 'Sync Now',
-  syncNowRunningButtonLabel: 'Syncing…',
 } as const
 
 export function labelPapelizSyncVaultSyncModeSwitch(papelizVaultDisplayName: string): string {

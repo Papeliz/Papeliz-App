@@ -10,6 +10,7 @@ import type {
   PapelizSyncActionOutcome,
   PapelizSyncEngine,
   PapelizSyncEngineSnapshot,
+  PapelizSyncVaultEncryptionKind,
   PapelizSyncVaultHistoryDeletionReading,
   PapelizSyncWhatSyncsChoices,
 } from './papeliz-sync-engine-contract'
@@ -50,7 +51,6 @@ import {
   describePapelizSyncDay,
   describePapelizSyncDeletedCopyLineDetail,
   describePapelizSyncEndedPlanNoticeDetail,
-  describePapelizSyncFileCount,
   describePapelizSyncMissingFilesNotice,
   describePapelizSyncStatusForStatusBar,
   papelizSyncDeletedCopyLineTitle,
@@ -65,6 +65,7 @@ import {
   describePapelizSyncVaultHistoryDeletion,
   formatPapelizSyncByteSize,
   papelizSyncMissingFilesDialogWords,
+  papelizSyncOpenVaultUpToDateTitle,
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncPausedNoticeWords,
   papelizSyncPauseOnThisDeviceWords,
@@ -81,14 +82,14 @@ import { PapelizSyncVaultHistoryFreeUpSpaceDialog } from './papeliz-sync-vault-h
 import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-sync-vault-sync-mode-and-sync-now'
 
 // The gear's Sync page, in two tabs. Plans: Free and the paid plans, with Sign In, Choose or Current
-// Plan. Settings: signed out, Sign In; signed in on Free or a plan, the open vault's status with Sync
-// Now, this vault's switch (turning it on opens Turn on Sync, which asks Standard or End-to-end) and
-// whether it syncs automatically, which encryption it uses, the synced vaults with their kinds, Version History and
+// Plan. Settings: signed out, Sign In; signed in on Free or a plan, the open vault's box. A vault that doesn't sync yet
+// has its switch, which opens Turn on Sync (Standard or End-to-End). A synced vault's box starts with its status and
+// Sync Now, then its Encryption switch and whether it syncs automatically. Then the synced vaults with their kinds, Version History and
 // Change Encryption, what syncs, storage with Free Up Space and one button that pauses or resumes Sync on this
 // device, after a confirm, sharing a row. Notices say what to do when storage is full
 // (See Plans, then Free Up Space), a payment failed, the subscription ended (See Plans), Sync is paused here or an
-// End-to-end vault is locked here, with an ended plan's dates (read-only until a day, kept until another, then
-// deleted, and once deleted, the day it was). A note's own Version History opens from its menu in the
+// End-to-End vault is locked here, with an ended plan's day (read-only until a day, or kept until a day, and once
+// deleted, the day it was). A note's own Version History opens from its menu in the
 // file explorer, so the page has no button for it. It opens on Settings once signed in, on Plans otherwise, or when a plan
 // in the address asks. A closed (banned) account has no tabs: only why, and Sign Out.
 
@@ -137,6 +138,49 @@ function PapelizSyncManageSubscriptionButton({
         {manageButtonLabel}
       </PapelizPillButton>
       {manageFailureWords !== null && <PapelizSyncFailureLine>{manageFailureWords}</PapelizSyncFailureLine>}
+    </div>
+  )
+}
+
+// The open vault's Encryption switch: Standard and End-to-End side by side on a round gray track, the vault's own in
+// solid blue. Choosing the other opens the change, so the switch moves only once the change is done.
+function PapelizSyncVaultEncryptionKindSwitch({
+  chosenSyncVaultEncryptionKind,
+  isEncryptionKindSwitchDisabled,
+  onOtherEncryptionKindChoose,
+}: {
+  chosenSyncVaultEncryptionKind: PapelizSyncVaultEncryptionKind
+  isEncryptionKindSwitchDisabled: boolean
+  onOtherEncryptionKindChoose: () => void
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={papelizSyncVaultEncryptionRowWords.encryptionKindSwitchLabel}
+      aria-disabled={isEncryptionKindSwitchDisabled || undefined}
+      className={joinPapelizClassNames('flex gap-0.5 rounded-full border border-papeliz-line bg-papeliz-surface-gray p-0.5', isEncryptionKindSwitchDisabled && 'opacity-60')}
+    >
+      {(['standard', 'end-to-end'] as const).map((syncVaultEncryptionKind) => {
+        const isEncryptionKindChosen = syncVaultEncryptionKind === chosenSyncVaultEncryptionKind
+        return (
+          <button
+            key={syncVaultEncryptionKind}
+            type="button"
+            role="radio"
+            aria-checked={isEncryptionKindChosen}
+            disabled={isEncryptionKindSwitchDisabled}
+            onClick={() => {
+              if (!isEncryptionKindChosen) onOtherEncryptionKindChoose()
+            }}
+            className={joinPapelizClassNames(
+              'flex-1 rounded-full px-2.5 py-[5px] text-[12px] whitespace-nowrap transition-colors',
+              isEncryptionKindChosen ? 'bg-papeliz-blue font-semibold text-white' : 'font-medium text-papeliz-ink-muted enabled:hover:text-papeliz-ink',
+            )}
+          >
+            {papelizSyncVaultEncryptionKindDisplayNames[syncVaultEncryptionKind]}
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -239,7 +283,6 @@ function PapelizSyncOnState({
 }) {
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
   const [syncPageActionFailureWords, setSyncPageActionFailureWords] = useState<string | null>(null)
-  const [isVaultSwitchBusy, setIsVaultSwitchBusy] = useState(false)
   const [accountVaultsOutcome, setAccountVaultsOutcome] = useState<PapelizSyncActionOutcome<PapelizSyncAccountVaultReading[]> | null>(null)
   const [accountVaultDialogRequest, setAccountVaultDialogRequest] = useState<PapelizSyncAccountVaultDialogRequest | null>(null)
   // Free Up Space starts on the open vault's, or on the vault whose Version History opened it. Opened from Version
@@ -279,10 +322,6 @@ function PapelizSyncOnState({
     }
   }, [papelizSyncEngine, openVaultSyncedVaultId, linkedSyncVaultIdsText, isOpenVaultTransferUnderway, accountVaultsReadCount])
 
-  const openAccountVault =
-    accountVaultsOutcome?.syncActionOutcome === 'done' && openVaultSyncedVaultId !== null
-      ? accountVaultsOutcome.syncActionDoneValue.find((accountVault) => accountVault.papelizSyncVaultId === openVaultSyncedVaultId)
-      : undefined
   const syncVisiblePlanLimits = syncAccount.syncVisiblePlanLimits
   // From the account's storage numbers, so it stays up after a delete lands at full storage.
   const isOverStorage = usePapelizSyncOverStorageNoticeShown(papelizSyncEngine, syncAccount, syncEngineSnapshot.syncLocalVaults)
@@ -305,22 +344,34 @@ function PapelizSyncOnState({
   const reportSyncPageActionOutcome = (syncPageActionOutcome: PapelizSyncActionOutcome<unknown>) =>
     setSyncPageActionFailureWords(syncPageActionOutcome.syncActionOutcome === 'failed' ? describePapelizSyncActionFailureNow(syncPageActionOutcome) : null)
 
-  // On opens Turn on Sync, which asks Standard or End-to-end; off stops syncing it on this device.
-  const toggleOpenVaultSync = async () => {
-    if (openVault === null || openVaultEncryptedOnDiskLine !== null) return
+  // A vault that doesn't sync yet: its switch opens Turn on Sync, which asks Standard or End-to-End. A synced vault has
+  // no switch: it stops syncing by Remove from Sync, in its ⋯ menu under Synced Vaults.
+  const turnOpenVaultSyncOn = () => {
+    if (openVault === null || openVaultEncryptedOnDiskLine !== null || openVaultSyncReading !== undefined) return
     setSyncPageActionFailureWords(null)
-    if (openVaultSyncReading === undefined) {
-      openPapelizSyncSetUpDialog({ syncSetUpDialogKind: 'turn-on-vault-sync' })
-      return
-    }
-    setIsVaultSwitchBusy(true)
-    const vaultSwitchOutcome = await papelizSyncEngine.turnSyncOffForVault(openVault.papelizVaultId)
-    setIsVaultSwitchBusy(false)
-    reportSyncPageActionOutcome(vaultSwitchOutcome)
+    openPapelizSyncSetUpDialog({ syncSetUpDialogKind: 'turn-on-vault-sync' })
   }
   const isOpenVaultLockedHere = openVaultSyncReading?.syncVaultLockState === 'locked'
   // Switching encryption waits until this vault is up to date here (a read-only account can't switch at all).
   const isOpenVaultEncryptionChangeWaiting = openVaultSyncReading !== undefined && openVaultSyncReading.syncVaultStatus.syncStatusKind !== 'synced' && !isReadOnly
+  // The open vault's encryption change, from its Encryption switch or Change Encryption… in its Manage menu. It deletes
+  // the synced copy and uploads this device's notes again, so a read-only or paused account can't change it.
+  const canOpenVaultEncryptionChange = openVaultSyncReading !== undefined && openVault !== null && !isReadOnly && !syncAccount.isSyncAccountPaused
+  // Until this vault is up to date here, the dialog that says it must sync first opens instead.
+  const openOpenVaultEncryptionChange = () => {
+    if (!canOpenVaultEncryptionChange || openVault === null || openVaultSyncReading === undefined) return
+    if (isOpenVaultEncryptionChangeWaiting) {
+      setIsChangeEncryptionWaitsDialogOpen(true)
+      return
+    }
+    openPapelizSyncSetUpDialog({
+      syncSetUpDialogKind: 'change-vault-encryption',
+      papelizVaultId: openVault.papelizVaultId,
+      papelizSyncVaultId: openVaultSyncReading.papelizSyncVaultId,
+      syncVaultName: openVault.papelizVaultDisplayName,
+      currentSyncVaultEncryptionKind: openVaultSyncReading.syncVaultEncryptionKind,
+    })
+  }
   // Deleting old versions is a change to the synced copy, so a read-only or paused account can't.
   const accountVaultsForFreeUpSpace = accountVaultsOutcome?.syncActionOutcome === 'done' ? accountVaultsOutcome.syncActionDoneValue : []
   const isFreeUpSpaceOffered = !isReadOnly && !syncAccount.isSyncAccountPaused && accountVaultsForFreeUpSpace.length > 0
@@ -347,8 +398,9 @@ function PapelizSyncOnState({
     !syncEngineSnapshot.isSyncPausedOnThisDevice &&
     (openVaultStatusKind === 'synced' || openVaultStatusKind === 'syncing' || openVaultStatusKind === 'to-settle' || openVaultStatusKind === 'waiting')
   const isSyncNowWaiting = !canSyncedCopyChange || isOpenVaultTransferUnderway
-  // A titled notice's title says what the status line would, so the status line steps aside for it: storage full,
-  // paused here, a failed payment, an ended plan, a vault locked here and files missing here.
+  // A titled notice's title says what the open vault's status row would, so the row steps aside for it, and the box starts
+  // with Encryption: storage full, paused here, a failed payment, an ended plan, a vault locked here and files missing
+  // here.
   const isStorageFullNoticeShown = isOverStorage && !isReadOnly
   const isPausedNoticeShown = syncEngineSnapshot.isSyncPausedOnThisDevice
   const isPaymentFailedNoticeShown = syncAccount.syncSubscriptionState === 'payment-past-due'
@@ -358,39 +410,6 @@ function PapelizSyncOnState({
 
   return (
     <div>
-      {openVaultStatusDescription !== null && OpenVaultStatusIcon !== null && openVault !== null && !isStatusLineSteppedAside ? (
-        // The status on the left, its time under it once synced, and Sync Now on the right where it can run.
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-          <div className="min-w-0 flex-1" title={openVaultStatusDescription.syncStatusTitle}>
-            <p className="flex items-center gap-1.5 text-[12.5px]">
-              <OpenVaultStatusIcon
-                className={joinPapelizClassNames(
-                  'size-4 flex-none',
-                  openVaultStatusDescription.syncStatusIconKind === 'synced' ? 'text-papeliz-ok' : openVaultStatusDescription.isSyncStatusAttention ? 'text-papeliz-warning-ink' : 'text-papeliz-ink-muted',
-                  openVaultStatusDescription.syncStatusIconKind === 'syncing' && 'animate-spin [animation-duration:2s]',
-                )}
-                aria-hidden="true"
-              />
-              <span className="font-semibold">{openVaultStatusDescription.syncStatusIconKind === 'synced' ? 'Up to date' : openVaultStatusDescription.syncStatusWord}</span>
-            </p>
-            {openVaultSyncReading?.syncVaultStatus.syncStatusKind === 'synced' && openVaultSyncReading.syncVaultStatus.syncLastSyncedAt !== null && (
-              <PapelizSyncPageSmallText className="pl-[22px]">Synced {describePapelizSyncTimeAgo(openVaultSyncReading.syncVaultStatus.syncLastSyncedAt, currentTime)}</PapelizSyncPageSmallText>
-            )}
-          </div>
-          {isSyncNowShown && (
-            <PapelizSyncNowButton
-              papelizVaultDisplayName={openVault.papelizVaultDisplayName}
-              isVaultSyncing={openVaultStatusKind === 'syncing'}
-              isSyncNowDisabled={isSyncNowWaiting}
-              syncNowButtonPlace="sync-page"
-              onSyncNowPress={async () => {
-                const syncNowOutcome = await papelizSyncEngine.syncVaultNow(openVault.papelizVaultId)
-                return syncNowOutcome.syncActionOutcome === 'failed' ? describePapelizSyncActionFailureNow(syncNowOutcome) : null
-              }}
-            />
-          )}
-        </div>
-      ) : null}
 
       {isPaymentFailedNoticeShown && (
         <PapelizSyncPageNotice
@@ -515,7 +534,44 @@ function PapelizSyncOnState({
       )}
 
       <PapelizSyncPageBox className="mt-3">
-        {isOpenVaultSyncable && openVault !== null ? (
+        {openVaultSyncReading !== undefined && openVault !== null ? (
+          // A synced vault: its status first, unless a titled notice above already says it. The status word ("Up to
+          // Date" once synced) over when it last synced, its full words in a tooltip, and Sync Now where a press can
+          // sync, greyed while it waits.
+          !isStatusLineSteppedAside &&
+          openVaultStatusDescription !== null &&
+          OpenVaultStatusIcon !== null && (
+            <PapelizSyncPageRow
+              SyncPageRowIcon={OpenVaultStatusIcon}
+              isSyncPageRowIconSpinning={openVaultStatusDescription.syncStatusIconKind === 'syncing'}
+              isSyncPageRowSpacious
+              syncPageRowTitle={
+                <span title={openVaultStatusDescription.syncStatusTitle}>
+                  {openVaultStatusDescription.syncStatusIconKind === 'synced' ? papelizSyncOpenVaultUpToDateTitle : openVaultStatusDescription.syncStatusWord}
+                </span>
+              }
+              syncPageRowDetail={
+                openVaultSyncReading.syncVaultStatus.syncStatusKind === 'synced' && openVaultSyncReading.syncVaultStatus.syncLastSyncedAt !== null
+                  ? `Synced ${describePapelizSyncTimeAgo(openVaultSyncReading.syncVaultStatus.syncLastSyncedAt, currentTime)}`
+                  : undefined
+              }
+              syncPageRowEnd={
+                isSyncNowShown && (
+                  <PapelizSyncNowButton
+                    papelizVaultDisplayName={openVault.papelizVaultDisplayName}
+                    isVaultSyncing={openVaultStatusKind === 'syncing'}
+                    isSyncNowDisabled={isSyncNowWaiting}
+                    syncNowButtonPlace="vault-status-row"
+                    onSyncNowPress={async () => {
+                      reportSyncPageActionOutcome(await papelizSyncEngine.syncVaultNow(openVault.papelizVaultId))
+                      return null
+                    }}
+                  />
+                )
+              }
+            />
+          )
+        ) : isOpenVaultSyncable && openVault !== null ? (
           <PapelizSyncPageRow
             SyncPageRowIcon={FolderOpen}
             syncPageRowTitle="Sync this vault"
@@ -526,21 +582,15 @@ function PapelizSyncOnState({
                   <span className="block">{openVaultEncryptedOnDiskLine}</span>
                 </>
               ) : (
-                [
-                  openVault.papelizVaultDisplayName,
-                  openVaultSyncReading === undefined ? null : papelizSyncVaultEncryptionKindDisplayNames[openVaultSyncReading.syncVaultEncryptionKind],
-                  openAccountVault === undefined ? null : describePapelizSyncFileCount(openAccountVault.syncVaultFileCount),
-                ]
-                  .filter((syncPageRowDetailPart) => syncPageRowDetailPart !== null)
-                  .join(' · ')
+                openVault.papelizVaultDisplayName
               )
             }
             syncPageRowEnd={
               <PapelizSyncSwitch
                 syncSwitchLabel={`Sync “${openVault.papelizVaultDisplayName}”`}
-                isSyncSwitchOn={openVaultSyncReading !== undefined}
-                isSyncSwitchDisabled={isVaultSwitchBusy || openVaultEncryptedOnDiskLine !== null || (isReadOnly && openVaultSyncReading === undefined)}
-                onSyncSwitchToggle={() => void toggleOpenVaultSync()}
+                isSyncSwitchOn={false}
+                isSyncSwitchDisabled={openVaultEncryptedOnDiskLine !== null || isReadOnly}
+                onSyncSwitchToggle={turnOpenVaultSyncOn}
               />
             }
           />
@@ -552,12 +602,20 @@ function PapelizSyncOnState({
           />
         )}
         {openVaultSyncReading !== undefined && (
-          // Which encryption the open vault uses, and nothing to press: switching it is rare and uploads the vault
-          // again, so it is Change Encryption… in the vault's Manage menu under Synced Vaults.
+          // What encryption is for, then the switch that says which one the vault uses. Choosing the other opens the same
+          // change as Change Encryption… in the vault's Manage menu under Synced Vaults.
           <PapelizSyncPageRow
             SyncPageRowIcon={openVaultSyncReading.syncVaultEncryptionKind === 'end-to-end' ? Lock : ShieldCheck}
+            isSyncPageRowSpacious
             syncPageRowTitle={papelizSyncVaultEncryptionRowWords.encryptionRowTitle}
-            syncPageRowDetail={papelizSyncVaultEncryptionRowWords.encryptionKindUsesLines[openVaultSyncReading.syncVaultEncryptionKind]}
+            syncPageRowDetail={papelizSyncVaultEncryptionRowWords.encryptionRowDetail}
+            syncPageRowBelow={
+              <PapelizSyncVaultEncryptionKindSwitch
+                chosenSyncVaultEncryptionKind={openVaultSyncReading.syncVaultEncryptionKind}
+                isEncryptionKindSwitchDisabled={!canOpenVaultEncryptionChange}
+                onOtherEncryptionKindChoose={openOpenVaultEncryptionChange}
+              />
+            }
           />
         )}
         {openVaultSyncReading !== undefined && openVault !== null && (
@@ -565,6 +623,7 @@ function PapelizSyncOnState({
             papelizVaultDisplayName={openVault.papelizVaultDisplayName}
             syncVaultSyncMode={openVaultSyncReading.syncVaultSyncMode}
             isSyncModeRowDisabled={isReadOnly}
+            isSyncModeRowSpacious
             onSyncVaultSyncModeChoose={async (chosenSyncVaultSyncMode) => {
               const syncModeOutcome = await papelizSyncEngine.setSyncVaultSyncMode(openVault.papelizVaultId, chosenSyncVaultSyncMode)
               return syncModeOutcome.syncActionOutcome === 'failed' ? describePapelizSyncActionFailureNow(syncModeOutcome) : null
@@ -598,25 +657,9 @@ function PapelizSyncOnState({
         onAccountVaultDialogRequest={setAccountVaultDialogRequest}
         onAccountVaultHistoryOpen={(accountVault) => setVaultHistoryPapelizSyncVaultId(accountVault.papelizSyncVaultId)}
         openVaultEncryptionChange={
-          // Change Encryption… for the open vault only: it deletes the synced copy and uploads this device's notes
-          // again, so it waits until this device is up to date, and a read-only or paused account can't change it.
-          openVaultSyncReading !== undefined && openVault !== null && !isReadOnly && !syncAccount.isSyncAccountPaused
-            ? {
-                papelizSyncVaultId: openVaultSyncReading.papelizSyncVaultId,
-                onOpenVaultEncryptionChangeOpen: () => {
-                  if (isOpenVaultEncryptionChangeWaiting) {
-                    setIsChangeEncryptionWaitsDialogOpen(true)
-                    return
-                  }
-                  openPapelizSyncSetUpDialog({
-                    syncSetUpDialogKind: 'change-vault-encryption',
-                    papelizVaultId: openVault.papelizVaultId,
-                    papelizSyncVaultId: openVaultSyncReading.papelizSyncVaultId,
-                    syncVaultName: openVault.papelizVaultDisplayName,
-                    currentSyncVaultEncryptionKind: openVaultSyncReading.syncVaultEncryptionKind,
-                  })
-                },
-              }
+          // Change Encryption… for the open vault only, as its Encryption switch.
+          canOpenVaultEncryptionChange && openVaultSyncReading !== undefined
+            ? { papelizSyncVaultId: openVaultSyncReading.papelizSyncVaultId, onOpenVaultEncryptionChangeOpen: openOpenVaultEncryptionChange }
             : null
         }
       />

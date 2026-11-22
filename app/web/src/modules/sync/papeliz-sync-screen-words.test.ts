@@ -63,6 +63,7 @@ import {
   papelizSyncPauseOnThisDeviceConfirmWords,
   papelizSyncPauseOnThisDeviceWords,
   papelizSyncPausedNoticeWords,
+  papelizSyncOpenVaultUpToDateTitle,
   papelizSyncVaultEncryptionRowWords,
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncVaultEncryptionKindReaderLines,
@@ -119,7 +120,12 @@ describe('encryption, vault by vault', () => {
 
   it('says on the Sync page only which encryption the open vault uses', () => {
     expect(papelizSyncVaultEncryptionRowWords.encryptionRowTitle).toBe('Encryption')
-    expect(papelizSyncVaultEncryptionRowWords.encryptionKindUsesLines).toEqual({ standard: 'Uses Standard Encryption', 'end-to-end': 'Uses End-to-End Encryption' })
+    expect(papelizSyncVaultEncryptionRowWords).toEqual({
+      encryptionRowTitle: 'Encryption',
+      encryptionRowDetail: 'Protect your vault with your preferred encryption method.',
+      encryptionKindSwitchLabel: 'Encryption',
+    })
+    expect(papelizSyncOpenVaultUpToDateTitle).toBe('Up to Date')
   })
 
   it('names the one Pause/Resume button, its confirm, and the paused notice', () => {
@@ -522,7 +528,7 @@ function exampleVaultHistoryVersion(syncVaultVersionSavedAt: number, vaultHistor
 function listEverySyncHistoryAndModeSentence(): string[] {
   const exampleVersion = exampleVaultHistoryVersion(packSyncTestCurrentTime - 2 * testDayMilliseconds)
   return [
-    ...Object.values(papelizSyncVaultSyncModeWords).flatMap((syncModeWord) => (typeof syncModeWord === 'string' ? [syncModeWord] : Object.values(syncModeWord))),
+    ...Object.values(papelizSyncVaultSyncModeWords),
     papelizSyncSyncingSoonWord,
     papelizSyncSyncingSoonTitle,
     describePapelizSyncWaitingForSyncNowWord(3),
@@ -542,10 +548,9 @@ function listEverySyncHistoryAndModeSentence(): string[] {
 }
 
 describe('Sync mode and Sync Now', () => {
-  it('names the switch Sync Automatically, and says when each mode syncs', () => {
+  it('names the switch Sync Automatically, with one line for both modes, since the switch says which is on', () => {
     expect(papelizSyncVaultSyncModeWords.syncModeSwitchTitle).toBe('Sync Automatically')
-    expect(papelizSyncVaultSyncModeWords.syncModeDetailLines.automatic).toContain('when you leave a note or close Papeliz')
-    expect(papelizSyncVaultSyncModeWords.syncModeDetailLines['when-pressed']).toMatch(/^Only when you press Sync Now\./)
+    expect(papelizSyncVaultSyncModeWords.syncModeDetail).toBe('Automatically sync your vault as you make changes.')
     expect(papelizSyncVaultSyncModeWords.syncNowButtonLabel).toBe('Sync Now')
   })
 
