@@ -1,4 +1,4 @@
-import { CalendarClock, Check, CirclePause, CloudAlert, CloudOff, Eraser, FileSearch, FolderOpen, Lock, LockOpen, Play, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { BrushCleaning, CalendarClock, Check, CirclePause, CloudAlert, CloudOff, FileSearch, FolderOpen, Lock, LockOpen, Play, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
@@ -316,7 +316,7 @@ function PapelizSyncOnState({
   // Outlined under the storage-full notice's See Plans; in the foot row beside Pause Sync. Full width either way.
   const freeUpSpaceButton = (freeUpSpaceButtonVariant: 'outline' | 'line') => (
     <PapelizPillButton pillButtonVariant={freeUpSpaceButtonVariant} pillButtonSize="small" className="w-full" onClick={() => openFreeUpSpaceDialog(openVaultSyncedVaultId)}>
-      <Eraser className="size-3.5" aria-hidden="true" />
+      <BrushCleaning className="size-3.5" aria-hidden="true" />
       Free Up Space
     </PapelizPillButton>
   )
