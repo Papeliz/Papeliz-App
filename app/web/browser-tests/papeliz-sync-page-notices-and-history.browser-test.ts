@@ -41,7 +41,7 @@ test('the Sync page’s Storage, and Free Up Space from Version History going ba
   await expect(page.getByRole('button', { name: 'Sync “Field Notes” now' }).last()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Pause Sync', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Free Up Space', exact: true })).toBeVisible()
-  await expect(page.getByText(/^Stored in /)).toBeVisible()
+  await expect(page.getByText(/^Stored in /)).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Old Versions', exact: true })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Manage “Field Notes”' }).click()
@@ -69,7 +69,7 @@ test('a note’s Version History opens from its ⋯ menu in the file explorer, w
 test('one button pauses and resumes Sync here, each after a confirm whose Cancel and Esc change nothing', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'on')
   const pauseButton = page.getByRole('button', { name: 'Pause Sync', exact: true })
-  await expect(pauseButton).toHaveClass(/bg-papeliz-diff-removed-ink/)
+  await expect(pauseButton).toHaveClass(/(^|\s)bg-papeliz-diff-removed(\s|$)/)
   // Pressing asks first; Cancel leaves Sync as it was.
   await pauseButton.click()
   const pauseConfirm = page.getByRole('dialog', { name: 'Pause Sync on This Device?' })

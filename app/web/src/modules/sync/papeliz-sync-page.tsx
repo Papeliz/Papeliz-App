@@ -56,7 +56,6 @@ import {
   papelizSyncEndedPlanNoticeTitle,
   papelizSyncStorageFullNoticeWords,
   readPapelizSyncDeletedCopyAt,
-  describePapelizSyncStoragePlaceLine,
   describePapelizSyncTimeAgo,
   describePapelizSyncVaultHistoryDeletion,
   formatPapelizSyncByteSize,
@@ -80,8 +79,8 @@ import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-syn
 // Plan. Settings: signed out, Sign In; signed in on Free or a plan, the open vault's status with Sync
 // Now, this vault's switch (turning it on opens Turn on Sync, which asks Standard or End-to-end) and
 // whether it syncs automatically, which encryption it uses, the synced vaults with their kinds, Version History and
-// Change Encryption, what syncs, storage with Free Up Space beside its numbers and where it's stored, then one
-// button that pauses or resumes Sync on this device, after a confirm. Notices say what to do when storage is full
+// Change Encryption, what syncs, storage with Free Up Space and one button that pauses or resumes Sync on this
+// device, after a confirm, sharing a row. Notices say what to do when storage is full
 // (See Plans, then Free Up Space), a payment failed, the subscription ended (See Plans), Sync is paused here or an
 // End-to-end vault is locked here, with an ended plan's dates (read-only until a day, kept until another, then
 // deleted, and once deleted, the day it was). A note's own Version History opens from its menu in the
@@ -95,10 +94,10 @@ import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-syn
 // green. Both read at 4.5:1 or more; full width.
 const papelizSyncGoActionButtonClassName =
   'w-full border-[color-mix(in_srgb,var(--color-papeliz-ok)_70%,var(--color-papeliz-ink))] bg-[color-mix(in_srgb,var(--color-papeliz-ok)_85%,var(--color-papeliz-ink))] text-papeliz-surface'
-// The foot's Pause Sync: solid red, its words in the surface colour, so pausing reads as a stop: white on red in light,
-// dark words on a bright red in dark (7.0:1 and 8.2:1). Resume Sync takes the solid green above.
+// The foot's Pause Sync: soft red, its words and edge red, so pausing reads as a stop; Resume Sync takes the green
+// above. Both read at 4.5:1 or more in both themes.
 const papelizSyncPauseActionButtonClassName =
-  'w-full border-[color-mix(in_srgb,var(--color-papeliz-diff-removed-ink)_72%,black)] bg-papeliz-diff-removed-ink text-papeliz-surface'
+  'w-full border-[color-mix(in_srgb,var(--color-papeliz-diff-removed-ink)_45%,var(--color-papeliz-surface))] bg-papeliz-diff-removed text-papeliz-diff-removed-ink'
 
 function PapelizSyncManageSubscriptionButton({
   papelizSyncEngine,
@@ -312,9 +311,9 @@ function PapelizSyncOnState({
     setVaultHistoryFreeUpSpaceOutcome(null)
     setFreeUpSpaceDialogRequest({ initialPapelizSyncVaultId, isOpenedFromVaultHistory })
   }
-  // Outlined under the storage-full notice's See Plans, full width; beside Storage's numbers, its own width.
-  const freeUpSpaceButton = (freeUpSpaceButtonVariant: 'outline' | 'line', freeUpSpaceButtonWidthClassName = 'w-full') => (
-    <PapelizPillButton pillButtonVariant={freeUpSpaceButtonVariant} pillButtonSize="small" className={freeUpSpaceButtonWidthClassName} onClick={() => openFreeUpSpaceDialog(openVaultSyncedVaultId)}>
+  // Outlined under the storage-full notice's See Plans; in the foot row beside Pause Sync. Full width either way.
+  const freeUpSpaceButton = (freeUpSpaceButtonVariant: 'outline' | 'line') => (
+    <PapelizPillButton pillButtonVariant={freeUpSpaceButtonVariant} pillButtonSize="small" className="w-full" onClick={() => openFreeUpSpaceDialog(openVaultSyncedVaultId)}>
       <Eraser className="size-3.5" aria-hidden="true" />
       Free Up Space
     </PapelizPillButton>
@@ -620,29 +619,27 @@ function PapelizSyncOnState({
         <>
           <PapelizSyncPageLabel>Storage</PapelizSyncPageLabel>
           <PapelizSyncProgressBar syncProgressLabel="Storage used" syncProgressFraction={syncAccount.syncStorageUsedByteLength / syncVisiblePlanLimits.syncStorageByteLimit} />
-          {/* The numbers, with Free Up Space at their right, its own width. */}
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-            <PapelizSyncPageSmallText>
-              {formatPapelizSyncByteSize(syncAccount.syncStorageUsedByteLength)} of {formatPapelizSyncByteSize(syncVisiblePlanLimits.syncStorageByteLimit)}
-            </PapelizSyncPageSmallText>
-            {isFreeUpSpaceOffered && freeUpSpaceButton('line', 'flex-none')}
-          </div>
+          <PapelizSyncPageSmallText className="mt-1">
+            {formatPapelizSyncByteSize(syncAccount.syncStorageUsedByteLength)} of {formatPapelizSyncByteSize(syncVisiblePlanLimits.syncStorageByteLimit)}
+          </PapelizSyncPageSmallText>
         </>
       )}
-      {/* Where the synced copy is stored: a detail, so it sits here rather than under the status. */}
-      <PapelizSyncPageSmallText className="mt-1">{describePapelizSyncStoragePlaceLine(syncAccount.papelizSyncStoragePlace)}</PapelizSyncPageSmallText>
-      {/* One button that pauses Sync on this device while it syncs (in red) and resumes it while paused (in green), on
-          a row of its own; it asks first. */}
-      <PapelizPillButton
-        pillButtonVariant="primary"
-        pillButtonSize="small"
-        className={joinPapelizClassNames('mt-3', syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncGoActionButtonClassName : papelizSyncPauseActionButtonClassName)}
-        title={syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncPauseOnThisDeviceWords.resumeButtonTitle : papelizSyncPauseOnThisDeviceWords.pauseButtonTitle}
-        onClick={() => setSyncPauseConfirmRequest({ isSyncResumeAsked: syncEngineSnapshot.isSyncPausedOnThisDevice })}
-      >
-        {syncEngineSnapshot.isSyncPausedOnThisDevice ? <Play className="size-3.5" aria-hidden="true" /> : <CirclePause className="size-3.5" aria-hidden="true" />}
-        {syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncPauseOnThisDeviceWords.resumeButtonLabel : papelizSyncPauseOnThisDeviceWords.pauseButtonLabel}
-      </PapelizPillButton>
+      {/* Free Up Space (with storage shown) and the one button that pauses Sync on this device while it syncs (in red)
+          and resumes it while paused (in green), sharing one row half each; alone, that button fills the row. It asks
+          first. */}
+      <div className={joinPapelizClassNames(syncVisiblePlanLimits === null ? 'mt-3' : 'mt-2', 'grid auto-cols-fr grid-flow-col gap-1.5')}>
+        {syncVisiblePlanLimits !== null && isFreeUpSpaceOffered && freeUpSpaceButton('line')}
+        <PapelizPillButton
+          pillButtonVariant="primary"
+          pillButtonSize="small"
+          className={syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncGoActionButtonClassName : papelizSyncPauseActionButtonClassName}
+          title={syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncPauseOnThisDeviceWords.resumeButtonTitle : papelizSyncPauseOnThisDeviceWords.pauseButtonTitle}
+          onClick={() => setSyncPauseConfirmRequest({ isSyncResumeAsked: syncEngineSnapshot.isSyncPausedOnThisDevice })}
+        >
+          {syncEngineSnapshot.isSyncPausedOnThisDevice ? <Play className="size-3.5" aria-hidden="true" /> : <CirclePause className="size-3.5" aria-hidden="true" />}
+          {syncEngineSnapshot.isSyncPausedOnThisDevice ? papelizSyncPauseOnThisDeviceWords.resumeButtonLabel : papelizSyncPauseOnThisDeviceWords.pauseButtonLabel}
+        </PapelizPillButton>
+      </div>
       {syncPauseConfirmRequest !== null && (
         <PapelizSyncPauseOnThisDeviceDialog
           isSyncResumeAsked={syncPauseConfirmRequest.isSyncResumeAsked}
