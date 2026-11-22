@@ -20,6 +20,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 //   it; paused is red with a title and a thin line under it, no button and no status line above it, and the status
 //   bar reads Sync Paused; an ended or held plan, a vault locked here and files missing here each have a title with
 //   its icon and a thin line under it, then one sentence, and no status line above;
+// - notes in conflict are red, with a title and a thin line under it, how many, and a full-width Review that opens the
+//   first, with no To Settle box and no status line above, and the status bar reads "Sync: 1 to resolve";
 // - a clash and Version History put Not Now or Close at the left edge, outlined, and the action at the right;
 // - Unlock fills the locked notice's row in green.
 
@@ -270,6 +272,42 @@ test('missing files say so as a title, then how many, and Review Missing Files�
   await expect(missingFilesNotice).toContainText(/\d[\d,]* synced files? from this vault (is|are) missing on this device but remains? safely stored in Sync\./)
   await expectTitledNoticeWithNoStatusLine(page, missingFilesNotice)
   await expect(missingFilesNotice.getByRole('button', { name: 'Review Missing Files…' })).toBeVisible()
+})
+
+test('notes in conflict are a red titled notice whose Review opens the first, with no status line, and the status bar says how many to resolve', async ({ page }) => {
+  await page.goto('/?papeliz-sync-fake-engine=to-settle')
+  await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ }).click()
+  const newVaultForm = page.getByRole('region', { name: 'New Vault' })
+  await newVaultForm.getByRole('radio', { name: /^Browser Storage/ }).check()
+  await newVaultForm.getByLabel('Vault Name').fill('Field Notes')
+  await newVaultForm.getByRole('button', { name: 'Create Vault' }).click()
+  const clashDialog = page.locator('dialog[open]').filter({ hasText: 'The lines both changed' })
+  await expect(clashDialog).toBeVisible({ timeout: 20_000 })
+  await clashDialog.getByRole('button', { name: 'Not Now' }).click()
+  await expect(clashDialog).toHaveCount(0)
+
+  const statusBarSyncStatus = page.locator('footer').getByRole('button', { name: 'Sync: 1 to resolve. Open Sync settings' })
+  await expect(statusBarSyncStatus).toHaveAttribute('title', '1 note has changes from more than one device that overlap. Open Sync to resolve it.')
+  await statusBarSyncStatus.click()
+  const settingsPanel = page.getByRole('dialog', { name: 'Settings' })
+  const noteConflictsNotice = readSyncPageNotice(page, 'Note Conflicts Detected')
+  await expect(noteConflictsNotice).toHaveText(
+    'Note Conflicts Detected1 note has changes from more than one device that overlap. Review it to choose which version to keep.Review',
+  )
+  await expect(noteConflictsNotice).toHaveClass(/bg-papeliz-diff-removed/)
+  await expectTitledNoticeWithNoStatusLine(page, noteConflictsNotice)
+  await expect(settingsPanel.getByText('Sync: 1 to resolve', { exact: true })).toHaveCount(0)
+  await expect(settingsPanel.getByRole('button', { name: 'Sync Now', exact: true })).toHaveCount(0)
+  await expect(settingsPanel.getByText('To Settle', { exact: true })).toHaveCount(0)
+  await expect(settingsPanel.getByRole('button', { name: 'Settle', exact: true })).toHaveCount(0)
+
+  // Review fills the notice's width, inside its padding.
+  const reviewButton = noteConflictsNotice.getByRole('button', { name: 'Review', exact: true })
+  const noticeBox = await noteConflictsNotice.boundingBox()
+  const reviewButtonBox = await reviewButton.boundingBox()
+  expect((noticeBox?.width ?? 0) - (reviewButtonBox?.width ?? 0)).toBeLessThan(30)
+  await reviewButton.click()
+  await expect(clashDialog).toBeVisible()
 })
 
 test('the locked notice’s Unlock fills its row in the green, with its open lock', async ({ page }) => {

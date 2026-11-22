@@ -1,4 +1,4 @@
-import { BrushCleaning, CalendarClock, Check, CirclePause, CloudOff, CreditCard, FileQuestionMark, FileSearch, FolderOpen, Gem, Lock, LockOpen, Play, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { BrushCleaning, CalendarClock, Check, CirclePause, CloudOff, CreditCard, FileQuestionMark, FileSearch, FolderOpen, Gem, GitMerge, Lock, LockOpen, Play, ShieldCheck, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
@@ -52,11 +52,13 @@ import {
   describePapelizSyncDeletedCopyLineDetail,
   describePapelizSyncEndedPlanNoticeDetail,
   describePapelizSyncMissingFilesNotice,
+  describePapelizSyncNoteConflictsNotice,
   describePapelizSyncStatusForStatusBar,
   papelizSyncDeletedCopyLineTitle,
   papelizSyncEndedPlanNoticeTitle,
   papelizSyncLockedNoticeWords,
   papelizSyncMissingFilesNoticeTitle,
+  papelizSyncNoteConflictsNoticeWords,
   papelizSyncPaymentFailedNoticeWords,
   papelizSyncSignedOutLine,
   papelizSyncStorageFullNoticeWords,
@@ -75,7 +77,6 @@ import { PapelizSyncPauseOnThisDeviceDialog } from './papeliz-sync-pause-on-this
 import { papelizSyncStatusIcons } from './papeliz-sync-status-icons'
 import { PapelizSyncSyncedVaultsSection, type PapelizSyncAccountVaultDialogRequest } from './papeliz-sync-synced-vaults-section'
 import { usePapelizSyncClockTime } from './papeliz-sync-clock'
-import { getVaultNoteTitle } from '../vault/papeliz-vault-relative-paths'
 import { usePapelizSyncSettingsGearRequestStore } from './papeliz-sync-settings-gear-request-store'
 import { PapelizSyncVaultHistoryDialog } from './papeliz-sync-vault-history-dialog'
 import { PapelizSyncVaultHistoryFreeUpSpaceDialog } from './papeliz-sync-vault-history-free-up-space-dialog'
@@ -399,14 +400,18 @@ function PapelizSyncOnState({
     (openVaultStatusKind === 'synced' || openVaultStatusKind === 'syncing' || openVaultStatusKind === 'to-settle' || openVaultStatusKind === 'waiting')
   const isSyncNowWaiting = !canSyncedCopyChange || isOpenVaultTransferUnderway
   // A titled notice's title says what the open vault's status row would, so the row steps aside for it, and the box starts
-  // with Encryption: storage full, paused here, a failed payment, an ended plan, a vault locked here and files missing
-  // here.
+  // with Encryption: storage full, paused here, a failed payment, an ended plan, a vault locked here, files missing here
+  // and notes in conflict.
   const isStorageFullNoticeShown = isOverStorage && !isReadOnly
   const isPausedNoticeShown = syncEngineSnapshot.isSyncPausedOnThisDevice
   const isPaymentFailedNoticeShown = syncAccount.syncSubscriptionState === 'payment-past-due'
   const isLockedNoticeShown = isOpenVaultLockedHere && openVaultSyncReading !== undefined && openVault !== null
   const isFilesMissingNoticeShown = openVaultStatusKind === 'files-missing' && openVault !== null
-  const isStatusLineSteppedAside = isStorageFullNoticeShown || isPausedNoticeShown || isPaymentFailedNoticeShown || isReadOnly || isLockedNoticeShown || isFilesMissingNoticeShown
+  // The notice's Review opens the first note in conflict.
+  const firstOpenVaultClash = openVaultClashes.at(0)
+  const isNoteConflictsNoticeShown = firstOpenVaultClash !== undefined
+  const isStatusLineSteppedAside =
+    isStorageFullNoticeShown || isPausedNoticeShown || isPaymentFailedNoticeShown || isReadOnly || isLockedNoticeShown || isFilesMissingNoticeShown || isNoteConflictsNoticeShown
 
   return (
     <div>
@@ -512,25 +517,21 @@ function PapelizSyncOnState({
         </PapelizSyncPageNotice>
       )}
 
-      {openVaultClashes.length > 0 && (
-        <>
-          <PapelizSyncPageLabel>To Settle</PapelizSyncPageLabel>
-          <PapelizSyncPageBox>
-            {openVaultClashes.map((syncNoteClash) => (
-              <PapelizSyncPageRow
-                key={syncNoteClash.papelizSyncClashId}
-                SyncPageRowIcon={TriangleAlert}
-                syncPageRowTitle={getVaultNoteTitle(syncNoteClash.vaultNoteRelativePath)}
-                syncPageRowDetail={`Changed on ${syncNoteClash.otherSyncDeviceName ?? 'another device'} too, in the same lines`}
-                syncPageRowEnd={
-                  <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" onClick={() => showPapelizSyncNoteClash(syncNoteClash.papelizSyncClashId)}>
-                    Settle
-                  </PapelizPillButton>
-                }
-              />
-            ))}
-          </PapelizSyncPageBox>
-        </>
+      {/* Notes in conflict: how many, and Review, which opens the first. */}
+      {firstOpenVaultClash !== undefined && (
+        <PapelizSyncPageNotice
+          syncPageNoticeTone="alert"
+          syncPageNoticeTitle={papelizSyncNoteConflictsNoticeWords.noteConflictsNoticeTitle}
+          SyncPageNoticeTitleIcon={GitMerge}
+          isSyncPageNoticeTitleRuled
+          syncPageNoticeAction={
+            <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" className="w-full" onClick={() => showPapelizSyncNoteClash(firstOpenVaultClash.papelizSyncClashId)}>
+              {papelizSyncNoteConflictsNoticeWords.reviewButtonLabel}
+            </PapelizPillButton>
+          }
+        >
+          {describePapelizSyncNoteConflictsNotice(openVaultClashes.length)}
+        </PapelizSyncPageNotice>
       )}
 
       <PapelizSyncPageBox className="mt-3">

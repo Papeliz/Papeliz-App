@@ -12,6 +12,7 @@ import {
   describePapelizSyncHeldCopyPhrase,
   describePapelizSyncFileCount,
   describePapelizSyncMissingFilesNotice,
+  describePapelizSyncNoteConflictsNotice,
   describePapelizSyncNoteOldVersionDeleteConfirm,
   describePapelizSyncNoteOldVersionDeletion,
   describePapelizSyncNoteVersionDetail,
@@ -51,6 +52,7 @@ import {
   papelizSyncEndedPlanNoticeTitle,
   papelizSyncLockedNoticeWords,
   papelizSyncMissingFilesNoticeTitle,
+  papelizSyncNoteConflictsNoticeWords,
   papelizSyncPaymentFailedNoticeWords,
   papelizSyncForgottenVaultPassphraseWords,
   papelizSyncMissingFilesDialogWords,
@@ -346,7 +348,15 @@ describe('the status bar', () => {
     expect(describeStatus({ syncStatusKind: 'syncing', syncingFileCount: 3 }).syncStatusWord).toBe('Syncing 3…')
     expect(describeStatus({ syncStatusKind: 'offline', syncWaitingFileCount: 2 }).syncStatusWord).toBe('Offline · 2 waiting')
     expect(describeStatus({ syncStatusKind: 'offline', syncWaitingFileCount: 0 }).syncStatusWord).toBe('Offline')
-    expect(describeStatus({ syncStatusKind: 'to-settle', syncClashToSettleCount: 1 })).toMatchObject({ syncStatusWord: 'Sync: 1 to settle', isSyncStatusAttention: true })
+    expect(describeStatus({ syncStatusKind: 'to-settle', syncClashToSettleCount: 1 })).toMatchObject({
+      syncStatusWord: 'Sync: 1 to resolve',
+      syncStatusTitle: '1 note has changes from more than one device that overlap. Open Sync to resolve it.',
+      isSyncStatusAttention: true,
+    })
+    expect(describeStatus({ syncStatusKind: 'to-settle', syncClashToSettleCount: 3 })).toMatchObject({
+      syncStatusWord: 'Sync: 3 to resolve',
+      syncStatusTitle: '3 notes have changes from more than one device that overlap. Open Sync to resolve them.',
+    })
     expect(describeStatus({ syncStatusKind: 'paused-on-this-device', syncWaitingFileCount: 4 })).toMatchObject({
       syncStatusWord: 'Sync Paused',
       syncStatusTitle: 'Sync is paused on this device. 4 changes won’t sync until you resume syncing.',
@@ -478,6 +488,16 @@ describe('a closed (banned) account', () => {
     expect(
       describePapelizSyncActionFailure({ syncActionOutcome: 'failed', syncActionFailureKind: 'subscription-required', syncActionFailureMessage: 'no plan', syncRetryAt: null }, testCurrentTime),
     ).toBe('This needs a Sync plan.')
+  })
+})
+
+describe('the note conflicts notice', () => {
+  it('says how many notes overlap, as a title, a count and Review', () => {
+    expect(papelizSyncNoteConflictsNoticeWords.noteConflictsNoticeTitle).toBe('Note Conflicts Detected')
+    expect(papelizSyncNoteConflictsNoticeWords.reviewButtonLabel).toBe('Review')
+    expect(describePapelizSyncNoteConflictsNotice(1)).toBe('1 note has changes from more than one device that overlap. Review it to choose which version to keep.')
+    expect(describePapelizSyncNoteConflictsNotice(3)).toBe('3 notes have changes from more than one device that overlap. Review them to choose which version to keep.')
+    expect(describePapelizSyncNoteConflictsNotice(1200)).toMatch(/^1,200 notes have /)
   })
 })
 

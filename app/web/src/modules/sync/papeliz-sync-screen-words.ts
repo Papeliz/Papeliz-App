@@ -758,6 +758,21 @@ export function describePapelizSyncMissingFilesNotice(syncMissingFileCount: numb
     : `${countWithNoun(syncMissingFileCount, 'synced file', 'synced files')} from this vault are missing on this device but remain safely stored in Sync.`
 }
 
+// The open vault's notes in conflict: a red notice at the top of the Sync page, with a title line, a thin line, then
+// the count. Review opens them. The status bar's title starts with the same sentence.
+export const papelizSyncNoteConflictsNoticeWords = {
+  noteConflictsNoticeTitle: 'Note Conflicts Detected',
+  reviewButtonLabel: 'Review',
+} as const
+
+function describePapelizSyncNoteConflictsOverlap(syncNoteConflictCount: number): string {
+  return `${countWithNoun(syncNoteConflictCount, 'note has', 'notes have')} changes from more than one device that overlap.`
+}
+
+export function describePapelizSyncNoteConflictsNotice(syncNoteConflictCount: number): string {
+  return `${describePapelizSyncNoteConflictsOverlap(syncNoteConflictCount)} Review ${syncNoteConflictCount === 1 ? 'it' : 'them'} to choose which version to keep.`
+}
+
 export function titlePapelizSyncMissingFilesDeleteConfirm(syncMissingFileCount: number): string {
   return `Delete ${countWithNoun(syncMissingFileCount, 'File', 'Files')} from Sync?`
 }
@@ -840,8 +855,8 @@ export function describePapelizSyncStatusForStatusBar(
     case 'to-settle':
       return {
         syncStatusIconKind: 'attention',
-        syncStatusWord: `Sync: ${syncVaultStatus.syncClashToSettleCount.toLocaleString('en-US')} to settle`,
-        syncStatusTitle: `${countWithNoun(syncVaultStatus.syncClashToSettleCount, 'note was', 'notes were')} changed on two devices in the same lines. Open Sync to settle.`,
+        syncStatusWord: `Sync: ${syncVaultStatus.syncClashToSettleCount.toLocaleString('en-US')} to resolve`,
+        syncStatusTitle: `${describePapelizSyncNoteConflictsOverlap(syncVaultStatus.syncClashToSettleCount)} Open Sync to resolve ${syncVaultStatus.syncClashToSettleCount === 1 ? 'it' : 'them'}.`,
         isSyncStatusAttention: true,
       }
     case 'files-missing':
