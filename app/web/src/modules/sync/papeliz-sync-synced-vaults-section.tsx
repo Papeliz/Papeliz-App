@@ -63,7 +63,6 @@ export const papelizSyncAccountVaultManageWords = {
   versionHistoryMenuItemLabel: 'Version History',
   changePassphraseMenuItemLabel: 'Change Passphrase',
   changeEncryptionMenuItemLabel: 'Change Encryption…',
-  changeEncryptionWaitingDetail: 'Waits until this vault is up to date here',
   removeMenuItemLabel: 'Remove from Sync',
 } as const
 
@@ -114,10 +113,10 @@ function PapelizSyncAccountVaultStateMark({ stateMarkKind }: { stateMarkKind: Pa
   )
 }
 
-// Change Encryption… in the open vault's Manage menu; the page says whether it can open now or waits.
+// Change Encryption… in the open vault's Manage menu: the page opens the change, or, while the vault isn't up to date
+// here, the dialog that says it must sync first.
 export interface PapelizSyncOpenVaultEncryptionChange {
   papelizSyncVaultId: string
-  isOpenVaultEncryptionChangeWaiting: boolean
   onOpenVaultEncryptionChangeOpen: () => void
 }
 
@@ -317,16 +316,13 @@ export function PapelizSyncSyncedVaultsSection({
           },
         ]
       : []),
-    // The open vault's encryption, switched from here: it waits, greyed with a line saying so, until this vault is up
-    // to date here.
+    // The open vault's encryption, switched from here.
     ...(openVaultEncryptionChange !== null && openVaultEncryptionChange.papelizSyncVaultId === accountVault.papelizSyncVaultId
       ? [
           {
             menuItemKey: 'change-encryption',
             menuItemLabel: papelizSyncAccountVaultManageWords.changeEncryptionMenuItemLabel,
             MenuItemIcon: accountVault.syncVaultEncryptionKind === 'end-to-end' ? Lock : ShieldCheck,
-            isMenuItemDisabled: openVaultEncryptionChange.isOpenVaultEncryptionChangeWaiting,
-            ...(openVaultEncryptionChange.isOpenVaultEncryptionChangeWaiting ? { menuItemDetailText: papelizSyncAccountVaultManageWords.changeEncryptionWaitingDetail } : {}),
             onMenuItemSelect: openVaultEncryptionChange.onOpenVaultEncryptionChangeOpen,
           },
         ]

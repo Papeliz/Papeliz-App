@@ -6,6 +6,7 @@ import {
   describePapelizSyncActionFailure,
   describePapelizSyncCopyKeptUntilClause,
   describePapelizSyncDay,
+  describePapelizSyncDayWithFullMonth,
   describePapelizSyncDeletedCopyLineDetail,
   describePapelizSyncEndedPlanNoticeDetail,
   describePapelizSyncHeldCopyPhrase,
@@ -46,7 +47,11 @@ import {
   isPapelizSyncWaitingSyncingSoon,
   papelizSyncAccountBannedWords,
   papelizSyncDeletedCopyLineTitle,
+  papelizSyncChangeEncryptionWaitsWords,
   papelizSyncEndedPlanNoticeTitle,
+  papelizSyncLockedNoticeWords,
+  papelizSyncMissingFilesNoticeTitle,
+  papelizSyncPaymentFailedNoticeWords,
   papelizSyncForgottenVaultPassphraseWords,
   papelizSyncMissingFilesDialogWords,
   papelizSyncNoteOldVersionsWords,
@@ -336,7 +341,10 @@ describe('the status bar', () => {
     expect(describeStatus({ syncStatusKind: 'offline', syncWaitingFileCount: 2 }).syncStatusWord).toBe('Offline · 2 waiting')
     expect(describeStatus({ syncStatusKind: 'offline', syncWaitingFileCount: 0 }).syncStatusWord).toBe('Offline')
     expect(describeStatus({ syncStatusKind: 'to-settle', syncClashToSettleCount: 1 })).toMatchObject({ syncStatusWord: 'Sync: 1 to settle', isSyncStatusAttention: true })
-    expect(describeStatus({ syncStatusKind: 'paused-on-this-device', syncWaitingFileCount: 4 }).syncStatusWord).toBe('Sync Paused')
+    expect(describeStatus({ syncStatusKind: 'paused-on-this-device', syncWaitingFileCount: 4 })).toMatchObject({
+      syncStatusWord: 'Sync Paused',
+      syncStatusTitle: 'Sync is paused on this device. 4 changes won’t sync until you resume syncing.',
+    })
     expect(describeStatus({ syncStatusKind: 'subscription-ended', syncReadOnlyUntil: testCurrentTime + 86_400_000 })).toMatchObject({
       syncStatusWord: 'Sync ended',
       isSyncStatusAttention: true,
@@ -476,7 +484,10 @@ describe('the missing-files dialog', () => {
     expect(papelizSyncMissingFilesDialogWords.downloadAgainChoiceText).toBe('puts them back on this device, from Sync.')
     expect(papelizSyncMissingFilesDialogWords.deletedChoiceText).toBe('removes them from Sync and from your other devices, which move them to their trash.')
     expect(titlePapelizSyncMissingFilesDeleteConfirm(14)).toBe('Delete 14 Files from Sync?')
-    expect(describePapelizSyncMissingFilesNotice(2, 'Field Notes')).toBe('2 synced files are missing from “Field Notes” on this device. They’re still on Sync, and nothing is deleted until you choose.')
+    expect(papelizSyncMissingFilesNoticeTitle).toBe('Missing Files Detected')
+    expect(describePapelizSyncMissingFilesNotice(14)).toBe('14 synced files from this vault are missing on this device but remain safely stored in Sync.')
+    expect(describePapelizSyncMissingFilesNotice(1)).toBe('1 synced file from this vault is missing on this device but remains safely stored in Sync.')
+    expect(describePapelizSyncMissingFilesNotice(1200)).toBe('1,200 synced files from this vault are missing on this device but remain safely stored in Sync.')
     expect(papelizSyncMissingFilesDialogWords.noticeButtonLabel).toBe('Review Missing Files…')
   })
 })
@@ -699,23 +710,50 @@ describe('an ended plan’s synced copy', () => {
     expect(describePapelizSyncHeldCopyPhrase(null, testCurrentTime)).toBe('The synced copy is kept for a while, then deleted')
   })
 
-  it('says the Sync page’s ended-plan notice in the account page’s words, with no subscribe-again sentence', () => {
+  it('says the Sync page’s ended-plan notice as one sentence with the day that matters now, its month in full, and no deletion day', () => {
     const readOnlyUntil = testCurrentTime + 28 * 86_400_000
-    const readOnlyDay = describePapelizSyncDay(readOnlyUntil, testCurrentTime)
-    const deletionDay = describePapelizSyncDay(deletionTime, testCurrentTime)
-    expect(papelizSyncEndedPlanNoticeTitle).toBe('Your Subscription Ended')
+    const readOnlyDay = describePapelizSyncDayWithFullMonth(readOnlyUntil, testCurrentTime)
+    const deletionDay = describePapelizSyncDayWithFullMonth(deletionTime, testCurrentTime)
+    expect(papelizSyncEndedPlanNoticeTitle).toBe('Your Subscription Has Ended')
     expect(
       describePapelizSyncEndedPlanNoticeDetail({ syncSubscriptionState: 'ended-read-only', syncReadOnlyUntil: readOnlyUntil, syncSyncedCopyDeletedAt: deletionTime }, testCurrentTime),
-    ).toBe(`Your synced copy is read-only until ${readOnlyDay}, then kept until ${deletionDay}. The notes on your devices are untouched.`)
+    ).toBe(`Your synced data will remain accessible in read-only mode until ${readOnlyDay}.`)
     expect(describePapelizSyncEndedPlanNoticeDetail({ syncSubscriptionState: 'ended-read-only', syncReadOnlyUntil: null, syncSyncedCopyDeletedAt: null }, testCurrentTime)).toBe(
-      'Your synced copy is read-only. The notes on your devices are untouched.',
+      'Your synced data will remain accessible in read-only mode.',
     )
     expect(describePapelizSyncEndedPlanNoticeDetail({ syncSubscriptionState: 'ended-held', syncReadOnlyUntil: null, syncSyncedCopyDeletedAt: deletionTime }, testCurrentTime)).toBe(
-      `Your synced copy is kept until ${deletionDay}, then deleted. The notes on your devices are untouched.`,
+      `Your synced data will be retained until ${deletionDay}.`,
     )
     expect(describePapelizSyncEndedPlanNoticeDetail({ syncSubscriptionState: 'ended-held', syncReadOnlyUntil: null, syncSyncedCopyDeletedAt: null }, testCurrentTime)).toBe(
-      'Your synced copy is kept for now, then deleted. The notes on your devices are untouched.',
+      'Your synced data will be retained for now.',
     )
+  })
+
+  it('writes a notice’s day with the month in full, and the year only when it isn’t this one', () => {
+    const sameYearDay = new Date(2026, 11, 20, 12).getTime()
+    const nextYearDay = new Date(2027, 0, 19, 12).getTime()
+    expect(describePapelizSyncDayWithFullMonth(sameYearDay, testCurrentTime)).toBe(new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric' }).format(sameYearDay))
+    expect(describePapelizSyncDayWithFullMonth(nextYearDay, testCurrentTime)).toBe(
+      new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', year: 'numeric' }).format(nextYearDay),
+    )
+  })
+
+  it('titles the locked and failed-payment notices, and says why Change Encryption… waits', () => {
+    expect(papelizSyncLockedNoticeWords).toEqual({
+      lockedNoticeTitle: 'Vault Is Locked on This Device',
+      lockedNoticeLine: 'This vault uses End-to-End Encryption and requires your passphrase to unlock and resume syncing.',
+    })
+    expect(papelizSyncPaymentFailedNoticeWords).toEqual({
+      paymentFailedNoticeTitle: 'Your Payment Was Unsuccessful',
+      paymentFailedNoticeLine: 'Your recent payment could not be processed. Please update your payment method to continue syncing.',
+      updatePaymentButtonLabel: 'Update Payment',
+    })
+    expect(papelizSyncChangeEncryptionWaitsWords).toEqual({
+      changeEncryptionWaitsTitle: 'Sync Vault Before Changing Encryption',
+      changeEncryptionWaitsLine: 'This vault has unsynced changes that must be synced before you can modify its encryption settings.',
+      cancelButtonLabel: 'Cancel',
+      syncNowButtonLabel: 'Sync Now',
+    })
   })
 
   it('says a full storage as a title, then what happens to changes meanwhile', () => {

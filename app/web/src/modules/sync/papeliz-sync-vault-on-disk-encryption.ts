@@ -44,7 +44,7 @@ export function createPapelizSyncVaultEncryptedOnDiskOutcome(): Extract<PapelizS
   return {
     syncActionOutcome: 'failed',
     syncActionFailureKind: 'vault-encrypted-on-disk',
-    syncActionFailureMessage: 'This vault is encrypted on disk (End-to-end), and Sync doesn’t carry one in this version.',
+    syncActionFailureMessage: 'This vault is encrypted on disk (End-to-End), and Sync doesn’t carry one in this version.',
     syncRetryAt: null,
   }
 }

@@ -517,6 +517,16 @@ export function describePapelizSyncDay(syncTime: number, currentTime: number): s
   return new Date(syncTime).getFullYear() === new Date(currentTime).getFullYear() ? papelizSyncDayFormat.format(syncTime) : papelizSyncDayWithYearFormat.format(syncTime)
 }
 
+const papelizSyncDayWithFullMonthFormat = new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric' })
+const papelizSyncDayWithFullMonthAndYearFormat = new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', year: 'numeric' })
+
+// "November 30", or "November 30, 2027" in another year: a day in a notice's sentence.
+export function describePapelizSyncDayWithFullMonth(syncTime: number, currentTime: number): string {
+  return new Date(syncTime).getFullYear() === new Date(currentTime).getFullYear()
+    ? papelizSyncDayWithFullMonthFormat.format(syncTime)
+    : papelizSyncDayWithFullMonthAndYearFormat.format(syncTime)
+}
+
 // An ended plan's synced copy, in the dates the website's account page uses: read-only for a while,
 // then kept until its deletion day, then deleted; after that, the day it was deleted.
 
@@ -602,21 +612,45 @@ export function readPapelizSyncDeletedCopyAt(
   return syncSyncedCopyDeletedAt !== null && syncSyncedCopyDeletedAt <= currentTime ? syncSyncedCopyDeletedAt : null
 }
 
-// The Sync page's notice once a plan has ended: a title line, then the synced copy's days on a line of their own;
-// See Plans is its button.
-export const papelizSyncEndedPlanNoticeTitle = 'Your Subscription Ended'
+// The Sync page's notice once a plan has ended: a title line, a thin line, then one sentence with the day that matters
+// now, read-only until a day, or kept until a day once past it. The deletion day isn't in the app. See Plans is its
+// button.
+export const papelizSyncEndedPlanNoticeTitle = 'Your Subscription Has Ended'
 
 export function describePapelizSyncEndedPlanNoticeDetail(
   syncAccount: Pick<PapelizSyncAccountReading, 'syncSubscriptionState' | 'syncReadOnlyUntil' | 'syncSyncedCopyDeletedAt'>,
   currentTime: number,
 ): string {
-  const deletedDayPiece = syncAccount.syncSyncedCopyDeletedAt === null ? null : describePapelizSyncDay(syncAccount.syncSyncedCopyDeletedAt, currentTime)
   if (syncAccount.syncSubscriptionState === 'ended-held') {
-    return `Your synced copy is kept ${deletedDayPiece === null ? 'for now' : `until ${deletedDayPiece}`}, then deleted. The notes on your devices are untouched.`
+    const keptUntilPiece = syncAccount.syncSyncedCopyDeletedAt === null ? 'for now' : `until ${describePapelizSyncDayWithFullMonth(syncAccount.syncSyncedCopyDeletedAt, currentTime)}`
+    return `Your synced data will be retained ${keptUntilPiece}.`
   }
-  const readOnlyPiece = syncAccount.syncReadOnlyUntil === null ? '' : ` until ${describePapelizSyncDay(syncAccount.syncReadOnlyUntil, currentTime)}`
-  return `Your synced copy is read-only${readOnlyPiece}${deletedDayPiece === null ? '' : `, then kept until ${deletedDayPiece}`}. The notes on your devices are untouched.`
+  const readOnlyUntilPiece = syncAccount.syncReadOnlyUntil === null ? '' : ` until ${describePapelizSyncDayWithFullMonth(syncAccount.syncReadOnlyUntil, currentTime)}`
+  return `Your synced data will remain accessible in read-only mode${readOnlyUntilPiece}.`
 }
+
+// The Sync page's notice while the open vault is End-to-End and locked on this device: a title line, a thin line,
+// then what it needs. Unlock is its button.
+export const papelizSyncLockedNoticeWords = {
+  lockedNoticeTitle: 'Vault Is Locked on This Device',
+  lockedNoticeLine: 'This vault uses End-to-End Encryption and requires your passphrase to unlock and resume syncing.',
+} as const
+
+// The Sync page's notice when a payment failed: a title line, a thin line, then what to do. Update Payment is its
+// button.
+export const papelizSyncPaymentFailedNoticeWords = {
+  paymentFailedNoticeTitle: 'Your Payment Was Unsuccessful',
+  paymentFailedNoticeLine: 'Your recent payment could not be processed. Please update your payment method to continue syncing.',
+  updatePaymentButtonLabel: 'Update Payment',
+} as const
+
+// Change Encryption… while the open vault isn't up to date here: a dialog that says why it waits, with Sync Now.
+export const papelizSyncChangeEncryptionWaitsWords = {
+  changeEncryptionWaitsTitle: 'Sync Vault Before Changing Encryption',
+  changeEncryptionWaitsLine: 'This vault has unsynced changes that must be synced before you can modify its encryption settings.',
+  cancelButtonLabel: 'Cancel',
+  syncNowButtonLabel: 'Sync Now',
+} as const
 
 // The Sync page's notice when storage is full, in red: its title, a thin line, then what happens to changes meanwhile.
 export const papelizSyncStorageFullNoticeWords = {
@@ -714,9 +748,14 @@ export function introducePapelizSyncMissingFilesDialog(syncMissingFileCount: num
   return `${syncMissingFileCount === 1 ? 'It was' : 'They were'} gone from “${papelizVaultDisplayName}” when it opened on this device. ${syncMissingFileCount === 1 ? 'It’s' : 'They’re'} still on Sync, and nothing has been deleted.`
 }
 
-// Settings › Sync's notice for the open vault, with Choose opening the dialog.
-export function describePapelizSyncMissingFilesNotice(syncMissingFileCount: number, papelizVaultDisplayName: string): string {
-  return `${countWithNoun(syncMissingFileCount, 'synced file is', 'synced files are')} missing from “${papelizVaultDisplayName}” on this device. ${syncMissingFileCount === 1 ? 'It’s' : 'They’re'} still on Sync, and nothing is deleted until you choose.`
+// Settings › Sync's notice for the open vault: a title line, a thin line, then the count. Review Missing Files… opens
+// the dialog.
+export const papelizSyncMissingFilesNoticeTitle = 'Missing Files Detected'
+
+export function describePapelizSyncMissingFilesNotice(syncMissingFileCount: number): string {
+  return syncMissingFileCount === 1
+    ? '1 synced file from this vault is missing on this device but remains safely stored in Sync.'
+    : `${countWithNoun(syncMissingFileCount, 'synced file', 'synced files')} from this vault are missing on this device but remain safely stored in Sync.`
 }
 
 export function titlePapelizSyncMissingFilesDeleteConfirm(syncMissingFileCount: number): string {
@@ -818,7 +857,7 @@ export function describePapelizSyncStatusForStatusBar(
         syncStatusWord: 'Sync Paused',
         syncStatusTitle:
           syncVaultStatus.syncWaitingFileCount > 0
-            ? `Sync is paused on this device. ${countWithNoun(syncVaultStatus.syncWaitingFileCount, 'change waits', 'changes wait')} here until you resume it.`
+            ? `Sync is paused on this device. ${countWithNoun(syncVaultStatus.syncWaitingFileCount, 'change', 'changes')} won’t sync until you resume syncing.`
             : 'Sync is paused on this device.',
         isSyncStatusAttention: false,
       }

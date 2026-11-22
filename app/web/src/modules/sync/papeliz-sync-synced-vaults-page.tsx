@@ -611,7 +611,7 @@ export function PapelizSyncSyncedVaultsPage({
                               syncDetailPieceContent: (
                                 <span
                                   className="inline-flex items-center gap-1"
-                                  title={isAccountVaultEndToEnd ? (isAccountVaultLockedHere(accountVault) ? 'End-to-end: its passphrase is asked once on this device' : 'End-to-end, unlocked on this device') : undefined}
+                                  title={isAccountVaultEndToEnd ? (isAccountVaultLockedHere(accountVault) ? 'End-to-End: its passphrase is asked once on this device' : 'End-to-End, unlocked on this device') : undefined}
                                 >
                                   {isAccountVaultEndToEnd && <AccountVaultLockIcon className="size-3 flex-none" aria-hidden="true" />}
                                   {papelizSyncVaultEncryptionKindDisplayNames[accountVault.syncVaultEncryptionKind]}
@@ -728,7 +728,7 @@ export function PapelizSyncSyncedVaultsPage({
               />
               <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
               <p className="mt-1.5 px-0.5 text-[12px] leading-[1.45] text-papeliz-ink-subtle">
-                It’s End-to-end, so it’s asked once on this device. {papelizSyncForgottenVaultPassphraseWords.forgottenPassphraseOpening}{' '}
+                It’s End-to-End, so it’s asked once on this device. {papelizSyncForgottenVaultPassphraseWords.forgottenPassphraseOpening}{' '}
                 <PapelizSyncTextButton onClick={requestPapelizSettingsGearSyncPage}>{papelizSyncForgottenVaultPassphraseWords.removeFromSyncLinkLabel}</PapelizSyncTextButton>
                 {papelizSyncForgottenVaultPassphraseWords.forgottenPassphraseEnding}
               </p>

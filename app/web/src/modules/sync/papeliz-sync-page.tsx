@@ -1,4 +1,4 @@
-import { BrushCleaning, CalendarClock, Check, CirclePause, CloudOff, FileSearch, FolderOpen, Gem, Lock, LockOpen, Play, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { BrushCleaning, CalendarClock, Check, CirclePause, CloudOff, CreditCard, FileQuestionMark, FileSearch, FolderOpen, Gem, Lock, LockOpen, Play, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
@@ -15,6 +15,7 @@ import type {
 } from './papeliz-sync-engine-contract'
 import { PapelizSyncEngineGate } from './papeliz-sync-engine-gate'
 import { PapelizSyncAccountBannedPage } from './papeliz-sync-account-banned-step'
+import { PapelizSyncChangeEncryptionWaitsDialog } from './papeliz-sync-change-encryption-waits-dialog'
 import { usePapelizSyncOverStorageNoticeShown } from './papeliz-sync-over-storage-notice'
 import { readPapelizSyncOpenVaultEncryptedOnDiskLine } from './papeliz-sync-vault-on-disk-encryption'
 import {
@@ -54,6 +55,9 @@ import {
   describePapelizSyncStatusForStatusBar,
   papelizSyncDeletedCopyLineTitle,
   papelizSyncEndedPlanNoticeTitle,
+  papelizSyncLockedNoticeWords,
+  papelizSyncMissingFilesNoticeTitle,
+  papelizSyncPaymentFailedNoticeWords,
   papelizSyncSignedOutLine,
   papelizSyncStorageFullNoticeWords,
   readPapelizSyncDeletedCopyAt,
@@ -106,10 +110,13 @@ function PapelizSyncManageSubscriptionButton({
   papelizSyncEngine,
   manageButtonLabel = 'Manage Subscription',
   manageButtonVariant,
+  ManageButtonIcon,
 }: {
   papelizSyncEngine: PapelizSyncEngine
   manageButtonLabel?: string
   manageButtonVariant: 'primary' | 'line'
+  // Before its words, as Update Payment's card.
+  ManageButtonIcon?: LucideIcon
 }) {
   const [manageFailureWords, setManageFailureWords] = useState<string | null>(null)
   return (
@@ -126,6 +133,7 @@ function PapelizSyncManageSubscriptionButton({
           })
         }}
       >
+        {ManageButtonIcon !== undefined && <ManageButtonIcon className="size-3.5" aria-hidden="true" />}
         {manageButtonLabel}
       </PapelizPillButton>
       {manageFailureWords !== null && <PapelizSyncFailureLine>{manageFailureWords}</PapelizSyncFailureLine>}
@@ -188,15 +196,18 @@ function PapelizSyncCenteredStep({ SyncStepIcon, syncStepTitle, children }: { Sy
   )
 }
 
-// An ended plan: read-only, then only kept, until the synced copy is deleted. See Plans picks a plan again.
+// An ended plan: read-only, then only kept, until the synced copy is deleted. Its title over a thin line, then the day
+// that matters now. See Plans picks a plan again.
 function readSyncEndedNotice(syncAccount: PapelizSyncAccountReading, currentTime: number, onSyncPlansTabShow: () => void): ReactNode {
   if (syncAccount.syncSubscriptionState !== 'ended-read-only' && syncAccount.syncSubscriptionState !== 'ended-held') return undefined
   return (
     <PapelizSyncPageNotice
       syncPageNoticeTitle={papelizSyncEndedPlanNoticeTitle}
       SyncPageNoticeTitleIcon={CalendarClock}
+      isSyncPageNoticeTitleRuled
       syncPageNoticeAction={
         <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" className="w-full" onClick={onSyncPlansTabShow}>
+          <Gem className="size-3.5" aria-hidden="true" />
           See Plans
         </PapelizPillButton>
       }
@@ -239,6 +250,8 @@ function PapelizSyncOnState({
   const [vaultHistoryPapelizSyncVaultId, setVaultHistoryPapelizSyncVaultId] = useState<string | null>(null)
   // The foot's Pause/Resume button asks first: what Confirm will do, while its dialog is open.
   const [syncPauseConfirmRequest, setSyncPauseConfirmRequest] = useState<{ isSyncResumeAsked: boolean } | null>(null)
+  // Change Encryption… while the open vault isn't up to date here: the dialog that says it must sync first.
+  const [isChangeEncryptionWaitsDialogOpen, setIsChangeEncryptionWaitsDialogOpen] = useState(false)
   const currentTime = usePapelizSyncClockTime()
   const isOpenVaultSyncable = openVault !== null && openVault.papelizVaultAdapter.papelizVaultKind !== 'sample-vault-in-memory'
   // A vault encrypted on disk is never attached to the engine (papeliz-sync-vault-on-disk-encryption.ts):
@@ -334,10 +347,14 @@ function PapelizSyncOnState({
     !syncEngineSnapshot.isSyncPausedOnThisDevice &&
     (openVaultStatusKind === 'synced' || openVaultStatusKind === 'syncing' || openVaultStatusKind === 'to-settle' || openVaultStatusKind === 'waiting')
   const isSyncNowWaiting = !canSyncedCopyChange || isOpenVaultTransferUnderway
-  // The storage-full and paused notices' titles say what the status line would, so the status line steps aside for them.
+  // A titled notice's title says what the status line would, so the status line steps aside for it: storage full,
+  // paused here, a failed payment, an ended plan, a vault locked here and files missing here.
   const isStorageFullNoticeShown = isOverStorage && !isReadOnly
   const isPausedNoticeShown = syncEngineSnapshot.isSyncPausedOnThisDevice
-  const isStatusLineSteppedAside = isStorageFullNoticeShown || isPausedNoticeShown
+  const isPaymentFailedNoticeShown = syncAccount.syncSubscriptionState === 'payment-past-due'
+  const isLockedNoticeShown = isOpenVaultLockedHere && openVaultSyncReading !== undefined && openVault !== null
+  const isFilesMissingNoticeShown = openVaultStatusKind === 'files-missing' && openVault !== null
+  const isStatusLineSteppedAside = isStorageFullNoticeShown || isPausedNoticeShown || isPaymentFailedNoticeShown || isReadOnly || isLockedNoticeShown || isFilesMissingNoticeShown
 
   return (
     <div>
@@ -375,9 +392,21 @@ function PapelizSyncOnState({
         </div>
       ) : null}
 
-      {syncAccount.syncSubscriptionState === 'payment-past-due' && (
-        <PapelizSyncPageNotice syncPageNoticeAction={<PapelizSyncManageSubscriptionButton papelizSyncEngine={papelizSyncEngine} manageButtonLabel="Update Payment" manageButtonVariant="primary" />}>
-          Your last payment didn’t go through. Update it to keep syncing; your changes are saved here meanwhile.
+      {isPaymentFailedNoticeShown && (
+        <PapelizSyncPageNotice
+          syncPageNoticeTitle={papelizSyncPaymentFailedNoticeWords.paymentFailedNoticeTitle}
+          SyncPageNoticeTitleIcon={CreditCard}
+          isSyncPageNoticeTitleRuled
+          syncPageNoticeAction={
+            <PapelizSyncManageSubscriptionButton
+              papelizSyncEngine={papelizSyncEngine}
+              manageButtonLabel={papelizSyncPaymentFailedNoticeWords.updatePaymentButtonLabel}
+              manageButtonVariant="primary"
+              ManageButtonIcon={CreditCard}
+            />
+          }
+        >
+          {papelizSyncPaymentFailedNoticeWords.paymentFailedNoticeLine}
         </PapelizSyncPageNotice>
       )}
       {syncAccount.syncSubscriptionState === 'ends-at-period-end' && syncAccount.syncSubscriptionEndsAt !== null && (
@@ -428,8 +457,11 @@ function PapelizSyncOnState({
           {papelizSyncPausedNoticeWords.pausedNoticeLine}
         </PapelizSyncPageNotice>
       )}
-      {isOpenVaultLockedHere && openVaultSyncReading !== undefined && openVault !== null && (
+      {isLockedNoticeShown && (
         <PapelizSyncPageNotice
+          syncPageNoticeTitle={papelizSyncLockedNoticeWords.lockedNoticeTitle}
+          SyncPageNoticeTitleIcon={Lock}
+          isSyncPageNoticeTitleRuled
           syncPageNoticeAction={
             <PapelizPillButton
               pillButtonVariant="primary"
@@ -442,11 +474,14 @@ function PapelizSyncOnState({
             </PapelizPillButton>
           }
         >
-          “{openVault.papelizVaultDisplayName}” is End-to-End and locked on this device. Enter its passphrase to sync it here; your changes are saved on this device meanwhile.
+          {papelizSyncLockedNoticeWords.lockedNoticeLine}
         </PapelizSyncPageNotice>
       )}
-      {openVaultSyncReading?.syncVaultStatus.syncStatusKind === 'files-missing' && openVault !== null && (
+      {isFilesMissingNoticeShown && openVaultSyncReading?.syncVaultStatus.syncStatusKind === 'files-missing' && (
         <PapelizSyncPageNotice
+          syncPageNoticeTitle={papelizSyncMissingFilesNoticeTitle}
+          SyncPageNoticeTitleIcon={FileQuestionMark}
+          isSyncPageNoticeTitleRuled
           syncPageNoticeAction={
             <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" className="w-full" onClick={() => showPapelizSyncMissingFiles(openVault.papelizVaultId)}>
               <FileSearch className="size-3.5" aria-hidden="true" />
@@ -454,7 +489,7 @@ function PapelizSyncOnState({
             </PapelizPillButton>
           }
         >
-          {describePapelizSyncMissingFilesNotice(openVaultSyncReading.syncVaultStatus.syncMissingFileCount, openVault.papelizVaultDisplayName)}
+          {describePapelizSyncMissingFilesNotice(openVaultSyncReading.syncVaultStatus.syncMissingFileCount)}
         </PapelizSyncPageNotice>
       )}
 
@@ -568,19 +603,34 @@ function PapelizSyncOnState({
           openVaultSyncReading !== undefined && openVault !== null && !isReadOnly && !syncAccount.isSyncAccountPaused
             ? {
                 papelizSyncVaultId: openVaultSyncReading.papelizSyncVaultId,
-                isOpenVaultEncryptionChangeWaiting,
-                onOpenVaultEncryptionChangeOpen: () =>
+                onOpenVaultEncryptionChangeOpen: () => {
+                  if (isOpenVaultEncryptionChangeWaiting) {
+                    setIsChangeEncryptionWaitsDialogOpen(true)
+                    return
+                  }
                   openPapelizSyncSetUpDialog({
                     syncSetUpDialogKind: 'change-vault-encryption',
                     papelizVaultId: openVault.papelizVaultId,
                     papelizSyncVaultId: openVaultSyncReading.papelizSyncVaultId,
                     syncVaultName: openVault.papelizVaultDisplayName,
                     currentSyncVaultEncryptionKind: openVaultSyncReading.syncVaultEncryptionKind,
-                  }),
+                  })
+                },
               }
             : null
         }
       />
+      {isChangeEncryptionWaitsDialogOpen && openVault !== null && (
+        <PapelizSyncChangeEncryptionWaitsDialog
+          isSyncNowDisabled={!isSyncNowShown || isSyncNowWaiting}
+          onSyncNowPress={async () => {
+            const syncNowOutcome = await papelizSyncEngine.syncVaultNow(openVault.papelizVaultId)
+            return syncNowOutcome.syncActionOutcome === 'failed' ? describePapelizSyncActionFailureNow(syncNowOutcome) : null
+          }}
+          onChangeEncryptionWaitsClose={() => setIsChangeEncryptionWaitsDialogOpen(false)}
+          isSyncDialogDrawnInPlace
+        />
+      )}
       {vaultHistoryAccountVault !== undefined && (
         <PapelizSyncVaultHistoryDialog
           key={vaultHistoryAccountVault.papelizSyncVaultId}

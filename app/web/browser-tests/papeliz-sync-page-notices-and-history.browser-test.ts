@@ -5,7 +5,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 //   pauses Sync on this device in red and resumes it in green, each after a confirm whose Cancel and Esc change
 //   nothing; there is no button for a note's history, which opens from the note's ⋯ menu as "Version History";
 // - each synced vault's row has one quiet ⋯ Manage button, whose menu names the row's actions, Remove from Sync last,
-//   and for the open vault Change Encryption…, which waits while the vault catches up;
+//   and for the open vault Change Encryption…, which, while the vault catches up, says it must sync first, with Sync
+//   Now;
 // - the open vault's row is tinted green with "Active Vault" over its name, and an outlined round mark says each row's
 //   state, with a tooltip: the open vault, a vault locked here, or one only in Sync;
 // - the Encryption row says only which encryption the vault uses;
@@ -14,7 +15,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 // - Sync Now shows only where a press can sync: not while paused on this device;
 // - storage full is red, with a title and a thin line under it, See Plans over Free Up Space, and no status line above
 //   it; paused is red with a title and a thin line under it, no button and no status line above it, and the status
-//   bar reads Sync Paused; an ended plan has a title, then its days;
+//   bar reads Sync Paused; an ended or held plan, a vault locked here and files missing here each have a title with
+//   its icon and a thin line under it, then one sentence, and no status line above;
 // - a clash and Version History put Not Now or Close at the left edge, outlined, and the action at the right;
 // - Unlock fills the locked notice's row in green.
 
@@ -166,10 +168,18 @@ test('storage full is red, with a title and a thin line, then See Plans over Fre
   expect(Math.round(seePlansBox?.width ?? 0)).toBe(Math.round(freeUpSpaceBox?.width ?? -1))
 })
 
-test('an ended plan says it as a title, then what happens to the synced copy, and See Plans opens the Plans tab', async ({ page }) => {
+// A titled notice: its title over a thin line, and no status line above it.
+async function expectTitledNoticeWithNoStatusLine(page: Page, titledNotice: Locator) {
+  await expect(titledNotice.locator('hr')).toHaveCount(1)
+  await expect(titledNotice.locator('xpath=preceding-sibling::div[contains(@class, "flex-wrap")]')).toHaveCount(0)
+}
+
+test('an ended plan says it as a title, then until when its synced data is read-only, and See Plans opens the Plans tab', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'subscription-ended')
-  const endedPlanNotice = readSyncPageNotice(page, 'Your Subscription Ended')
-  await expect(endedPlanNotice).toContainText(/Your synced copy is read-only until .+, then kept until .+\. The notes on your devices are untouched\./)
+  const endedPlanNotice = readSyncPageNotice(page, 'Your Subscription Has Ended')
+  await expect(endedPlanNotice).toContainText(/^Your Subscription Has EndedYour synced data will remain accessible in read-only mode until [A-Z][a-z]+ \d+\.See Plans$/)
+  await expectTitledNoticeWithNoStatusLine(page, endedPlanNotice)
+  await expect(endedPlanNotice.getByRole('button', { name: 'See Plans' }).locator('svg')).toHaveCount(1)
   await expect(endedPlanNotice).not.toContainText('Subscribe again')
   await expect(page.getByRole('button', { name: 'Sync “Field Notes” now' })).toHaveCount(0)
   await endedPlanNotice.getByRole('button', { name: 'See Plans' }).click()
@@ -239,9 +249,27 @@ async function readRightEdgeGap(buttonLocator: ReturnType<Page['locator']>, cont
   return Math.round((containerBox?.x ?? 0) + (containerBox?.width ?? 0) - ((buttonBox?.x ?? 0) + (buttonBox?.width ?? 0)))
 }
 
+test('a held plan says until when its synced data is kept, with no deletion line', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'subscription-held')
+  const heldPlanNotice = readSyncPageNotice(page, 'Your Subscription Has Ended')
+  await expect(heldPlanNotice).toContainText(/Your synced data will be retained until [A-Z][a-z]+ \d+(, \d{4})?\./)
+  await expect(heldPlanNotice).not.toContainText('deleted')
+  await expectTitledNoticeWithNoStatusLine(page, heldPlanNotice)
+})
+
+test('missing files say so as a title, then how many, and Review Missing Files… stays', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'files-missing')
+  const missingFilesNotice = readSyncPageNotice(page, 'Missing Files Detected')
+  await expect(missingFilesNotice).toContainText(/\d[\d,]* synced files? from this vault (is|are) missing on this device but remains? safely stored in Sync\./)
+  await expectTitledNoticeWithNoStatusLine(page, missingFilesNotice)
+  await expect(missingFilesNotice.getByRole('button', { name: 'Review Missing Files…' })).toBeVisible()
+})
+
 test('the locked notice’s Unlock fills its row in the green, with its open lock', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'locked')
-  const lockedNotice = readSyncPageNotice(page, 'locked on this device')
+  const lockedNotice = readSyncPageNotice(page, 'Vault Is Locked on This Device')
+  await expect(lockedNotice).toContainText('This vault uses End-to-End Encryption and requires your passphrase to unlock and resume syncing.')
+  await expectTitledNoticeWithNoStatusLine(page, lockedNotice)
   const unlockButton = lockedNotice.getByRole('button', { name: 'Unlock' })
   await expect(unlockButton).toHaveClass(/var\(--color-papeliz-ok\)_85%,var\(--color-papeliz-ink\)/)
   await expect(unlockButton.locator('svg')).toHaveCount(1)
@@ -259,10 +287,22 @@ test('the Encryption row says which encryption it uses, and Change Encryption…
   await expect(page.getByRole('dialog', { name: 'Change “Field Notes” to End-to-End?' })).toBeVisible()
 })
 
-test('while the vault catches up, Change Encryption… waits, greyed, saying why', async ({ page }) => {
+test('while the vault catches up, Change Encryption… says it must sync first, and Sync Now syncs it so the change can open', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'only-when-pressed')
   await page.getByRole('button', { name: 'Manage “Field Notes”' }).click()
-  const changeEncryptionItem = page.getByRole('menu', { name: 'Manage “Field Notes”' }).getByRole('menuitem', { name: /^Change Encryption…/ })
-  await expect(changeEncryptionItem).toHaveAttribute('aria-disabled', 'true')
-  await expect(changeEncryptionItem).toContainText('Waits until this vault is up to date here')
+  await page.getByRole('menu', { name: 'Manage “Field Notes”' }).getByRole('menuitem', { name: 'Change Encryption…', exact: true }).click()
+  const changeEncryptionWaitsDialog = page.getByRole('dialog', { name: 'Sync Vault Before Changing Encryption' })
+  await expect(changeEncryptionWaitsDialog).toContainText('This vault has unsynced changes that must be synced before you can modify its encryption settings.')
+  // Cancel leaves it as it was.
+  await changeEncryptionWaitsDialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(changeEncryptionWaitsDialog).toHaveCount(0)
+  // Sync Now syncs the vault and closes the dialog; then Change Encryption… opens the change itself.
+  await page.getByRole('button', { name: 'Manage “Field Notes”' }).click()
+  await page.getByRole('menu', { name: 'Manage “Field Notes”' }).getByRole('menuitem', { name: 'Change Encryption…', exact: true }).click()
+  await changeEncryptionWaitsDialog.getByRole('button', { name: 'Sync Now' }).click()
+  await expect(changeEncryptionWaitsDialog).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: 'Settings' }).getByText('Up to date', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Manage “Field Notes”' }).click()
+  await page.getByRole('menu', { name: 'Manage “Field Notes”' }).getByRole('menuitem', { name: 'Change Encryption…', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Change “Field Notes” to End-to-End?' })).toBeVisible()
 })

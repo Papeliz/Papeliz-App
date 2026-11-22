@@ -96,7 +96,7 @@ const papelizSyncSyncedVaultsPagePreviewerChoices: ReadonlyArray<{
   },
   {
     syncedVaultsPagePreviewChoiceKey: 'vault-list-end-to-end-passphrase',
-    syncedVaultsPagePreviewChoiceLabel: 'End-to-end Asks Its Passphrase',
+    syncedVaultsPagePreviewChoiceLabel: 'End-to-End Asks Its Passphrase',
     SyncedVaultsPagePreviewChoiceIcon: Lock,
     previewSyncedVaultsPageStep: 'synced-vault-list',
     previewSyncSubscriptionState: 'active',
@@ -105,7 +105,7 @@ const papelizSyncSyncedVaultsPagePreviewerChoices: ReadonlyArray<{
   },
   {
     syncedVaultsPagePreviewChoiceKey: 'vault-list-end-to-end-unlocked',
-    syncedVaultsPagePreviewChoiceLabel: 'End-to-end Unlocked Here',
+    syncedVaultsPagePreviewChoiceLabel: 'End-to-End Unlocked Here',
     SyncedVaultsPagePreviewChoiceIcon: LockOpen,
     previewSyncedVaultsPageStep: 'synced-vault-list',
     previewSyncSubscriptionState: 'active',
