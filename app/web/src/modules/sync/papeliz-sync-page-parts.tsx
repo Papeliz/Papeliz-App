@@ -125,6 +125,8 @@ interface PapelizSyncPageNoticeProps {
   // A title on a line of its own, with its icon; the words follow on the next line.
   syncPageNoticeTitle?: ReactNode
   SyncPageNoticeTitleIcon?: LucideIcon
+  // A thin line in the notice's own ink between the title and the words.
+  isSyncPageNoticeTitleRuled?: boolean
   // Amber for what to know; red for what needs doing (storage full, paused here).
   syncPageNoticeTone?: 'warning' | 'alert'
   // Its buttons on rows of their own, each full width, the main action first; otherwise they share one row.
@@ -136,24 +138,27 @@ export function PapelizSyncPageNotice({
   syncPageNoticeAction,
   syncPageNoticeTitle,
   SyncPageNoticeTitleIcon,
+  isSyncPageNoticeTitleRuled = false,
   syncPageNoticeTone = 'warning',
   isSyncPageNoticeActionStacked = false,
 }: PapelizSyncPageNoticeProps) {
   return (
     <div
       className={joinPapelizClassNames(
-        'mt-3 rounded-xl border px-3 py-2.5 text-[12px] leading-[1.45]',
+        // At the top of the page, with no status line above it, it takes the status line's place.
+        'mt-3 rounded-xl border px-3 py-2.5 text-[12px] leading-[1.45] first:mt-0',
         syncPageNoticeTone === 'alert'
           ? 'border-papeliz-diff-removed-ink/30 bg-papeliz-diff-removed text-papeliz-diff-removed-ink'
           : 'border-papeliz-warning-ink/25 bg-papeliz-warning text-papeliz-warning-ink',
       )}
     >
       {syncPageNoticeTitle !== undefined && (
-        <p className="mb-0.5 flex items-center gap-1.5 text-[13px] leading-[1.35] font-semibold">
+        <p className={joinPapelizClassNames('flex items-center gap-1.5 text-[13px] leading-[1.35] font-semibold', isSyncPageNoticeTitleRuled ? 'mb-0' : 'mb-0.5')}>
           {SyncPageNoticeTitleIcon !== undefined && <SyncPageNoticeTitleIcon className="size-4 flex-none" aria-hidden="true" />}
           {syncPageNoticeTitle}
         </p>
       )}
+      {syncPageNoticeTitle !== undefined && isSyncPageNoticeTitleRuled && <hr className="my-[7px] border-0 border-t border-current opacity-20" />}
       <div>{children}</div>
       {/* Its buttons take the notice's full width: one fills it, two share it half each with the main action last, or
           each has a row of its own with the main action first. */}

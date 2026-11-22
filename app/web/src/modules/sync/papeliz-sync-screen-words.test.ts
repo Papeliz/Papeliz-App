@@ -50,6 +50,7 @@ import {
   papelizSyncForgottenVaultPassphraseWords,
   papelizSyncMissingFilesDialogWords,
   papelizSyncNoteOldVersionsWords,
+  papelizSyncSignedOutLine,
   papelizSyncStorageFullNoticeWords,
   papelizSyncStoragePlaceDescriptions,
   papelizSyncSyncingSoonTitle,
@@ -714,12 +715,15 @@ describe('an ended plan’s synced copy', () => {
     )
   })
 
-  it('says a full storage as a title, what happens meanwhile, and that the waiting changes aren’t backed up', () => {
+  it('says a full storage as a title, then what happens to changes meanwhile', () => {
     expect(papelizSyncStorageFullNoticeWords).toEqual({
       storageFullTitle: 'Your Sync Storage Is Full',
-      storageFullDetail: 'Changes you make stay on this device and sync once there’s room.',
-      storageFullNotBackedUpLine: 'Until then, they’re only on this device, not backed up.',
+      storageFullDetail: 'Changes you make will remain on this device and start syncing automatically once you free up enough storage or upgrade your current plan.',
     })
+  })
+
+  it('asks a signed-out person to sign in to start syncing', () => {
+    expect(papelizSyncSignedOutLine).toBe('Sign in to your account to start syncing your vaults across your devices.')
   })
 
   it('reads the day it was deleted only for an account with no subscription, not closed, whose day has passed', () => {

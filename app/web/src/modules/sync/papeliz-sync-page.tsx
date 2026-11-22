@@ -1,4 +1,4 @@
-import { BrushCleaning, CalendarClock, Check, CirclePause, CloudAlert, CloudOff, FileSearch, FolderOpen, Lock, LockOpen, Play, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { BrushCleaning, CalendarClock, Check, CirclePause, CloudOff, FileSearch, FolderOpen, Gem, Lock, LockOpen, Play, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
@@ -54,6 +54,7 @@ import {
   describePapelizSyncStatusForStatusBar,
   papelizSyncDeletedCopyLineTitle,
   papelizSyncEndedPlanNoticeTitle,
+  papelizSyncSignedOutLine,
   papelizSyncStorageFullNoticeWords,
   readPapelizSyncDeletedCopyAt,
   describePapelizSyncTimeAgo,
@@ -331,10 +332,12 @@ function PapelizSyncOnState({
     !syncEngineSnapshot.isSyncPausedOnThisDevice &&
     (openVaultStatusKind === 'synced' || openVaultStatusKind === 'syncing' || openVaultStatusKind === 'to-settle' || openVaultStatusKind === 'waiting')
   const isSyncNowWaiting = !canSyncedCopyChange || isOpenVaultTransferUnderway
+  // The storage-full notice's title says what the status line would, so the status line steps aside for it.
+  const isStorageFullNoticeShown = isOverStorage && !isReadOnly
 
   return (
     <div>
-      {openVaultStatusDescription !== null && OpenVaultStatusIcon !== null && openVault !== null ? (
+      {openVaultStatusDescription !== null && OpenVaultStatusIcon !== null && openVault !== null && !isStorageFullNoticeShown ? (
         // The status on the left, its time under it once synced, and Sync Now on the right where it can run.
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
           <div className="min-w-0 flex-1" title={openVaultStatusDescription.syncStatusTitle}>
@@ -385,16 +388,18 @@ function PapelizSyncOnState({
           {describePapelizSyncDeletedCopyLineDetail(syncDeletedCopyAt, currentTime)}
         </PapelizSyncPageNotice>
       )}
-      {isOverStorage && !isReadOnly && (
+      {isStorageFullNoticeShown && (
         <PapelizSyncPageNotice
           syncPageNoticeTone="alert"
           syncPageNoticeTitle={papelizSyncStorageFullNoticeWords.storageFullTitle}
-          SyncPageNoticeTitleIcon={CloudAlert}
+          SyncPageNoticeTitleIcon={CloudOff}
+          isSyncPageNoticeTitleRuled
           isSyncPageNoticeActionStacked
           syncPageNoticeAction={
             <>
               {/* Every plan's bigger plans are on the Plans tab, where a paid plan changes plan too. */}
               <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" className="w-full" onClick={onSyncPlansTabShow}>
+                <Gem className="size-3.5" aria-hidden="true" />
                 See Plans
               </PapelizPillButton>
               {isFreeUpSpaceOffered && freeUpSpaceButton('outline')}
@@ -402,7 +407,6 @@ function PapelizSyncOnState({
           }
         >
           {papelizSyncStorageFullNoticeWords.storageFullDetail}
-          <span className="mt-1 block font-semibold">{papelizSyncStorageFullNoticeWords.storageFullNotBackedUpLine}</span>
         </PapelizSyncPageNotice>
       )}
       {syncAccount.isSyncAccountPaused && (
@@ -715,7 +719,7 @@ function PapelizSyncSettingsTab({
   if (syncSignIn.syncSignInKind !== 'signed-in') {
     return (
       <div>
-        <PapelizSyncPageText>Sign in to sync your vaults. Every account comes with Free.</PapelizSyncPageText>
+        <PapelizSyncPageText>{papelizSyncSignedOutLine}</PapelizSyncPageText>
         {syncSignIn.syncSignInKind === 'waiting-for-sign-in-page' ? (
           <PapelizSyncSignInWaitingLine className="mt-2" />
         ) : (

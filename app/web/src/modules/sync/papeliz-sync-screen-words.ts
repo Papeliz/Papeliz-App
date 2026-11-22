@@ -621,13 +621,14 @@ export function describePapelizSyncEndedPlanNoticeDetail(
   return `Your synced copy is read-only${readOnlyPiece}${deletedDayPiece === null ? '' : `, then kept until ${deletedDayPiece}`}. The notes on your devices are untouched.`
 }
 
-// The Sync page's notice when storage is full, in red: a title line, what happens meanwhile, then that the waiting
-// changes aren't backed up yet.
+// The Sync page's notice when storage is full, in red: its title, a thin line, then what happens to changes meanwhile.
 export const papelizSyncStorageFullNoticeWords = {
   storageFullTitle: 'Your Sync Storage Is Full',
-  storageFullDetail: 'Changes you make stay on this device and sync once there’s room.',
-  storageFullNotBackedUpLine: 'Until then, they’re only on this device, not backed up.',
+  storageFullDetail: 'Changes you make will remain on this device and start syncing automatically once you free up enough storage or upgrade your current plan.',
 } as const
+
+// The Sync page's line while signed out of Sync, over its Sign In button.
+export const papelizSyncSignedOutLine = 'Sign in to your account to start syncing your vaults across your devices.'
 
 // The Sync page's line once it was deleted: the title in bold, then the rest of its sentence.
 export const papelizSyncDeletedCopyLineTitle = 'Your synced copy was deleted'

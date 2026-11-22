@@ -10,7 +10,8 @@ import { expect, test, type Page } from '@playwright/test'
 // - the settings panel reaches down to the status bar;
 // - Free Up Space opened from a vault's Version History goes back there and says what it freed;
 // - Sync Now shows only where a press can sync: not while paused on this device;
-// - storage full is red, with a title, See Plans over Free Up Space; paused is red with a title and no button; an
+// - storage full is red, with a title and a thin line under it, See Plans over Free Up Space, and no status line above
+//   it; paused is red with a title and no button; an
 //   ended plan has a title, then its days;
 // - a clash and Version History put Not Now or Close at the left edge, outlined, and the action at the right;
 // - Unlock fills the locked notice's row in green.
@@ -107,12 +108,17 @@ test('Sync Now hides while Sync is paused on this device, and Resume Sync stays'
   await expect(page.getByRole('button', { name: 'Sync “Field Notes” now' })).toHaveCount(0)
 })
 
-test('storage full is red, with a title, then See Plans over Free Up Space, each full width', async ({ page }) => {
+test('storage full is red, with a title and a thin line, then See Plans over Free Up Space, and no status line above', async ({ page }) => {
   await openSyncPageWithBrowserVault(page, 'over-storage')
   const storageFullNotice = readSyncPageNotice(page, 'Your Sync Storage Is Full')
   await expect(storageFullNotice).toHaveClass(/bg-papeliz-diff-removed/)
-  await expect(storageFullNotice).toContainText('Changes you make stay on this device and sync once there’s room.')
-  await expect(storageFullNotice).toContainText('Until then, they’re only on this device, not backed up.')
+  await expect(storageFullNotice.locator('hr')).toHaveCount(1)
+  await expect(storageFullNotice).toContainText(
+    'Changes you make will remain on this device and start syncing automatically once you free up enough storage or upgrade your current plan.',
+  )
+  // The notice's title says it, so the Sync page shows no "Sync: storage full" line; the status bar still does.
+  await expect(page.locator('[role="dialog"][aria-label="Settings"]').getByText('Sync: storage full', { exact: true })).toHaveCount(0)
+  await expect(page.locator('footer')).toContainText('Sync: storage full')
   const seePlansButton = storageFullNotice.getByRole('button', { name: 'See Plans' })
   const freeUpSpaceButton = storageFullNotice.getByRole('button', { name: 'Free Up Space' })
   await expect(seePlansButton).toHaveClass(/bg-papeliz-gradient-start/)
