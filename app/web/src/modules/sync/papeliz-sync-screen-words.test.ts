@@ -64,7 +64,6 @@ import {
   papelizSyncVaultHistoryAgeChoices,
   papelizSyncVaultHistoryFreeUpSpaceWords,
   papelizSyncVaultHistoryWords,
-  papelizSyncVaultNameReadableLine,
   papelizSyncVaultPassphraseChangeCurrentAskedLine,
   papelizSyncVaultPassphraseChangedElsewhereWords,
   papelizSyncVaultPassphraseChangeIntro,
@@ -105,10 +104,12 @@ describe('the Sync passphrase rule', () => {
 })
 
 describe('encryption, vault by vault', () => {
-  it('names both kinds and says plainly who can read each one', () => {
-    expect(papelizSyncVaultEncryptionKindDisplayNames).toEqual({ standard: 'Standard', 'end-to-end': 'End-to-end' })
-    expect(papelizSyncVaultEncryptionKindReaderLines.standard).toBe('Papeliz keeps the key, so it could read your notes too. No passphrase to remember.')
-    expect(papelizSyncVaultEncryptionKindReaderLines['end-to-end']).toContain('Papeliz never sees it')
+  it('names both kinds, End-to-End capitalised, and says in one line what each does', () => {
+    expect(papelizSyncVaultEncryptionKindDisplayNames).toEqual({ standard: 'Standard', 'end-to-end': 'End-to-End' })
+    expect(papelizSyncVaultEncryptionKindReaderLines).toEqual({
+      standard: 'Your vault syncs with encryption managed automatically, so no additional passphrase is required.',
+      'end-to-end': 'Your vault is encrypted using a passphrase you create, ensuring only you can unlock and access its contents.',
+    })
   })
 
   it('says on the Sync page only which encryption the open vault uses', () => {
@@ -120,13 +121,16 @@ describe('encryption, vault by vault', () => {
     expect([papelizSyncPauseOnThisDeviceWords.pauseButtonLabel, papelizSyncPauseOnThisDeviceWords.resumeButtonLabel]).toEqual(['Pause Sync', 'Resume Sync'])
     expect(papelizSyncPauseOnThisDeviceConfirmWords).toEqual({
       pauseConfirmTitle: 'Pause Sync on This Device?',
-      pauseConfirmLine: 'Your changes wait here until you resume. Other devices keep syncing.',
+      pauseConfirmLine: 'Changes you make on this device won’t sync until you resume syncing.',
       resumeConfirmTitle: 'Resume Sync on This Device?',
-      resumeConfirmLine: 'Your changes sync again.',
+      resumeConfirmLine: 'Changes on this device will start syncing, along with changes from your other devices.',
       confirmButtonLabel: 'Confirm',
       cancelButtonLabel: 'Cancel',
     })
-    expect(papelizSyncPausedNoticeWords).toEqual({ pausedNoticeTitle: 'Sync Paused on This Device', pausedNoticeLine: 'Your changes stay on this device until you resume Sync.' })
+    expect(papelizSyncPausedNoticeWords).toEqual({
+      pausedNoticeTitle: 'Sync Paused on This Device',
+      pausedNoticeLine: 'Your changes are only available on this device until you resume sync.',
+    })
   })
 
   it('says what Change passphrase keeps, and asks the current one, or the newer one set elsewhere, when needed', () => {
@@ -143,8 +147,7 @@ describe('encryption, vault by vault', () => {
     )
   })
 
-  it('says the vault name is readable, and that an End-to-end passphrase can’t be recovered', () => {
-    expect(papelizSyncVaultNameReadableLine).toContain('isn’t encrypted')
+  it('says an End-to-end passphrase can’t be recovered', () => {
     expect(papelizSyncVaultPassphraseNotRecoverableLine).toMatch(/^Papeliz can’t recover it\./)
   })
 })
@@ -333,7 +336,7 @@ describe('the status bar', () => {
     expect(describeStatus({ syncStatusKind: 'offline', syncWaitingFileCount: 2 }).syncStatusWord).toBe('Offline · 2 waiting')
     expect(describeStatus({ syncStatusKind: 'offline', syncWaitingFileCount: 0 }).syncStatusWord).toBe('Offline')
     expect(describeStatus({ syncStatusKind: 'to-settle', syncClashToSettleCount: 1 })).toMatchObject({ syncStatusWord: 'Sync: 1 to settle', isSyncStatusAttention: true })
-    expect(describeStatus({ syncStatusKind: 'paused-on-this-device', syncWaitingFileCount: 4 }).syncStatusWord).toBe('Sync paused')
+    expect(describeStatus({ syncStatusKind: 'paused-on-this-device', syncWaitingFileCount: 4 }).syncStatusWord).toBe('Sync Paused')
     expect(describeStatus({ syncStatusKind: 'subscription-ended', syncReadOnlyUntil: testCurrentTime + 86_400_000 })).toMatchObject({
       syncStatusWord: 'Sync ended',
       isSyncStatusAttention: true,

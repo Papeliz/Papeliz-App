@@ -334,12 +334,14 @@ function PapelizSyncOnState({
     !syncEngineSnapshot.isSyncPausedOnThisDevice &&
     (openVaultStatusKind === 'synced' || openVaultStatusKind === 'syncing' || openVaultStatusKind === 'to-settle' || openVaultStatusKind === 'waiting')
   const isSyncNowWaiting = !canSyncedCopyChange || isOpenVaultTransferUnderway
-  // The storage-full notice's title says what the status line would, so the status line steps aside for it.
+  // The storage-full and paused notices' titles say what the status line would, so the status line steps aside for them.
   const isStorageFullNoticeShown = isOverStorage && !isReadOnly
+  const isPausedNoticeShown = syncEngineSnapshot.isSyncPausedOnThisDevice
+  const isStatusLineSteppedAside = isStorageFullNoticeShown || isPausedNoticeShown
 
   return (
     <div>
-      {openVaultStatusDescription !== null && OpenVaultStatusIcon !== null && openVault !== null && !isStorageFullNoticeShown ? (
+      {openVaultStatusDescription !== null && OpenVaultStatusIcon !== null && openVault !== null && !isStatusLineSteppedAside ? (
         // The status on the left, its time under it once synced, and Sync Now on the right where it can run.
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
           <div className="min-w-0 flex-1" title={openVaultStatusDescription.syncStatusTitle}>
@@ -414,9 +416,15 @@ function PapelizSyncOnState({
       {syncAccount.isSyncAccountPaused && (
         <PapelizSyncPageNotice>Papeliz paused uploads for this account. Your changes are saved here and go up once it’s lifted.</PapelizSyncPageNotice>
       )}
-      {/* Paused here: the notice says so, with no button of its own; the foot's one button resumes. */}
-      {syncEngineSnapshot.isSyncPausedOnThisDevice && (
-        <PapelizSyncPageNotice syncPageNoticeTone="alert" syncPageNoticeTitle={papelizSyncPausedNoticeWords.pausedNoticeTitle} SyncPageNoticeTitleIcon={CirclePause}>
+      {/* Paused here: the notice says so, its title over a thin line, with no button of its own; the foot's one button
+          resumes. */}
+      {isPausedNoticeShown && (
+        <PapelizSyncPageNotice
+          syncPageNoticeTone="alert"
+          syncPageNoticeTitle={papelizSyncPausedNoticeWords.pausedNoticeTitle}
+          SyncPageNoticeTitleIcon={CirclePause}
+          isSyncPageNoticeTitleRuled
+        >
           {papelizSyncPausedNoticeWords.pausedNoticeLine}
         </PapelizSyncPageNotice>
       )}
@@ -434,7 +442,7 @@ function PapelizSyncOnState({
             </PapelizPillButton>
           }
         >
-          “{openVault.papelizVaultDisplayName}” is End-to-end and locked on this device. Enter its passphrase to sync it here; your changes are saved on this device meanwhile.
+          “{openVault.papelizVaultDisplayName}” is End-to-End and locked on this device. Enter its passphrase to sync it here; your changes are saved on this device meanwhile.
         </PapelizSyncPageNotice>
       )}
       {openVaultSyncReading?.syncVaultStatus.syncStatusKind === 'files-missing' && openVault !== null && (

@@ -219,13 +219,13 @@ interface PapelizSyncDialogFrameProps {
   // You), inside the body, which draws the steps itself. In the body, the title stays only as the dialog's name for
   // screen readers.
   syncDialogHeaderPlace?: 'above-body' | 'in-body'
-  // An action dialog's look, the same as Confirm It's You's box: the title, the words, the body, a thin line and the
-  // steps, then the buttons sharing the row equally, all in one blue box, with no icon. While a step stands in for the
-  // header ('in-body'), that step's own box is drawn instead.
-  isSyncDialogDrawnInBlueBox?: boolean
-  // Drawn over the blue box's top right corner (the upgrade confirm's sash on a phone): the box holds it in place and
-  // it positions itself there. Only with the blue box.
-  syncDialogBlueBoxCornerContent?: ReactNode
+  // An action dialog's look: everything sits on the dialog's own white surface, with no box inside it. The title with a
+  // soft blue icon beside it, a thin line, the words, the body, the steps under a thin line, then the buttons sharing
+  // the row equally. While a step stands in for the header ('in-body'), that step's own box is drawn instead.
+  isSyncDialogDrawnOnOneSurface?: boolean
+  // Drawn over the dialog's top right corner (the upgrade confirm's sash on a phone): it positions itself against the
+  // dialog, which clips it to its rounded corner. Only with the one-surface look.
+  syncDialogCornerContent?: ReactNode
   // Esc. A click on the backdrop never closes these dialogs, so a stray click loses nothing.
   onSyncDialogCancel: () => void
   // Inside the Settings gear on the start page the dialog stays in the gear's own tree, so a click in
@@ -244,14 +244,14 @@ export function PapelizSyncDialogFrame({
   children,
   syncDialogFooter,
   syncDialogHeaderPlace = 'above-body',
-  isSyncDialogDrawnInBlueBox = false,
-  syncDialogBlueBoxCornerContent,
+  isSyncDialogDrawnOnOneSurface = false,
+  syncDialogCornerContent,
   onSyncDialogCancel,
   isSyncDialogDrawnInPlace,
   syncDialogWidthClassName = 'w-[min(520px,calc(100vw-32px))]',
 }: PapelizSyncDialogFrameProps) {
   const syncDialogRef = useRef<HTMLDialogElement>(null)
-  const isSyncDialogBlueBoxShown = isSyncDialogDrawnInBlueBox && syncDialogHeaderPlace === 'above-body'
+  const isSyncDialogOneSurfaceShown = isSyncDialogDrawnOnOneSurface && syncDialogHeaderPlace === 'above-body'
 
   useEffect(() => {
     const syncDialogElement = syncDialogRef.current
@@ -281,22 +281,28 @@ export function PapelizSyncDialogFrame({
       }}
       className={joinPapelizClassNames(
         'papeliz-dialog-enter m-auto max-h-[calc(100dvh-32px)] overflow-y-auto rounded-3xl border border-papeliz-line bg-papeliz-surface p-6 text-left text-papeliz-ink shadow-papeliz-pop backdrop:bg-papeliz-backdrop max-sm:p-5',
-        (syncDialogHeaderPlace === 'in-body' || isSyncDialogBlueBoxShown) && 'py-4 max-sm:py-4',
+        syncDialogHeaderPlace === 'in-body' && 'py-4 max-sm:py-4',
         syncDialogWidthClassName,
       )}
     >
-      {isSyncDialogBlueBoxShown ? (
-        <div className={joinPapelizClassNames('rounded-xl border border-papeliz-blue-line bg-papeliz-blue-soft px-3.5 py-3', syncDialogBlueBoxCornerContent !== undefined && 'relative')}>
-          {syncDialogBlueBoxCornerContent}
-          <h2 id={syncDialogTitleId} className="text-[15px] leading-snug font-semibold">
-            {syncDialogTitle}
-          </h2>
-          {syncDialogIntro !== undefined && <div className="mt-1 text-[13px] leading-[1.45]">{syncDialogIntro}</div>}
+      {isSyncDialogOneSurfaceShown ? (
+        <>
+          {syncDialogCornerContent}
+          <div className="flex items-center gap-2.5">
+            <span className="grid size-[34px] flex-none place-items-center rounded-full bg-papeliz-blue-soft text-papeliz-blue">
+              <SyncDialogIcon className="size-[17px]" aria-hidden="true" />
+            </span>
+            <h2 id={syncDialogTitleId} className="min-w-0 text-[17px] leading-[1.3] font-semibold">
+              {syncDialogTitle}
+            </h2>
+          </div>
+          <hr className="my-3 border-0 border-t border-current opacity-[.16]" />
+          {syncDialogIntro !== undefined && <div className="text-sm leading-normal">{syncDialogIntro}</div>}
           {children}
-          {syncDialogSteps !== undefined && <div className="mt-3 border-t border-papeliz-blue-line pt-2.5">{syncDialogSteps}</div>}
+          {syncDialogSteps !== undefined && <div className="mt-3 border-t border-papeliz-line pt-2.5">{syncDialogSteps}</div>}
           {/* One column per button, so two share the row equally and a lone one takes all of it. */}
-          {syncDialogFooter !== null && <div className="mt-3 grid auto-cols-fr grid-flow-col gap-2">{syncDialogFooter}</div>}
-        </div>
+          {syncDialogFooter !== null && <div className="mt-5 grid auto-cols-fr grid-flow-col gap-2">{syncDialogFooter}</div>}
+        </>
       ) : syncDialogHeaderPlace === 'in-body' ? (
         <h2 id={syncDialogTitleId} className="sr-only">
           {syncDialogTitle}
@@ -315,8 +321,8 @@ export function PapelizSyncDialogFrame({
           </div>
         </div>
       )}
-      {!isSyncDialogBlueBoxShown && children}
-      {!isSyncDialogBlueBoxShown && syncDialogFooter !== null && <div className="mt-6 flex flex-wrap items-center justify-end gap-2">{syncDialogFooter}</div>}
+      {!isSyncDialogOneSurfaceShown && children}
+      {!isSyncDialogOneSurfaceShown && syncDialogFooter !== null && <div className="mt-6 flex flex-wrap items-center justify-end gap-2">{syncDialogFooter}</div>}
     </dialog>
   )
   return isSyncDialogDrawnInPlace ? syncDialog : createPortal(syncDialog, document.body)

@@ -48,7 +48,7 @@ export function PapelizSyncSubscribeDialog({ papelizSyncEngine, syncEngineSnapsh
       <PapelizSyncDialogFrame
         syncDialogTitleId="papeliz-sync-subscribe-dialog-title"
         SyncDialogIcon={LogIn}
-        isSyncDialogDrawnInBlueBox
+        isSyncDialogDrawnOnOneSurface
         isSyncDialogDrawnInPlace={isSyncDialogDrawnInPlace}
         onSyncDialogCancel={closePapelizSyncSubscribeFlow}
         syncDialogTitle="Sign In to Subscribe"
@@ -84,7 +84,7 @@ export function PapelizSyncSubscribeDialog({ papelizSyncEngine, syncEngineSnapsh
     <PapelizSyncDialogFrame
       syncDialogTitleId="papeliz-sync-subscribe-dialog-title"
       SyncDialogIcon={CreditCard}
-      isSyncDialogDrawnInBlueBox
+      isSyncDialogDrawnOnOneSurface
       isSyncDialogDrawnInPlace={isSyncDialogDrawnInPlace}
       onSyncDialogCancel={closePapelizSyncSubscribeFlow}
       syncDialogTitle={isCheckingOut ? 'Finish Checkout in the New Tab' : 'Signed In. Now Check Out'}

@@ -1,6 +1,8 @@
-import { Ellipsis, History, KeyRound, Lock, LockOpen, ShieldCheck, Trash2, TriangleAlert } from 'lucide-react'
+import { Cloud, CloudCheck, Ellipsis, History, KeyRound, Lock, LockOpen, ShieldCheck, Trash2, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
+import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
+import { PapelizHoverTooltip } from '../ui/papeliz-hover-tooltip'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { PapelizPopoverMenu, type PapelizPopoverMenuItem, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
@@ -15,12 +17,12 @@ import {
   describePapelizSyncVaultRemovalFreshSignInLine,
   formatPapelizSyncByteSize,
   papelizSyncForgottenVaultPassphraseWords,
-  papelizSyncVaultEncryptionKindDisplayNames,
 } from './papeliz-sync-screen-words'
 
-// The Sync page's "Synced vaults": every vault on the account in two lines, its name with a lock if End-to-end and
-// whether it's this vault or on this device, then its files, its size and whether it's locked here or only in Sync,
-// each with a quiet ⋯ Manage menu, as on the account page: its Version History and Remove from Sync ("Remove" rather
+// The Sync page's "Synced Vaults": every vault on the account in two lines, its name, then its files and its size. The
+// open vault's row is tinted green, with "Active Vault" over its name. A round mark says a row's state, with a tooltip:
+// the open vault, a vault locked on this device, or one only in Sync. Each row has a quiet ⋯ Manage menu, as on the
+// account page: its Version History and Remove from Sync ("Remove" rather
 // than "Delete", as on the account page), Unlock or Change Passphrase where they apply, and for the open vault Change
 // Encryption…. Removing takes the synced copy and its old versions off the account; every device keeps its files and
 // stops syncing that vault. The confirmation asks for the vault's name, as Delete in the Hidden list
@@ -65,11 +67,52 @@ export const papelizSyncAccountVaultManageWords = {
   removeMenuItemLabel: 'Remove from Sync',
 } as const
 
-// A row's state, after its files and size: a vault locked on this device, or one that isn't on it.
-export const papelizSyncAccountVaultStateWords = {
-  lockedHereWords: 'Locked here',
-  notOnThisDeviceWords: 'Only in Sync',
-} as const
+// A row's state mark: the open vault, a vault locked on this device, or one that isn't on this device. A vault on this
+// device that isn't open and isn't locked has no mark.
+export type PapelizSyncAccountVaultStateMarkKind = 'active-vault' | 'locked-vault' | 'available-in-sync'
+
+export function readPapelizSyncAccountVaultStateMarkKind(
+  accountVault: PapelizSyncAccountVaultReading,
+  accountVaultPlace: PapelizSyncAccountVaultPlace,
+): PapelizSyncAccountVaultStateMarkKind | null {
+  if (isPapelizSyncVaultLockedHere(accountVault)) return 'locked-vault'
+  if (accountVaultPlace === 'this-vault') return 'active-vault'
+  if (accountVaultPlace === 'not-on-this-device') return 'available-in-sync'
+  return null
+}
+
+// Each state mark's tooltip, a title and a line.
+export const papelizSyncAccountVaultStateMarkTooltips: Record<PapelizSyncAccountVaultStateMarkKind, { stateMarkTooltipTitle: string; stateMarkTooltipText: string }> = {
+  'active-vault': { stateMarkTooltipTitle: 'Active Vault', stateMarkTooltipText: 'This vault is currently open and up to date on this device.' },
+  'locked-vault': {
+    stateMarkTooltipTitle: 'Locked Vault',
+    stateMarkTooltipText: 'This vault uses End-to-End Encryption and requires your passphrase to unlock and resume syncing.',
+  },
+  'available-in-sync': { stateMarkTooltipTitle: 'Available in Sync', stateMarkTooltipText: 'This vault is stored in Sync but hasn’t been downloaded to this device yet.' },
+}
+
+// The words over the open vault's name.
+export const papelizSyncActiveVaultLabel = 'Active Vault'
+
+// Each state mark's look: a round mark in its colour, outlined in a stronger shade of it.
+const papelizSyncAccountVaultStateMarkLooks: Record<PapelizSyncAccountVaultStateMarkKind, { StateMarkIcon: LucideIcon; stateMarkClassName: string }> = {
+  'active-vault': { StateMarkIcon: CloudCheck, stateMarkClassName: 'border-papeliz-diff-added-ink/45 bg-papeliz-diff-added text-papeliz-diff-added-ink' },
+  'locked-vault': { StateMarkIcon: Lock, stateMarkClassName: 'border-papeliz-diff-removed-ink/45 bg-papeliz-diff-removed text-papeliz-diff-removed-ink' },
+  'available-in-sync': { StateMarkIcon: Cloud, stateMarkClassName: 'border-papeliz-blue/45 bg-papeliz-blue-soft text-papeliz-blue' },
+}
+
+// A row's state mark, with its tooltip on hover. Screen readers read its title and line from the mark itself.
+function PapelizSyncAccountVaultStateMark({ stateMarkKind }: { stateMarkKind: PapelizSyncAccountVaultStateMarkKind }) {
+  const { stateMarkTooltipTitle, stateMarkTooltipText } = papelizSyncAccountVaultStateMarkTooltips[stateMarkKind]
+  const { StateMarkIcon, stateMarkClassName } = papelizSyncAccountVaultStateMarkLooks[stateMarkKind]
+  return (
+    <PapelizHoverTooltip tooltipLineTitle={stateMarkTooltipTitle} tooltipLineText={stateMarkTooltipText} className="flex-none">
+      <span role="img" aria-label={`${stateMarkTooltipTitle}. ${stateMarkTooltipText}`} className={joinPapelizClassNames('grid size-6 place-items-center rounded-full border', stateMarkClassName)}>
+        <StateMarkIcon className="size-3" aria-hidden="true" />
+      </span>
+    </PapelizHoverTooltip>
+  )
+}
 
 // Change Encryption… in the open vault's Manage menu; the page says whether it can open now or waits.
 export interface PapelizSyncOpenVaultEncryptionChange {
@@ -190,41 +233,35 @@ export function PapelizSyncSyncedVaultsSection({
           const accountVaultName = accountVault.syncVaultName
           const accountVaultPlace = readPapelizSyncAccountVaultPlace(accountVault, openPapelizVaultId)
           const isAccountVaultDeleting = deletingPapelizSyncVaultId === accountVault.papelizSyncVaultId
-          const isAccountVaultEndToEnd = accountVault.syncVaultEncryptionKind === 'end-to-end'
+          const isAccountVaultActive = accountVaultPlace === 'this-vault'
+          const accountVaultStateMarkKind = readPapelizSyncAccountVaultStateMarkKind(accountVault, accountVaultPlace)
           return (
-            // Two lines that never wrap in the gear's narrow panel: the name, a lock for End-to-end and where it is;
-            // then its files, its size and its state in words. A quiet ⋯ opens its Manage menu.
-            <div key={accountVault.papelizSyncVaultId} className="flex min-h-11 items-center gap-2.5 py-2 pr-1.5 pl-3">
-              <span aria-hidden="true" className="grid size-7 flex-none place-items-center rounded-lg bg-papeliz-blue-soft text-[13px] font-semibold text-papeliz-blue">
-                {accountVaultName.trim().charAt(0).toUpperCase() || '·'}
-              </span>
+            // Two lines that never wrap in the gear's narrow panel: the name, then its files and its size. The open vault
+            // is tinted green with a green edge, "Active Vault" over its name. Its state mark and a quiet ⋯ Manage menu
+            // sit at the end.
+            <div
+              key={accountVault.papelizSyncVaultId}
+              className={joinPapelizClassNames(
+                'flex min-h-11 items-center gap-2.5 py-2 pr-1.5 pl-3',
+                isAccountVaultActive &&
+                  'bg-[color-mix(in_srgb,var(--color-papeliz-diff-added)_65%,var(--color-papeliz-surface))] shadow-[inset_3px_0_0_var(--color-papeliz-diff-added-ink)]',
+              )}
+            >
               <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="min-w-0 truncate text-[12.5px] leading-[1.3] font-medium" title={accountVaultName}>
-                    {accountVaultName}
-                  </span>
-                  {isAccountVaultEndToEnd && (
-                    <Lock className="size-3 flex-none text-papeliz-ink-subtle" aria-label={papelizSyncVaultEncryptionKindDisplayNames[accountVault.syncVaultEncryptionKind]} />
-                  )}
-                  {accountVaultPlace !== 'not-on-this-device' && (
-                    <span className="inline-flex h-[18px] flex-none items-center rounded-full bg-papeliz-surface-gray px-[7px] text-[10.5px] font-semibold text-papeliz-ink-muted">
-                      {accountVaultPlace === 'this-vault' ? 'This vault' : 'On this device'}
-                    </span>
-                  )}
-                </div>
+                {isAccountVaultActive && <span className="mb-px block text-[10.5px] font-bold tracking-[.02em] text-papeliz-diff-added-ink">{papelizSyncActiveVaultLabel}</span>}
+                <span className="block truncate text-[12.5px] leading-[1.3] font-medium" title={accountVaultName}>
+                  {accountVaultName}
+                </span>
                 <div className="flex flex-wrap items-center gap-x-1 text-[11.5px] leading-[1.35] text-papeliz-ink-subtle tabular-nums">
                   <PapelizSyncDetailPieces
                     syncDetailPieces={[
                       { syncDetailPieceKey: 'file-count', syncDetailPieceContent: describePapelizSyncFileCount(accountVault.syncVaultFileCount) },
                       { syncDetailPieceKey: 'stored-size', syncDetailPieceContent: formatPapelizSyncByteSize(accountVault.syncVaultStoredByteLength) },
-                      ...(isPapelizSyncVaultLockedHere(accountVault)
-                        ? [{ syncDetailPieceKey: 'locked-here', syncDetailPieceContent: papelizSyncAccountVaultStateWords.lockedHereWords, syncDetailPieceClassName: 'font-semibold text-papeliz-diff-removed-ink' }]
-                        : []),
-                      ...(accountVaultPlace === 'not-on-this-device' ? [{ syncDetailPieceKey: 'not-here', syncDetailPieceContent: papelizSyncAccountVaultStateWords.notOnThisDeviceWords }] : []),
                     ]}
                   />
                 </div>
               </div>
+              {accountVaultStateMarkKind !== null && <PapelizSyncAccountVaultStateMark stateMarkKind={accountVaultStateMarkKind} />}
               <button
                 type="button"
                 className="grid size-[30px] flex-none place-items-center rounded-full text-papeliz-ink-muted hover:bg-papeliz-hover hover:text-papeliz-ink disabled:opacity-50"
@@ -336,7 +373,7 @@ export function PapelizSyncSyncedVaultsSection({
           confirmDialogTitle={`Unlock “${accountVaultInDialog.syncVaultName}” on This Device`}
           confirmDialogBody={
             <>
-              <p>It’s End-to-end. Enter its passphrase once on this device, and it syncs here again without asking.</p>
+              <p>It’s End-to-End. Enter its passphrase once on this device, and it syncs here again without asking.</p>
               <form
                 className="mt-4"
                 onSubmit={(submitEvent) => {

@@ -17,7 +17,6 @@ import {
   papelizSyncVaultEncryptedOnDiskWords,
   papelizSyncVaultEncryptionKindDisplayNames,
   papelizSyncVaultEncryptionKindReaderLines,
-  papelizSyncVaultNameReadableLine,
   papelizSyncVaultPassphraseChangeCurrentAskedLine,
   papelizSyncVaultPassphraseChangedElsewhereWords,
   papelizSyncVaultPassphraseChangeIntro,
@@ -164,7 +163,7 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
           currentSyncDialogStepIndex={readTurnOnStepIndex(syncSetUpStep, chosenSyncVaultEncryptionKind)}
         />
       ) : undefined,
-    isSyncDialogDrawnInBlueBox: true,
+    isSyncDialogDrawnOnOneSurface: true,
     isSyncDialogDrawnInPlace,
     onSyncDialogCancel: () => {
       if (!isSetUpActionRunning) closePapelizSyncSetUpDialog()
@@ -298,7 +297,7 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
       <PapelizSyncDialogFrame
         {...dialogFrameProps}
         syncDialogTitle="Turn On Sync for This Vault"
-        syncDialogIntro={`“${openVaultName}” is End-to-end on this device. ${papelizSyncVaultEncryptedOnDiskWords.notCarriedLine}`}
+        syncDialogIntro={`“${openVaultName}” is End-to-End on this device. ${papelizSyncVaultEncryptedOnDiskWords.notCarriedLine}`}
         syncDialogFooter={
           <PapelizPillButton pillButtonVariant="primary" onClick={closePapelizSyncSetUpDialog}>
             Done
@@ -370,7 +369,10 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
                     key={syncVaultEncryptionKind}
                     className={joinPapelizClassNames(
                       'flex cursor-pointer items-start gap-2.5 rounded-2xl border px-3 py-2.5 transition-colors',
-                      isEncryptionKindChosen ? 'border-papeliz-blue-line bg-papeliz-blue-soft' : 'border-papeliz-line bg-papeliz-surface hover:bg-papeliz-hover',
+                      // The chosen one soft blue, edged in blue.
+                      isEncryptionKindChosen
+                        ? 'border-papeliz-blue bg-papeliz-blue-soft shadow-[inset_0_0_0_1px_var(--color-papeliz-blue)]'
+                        : 'border-papeliz-line bg-papeliz-surface hover:bg-papeliz-hover',
                     )}
                   >
                     <input
@@ -383,7 +385,7 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
                     />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5 text-[13.5px] font-semibold">
-                        <EncryptionKindIcon className="size-[15px] flex-none text-papeliz-blue" aria-hidden="true" />
+                        <EncryptionKindIcon className={joinPapelizClassNames('size-[15px] flex-none', isEncryptionKindChosen ? 'text-papeliz-blue' : 'text-papeliz-ink-muted')} aria-hidden="true" />
                         {papelizSyncVaultEncryptionKindDisplayNames[syncVaultEncryptionKind]}
                       </span>
                       <span className="mt-0.5 block text-[12.5px] leading-[1.45] text-papeliz-ink-muted">{papelizSyncVaultEncryptionKindReaderLines[syncVaultEncryptionKind]}</span>
@@ -392,9 +394,6 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
                 )
               })}
             </div>
-            <p className="mt-3 text-[12px] leading-[1.45] text-papeliz-ink-subtle">
-              {papelizSyncVaultNameReadableLine} To switch later, remove it from Sync and turn Sync on again.
-            </p>
             {turnOnActionLine}
           </>
         )}

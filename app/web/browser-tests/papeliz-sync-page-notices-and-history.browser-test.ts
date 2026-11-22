@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 // The Sync page on the development fake engine, with a browser vault synced here:
 // - Storage has Free Up Space beside its numbers and says where the synced copy is stored; under it, one button that
@@ -6,13 +6,15 @@ import { expect, test, type Page } from '@playwright/test'
 //   nothing; there is no button for a note's history, which opens from the note's ⋯ menu as "Version History";
 // - each synced vault's row has one quiet ⋯ Manage button, whose menu names the row's actions, Remove from Sync last,
 //   and for the open vault Change Encryption…, which waits while the vault catches up;
+// - the open vault's row is tinted green with "Active Vault" over its name, and an outlined round mark says each row's
+//   state, with a tooltip: the open vault, a vault locked here, or one only in Sync;
 // - the Encryption row says only which encryption the vault uses;
 // - the settings panel reaches down to the status bar;
 // - Free Up Space opened from a vault's Version History goes back there and says what it freed;
 // - Sync Now shows only where a press can sync: not while paused on this device;
 // - storage full is red, with a title and a thin line under it, See Plans over Free Up Space, and no status line above
-//   it; paused is red with a title and no button; an
-//   ended plan has a title, then its days;
+//   it; paused is red with a title and a thin line under it, no button and no status line above it, and the status
+//   bar reads Sync Paused; an ended plan has a title, then its days;
 // - a clash and Version History put Not Now or Close at the left edge, outlined, and the action at the right;
 // - Unlock fills the locked notice's row in green.
 
@@ -30,6 +32,16 @@ async function openSyncPageWithBrowserVault(page: Page, fakeEngineScenario: stri
   }
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click()
   await page.getByRole('button', { name: 'Sync', exact: true }).click()
+}
+
+// A tooltip closes when the panel scrolls, so the pointer comes back over its mark until the tooltip shows.
+async function hoverForTooltip(page: Page, tooltipMark: Locator, tooltipText: string) {
+  await tooltipMark.scrollIntoViewIfNeeded()
+  await expect(async () => {
+    await page.mouse.move(0, 0)
+    await tooltipMark.hover()
+    await expect(page.getByText(tooltipText)).toBeVisible({ timeout: 1_000 })
+  }).toPass()
 }
 
 // The notice holding these words: its rounded box.
@@ -74,7 +86,7 @@ test('one button pauses and resumes Sync here, each after a confirm whose Cancel
   // Pressing asks first; Cancel leaves Sync as it was.
   await pauseButton.click()
   const pauseConfirm = page.getByRole('dialog', { name: 'Pause Sync on This Device?' })
-  await expect(pauseConfirm).toContainText('Your changes wait here until you resume. Other devices keep syncing.')
+  await expect(pauseConfirm).toContainText('Changes you make on this device won’t sync until you resume syncing.')
   await pauseConfirm.getByRole('button', { name: 'Cancel' }).click()
   await expect(pauseConfirm).toHaveCount(0)
   await expect(pauseButton).toBeVisible()
@@ -90,16 +102,41 @@ test('one button pauses and resumes Sync here, each after a confirm whose Cancel
   const resumeButton = page.getByRole('button', { name: 'Resume Sync', exact: true })
   await expect(resumeButton).toHaveClass(/(^|\s)bg-papeliz-diff-added(\s|$)/)
   const pausedNotice = readSyncPageNotice(page, 'Sync Paused on This Device')
-  await expect(pausedNotice).toContainText('Your changes stay on this device until you resume Sync.')
+  await expect(pausedNotice).toContainText('Your changes are only available on this device until you resume sync.')
   await expect(pausedNotice.getByRole('button')).toHaveCount(0)
   await expect(pausedNotice).toHaveClass(/bg-papeliz-diff-removed/)
+  await expect(pausedNotice.locator('hr')).toHaveCount(1)
+  // The notice's title says it, so the status line above steps aside; the status bar reads Sync Paused.
+  await expect(page.getByRole('dialog', { name: 'Settings' }).getByText('Sync Paused', { exact: true })).toHaveCount(0)
+  await expect(page.locator('footer')).toContainText('Sync Paused')
   // And back.
   await resumeButton.click()
   const resumeConfirm = page.getByRole('dialog', { name: 'Resume Sync on This Device?' })
-  await expect(resumeConfirm).toContainText('Your changes sync again.')
+  await expect(resumeConfirm).toContainText('Changes on this device will start syncing, along with changes from your other devices.')
   await resumeConfirm.getByRole('button', { name: 'Confirm' }).click()
   await expect(pauseButton).toBeVisible()
   await expect(page.getByText('Sync Paused on This Device')).toHaveCount(0)
+})
+
+test('Synced Vaults tints the open vault green, with Active Vault over its name and its state mark’s tooltip', async ({ page }) => {
+  await openSyncPageWithBrowserVault(page, 'on')
+  const settingsPanel = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settingsPanel.getByText('Active Vault', { exact: true })).toBeVisible()
+  await expect(settingsPanel.getByText('This vault', { exact: true })).toHaveCount(0)
+  const activeVaultMark = settingsPanel.getByRole('img', { name: 'Active Vault. This vault is currently open and up to date on this device.' })
+  await hoverForTooltip(page, activeVaultMark, 'This vault is currently open and up to date on this device.')
+})
+
+test('Synced Vaults marks a vault locked here in red and one only in Sync in blue, each with its tooltip', async ({ page }) => {
+  // The open vault is End-to-End and locked here, and another is only in Sync.
+  await openSyncPageWithBrowserVault(page, 'locked')
+  const settingsPanel = page.getByRole('dialog', { name: 'Settings' })
+  const lockedVaultMark = settingsPanel.getByRole('img', { name: /^Locked Vault\. / })
+  await expect(lockedVaultMark).toHaveAccessibleName('Locked Vault. This vault uses End-to-End Encryption and requires your passphrase to unlock and resume syncing.')
+  const availableInSyncMark = settingsPanel.getByRole('img', { name: /^Available in Sync\. / })
+  await expect(availableInSyncMark).toHaveAccessibleName('Available in Sync. This vault is stored in Sync but hasn’t been downloaded to this device yet.')
+  await hoverForTooltip(page, availableInSyncMark, 'This vault is stored in Sync but hasn’t been downloaded to this device yet.')
+  await expect(settingsPanel.getByText(/^(Locked here|Only in Sync)$/)).toHaveCount(0)
 })
 
 test('Sync Now hides while Sync is paused on this device, and Resume Sync stays', async ({ page }) => {
@@ -219,7 +256,7 @@ test('the Encryption row says which encryption it uses, and Change Encryption…
   const manageMenu = page.getByRole('menu', { name: 'Manage “Field Notes”' })
   await expect(manageMenu.getByRole('menuitem')).toHaveText(['Version History', 'Change Encryption…', 'Remove from Sync'])
   await manageMenu.getByRole('menuitem', { name: 'Change Encryption…' }).click()
-  await expect(page.getByRole('dialog', { name: 'Change “Field Notes” to End-to-end?' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Change “Field Notes” to End-to-End?' })).toBeVisible()
 })
 
 test('while the vault catches up, Change Encryption… waits, greyed, saying why', async ({ page }) => {

@@ -35,15 +35,15 @@ export function describePapelizSyncPlanCardName(syncPlanName: PapelizSyncPlanNam
   return `Sync ${papelizSyncPlanDisplayNames[syncPlanName]}`
 }
 
-// A synced vault's kind, as each screen names it and says, in one line, who can read its notes.
+// A synced vault's kind, as each screen names it, and set-up's one line under each choice on what it does.
 export const papelizSyncVaultEncryptionKindDisplayNames: Record<PapelizSyncVaultEncryptionKind, string> = {
   standard: 'Standard',
-  'end-to-end': 'End-to-end',
+  'end-to-end': 'End-to-End',
 }
 
 export const papelizSyncVaultEncryptionKindReaderLines: Record<PapelizSyncVaultEncryptionKind, string> = {
-  standard: 'Papeliz keeps the key, so it could read your notes too. No passphrase to remember.',
-  'end-to-end': 'Only you. A passphrase you choose locks them, and Papeliz never sees it.',
+  standard: 'Your vault syncs with encryption managed automatically, so no additional passphrase is required.',
+  'end-to-end': 'Your vault is encrypted using a passphrase you create, ensuring only you can unlock and access its contents.',
 }
 
 // The Sync page's Encryption row says only which encryption the open vault uses. Switching it is in the vault's
@@ -68,21 +68,18 @@ export const papelizSyncPauseOnThisDeviceWords = {
 // Pressing Pause Sync or Resume Sync asks first.
 export const papelizSyncPauseOnThisDeviceConfirmWords = {
   pauseConfirmTitle: 'Pause Sync on This Device?',
-  pauseConfirmLine: 'Your changes wait here until you resume. Other devices keep syncing.',
+  pauseConfirmLine: 'Changes you make on this device won’t sync until you resume syncing.',
   resumeConfirmTitle: 'Resume Sync on This Device?',
-  resumeConfirmLine: 'Your changes sync again.',
+  resumeConfirmLine: 'Changes on this device will start syncing, along with changes from your other devices.',
   confirmButtonLabel: 'Confirm',
   cancelButtonLabel: 'Cancel',
 } as const
 
-// The notice while Sync is paused on this device: a title line, then what that means.
+// The notice while Sync is paused on this device: a title line, a thin line, then what that means.
 export const papelizSyncPausedNoticeWords = {
   pausedNoticeTitle: 'Sync Paused on This Device',
-  pausedNoticeLine: 'Your changes stay on this device until you resume Sync.',
+  pausedNoticeLine: 'Your changes are only available on this device until you resume sync.',
 } as const
-
-// Set-up says it before Sync is turned on: names aren't encrypted, for either kind.
-export const papelizSyncVaultNameReadableLine = 'The vault’s name isn’t encrypted, so Papeliz can see it.'
 
 // An End-to-end vault's passphrase can't be recovered: forgetting it means Remove from Sync.
 export const papelizSyncVaultPassphraseNotRecoverableLine =
@@ -818,7 +815,7 @@ export function describePapelizSyncStatusForStatusBar(
     case 'paused-on-this-device':
       return {
         syncStatusIconKind: 'paused',
-        syncStatusWord: 'Sync paused',
+        syncStatusWord: 'Sync Paused',
         syncStatusTitle:
           syncVaultStatus.syncWaitingFileCount > 0
             ? `Sync is paused on this device. ${countWithNoun(syncVaultStatus.syncWaitingFileCount, 'change waits', 'changes wait')} here until you resume it.`
@@ -853,7 +850,7 @@ export function describePapelizSyncStatusForStatusBar(
       return {
         syncStatusIconKind: 'locked',
         syncStatusWord: 'Sync locked',
-        syncStatusTitle: 'This vault is End-to-end. Enter its passphrase on this device to sync it.',
+        syncStatusTitle: 'This vault is End-to-End. Enter its passphrase on this device to sync it.',
         isSyncStatusAttention: true,
       }
     case 'signed-out':
@@ -879,7 +876,7 @@ const papelizSyncActionFailureWords: Record<PapelizSyncActionFailureKind, string
   'wrong-passphrase': 'That passphrase doesn’t open this vault.',
   'passphrase-too-short': 'Use at least 12 characters.',
   'changed-elsewhere': 'Another device changed this first. Try again.',
-  'standard-vaults-unavailable': 'This Sync service keeps only End-to-end vaults. Choose End-to-end.',
+  'standard-vaults-unavailable': 'This Sync service keeps only End-to-End vaults. Choose End-to-End.',
   'not-found': 'That isn’t there any more.',
   'service-error': 'Papeliz Sync didn’t answer. Try again in a moment.',
   'vault-encrypted-on-disk': 'Sync doesn’t carry vaults encrypted on this device yet.',

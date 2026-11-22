@@ -147,7 +147,7 @@ describe('a Sync dialog’s frame', () => {
   const renderDialogFrame = (
     syncDialogHeaderPlace: 'above-body' | 'in-body' | undefined,
     syncDialogFooter: ReturnType<typeof createElement> | null,
-    isSyncDialogDrawnInBlueBox?: boolean,
+    isSyncDialogDrawnOnOneSurface?: boolean,
   ) =>
     renderToStaticMarkup(
       createElement(
@@ -160,7 +160,7 @@ describe('a Sync dialog’s frame', () => {
           syncDialogSteps: createElement('span', null, 'Example steps'),
           syncDialogFooter,
           syncDialogHeaderPlace,
-          isSyncDialogDrawnInBlueBox,
+          isSyncDialogDrawnOnOneSurface,
           isSyncDialogDrawnInPlace: true,
           onSyncDialogCancel: () => undefined,
         },
@@ -183,38 +183,39 @@ describe('a Sync dialog’s frame', () => {
     expect(dialogFrameMarkup).toContain('<p>Example body</p>')
   })
 
-  it('draws an action dialog in one blue box: the title, the words, the body, the steps under a thin line, then the buttons sharing the row', () => {
+  it('draws an action dialog on one surface: the title with its soft blue icon, a thin line, the words, the body, the steps under a thin line, then the buttons sharing the row', () => {
     const dialogFrameMarkup = renderDialogFrame(undefined, createElement(Fragment, null, createElement('button', null, 'Back'), createElement('button', null, 'Re-Sync')), true)
+    expect(dialogFrameMarkup).toMatch(/<div class="flex items-center gap-2\.5"><span class="grid size-\[34px\] flex-none place-items-center rounded-full bg-papeliz-blue-soft text-papeliz-blue"><svg[^>]*lucide-refresh-cw/)
     expect(dialogFrameMarkup).toContain(
-      '<div class="rounded-xl border border-papeliz-blue-line bg-papeliz-blue-soft px-3.5 py-3"><h2 id="example-dialog-title" class="text-[15px] leading-snug font-semibold">Changing “Work” to End-to-end</h2><div class="mt-1 text-[13px] leading-[1.45]">Example words</div><p>Example body</p><div class="mt-3 border-t border-papeliz-blue-line pt-2.5"><span>Example steps</span></div><div class="mt-3 grid auto-cols-fr grid-flow-col gap-2"><button>Back</button><button>Re-Sync</button></div></div>',
+      '<h2 id="example-dialog-title" class="min-w-0 text-[17px] leading-[1.3] font-semibold">Changing “Work” to End-to-end</h2></div><hr class="my-3 border-0 border-t border-current opacity-[.16]"/><div class="text-sm leading-normal">Example words</div><p>Example body</p><div class="mt-3 border-t border-papeliz-line pt-2.5"><span>Example steps</span></div><div class="mt-5 grid auto-cols-fr grid-flow-col gap-2"><button>Back</button><button>Re-Sync</button></div></dialog>',
     )
-    // No icon, and nothing drawn twice outside the box.
-    expect(dialogFrameMarkup).not.toContain('size-9')
+    // No box inside the dialog, the dialog keeps its own padding, and nothing is drawn twice.
+    expect(dialogFrameMarkup).not.toContain('rounded-xl')
+    expect(dialogFrameMarkup).not.toContain('border-papeliz-blue-line')
+    expect(dialogFrameMarkup).not.toContain('py-4')
     expect(dialogFrameMarkup.match(/Example body/g)).toHaveLength(1)
     expect(dialogFrameMarkup).not.toContain('mt-6 flex')
   })
 
-  it('draws corner content over the blue box’s top right corner only when given, and the box stays as it is without it', () => {
-    const renderBlueBoxWithCorner = (syncDialogBlueBoxCornerContent: ReturnType<typeof createElement> | undefined) =>
+  it('draws corner content at the dialog’s top right corner only when given', () => {
+    const renderOneSurfaceWithCorner = (syncDialogCornerContent: ReturnType<typeof createElement> | undefined) =>
       renderToStaticMarkup(
         createElement(PapelizSyncDialogFrame, {
           syncDialogTitleId: 'example-dialog-title',
           SyncDialogIcon: RefreshCw,
           syncDialogTitle: 'Upgrade to Pro',
           syncDialogFooter: null,
-          isSyncDialogDrawnInBlueBox: true,
-          syncDialogBlueBoxCornerContent,
+          isSyncDialogDrawnOnOneSurface: true,
+          syncDialogCornerContent,
           isSyncDialogDrawnInPlace: true,
           onSyncDialogCancel: () => undefined,
         }),
       )
-    expect(renderBlueBoxWithCorner(createElement('span', null, 'Example sash'))).toContain(
-      '<div class="rounded-xl border border-papeliz-blue-line bg-papeliz-blue-soft px-3.5 py-3 relative"><span>Example sash</span><h2 id="example-dialog-title"',
-    )
-    expect(renderBlueBoxWithCorner(undefined)).toContain('<div class="rounded-xl border border-papeliz-blue-line bg-papeliz-blue-soft px-3.5 py-3"><h2 id="example-dialog-title"')
+    expect(renderOneSurfaceWithCorner(createElement('span', null, 'Example sash'))).toMatch(/<dialog[^>]*><span>Example sash<\/span><div class="flex items-center gap-2\.5">/)
+    expect(renderOneSurfaceWithCorner(undefined)).toMatch(/<dialog[^>]*><div class="flex items-center gap-2\.5">/)
   })
 
-  it('draws the step’s own box, not the blue box, while a step stands in for the header', () => {
+  it('draws the step’s own box, not the one-surface header, while a step stands in for the header', () => {
     const dialogFrameMarkup = renderDialogFrame('in-body', null, true)
     expect(dialogFrameMarkup).toContain('<h2 id="example-dialog-title" class="sr-only">Changing “Work” to End-to-end</h2>')
     expect(dialogFrameMarkup).not.toContain('bg-papeliz-blue-soft')

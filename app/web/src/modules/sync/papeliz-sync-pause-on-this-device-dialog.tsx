@@ -13,14 +13,14 @@ interface PapelizSyncPauseOnThisDeviceDialogProps {
 }
 
 // The confirm before the Sync page's one Pause/Resume button pauses or resumes Sync on this device: Sync's action
-// dialog in the blue box, Cancel at the left and a blue Confirm at the right. Esc and Cancel leave Sync as it was.
+// dialog on one surface, Cancel at the left and a blue Confirm at the right. Esc and Cancel leave Sync as it was.
 export function PapelizSyncPauseOnThisDeviceDialog({ isSyncResumeAsked, onSyncPauseConfirm, onSyncPauseCancel, isSyncDialogDrawnInPlace }: PapelizSyncPauseOnThisDeviceDialogProps) {
   const [isSyncPauseConfirmBusy, setIsSyncPauseConfirmBusy] = useState(false)
   return (
     <PapelizSyncDialogFrame
       syncDialogTitleId="papeliz-sync-pause-on-this-device-dialog-title"
       SyncDialogIcon={isSyncResumeAsked ? Play : CirclePause}
-      isSyncDialogDrawnInBlueBox
+      isSyncDialogDrawnOnOneSurface
       isSyncDialogDrawnInPlace={isSyncDialogDrawnInPlace}
       syncDialogWidthClassName="w-[min(440px,calc(100vw-32px))]"
       onSyncDialogCancel={onSyncPauseCancel}

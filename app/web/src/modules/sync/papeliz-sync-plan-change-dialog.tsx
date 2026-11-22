@@ -50,8 +50,8 @@ const papelizSyncDowngradeFactIcons: Record<PapelizSyncDowngradeConfirmFactKind,
 // tab's own sliding switch: it opens on the period pressed, and choosing the other asks the service about that period
 // too. To another plan, both periods are upgrades; on the same plan, the other side is the period paid now, which shows
 // its price, says it is the current plan and offers nothing to press. The website's green "Save 3 Months" badge sits in
-// the switch's Yearly side on a computer; on a phone, where that side is too narrow, it is a sash across the card's top
-// right corner.
+// the switch's Yearly side on a computer; on a phone, where that side is too narrow, it is a sash across the dialog's
+// top right corner.
 // A modal <dialog> sits above the page wherever it is drawn, so it is drawn in place.
 
 const papelizSyncBillingPeriodChoiceOrder: readonly PapelizSyncBillingPeriod[] = ['monthly', 'yearly']
@@ -186,8 +186,8 @@ function PapelizSyncYearlySavingBadge({ syncPlanYearlySavings, yearlyMonthsSaved
   )
 }
 
-// On a phone, the same badge as a sash across the card's top right corner: a solid green band turned 45°, its words
-// centred where it shows, cut to the card's rounded corner. It sits outside the switch, so the whole sash is a button
+// On a phone, the same badge as a sash across the dialog's top right corner: a solid green band turned 45°, its words
+// centred where it shows, cut to the dialog's rounded corner. It sits outside the switch, so the whole sash is a button
 // that opens the savings table. The green is darkened, so its white words read in both themes.
 function PapelizSyncYearlySavingSash({ syncPlanYearlySavings, yearlyMonthsSaved, yearlySavingDescriptionId }: PapelizSyncYearlySavingProps & { yearlySavingDescriptionId: string }) {
   // Its centre where it crosses the edges a reach from the corner: (corner − reach / 2) across, reach / 2 down.
@@ -348,13 +348,13 @@ export function PapelizSyncPlanChangeDialog({
     <PapelizSyncDialogFrame
       syncDialogTitleId="papeliz-sync-plan-change-dialog-title"
       SyncDialogIcon={ArrowRightLeft}
-      isSyncDialogDrawnInBlueBox
+      isSyncDialogDrawnOnOneSurface
       isSyncDialogDrawnInPlace
       onSyncDialogCancel={() => {
         if (!isPlanChangeConfirming) onPlanChangeDialogClose()
       }}
       syncDialogTitle={planChangeConfirmTitle}
-      syncDialogBlueBoxCornerContent={
+      syncDialogCornerContent={
         nextSyncPlanYearlySaving === null ? undefined : (
           <PapelizSyncYearlySavingSash
             syncPlanYearlySavings={syncPlanYearlySavings}
@@ -380,8 +380,8 @@ export function PapelizSyncPlanChangeDialog({
           slidingChoiceGroupLabel="Billing period"
           slidingChoiceGroupRole="radiogroup"
           slidingChoiceGroupTone="solid-blue"
-          // On a phone the sash crosses the card's corner, so the switch sits lower, clear of it.
-          slidingChoiceGroupClassName={joinPapelizClassNames('mt-3', nextSyncPlanYearlySaving !== null && 'max-sm:mt-[38px]')}
+          // On a phone the sash crosses the dialog's corner, so the switch sits a little lower, clear of it.
+          slidingChoiceGroupClassName={joinPapelizClassNames('mt-3', nextSyncPlanYearlySaving !== null && 'max-sm:mt-5')}
           chosenSlidingChoiceValue={chosenSyncBillingPeriod}
           onSlidingChoiceSelect={(nextSyncBillingPeriod) => {
             if (!isPlanChangeConfirming) void chooseUpgradeBillingPeriod(nextSyncBillingPeriod)

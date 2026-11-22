@@ -8,7 +8,6 @@ import { readPapelizSyncDevFakeEngineScenarioText, usePapelizSyncEngineSnapshot,
 import { describePapelizSyncSignInFromClickFailure, startPapelizSyncSignInFromClick, usePapelizSyncFlowStore } from '../sync/papeliz-sync-flow-store'
 import { PapelizSyncNewPassphraseFields } from '../sync/papeliz-sync-passphrase-fields'
 import { PapelizSyncSwitch } from '../sync/papeliz-sync-page-parts'
-import { papelizSyncVaultNameReadableLine } from '../sync/papeliz-sync-screen-words'
 import { papelizMainActionButtonColorClassName, papelizOutlineButtonColorClassName } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { usePapelizFooterEqualButtonWidthRef } from '../ui/papeliz-footer-equal-button-width'
@@ -907,7 +906,6 @@ export function PapelizNewVaultForm({
             </div>
             {blockedSyncSignInPageUrl !== null && newVaultSyncSignInState === 'not-signed-in' && <PapelizSyncSignInPageLinks syncSignInPageUrl={blockedSyncSignInPageUrl} signInLinksAlignment="from-left-edge" />}
             {syncSignInFailureWords !== null && <PapelizNewVaultFailureLine>{syncSignInFailureWords}</PapelizNewVaultFailureLine>}
-            {isSyncThisVaultOn && <p className="-mt-1.5 text-[11.5px] leading-snug text-papeliz-ink-subtle">{papelizSyncVaultNameReadableLine}</p>}
           </section>
         )}
       </div>

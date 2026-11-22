@@ -161,7 +161,7 @@ export function PapelizSyncChangeEncryptionDialog({
         }
       />
     ),
-    isSyncDialogDrawnInBlueBox: true,
+    isSyncDialogDrawnOnOneSurface: true,
     isSyncDialogDrawnInPlace,
     onSyncDialogCancel: () => {
       if (!isChangeEncryptionRunning) closePapelizSyncSetUpDialog()
