@@ -22,6 +22,7 @@ import type {
   PapelizDesktopPlatform,
   PapelizDesktopPlatformLoadResult,
   PapelizDesktopPreviousRunStop,
+  PapelizDesktopVaultLeftoverSavingFiles,
   PapelizDesktopWindow,
 } from '../../web/src/modules/desktop/papeliz-desktop-platform-contract'
 import type {
@@ -39,6 +40,8 @@ const papelizDesktopRustCommandNames = {
   copyFileFlushed: 'copy_papeliz_desktop_file_flushed_command',
   readPreviousRunStop: 'read_papeliz_desktop_previous_run_stop',
   appendDeviceLogLine: 'append_papeliz_desktop_device_log_line',
+  readDeviceLogText: 'read_papeliz_desktop_device_log_text',
+  findVaultLeftoverSavingFiles: 'find_papeliz_desktop_vault_leftover_saving_files',
   pickVaultFolder: 'pick_papeliz_desktop_vault_folder',
   rememberVaultFolder: 'remember_papeliz_desktop_vault_folder',
   forgetVaultFolder: 'forget_papeliz_desktop_vault_folder',
@@ -399,6 +402,10 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
     // A line in Papeliz's log on this device (app/desktop/src/papeliz_desktop_device_log.rs).
     appendDesktopDeviceLogLine: (deviceLogKind, deviceLogWords) =>
       invoke<void>(papelizDesktopRustCommandNames.appendDeviceLogLine, { deviceLogKind, deviceLogWords }),
+    readDesktopDeviceLogText: () => invoke<string>(papelizDesktopRustCommandNames.readDeviceLogText),
+    // Every saving file a stop left in a vault (app/desktop/src/papeliz_desktop_leftover_saving_files.rs).
+    findDesktopVaultLeftoverSavingFiles: (desktopVaultFolderPath) =>
+      invoke<PapelizDesktopVaultLeftoverSavingFiles>(papelizDesktopRustCommandNames.findVaultLeftoverSavingFiles, { desktopVaultFolderPath }),
     // An End-to-end vault's key in Windows Credential Manager, for this user on this computer. The bytes
     // cross to Rust and back as a list of numbers.
     rememberDesktopVaultEncryptionKey: (papelizVaultId, vaultEncryptionKeyBytes) =>

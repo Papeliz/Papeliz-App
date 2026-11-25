@@ -29,6 +29,7 @@ import type { PapelizVaultSearchResult } from '../search/papeliz-vault-search-co
 import { splitVaultSearchSnippetAtMatchedWords } from '../search/papeliz-vault-search-snippets'
 import { PapelizIconButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
+import { PapelizNoteCheckFileListLabel } from '../note-checks/papeliz-note-check-file-list-label'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizLoadingCoverCard } from '../ui/papeliz-loading-cover-card'
 import { listPapelizSyncNoteVersionHistoryMenuItems, usePapelizSyncNoteVersionHistoryOffered } from '../sync/papeliz-sync-note-version-history-menu-item'
@@ -1133,6 +1134,7 @@ function PapelizFileExplorerRow({
                 aria-label={vaultEntryKind === 'folder' ? 'Its notes are locked' : 'Locked'}
               />
             )}
+            {vaultEntryKind !== 'folder' && <PapelizNoteCheckFileListLabel vaultNoteRelativePath={vaultEntryRelativePath} />}
             {fileExplorerRowSecondaryText !== undefined && fileExplorerRowSecondaryText.length > 0 && (
               <span className="truncate text-xs font-normal text-papeliz-ink-subtle">{fileExplorerRowSecondaryText}</span>
             )}

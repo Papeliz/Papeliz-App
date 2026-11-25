@@ -50,6 +50,20 @@ impl PapelizDesktopDeviceLog {
         device_log_file.write_all(device_log_line.as_bytes())?;
         device_log_file.sync_data()
     }
+
+    // The whole log, the older file first, for the page's Device Log window. A file not made yet reads as
+    // empty.
+    pub(crate) fn read_device_log_text(&self) -> std::io::Result<String> {
+        let _device_log_write_guard = self.device_log_write_lock.lock().unwrap_or_else(|poisoned_lock| poisoned_lock.into_inner());
+        let read_device_log_file_text = |device_log_file_path: PathBuf| match std::fs::read(device_log_file_path) {
+            Ok(device_log_file_bytes) => Ok(String::from_utf8_lossy(&device_log_file_bytes).into_owned()),
+            Err(read_error) if read_error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            Err(read_error) => Err(read_error),
+        };
+        let older_device_log_text = read_device_log_file_text(self.device_log_folder_path.join(PAPELIZ_DESKTOP_DEVICE_LOG_OLDER_FILE_NAME))?;
+        let current_device_log_text = read_device_log_file_text(self.device_log_file_path())?;
+        Ok(format!("{older_device_log_text}{current_device_log_text}"))
+    }
 }
 
 // The person's home folder, which a raw error's words may carry inside an absolute path.
@@ -158,6 +172,12 @@ pub async fn append_papeliz_desktop_device_log_line(
         .map_err(|device_log_error| device_log_error.to_string())
 }
 
+// The page's Device Log window reads the whole log, the older file first.
+#[tauri::command]
+pub async fn read_papeliz_desktop_device_log_text(device_log: State<'_, PapelizDesktopDeviceLog>) -> Result<String, String> {
+    device_log.read_device_log_text().map_err(|device_log_error| device_log_error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,6 +225,22 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&device_log_file_path).unwrap(),
             "1970-01-01T00:00:00.000Z save-failed Vault “Garden”, Plan.md: Disk Full\n"
+        );
+    }
+
+    #[test]
+    fn the_whole_log_reads_back_older_file_first_and_a_log_not_made_yet_reads_empty() {
+        let device_log_tests_folder_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("papeliz-desktop-device-log-tests");
+        let since_1970_nanoseconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let device_log_folder_path = device_log_tests_folder_path.join(format!("read-back-{since_1970_nanoseconds}"));
+        let device_log = PapelizDesktopDeviceLog::new(device_log_folder_path.clone());
+        assert_eq!(device_log.read_device_log_text().unwrap(), "");
+        std::fs::create_dir_all(&device_log_folder_path).unwrap();
+        std::fs::write(device_log_folder_path.join(PAPELIZ_DESKTOP_DEVICE_LOG_OLDER_FILE_NAME), "1970-01-01T00:00:00.000Z sync-problem Older.\n").unwrap();
+        device_log.append_device_log_line("save-failed", "Newer.", 1_000).unwrap();
+        assert_eq!(
+            device_log.read_device_log_text().unwrap(),
+            "1970-01-01T00:00:00.000Z sync-problem Older.\n1970-01-01T00:00:01.000Z save-failed Newer.\n"
         );
     }
 }

@@ -155,6 +155,12 @@ export interface PapelizDesktopPlatform {
   // one older file kept. The words never hold note text, a key, a token, a grant, an email address or an
   // account ID (papeliz-device-log.ts leaves them out first).
   appendDesktopDeviceLogLine?(deviceLogKind: string, deviceLogWords: string): Promise<void>
+  // The whole device log, its older file first, for the Device Log window.
+  readDesktopDeviceLogText?(): Promise<string>
+  // Every saving file a stop left in a vault's folders, found when the vault opens
+  // (app/desktop/src/papeliz_desktop_leftover_saving_files.rs): those holding newer typing than their files, and
+  // every other one with what it is, for the page to move to the vault's trash.
+  findDesktopVaultLeftoverSavingFiles?(desktopVaultFolderPath: string): Promise<PapelizDesktopVaultLeftoverSavingFiles>
   // Remember on This Device for an End-to-end vault (papeliz-vault-encryption.ts): its 32-byte key,
   // kept in Windows Credential Manager for this Windows account, under the vault's own encrypted-vault
   // ID (`pzvault_…`, from its `.papeliz/vault-encryption.json`). Remembering again replaces the key.
@@ -199,6 +205,47 @@ export interface PapelizDesktopPreviousRunStop {
   previousRunStopKind: PapelizDesktopPreviousRunStopKind
   thisRunStartedAt: number
   uncleanStop: PapelizDesktopUncleanStop | null
+}
+
+// A saving file a save that never finished left beside its file, holding newer typing than the file.
+export interface PapelizDesktopNewerLeftoverSavingFile {
+  // The newest of its file's saving files that holds newer typing.
+  leftoverSavingFilePath: string
+  // Its file, in the vault, with "/" between folders.
+  vaultFileRelativePath: string
+  // Milliseconds since 1970.
+  leftoverSavedAt: number
+  // Its file as the finder saw it: when it last changed, and its length in bytes.
+  vaultFileModifiedAt: number
+  vaultFileByteCount: number
+  // Every saving file of its file, this one included: either choice sends them all to the vault's trash.
+  everyLeftoverSavingFilePath: string[]
+}
+
+// What a saving file that isn't offered is.
+export type PapelizDesktopLeftoverSavingFileKind =
+  | 'same-as-its-file'
+  | 'older-than-its-file'
+  | 'holds-no-typing'
+  | 'not-text'
+  | 'matches-no-file'
+  | 'matches-several-files'
+  | 'unreadable'
+
+// A saving file that isn't offered, for the page to move to the vault's trash.
+export interface PapelizDesktopOtherLeftoverSavingFile {
+  leftoverSavingFilePath: string
+  // Its file, in the vault, when it matches exactly one; the trash names it after that file.
+  vaultFileRelativePath: string | null
+  leftoverSavingFileKind: PapelizDesktopLeftoverSavingFileKind
+  // How many files in its folder share its name hash.
+  matchedVaultFileCount: number
+}
+
+// Every saving file a vault's folders hold, except those the desktop app is still writing.
+export interface PapelizDesktopVaultLeftoverSavingFiles {
+  newerLeftoverSavingFiles: PapelizDesktopNewerLeftoverSavingFile[]
+  otherLeftoverSavingFiles: PapelizDesktopOtherLeftoverSavingFile[]
 }
 
 // What `loadPapelizDesktopPlatform()` gives back: the platform in the desktop app, nothing in a browser.

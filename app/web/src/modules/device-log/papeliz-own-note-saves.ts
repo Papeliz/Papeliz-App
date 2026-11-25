@@ -129,9 +129,28 @@ export function carryPapelizOwnNoteSave(
   return { savedByteLength: ownNoteSave.savedByteLength, savedAt: fileStatAfterRename.vaultFileModifiedAt }
 }
 
+// Told of each save Papeliz makes of a note in this run, as it's kept: the notes to check after a stop use it to tell
+// the person's own saves from changes made outside Papeliz (note-checks/papeliz-note-checks-workspace-watch.ts).
+export type PapelizOwnNoteSaveListener = (papelizVaultId: string, vaultNoteRelativePath: string, ownNoteSave: PapelizOwnNoteSave) => void
+
+const papelizOwnNoteSaveListeners = new Set<PapelizOwnNoteSaveListener>()
+
+// Gives back the call that stops listening.
+export function listenToPapelizOwnNoteSaves(ownNoteSaveListener: PapelizOwnNoteSaveListener): () => void {
+  papelizOwnNoteSaveListeners.add(ownNoteSaveListener)
+  return () => papelizOwnNoteSaveListeners.delete(ownNoteSaveListener)
+}
+
 // Kept right after Papeliz wrote a note's text: never waits, never fails the save.
 export function notePapelizOwnNoteSave(papelizVaultId: string, vaultNoteRelativePath: string, savedVaultNoteText: string): void {
   const ownNoteSave: PapelizOwnNoteSave = { savedByteLength: papelizOwnNoteSaveTextEncoder.encode(savedVaultNoteText).length, savedAt: Date.now() }
+  for (const ownNoteSaveListener of papelizOwnNoteSaveListeners) {
+    try {
+      ownNoteSaveListener(papelizVaultId, vaultNoteRelativePath, ownNoteSave)
+    } catch {
+      // A listener's trouble never fails the save.
+    }
+  }
   void keepPapelizOwnNoteSave(papelizVaultId, vaultNoteRelativePath, ownNoteSave).catch(() => undefined)
 }
 

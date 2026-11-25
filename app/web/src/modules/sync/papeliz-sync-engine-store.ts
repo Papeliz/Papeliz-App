@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { writePapelizSyncEngineProblemToDeviceLog, writePapelizSyncHeldFileEventToDeviceLog } from '../device-log/papeliz-device-log-sync-lines'
 import { readPapelizOwnNoteSave } from '../device-log/papeliz-own-note-saves'
+import { startPapelizNoteChecksForSyncHeldFiles } from '../note-checks/papeliz-note-checks-sync-held-files'
 import { readPapelizPreviousRunStopOnce } from '../device-log/papeliz-previous-run-stop'
 import type { PapelizSyncEngine, PapelizSyncEngineSnapshot } from './papeliz-sync-engine-contract'
 import { mergePapelizSyncNoteText } from './papeliz-sync-note-merge'
@@ -115,6 +116,8 @@ export const usePapelizSyncEngineStore = create<PapelizSyncEngineStoreState>()((
           readPapelizOwnFileSave: readPapelizOwnNoteSave,
         })
         papelizSyncEngine.subscribeToSyncHeldFileEvents?.(writePapelizSyncHeldFileEventToDeviceLog)
+        // Held files become notes to check: one turned to zero bytes is brought back at once, an emptied one asks.
+        startPapelizNoteChecksForSyncHeldFiles(papelizSyncEngine)
         const rememberSignInOnThisDevice = () => {
           if (papelizSyncEngine.getSyncEngineSnapshot().syncSignIn.syncSignInKind === 'signed-in') rememberPapelizSyncUsedOnThisDevice(true)
         }

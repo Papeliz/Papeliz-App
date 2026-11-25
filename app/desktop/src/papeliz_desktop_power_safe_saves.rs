@@ -17,11 +17,13 @@
 // cleared here when a save fails. A failure carries Windows' "(os error <code>)", which the page maps to
 // the same words as before ("Disk Full", "File In Use").
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager, Runtime};
@@ -31,7 +33,7 @@ use crate::papeliz_desktop_device_log::{papeliz_desktop_now_milliseconds, Papeli
 
 // The same suffix as papelizDesktopSavingFileSuffix in the web app's desktop contract
 // (app/web/src/modules/desktop/papeliz-desktop-platform-contract.ts); the vault never lists a file ending in it.
-const PAPELIZ_DESKTOP_POWER_SAFE_SAVING_FILE_SUFFIX: &str = ".papeliz-saving";
+pub(crate) const PAPELIZ_DESKTOP_POWER_SAFE_SAVING_FILE_SUFFIX: &str = ".papeliz-saving";
 
 // The header that names the file a whole-file save writes, percent-encoded as `encodeURIComponent`
 // writes it. The request's body is the file's bytes, sent raw.
@@ -40,7 +42,7 @@ const PAPELIZ_DESKTOP_POWER_SAFE_SAVE_FILE_PATH_HEADER_NAME: &str = "papeliz-des
 static PAPELIZ_DESKTOP_SAVING_FILES_NAMED: AtomicU64 = AtomicU64::new(0);
 
 // FNV-1a over the file's name, lowercased (Windows names compare without case): which file a saving file is for.
-fn papeliz_desktop_saving_file_name_hash(desktop_file_path: &Path) -> u32 {
+pub(crate) fn papeliz_desktop_saving_file_name_hash(desktop_file_path: &Path) -> u32 {
     let desktop_file_name = desktop_file_path.file_name().map(|file_name| file_name.to_string_lossy().to_lowercase()).unwrap_or_default();
     desktop_file_name.bytes().fold(0x811c_9dc5_u32, |name_hash, name_byte| (name_hash ^ u32::from(name_byte)).wrapping_mul(0x0100_0193))
 }
@@ -59,6 +61,49 @@ pub(crate) fn create_papeliz_desktop_power_safe_saving_file_path(desktop_file_pa
         "{}{unique_saving_number:012x}{PAPELIZ_DESKTOP_POWER_SAFE_SAVING_FILE_SUFFIX}",
         papeliz_desktop_saving_file_name_start(desktop_file_path)
     ))
+}
+
+// The saving files this run of Papeliz is writing right now, by name (each name is unique): the finder of saving
+// files a stop left (papeliz_desktop_leftover_saving_files.rs) passes over them, as their save may still finish.
+fn papeliz_desktop_saving_files_being_written() -> &'static Mutex<HashSet<String>> {
+    static PAPELIZ_DESKTOP_SAVING_FILES_BEING_WRITTEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    PAPELIZ_DESKTOP_SAVING_FILES_BEING_WRITTEN.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn papeliz_desktop_saving_file_name_key(saving_file_path: &Path) -> String {
+    saving_file_path.file_name().map(|saving_file_name| saving_file_name.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+// Held for as long as a save or copy writes its saving file; dropped, the saving file is no longer this run's.
+pub(crate) struct PapelizDesktopSavingFileBeingWritten {
+    saving_file_name_key: String,
+}
+
+impl PapelizDesktopSavingFileBeingWritten {
+    pub(crate) fn begin(saving_file_path: &Path) -> Self {
+        let saving_file_name_key = papeliz_desktop_saving_file_name_key(saving_file_path);
+        papeliz_desktop_saving_files_being_written()
+            .lock()
+            .unwrap_or_else(|poisoned_lock| poisoned_lock.into_inner())
+            .insert(saving_file_name_key.clone());
+        Self { saving_file_name_key }
+    }
+}
+
+impl Drop for PapelizDesktopSavingFileBeingWritten {
+    fn drop(&mut self) {
+        papeliz_desktop_saving_files_being_written()
+            .lock()
+            .unwrap_or_else(|poisoned_lock| poisoned_lock.into_inner())
+            .remove(&self.saving_file_name_key);
+    }
+}
+
+pub(crate) fn is_papeliz_desktop_saving_file_being_written(saving_file_path: &Path) -> bool {
+    papeliz_desktop_saving_files_being_written()
+        .lock()
+        .unwrap_or_else(|poisoned_lock| poisoned_lock.into_inner())
+        .contains(&papeliz_desktop_saving_file_name_key(saving_file_path))
 }
 
 // A saving file a failed save leaves is cleared: the save reports its failure, and its text is still in the app.
@@ -83,6 +128,7 @@ fn clear_papeliz_desktop_saving_file<T>(saving_file_path: &Path, save_result: st
 // old file is as it was.
 pub(crate) fn write_papeliz_desktop_file_whole_flushed(desktop_file_path: &Path, desktop_file_bytes: &[u8]) -> std::io::Result<()> {
     let saving_file_path = create_papeliz_desktop_power_safe_saving_file_path(desktop_file_path);
+    let _saving_file_being_written = PapelizDesktopSavingFileBeingWritten::begin(&saving_file_path);
     let save_result = (|| {
         let mut saving_file = OpenOptions::new().write(true).create_new(true).open(&saving_file_path)?;
         saving_file.write_all(desktop_file_bytes)?;
@@ -186,6 +232,7 @@ pub(crate) fn copy_papeliz_desktop_file_flushed_setting_read_only(
     set_copy_read_only: impl Fn(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<PapelizDesktopFileCopyOutcome> {
     let saving_file_path = create_papeliz_desktop_power_safe_saving_file_path(to_desktop_file_path);
+    let _saving_file_being_written = PapelizDesktopSavingFileBeingWritten::begin(&saving_file_path);
     let copy_result = (|| {
         std::fs::copy(from_desktop_file_path, &saving_file_path)?;
         let mut saving_file_permissions = std::fs::metadata(&saving_file_path)?.permissions();
@@ -295,7 +342,7 @@ fn resolve_papeliz_desktop_real_file_path(desktop_file_path: &Path) -> std::io::
 
 // Refused, as a forbidden path (which the page names "No Permission"), unless the fs plugin's scope
 // allows the path. A folder that isn't there fails as not found, as the plugin's own write would.
-fn check_papeliz_desktop_file_path_in_scope<R: Runtime>(app_handle: &AppHandle<R>, desktop_file_path: &Path) -> Result<(), String> {
+pub(crate) fn check_papeliz_desktop_file_path_in_scope<R: Runtime>(app_handle: &AppHandle<R>, desktop_file_path: &Path) -> Result<(), String> {
     let forbidden_path_message = || format!("forbidden path: {}", desktop_file_path.display());
     if !desktop_file_path.is_absolute() {
         return Err(forbidden_path_message());

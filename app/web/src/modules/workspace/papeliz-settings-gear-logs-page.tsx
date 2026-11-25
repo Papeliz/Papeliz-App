@@ -11,6 +11,7 @@ import {
 import { PapelizNameHighlightedWords } from '../ui/papeliz-name-highlighted-words'
 import { PapelizWorkspaceNoticeFilledIcon } from './papeliz-workspace-notice'
 import { describePapelizWorkspaceIssueNameLine } from './papeliz-workspace-notice-catalogue'
+import { PapelizDeviceLogSettingsRow } from '../device-log/papeliz-device-log-settings-row'
 import { copyPapelizWorkspaceIssueText, PapelizWorkspaceNoticeMoreInfoDialog, usePapelizWorkspaceIssueCopyFeedback } from './papeliz-workspace-notice-more-info-dialog'
 
 // Settings › Logs: every notice of the last 30 days, newest first, by day. All, Errors and Warnings filter it; Copy and
@@ -85,6 +86,7 @@ export function PapelizSettingsGearLogsPage() {
 
   return (
     <div className="papeliz-settings-gear-logs-page">
+      <PapelizDeviceLogSettingsRow />
       <PapelizSlidingChoiceGroup<PapelizSettingsGearLogsFilter>
         slidingChoiceGroupLabel="Show"
         slidingChoiceGroupRole="tablist"

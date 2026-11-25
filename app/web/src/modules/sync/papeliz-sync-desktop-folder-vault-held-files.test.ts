@@ -14,6 +14,14 @@ import { createPapelizSyncLocalVaultFiles } from './papeliz-sync-local-vault-fil
 import { createPapelizDesktopFolderVaultAdapter } from '../vault/papeliz-desktop-folder-vault-adapter'
 import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
 import { PapelizSyncEngineCore } from '../../../../../sync/papeliz-sync-client/src/papeliz-sync-engine-core'
+import {
+  findPapelizNoteCheckFileListLabelKind,
+  listPapelizNoteChecks,
+  listPapelizNotesWaitingForChoice,
+  papelizNoteChecksFirstState,
+  usePapelizNoteChecksStore,
+} from '../note-checks/papeliz-note-checks-store'
+import { forgetPapelizNoteChecksSyncEngineForTests, getPapelizHeldNoteBack, startPapelizNoteChecksForSyncHeldFiles } from '../note-checks/papeliz-note-checks-sync-held-files'
 import { expectDone, papelizSyncTestVaultId, PapelizSyncTestWorld, type PapelizSyncTestDevice } from '../../../../../sync/papeliz-sync-client/test/support/papeliz-sync-test-world'
 
 // The desktop app's own vault, run through the Sync engine against the fake service: the desktop folder vault
@@ -406,5 +414,51 @@ describe('a desktop folder vault through Sync, with damaged files on the disk', 
     expect(laptopDevice.readTestVaultHeldFiles()).toEqual([expect.objectContaining({ vaultFileRelativePath: clearedNoteRelativePath, syncHeldFileDamageKind: 'emptied' })])
     expect(await laptopDevice.readServiceVaultFileText(clearedNoteRelativePath)).toBe('a better idea\n')
     expect(phoneDevice.vaultFiles.readVaultNoteText(clearedNoteRelativePath)).toBe('a better idea\n')
+  })
+})
+
+// The notes to check, on the real engine: what the app shows for the files Sync holds on a desktop vault.
+describe('the notes to check, from the real Sync engine on a desktop folder vault', () => {
+  it('brings a zero-byte note back by itself, asks about an emptied one, and shows nothing for a note cleared in Papeliz', async () => {
+    usePapelizNoteChecksStore.setState(papelizNoteChecksFirstState, true)
+    forgetPapelizNoteChecksSyncEngineForTests()
+    const { testWorld, laptopDevice, phoneDevice, desktopTestVault } = await setUpDesktopVaultAndPhone()
+    stopLaptopPapeliz(laptopDevice, desktopTestVault)
+    const planNoteByteLength = (await readDesktopVaultFileBytes(desktopTestVault, planNoteRelativePath)).length
+    await writeFile(join(desktopTestVault.desktopVaultFolderPath, planNoteRelativePath), new Uint8Array(planNoteByteLength))
+    await writeFile(join(desktopTestVault.desktopVaultFolderPath, shoppingNoteRelativePath), '')
+    await startLaptopPapelizAgain(testWorld, laptopDevice, desktopTestVault, true)
+    const stopFollowingHeldFiles = startPapelizNoteChecksForSyncHeldFiles(laptopDevice.syncEngineCore)
+    await testWorld.advanceTestWorldBy(10 * 60_000)
+
+    // Plan.md is back on the disk as the phone has it, without asking; it tells, and isn't counted.
+    await vi.waitFor(async () => expect(new TextDecoder().decode(await readDesktopVaultFileBytes(desktopTestVault, planNoteRelativePath))).toBe(planNoteText))
+    await testWorld.advanceTestWorldBy(10 * 60_000)
+    expect(laptopDevice.readTestVaultHeldFiles()).toEqual([expect.objectContaining({ vaultFileRelativePath: shoppingNoteRelativePath, syncHeldFileDamageKind: 'emptied' })])
+    await vi.waitFor(() =>
+      expect(listPapelizNoteChecks(usePapelizNoteChecksStore.getState(), papelizSyncTestVaultId).map(({ vaultFileRelativePath, noteCheckKind }) => [vaultFileRelativePath, noteCheckKind])).toEqual([
+        [planNoteRelativePath, 'brought-back-after-power-cut'],
+        [shoppingNoteRelativePath, 'emptied-by-another-app'],
+      ]),
+    )
+    expect(listPapelizNotesWaitingForChoice(usePapelizNoteChecksStore.getState(), papelizSyncTestVaultId)).toEqual([shoppingNoteRelativePath])
+    expect(findPapelizNoteCheckFileListLabelKind(usePapelizNoteChecksStore.getState(), papelizSyncTestVaultId, planNoteRelativePath)).toBe('brought-back')
+    expect(findPapelizNoteCheckFileListLabelKind(usePapelizNoteChecksStore.getState(), papelizSyncTestVaultId, shoppingNoteRelativePath)).toBe('waiting-for-choice')
+    expect(laptopDevice.heldFileEvents.filter((syncHeldFileEvent) => syncHeldFileEvent.syncHeldFileEventKind === 'held-file-let-go')).toEqual([
+      expect.objectContaining({ vaultFileRelativePath: planNoteRelativePath, syncHeldFileOutcome: 'restored' }),
+    ])
+
+    // A note cleared in Papeliz syncs, and shows nothing.
+    await saveDesktopNoteInPapeliz(laptopDevice, desktopTestVault, clearedNoteRelativePath, '')
+    await testWorld.advanceTestWorldBy(10 * 60_000)
+    expect(phoneDevice.vaultFiles.readVaultNoteText(clearedNoteRelativePath)).toBe('')
+    expect(findPapelizNoteCheckFileListLabelKind(usePapelizNoteChecksStore.getState(), papelizSyncTestVaultId, clearedNoteRelativePath)).toBeNull()
+
+    // Get It Back brings Shopping.md back on the disk, and nothing waits any more.
+    await getPapelizHeldNoteBack(papelizSyncTestVaultId, shoppingNoteRelativePath)
+    await testWorld.advanceTestWorldBy(10 * 60_000)
+    expect(new TextDecoder().decode(await readDesktopVaultFileBytes(desktopTestVault, shoppingNoteRelativePath))).toBe(shoppingNoteText)
+    await vi.waitFor(() => expect(listPapelizNotesWaitingForChoice(usePapelizNoteChecksStore.getState(), papelizSyncTestVaultId)).toEqual([]))
+    stopFollowingHeldFiles()
   })
 })

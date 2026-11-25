@@ -1,3 +1,4 @@
+import { clearPapelizNoteChecksInside, movePapelizNoteChecksAfterRename } from '../note-checks/papeliz-note-checks-store'
 import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
 import { isVaultRelativePathInsideFolder } from '../vault/papeliz-vault-relative-paths'
 import { usePapelizSyncEngineStore } from './papeliz-sync-engine-store'
@@ -29,12 +30,16 @@ export function reportPapelizSyncVaultNoteLeft(papelizVaultId: string, vaultNote
   usePapelizSyncEngineStore.getState().papelizSyncEngine?.reportSyncVaultNoteLeft(papelizVaultId, vaultNoteRelativePath)
 }
 
-// A rename or move made in Papeliz, sent as a rename rather than a delete and a new file.
+// A rename or move made in Papeliz, sent as a rename rather than a delete and a new file. A note's question after a
+// stop (note-checks/) moves with it, whether or not Sync is loaded.
 export function reportPapelizSyncVaultEntryRenamed(papelizVaultId: string, fromVaultEntryRelativePath: string, toVaultEntryRelativePath: string): void {
+  movePapelizNoteChecksAfterRename(papelizVaultId, fromVaultEntryRelativePath, toVaultEntryRelativePath)
   usePapelizSyncEngineStore.getState().papelizSyncEngine?.reportSyncVaultEntryRenamed(papelizVaultId, fromVaultEntryRelativePath, toVaultEntryRelativePath)
 }
 
+// Moved to the trash in Papeliz; a note's question after a stop goes with it, so a new note at its path has none.
 export function reportPapelizSyncVaultEntryMovedToTrash(papelizVaultId: string, vaultEntryRelativePath: string, vaultTrashRelativePath: string): void {
+  clearPapelizNoteChecksInside(papelizVaultId, vaultEntryRelativePath)
   usePapelizSyncEngineStore.getState().papelizSyncEngine?.reportSyncVaultEntryMovedToTrash(papelizVaultId, vaultEntryRelativePath, vaultTrashRelativePath)
 }
 

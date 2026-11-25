@@ -1,0 +1,370 @@
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test, type Page, type TestInfo } from '@playwright/test'
+
+// The notes to check, in the real app: what shows after a stop or another app touched a note.
+// - A note another app emptied: a Check label in the file list, "1 Note to Check" in the status bar (pressed, it opens
+//   the note), and an amber strip on the note with Get It Back and Keep It Empty.
+// - A note that turned to zero bytes: Papeliz brings it back from Sync at once. A quiet Brought Back label until it's
+//   opened, then a blue strip with Got It. Not counted. If bringing it back fails, it asks: This Note Was Damaged.
+// - Newer typing a stopped save kept (desktop only): a blue strip with Use Newer Changes and Keep This One. It runs on
+//   the desktop build's dev server, whose native side is a stand-in (papeliz-desktop-platform-browser-test-entry.ts)
+//   with a disk kept in memory; the native finder of saving files is stood in for there, and tested in cargo.
+// - The Device Log's row at the top of Settings › Logs, and the log in its own window, newest lines first.
+// None of Papeliz's own terms for these states shows on screen; only the log's own lines keep their real format.
+// Sync is the development fake engine. With PAPELIZ_NOTE_CHECKS_SCREENSHOT_FOLDER set, Edge also takes a screenshot
+// of each case, in light and dark, into that folder; without it, none is taken.
+
+const papelizNoteChecksScreenshotFolderPath = process.env.PAPELIZ_NOTE_CHECKS_SCREENSHOT_FOLDER ?? null
+const papelizDesktopBuildOrigin = 'http://127.0.0.1:14253'
+const papelizCodeWordPatterns = [/\bheld\b/i, /\bzero[- ]?filled\b/i, /\bsynced versions?\b/i, /\bunclean[- ]?stops?\b/i]
+
+const ideasNoteText = '# Ideas\n\nA bench under the apple tree.\n'
+const planNoteText = '# Plan\n\nTurn the beds in March.\nSow peas and lettuce in April.\n'
+const shoppingNoteText = '# Shopping\n\nCompost, 2 bags.\nGarden twine.\n'
+
+async function takeNoteChecksScreenshot(page: Page, testInfo: TestInfo, screenshotName: string): Promise<void> {
+  if (papelizNoteChecksScreenshotFolderPath === null || testInfo.project.name !== 'msedge') return
+  mkdirSync(papelizNoteChecksScreenshotFolderPath, { recursive: true })
+  // The pointer rests on the note's empty margin, so no row or button shows its hover.
+  await page.mouse.move(700, 650)
+  await page.screenshot({ path: join(papelizNoteChecksScreenshotFolderPath, `${screenshotName}.png`), animations: 'disabled' })
+}
+
+async function choosePapelizTheme(page: Page, papelizThemePreference: 'light' | 'dark'): Promise<void> {
+  await page.evaluate(async (chosenThemePreference) => {
+    const { usePapelizThemeStore } = await import('/src/modules/ui/papeliz-theme.ts')
+    usePapelizThemeStore.getState().setPapelizThemePreference(chosenThemePreference)
+  }, papelizThemePreference)
+  await expect(page.locator('html')).toHaveAttribute('data-papeliz-theme', papelizThemePreference)
+  // The colors ease over 300 ms when the theme changes.
+  await expect(page.locator('html')).not.toHaveClass(/papeliz-theme-is-changing/)
+}
+
+// Light, then dark (the app's own theme setting); back to light after.
+async function takeNoteChecksScreenshotsInBothThemes(page: Page, testInfo: TestInfo, screenshotName: string): Promise<void> {
+  await takeNoteChecksScreenshot(page, testInfo, `${screenshotName}-light`)
+  await choosePapelizTheme(page, 'dark')
+  await takeNoteChecksScreenshot(page, testInfo, `${screenshotName}-dark`)
+  await choosePapelizTheme(page, 'light')
+}
+
+// Everything on screen, outside the device log's lines: text, tooltips and labels.
+async function expectNoPapelizCodeWordsOnScreen(page: Page): Promise<void> {
+  const shownTexts = await page.evaluate(() => {
+    const gatheredTexts: string[] = []
+    const textWalker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    while (textWalker.nextNode()) {
+      const parentElement = textWalker.currentNode.parentElement
+      if (!parentElement || parentElement.closest('[data-papeliz-device-log-line], script, style')) continue
+      if (parentElement.getClientRects().length === 0) continue
+      const shownText = textWalker.currentNode.textContent?.trim() ?? ''
+      if (shownText !== '') gatheredTexts.push(shownText)
+    }
+    for (const labelledElement of document.body.querySelectorAll('[title], [aria-label]')) {
+      if (labelledElement.closest('[data-papeliz-device-log-line]') || labelledElement.getClientRects().length === 0) continue
+      for (const labelAttributeName of ['title', 'aria-label']) {
+        const labelWords = labelledElement.getAttribute(labelAttributeName)
+        if (labelWords) gatheredTexts.push(labelWords)
+      }
+    }
+    return gatheredTexts
+  })
+  expect(shownTexts.length).toBeGreaterThan(10)
+  const codeWordsShown = shownTexts.filter((shownText) => papelizCodeWordPatterns.some((codeWordPattern) => codeWordPattern.test(shownText)))
+  expect(codeWordsShown).toEqual([])
+}
+
+// A browser vault "Garden" with Ideas, Plan and Shopping, synced by the fake engine.
+async function openGardenBrowserVaultWithSync(page: Page): Promise<void> {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/?papeliz-sync-fake-engine=on')
+  await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ }).click()
+  const newVaultForm = page.getByRole('region', { name: 'New Vault' })
+  const browserStorageChoice = newVaultForm.getByRole('radio', { name: /^Browser Storage/ })
+  if (await browserStorageChoice.isVisible().catch(() => false)) await browserStorageChoice.check()
+  await newVaultForm.getByLabel('Vault Name').fill('Garden')
+  await newVaultForm.getByRole('button', { name: 'Create Vault' }).click()
+  // The first note starts with its name ready to type.
+  await page.waitForFunction(() => document.activeElement instanceof HTMLInputElement)
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('Ideas')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('footer')).toContainText('Ideas.md')
+  await page.locator('.cm-content').click()
+  await page.keyboard.type('A bench under the apple tree.')
+  await expect(page.locator('footer')).toContainText('Saved in browser')
+  for (const dismissName of ['Not Now', 'Later']) {
+    const dismissButton = page.locator('dialog[open]').getByRole('button', { name: dismissName, exact: true })
+    if (await dismissButton.isVisible().catch(() => false)) await dismissButton.click()
+  }
+  await page.evaluate(
+    async ({ vaultNoteTextsByPath }) => {
+      const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+      for (const [vaultNoteRelativePath, vaultNoteText] of Object.entries(vaultNoteTextsByPath)) {
+        await usePapelizWorkspaceStore.getState().createVaultNoteFromAssistant(vaultNoteRelativePath, vaultNoteText)
+      }
+      const { usePapelizSyncEngineStore } = await import('/src/modules/sync/papeliz-sync-engine-store.ts')
+      await usePapelizSyncEngineStore.getState().loadPapelizSyncEngine()
+    },
+    { vaultNoteTextsByPath: { 'Plan.md': planNoteText, 'Shopping.md': shoppingNoteText } },
+  )
+  await expect(page.locator('[data-papeliz-vault-entry-path="Shopping.md"]')).toBeVisible()
+  // The fake engine syncs the open vault once it has it.
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { usePapelizSyncEngineStore } = await import('/src/modules/sync/papeliz-sync-engine-store.ts')
+        const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+        const papelizVaultId = usePapelizWorkspaceStore.getState().openVault?.papelizVaultId
+        return usePapelizSyncEngineStore.getState().papelizSyncEngine?.getSyncEngineSnapshot().syncLocalVaults.some((syncLocalVault) => syncLocalVault.papelizVaultId === papelizVaultId) ?? false
+      }),
+    )
+    .toBe(true)
+}
+
+// Another app or a power cut damages a note on the disk, and the fake engine holds it, as Sync does.
+async function damageGardenNote(page: Page, vaultNoteRelativePath: string, syncHeldFileDamageKind: 'emptied' | 'zero-filled', isRestoreRefused = false): Promise<void> {
+  await page.evaluate(
+    async ({ damagedNoteRelativePath, damageKind, isFakeRestoreRefused }) => {
+      const { usePapelizSyncEngineStore } = await import('/src/modules/sync/papeliz-sync-engine-store.ts')
+      const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+      const papelizSyncFakeEngine = usePapelizSyncEngineStore.getState().papelizSyncEngine as unknown as {
+        isFakeHeldFileRestoreRefused: boolean
+        holdFakeSyncFile: (papelizVaultId: string, vaultFileRelativePath: string, syncHeldFileDamageKind: string) => Promise<void>
+      }
+      papelizSyncFakeEngine.isFakeHeldFileRestoreRefused = isFakeRestoreRefused
+      await papelizSyncFakeEngine.holdFakeSyncFile(usePapelizWorkspaceStore.getState().openVault!.papelizVaultId, damagedNoteRelativePath, damageKind)
+    },
+    { damagedNoteRelativePath: vaultNoteRelativePath, damageKind: syncHeldFileDamageKind, isFakeRestoreRefused: isRestoreRefused },
+  )
+}
+
+async function setFakeRestoreRefused(page: Page, isRestoreRefused: boolean): Promise<void> {
+  await page.evaluate(async (isFakeRestoreRefused) => {
+    const { usePapelizSyncEngineStore } = await import('/src/modules/sync/papeliz-sync-engine-store.ts')
+    ;(usePapelizSyncEngineStore.getState().papelizSyncEngine as unknown as { isFakeHeldFileRestoreRefused: boolean }).isFakeHeldFileRestoreRefused = isFakeRestoreRefused
+  }, isRestoreRefused)
+}
+
+async function openGardenNote(page: Page, vaultNoteRelativePath: string): Promise<void> {
+  await page.locator(`[data-papeliz-vault-entry-path="${vaultNoteRelativePath}"]`).click()
+  await expect(page.locator('footer')).toContainText(vaultNoteRelativePath)
+}
+
+function readFileListLabel(page: Page, vaultNoteRelativePath: string) {
+  return page.locator(`[data-papeliz-vault-entry-path="${vaultNoteRelativePath}"] [data-papeliz-note-check-label]`)
+}
+
+const noteCheckStrip = (page: Page) => page.locator('[data-papeliz-note-check-kind]')
+const notesToCheckCount = (page: Page) => page.locator('#papeliz-notes-to-check-count')
+
+test('a note another app emptied: its Check label and count, then its strip; Get It Back and Keep It Empty settle it', async ({ page }, testInfo) => {
+  await openGardenBrowserVaultWithSync(page)
+  await openGardenNote(page, 'Ideas.md')
+  await damageGardenNote(page, 'Shopping.md', 'emptied')
+
+  // Ideas.md stays open; the file list and the status bar say Shopping.md waits.
+  await expect(readFileListLabel(page, 'Shopping.md')).toHaveText('Check')
+  await expect(readFileListLabel(page, 'Shopping.md')).toHaveAttribute('data-papeliz-note-check-label', 'waiting-for-choice')
+  await expect(notesToCheckCount(page)).toHaveText('1 Note to Check')
+  await expect(noteCheckStrip(page)).toHaveCount(0)
+  await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '01-emptied-note-label-and-count')
+
+  // The count opens it.
+  await notesToCheckCount(page).click()
+  await expect(page.locator('footer')).toContainText('Shopping.md')
+  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'emptied-by-another-app')
+  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('Another App Emptied This Note')
+  await expect(noteCheckStrip(page)).toContainText('Your other devices still have it as it was, in case that was a mistake.')
+  await expect(noteCheckStrip(page).getByRole('button')).toHaveText(['Get It Back', 'Keep It Empty'])
+  await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '02-emptied-note-strip')
+  await expectNoPapelizCodeWordsOnScreen(page)
+
+  // Get It Back: the note is as the other devices have it, and nothing waits.
+  await noteCheckStrip(page).getByRole('button', { name: 'Get It Back' }).click()
+  await expect(noteCheckStrip(page)).toHaveCount(0)
+  await expect(readFileListLabel(page, 'Shopping.md')).toHaveCount(0)
+  await expect(notesToCheckCount(page)).toHaveCount(0)
+  await expect(page.locator('.cm-content')).toContainText('Compost, 2 bags.')
+
+  // Emptied again: Keep It Empty leaves it empty.
+  await damageGardenNote(page, 'Shopping.md', 'emptied')
+  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'emptied-by-another-app')
+  await noteCheckStrip(page).getByRole('button', { name: 'Keep It Empty' }).click()
+  await expect(noteCheckStrip(page)).toHaveCount(0)
+  await expect(notesToCheckCount(page)).toHaveCount(0)
+})
+
+test('a note turned to zero bytes comes back by itself: a Brought Back label first, then its strip with Got It, never counted', async ({ page }, testInfo) => {
+  await openGardenBrowserVaultWithSync(page)
+  await openGardenNote(page, 'Ideas.md')
+  await damageGardenNote(page, 'Plan.md', 'zero-filled')
+
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Brought Back')
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveAttribute('data-papeliz-note-check-label', 'brought-back')
+  await expect(notesToCheckCount(page)).toHaveCount(0)
+  await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '03-brought-back-label-before-opening')
+
+  await openGardenNote(page, 'Plan.md')
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveCount(0)
+  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'brought-back-after-power-cut')
+  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('Brought Back After a Power Cut')
+  await expect(noteCheckStrip(page)).toContainText('The power went out while it was being saved, so Sync put it back as your other devices have it.')
+  await expect(noteCheckStrip(page).getByRole('button')).toHaveText(['Got It'])
+  await expect(page.locator('.cm-content')).toContainText('Turn the beds in March.')
+  await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '04-brought-back-strip')
+  await expectNoPapelizCodeWordsOnScreen(page)
+
+  await noteCheckStrip(page).getByRole('button', { name: 'Got It' }).click()
+  await expect(noteCheckStrip(page)).toHaveCount(0)
+  await expect(page.locator('.cm-content')).toContainText('Turn the beds in March.')
+})
+
+test('a note turned to zero bytes that can’t come back now asks: This Note Was Damaged, with Get It Back only', async ({ page }, testInfo) => {
+  await openGardenBrowserVaultWithSync(page)
+  await openGardenNote(page, 'Ideas.md')
+  await damageGardenNote(page, 'Plan.md', 'zero-filled', true)
+
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Check')
+  await expect(notesToCheckCount(page)).toHaveText('1 Note to Check')
+  await notesToCheckCount(page).click()
+  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'damaged-by-power-cut')
+  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('This Note Was Damaged')
+  await expect(noteCheckStrip(page)).toContainText('The power went out while it was being saved. Your other devices still have it as it was.')
+  // Only Get It Back: keeping zero bytes would send them to every device, so the note stays held until it comes back.
+  await expect(noteCheckStrip(page).getByRole('button')).toHaveText(['Get It Back'])
+  await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '05-restore-failed-asks-strip')
+
+  // Still offline: the strip says so in a few words.
+  await noteCheckStrip(page).getByRole('button', { name: 'Get It Back' }).click()
+  await expect(noteCheckStrip(page).getByRole('alert')).toHaveText('Couldn’t get it back. Check the connection, then try again. Editing or deleting the note also ends this.')
+  await takeNoteChecksScreenshot(page, testInfo, '06-restore-failed-try-again-light')
+  await expectNoPapelizCodeWordsOnScreen(page)
+
+  await setFakeRestoreRefused(page, false)
+  await noteCheckStrip(page).getByRole('button', { name: 'Get It Back' }).click()
+  await expect(noteCheckStrip(page)).toHaveCount(0)
+  await expect(notesToCheckCount(page)).toHaveCount(0)
+  await expect(page.locator('.cm-content')).toContainText('Turn the beds in March.')
+})
+
+test('the Device Log’s row at the top of Settings › Logs, above the last 30 days, and the log in its own window, newest lines first', async ({ page }, testInfo) => {
+  await openGardenBrowserVaultWithSync(page)
+  await openGardenNote(page, 'Ideas.md')
+  await damageGardenNote(page, 'Plan.md', 'zero-filled')
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Brought Back')
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click()
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Logs', exact: true }).click()
+  const deviceLogRow = page.locator('#papeliz-device-log-settings-row')
+  await expect(deviceLogRow).toContainText('Device Log')
+  await expect(deviceLogRow).toContainText('A record of problems on this device, like power cuts and damaged notes. It stays on this device.')
+  // The page's first row, above its filter and "Last 30 days".
+  const lastThirtyDaysLine = page.getByText('Last 30 days', { exact: true })
+  await expect(lastThirtyDaysLine).toBeVisible()
+  expect(await deviceLogRow.evaluate((deviceLogRowElement) => deviceLogRowElement.parentElement?.firstElementChild === deviceLogRowElement)).toBe(true)
+  expect((await deviceLogRow.boundingBox())!.y).toBeLessThan((await lastThirtyDaysLine.boundingBox())!.y)
+  await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '07-settings-logs-device-log-row')
+
+  await deviceLogRow.getByRole('button', { name: 'Open Log' }).click()
+  const deviceLogDialog = page.getByRole('dialog', { name: 'Device Log' })
+  await expect(deviceLogDialog).toContainText('A record of problems on this device, like power cuts and damaged notes. It stays on this device.')
+  await expect(deviceLogDialog).toContainText('Newest first. Times are in UTC.')
+  const deviceLogLines = deviceLogDialog.locator('[data-papeliz-device-log-line]')
+  await expect(deviceLogLines.first()).toContainText('sync-file-restored')
+  const deviceLogLineTexts = await deviceLogLines.allTextContents()
+  for (const deviceLogLineText of deviceLogLineTexts) expect(deviceLogLineText).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z [a-z]+(?:-[a-z]+)* \S.*$/)
+  const deviceLogKinds = deviceLogLineTexts.map((deviceLogLineText) => deviceLogLineText.split(' ')[1])
+  expect(deviceLogKinds.indexOf('sync-file-restored')).toBeLessThan(deviceLogKinds.indexOf('sync-file-held'))
+  await expect(deviceLogDialog.getByRole('button', { name: 'Copy Log' })).toBeVisible()
+  await expect(deviceLogDialog.getByRole('button', { name: 'Save as File' })).toBeVisible()
+  await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '08-device-log-window')
+  await expectNoPapelizCodeWordsOnScreen(page)
+
+  // Esc closes the log's window only; Settings stays open behind it.
+  await page.keyboard.press('Escape')
+  await expect(deviceLogDialog).toHaveCount(0)
+  await expect(deviceLogRow).toBeVisible()
+})
+
+// The desktop build, with a vault folder on a disk kept in memory.
+async function openDesktopGardenVaultWithLeftover(page: Page): Promise<void> {
+  const desktopVaultFolderPath = 'C:\\Vaults\\Garden'
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript((seededDesktopFolders) => {
+    window.papelizBrowserTestDesktopFolders = seededDesktopFolders
+  }, {
+    desktopFolderPathPicked: desktopVaultFolderPath,
+    desktopFolderPaths: ['C:\\Vaults', desktopVaultFolderPath],
+    // Seeds.md changed 10 minutes ago, its saving file a minute ago.
+    desktopFileChangedAtsByPath: {
+      [`${desktopVaultFolderPath}\\Seeds.md`]: Date.now() - 600_000,
+      [`${desktopVaultFolderPath}\\.eb25e868-00a1b2c3d4e5.papeliz-saving`]: Date.now() - 60_000,
+    },
+    desktopFileTextsByPath: {
+      [`${desktopVaultFolderPath}\\Ideas.md`]: ideasNoteText,
+      [`${desktopVaultFolderPath}\\Seeds.md`]: '# Seeds\n\nTomato, 12 seeds.\nBasil, 1 packet.\n',
+      [`${desktopVaultFolderPath}\\.eb25e868-00a1b2c3d4e5.papeliz-saving`]: '# Seeds\n\nTomato, 12 seeds.\nBasil, 1 packet.\nCarrot, 2 packets.\nSunflower, 20 seeds.\n',
+    },
+    newerLeftoverSavingFiles: [
+      {
+        leftoverSavingFilePath: `${desktopVaultFolderPath}\\.eb25e868-00a1b2c3d4e5.papeliz-saving`,
+        vaultFileRelativePath: 'Seeds.md',
+        leftoverSavedAt: Date.now() - 60_000,
+        everyLeftoverSavingFilePath: [`${desktopVaultFolderPath}\\.eb25e868-00a1b2c3d4e5.papeliz-saving`],
+      },
+    ],
+  })
+  await page.goto(`${papelizDesktopBuildOrigin}/`)
+  await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^Open Vault/ }).click()
+  await expect(page.locator('footer')).toContainText('Garden')
+}
+
+async function readDesktopTestFileText(page: Page, desktopFilePath: string): Promise<string | null> {
+  return page.evaluate((readFilePath) => window.papelizBrowserTestDesktopFolders?.desktopFileTextsByPath[readFilePath] ?? null, desktopFilePath)
+}
+
+test('newer typing a stopped save kept, on the desktop: its strip, then Use Newer Changes or Keep This One', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'msedge', 'The desktop build runs in Edge.')
+  await openDesktopGardenVaultWithLeftover(page)
+  await expect(readFileListLabel(page, 'Seeds.md')).toHaveText('Check')
+  await expect(notesToCheckCount(page)).toHaveText('1 Note to Check')
+  await notesToCheckCount(page).click()
+  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'newer-changes')
+  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('Newer Changes Were Found')
+  await expect(noteCheckStrip(page)).toContainText('Papeliz closed while saving this note. Its last few seconds of typing were kept separately.')
+  await expect(noteCheckStrip(page).getByRole('button')).toHaveText(['Use Newer Changes', 'Keep This One'])
+  await expect(page.locator('.cm-content')).not.toContainText('Carrot')
+  await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '09-newer-changes-strip-desktop')
+  await expectNoPapelizCodeWordsOnScreen(page)
+
+  await noteCheckStrip(page).getByRole('button', { name: 'Use Newer Changes' }).click()
+  await expect(noteCheckStrip(page)).toHaveCount(0)
+  await expect(notesToCheckCount(page)).toHaveCount(0)
+  await expect(page.locator('.cm-content')).toContainText('Sunflower, 20 seeds.')
+  await expect.poll(() => readDesktopTestFileText(page, 'C:\\Vaults\\Garden\\Seeds.md')).toContain('Sunflower, 20 seeds.')
+  expect(await readDesktopTestFileText(page, 'C:\\Vaults\\Garden\\.eb25e868-00a1b2c3d4e5.papeliz-saving')).toBeNull()
+  // Both versions can be got back from the trash: the note as it was under its own name, the newer typing after it.
+  expect(await readDesktopTestFileText(page, 'C:\\Vaults\\Garden\\.trash\\Seeds.md')).toBe('# Seeds\n\nTomato, 12 seeds.\nBasil, 1 packet.\n')
+  expect(await readDesktopTestFileText(page, 'C:\\Vaults\\Garden\\.trash\\Seeds 2.md')).toContain('Sunflower, 20 seeds.')
+})
+
+test('Keep This One on the desktop leaves the note as it was, and the newer typing goes to the trash', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'msedge', 'The desktop build runs in Edge.')
+  await openDesktopGardenVaultWithLeftover(page)
+  await openGardenNote(page, 'Seeds.md')
+  await noteCheckStrip(page).getByRole('button', { name: 'Keep This One' }).click()
+  await expect(noteCheckStrip(page)).toHaveCount(0)
+  await expect(page.locator('.cm-content')).not.toContainText('Carrot')
+  expect(await readDesktopTestFileText(page, 'C:\\Vaults\\Garden\\Seeds.md')).not.toContain('Carrot')
+  expect(await readDesktopTestFileText(page, 'C:\\Vaults\\Garden\\.trash\\Seeds.md')).toContain('Sunflower, 20 seeds.')
+
+  // The desktop's own log has the choice, read through its native side.
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click()
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Logs', exact: true }).click()
+  await page.locator('#papeliz-device-log-settings-row').getByRole('button', { name: 'Open Log' }).click()
+  const deviceLogDialog = page.getByRole('dialog', { name: 'Device Log' })
+  await expect(deviceLogDialog.locator('[data-papeliz-device-log-line]').first()).toContainText('leftover-save-set-aside Vault “Garden”, Seeds.md')
+  await takeNoteChecksScreenshot(page, testInfo, '10-device-log-window-desktop-light')
+})

@@ -1,3 +1,8 @@
+import {
+  notePapelizNoteChecksSyncVaultEntryMovedToTrash,
+  notePapelizNoteChecksSyncVaultEntryRenamed,
+  notePapelizNoteChecksSyncVaultFileWritten,
+} from '../note-checks/papeliz-note-checks-workspace-watch'
 import { PapelizVaultOperationError, type PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
 import type { PapelizSyncLocalVaultFiles, PapelizSyncLocalVaultFileStat } from './papeliz-sync-engine-contract'
 
@@ -32,9 +37,17 @@ function rejectWithoutWholeFileAccess(): Promise<never> {
 export function createPapelizSyncLocalVaultFiles(papelizVaultAdapter: PapelizVaultAdapter): PapelizSyncLocalVaultFiles {
   const runSyncVaultChangeExclusively = <VaultChangeResult>(syncVaultChange: () => Promise<VaultChangeResult>): Promise<VaultChangeResult> =>
     papelizVaultAdapter.runVaultChangeExclusively ? papelizVaultAdapter.runVaultChangeExclusively(syncVaultChange) : syncVaultChange()
-  const renameVaultFile = (fromVaultFileRelativePath: string, toVaultFileRelativePath: string) =>
-    runSyncVaultChangeExclusively(() => papelizVaultAdapter.renameVaultEntry(fromVaultFileRelativePath, toVaultFileRelativePath))
-  const moveVaultFileToTrash = (vaultFileRelativePath: string) => runSyncVaultChangeExclusively(() => papelizVaultAdapter.moveVaultEntryToTrash(vaultFileRelativePath))
+  // A note's question after a stop (note-checks/) follows Sync's renames, goes with its moves to the trash, and ends
+  // when Sync writes the note.
+  const renameVaultFile = async (fromVaultFileRelativePath: string, toVaultFileRelativePath: string) => {
+    await runSyncVaultChangeExclusively(() => papelizVaultAdapter.renameVaultEntry(fromVaultFileRelativePath, toVaultFileRelativePath))
+    notePapelizNoteChecksSyncVaultEntryRenamed(papelizVaultAdapter, fromVaultFileRelativePath, toVaultFileRelativePath)
+  }
+  const moveVaultFileToTrash = async (vaultFileRelativePath: string) => {
+    const vaultTrashRelativePath = await runSyncVaultChangeExclusively(() => papelizVaultAdapter.moveVaultEntryToTrash(vaultFileRelativePath))
+    notePapelizNoteChecksSyncVaultEntryMovedToTrash(papelizVaultAdapter, vaultFileRelativePath)
+    return vaultTrashRelativePath
+  }
   if (!hasPapelizSyncVaultAdapterWholeFileAccess(papelizVaultAdapter)) {
     return {
       listSyncableVaultFileStats: rejectWithoutWholeFileAccess,
@@ -47,8 +60,10 @@ export function createPapelizSyncLocalVaultFiles(papelizVaultAdapter: PapelizVau
   return {
     listSyncableVaultFileStats: () => papelizVaultAdapter.listSyncableVaultFileStats(),
     readVaultFileBytes: (vaultFileRelativePath) => papelizVaultAdapter.readVaultFileBytes(vaultFileRelativePath),
-    writeVaultFileBytes: (vaultFileRelativePath, vaultFileBytes) =>
-      runSyncVaultChangeExclusively(() => papelizVaultAdapter.writeVaultFileBytes(vaultFileRelativePath, vaultFileBytes)),
+    writeVaultFileBytes: async (vaultFileRelativePath, vaultFileBytes) => {
+      await runSyncVaultChangeExclusively(() => papelizVaultAdapter.writeVaultFileBytes(vaultFileRelativePath, vaultFileBytes))
+      notePapelizNoteChecksSyncVaultFileWritten(papelizVaultAdapter, vaultFileRelativePath)
+    },
     renameVaultFile,
     moveVaultFileToTrash,
   }

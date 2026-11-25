@@ -21,6 +21,14 @@ export type PapelizDeviceLogKind =
   | 'sync-file-let-go'
   // A save Papeliz couldn't make.
   | 'save-failed'
+  // A save a stop cut off left newer typing beside its note: the person used it, or set it aside. Either way the
+  // saving file went to the vault's trash.
+  | 'leftover-save-used'
+  | 'leftover-save-set-aside'
+  // A saving file a stop left that wasn't offered, or whose offer ended, moved to the vault's trash, with why: the
+  // same as its note, older, holding no typing or bytes that aren't text, matching no file or two, unreadable, for
+  // a file that isn't a listed note, or its note changed outside Papeliz since.
+  | 'leftover-save-moved-to-trash'
   // Something Sync didn't expect (the engine's own problem report).
   | 'sync-problem'
 

@@ -1,0 +1,320 @@
+import { create } from 'zustand'
+import type { PapelizDesktopNewerLeftoverSavingFile } from '../desktop/papeliz-desktop-platform-contract'
+import type { PapelizOwnNoteSave } from '../device-log/papeliz-own-note-saves'
+import { isVaultRelativePathInsideFolder } from '../vault/papeliz-vault-relative-paths'
+import type { PapelizSyncHeldFileReading } from '../sync/papeliz-sync-engine-contract'
+import type { PapelizNoteCheckKind } from './papeliz-note-checks-words'
+
+// The notes to check in each vault, after a stop or another app touched them. Three sources feed it:
+// - Sync's held files (papeliz-note-checks-sync-held-files.ts), mirrored here from the engine. An emptied note
+//   asks. A zero-byte one is brought back by Papeliz at once, and asks only if that fails.
+// - The notes Papeliz brought back by itself: a strip until Got It, and a label in the file list until opened.
+// - On the desktop, the saving files a stop left holding newer typing (papeliz-note-checks-workspace-watch.ts).
+// Nothing here is kept past this run: Sync holds its files until they're settled, and a saving file stays on
+// the disk until its choice is made or its check ends, then goes to the vault's trash. A note renamed or moved, in
+// Papeliz or by Sync, takes its check along; one deleted loses it, so a new note made at the old path never
+// inherits it.
+
+export interface PapelizNoteCheck {
+  papelizVaultId: string
+  vaultFileRelativePath: string
+  noteCheckKind: PapelizNoteCheckKind
+  // Waits for the person's choice: the file list says Check beside it, and the status bar counts it.
+  isNoteCheckWaitingForChoice: boolean
+}
+
+export interface PapelizBroughtBackNote {
+  papelizVaultId: string
+  vaultFileRelativePath: string
+  broughtBackAt: number
+  // Opened since: the file list's label goes, and the strip stays until Got It.
+  isOpenedSinceBroughtBack: boolean
+}
+
+export interface PapelizNoteCheckNewerLeftover extends PapelizDesktopNewerLeftoverSavingFile {
+  papelizVaultId: string
+  // The vault's folder on disk, whose `.trash/` the saving file goes to once its choice is made.
+  desktopVaultFolderPath: string
+  // Where the note was when its saving file was found; a rename since moves `vaultFileRelativePath` only. The
+  // saving file keeps its own path.
+  vaultFileRelativePathAtFind: string
+  // When the finder began to look (milliseconds since 1970), and Papeliz's own latest save of the note since then:
+  // the note must still be as the finder saw it, or as that save left it.
+  noteCheckFindStartedAt: number
+  latestOwnNoteSave: PapelizOwnNoteSave | null
+}
+
+// A zero-byte file Papeliz is bringing back right now, or one whose bring-back failed (then it asks).
+export type PapelizZeroByteRestoreState = 'restoring' | 'failed'
+
+export interface PapelizNoteChecksState {
+  syncHeldFilesByVaultId: Readonly<Record<string, readonly PapelizSyncHeldFileReading[]>>
+  zeroByteRestoreStatesByHeldFileKey: Readonly<Record<string, PapelizZeroByteRestoreState>>
+  broughtBackNotesByNoteCheckKey: Readonly<Record<string, PapelizBroughtBackNote>>
+  newerLeftoversByNoteCheckKey: Readonly<Record<string, PapelizNoteCheckNewerLeftover>>
+  // Choices pressed and not answered yet, so a strip's buttons can't be pressed twice.
+  noteCheckKeysBeingSettled: readonly string[]
+  // The last choice that didn't go through, in a few words, on that note's strip.
+  noteCheckFailureWordsByNoteCheckKey: Readonly<Record<string, string>>
+}
+
+export function makePapelizNoteCheckKey(papelizVaultId: string, vaultFileRelativePath: string): string {
+  return `${papelizVaultId}\n${vaultFileRelativePath}`
+}
+
+// A hold, by the moment it began: a file held again later is a new hold, brought back by itself again.
+export function makePapelizSyncHeldFileKey(papelizVaultId: string, syncHeldFile: PapelizSyncHeldFileReading): string {
+  return `${papelizVaultId}\n${syncHeldFile.vaultFileRelativePath}\n${syncHeldFile.syncFileHeldAt}`
+}
+
+export const papelizNoteChecksFirstState: PapelizNoteChecksState = {
+  syncHeldFilesByVaultId: {},
+  zeroByteRestoreStatesByHeldFileKey: {},
+  broughtBackNotesByNoteCheckKey: {},
+  newerLeftoversByNoteCheckKey: {},
+  noteCheckKeysBeingSettled: [],
+  noteCheckFailureWordsByNoteCheckKey: {},
+}
+
+export const usePapelizNoteChecksStore = create<PapelizNoteChecksState>()(() => papelizNoteChecksFirstState)
+
+// What one file shows, by these rules, first match first: a note Sync keeps from going up (emptied, or zero
+// bytes Papeliz couldn't bring back) asks; newer typing a stop left asks; a note brought back by itself tells.
+// A zero-byte note Papeliz is still bringing back shows nothing yet.
+function findPapelizNoteCheckKind(
+  noteChecksState: PapelizNoteChecksState,
+  papelizVaultId: string,
+  vaultFileRelativePath: string,
+  syncHeldFile: PapelizSyncHeldFileReading | undefined,
+): PapelizNoteCheckKind | null {
+  if (syncHeldFile?.syncHeldFileDamageKind === 'emptied') return 'emptied-by-another-app'
+  if (syncHeldFile?.syncHeldFileDamageKind === 'zero-filled') {
+    const zeroByteRestoreState = noteChecksState.zeroByteRestoreStatesByHeldFileKey[makePapelizSyncHeldFileKey(papelizVaultId, syncHeldFile)]
+    if (zeroByteRestoreState === 'failed') return 'damaged-by-power-cut'
+  }
+  const noteCheckKey = makePapelizNoteCheckKey(papelizVaultId, vaultFileRelativePath)
+  if (noteChecksState.newerLeftoversByNoteCheckKey[noteCheckKey] !== undefined) return 'newer-changes'
+  if (syncHeldFile === undefined && noteChecksState.broughtBackNotesByNoteCheckKey[noteCheckKey] !== undefined) return 'brought-back-after-power-cut'
+  return null
+}
+
+// Every note to check in a vault, by its path.
+export function listPapelizNoteChecks(noteChecksState: PapelizNoteChecksState, papelizVaultId: string): PapelizNoteCheck[] {
+  const syncHeldFilesByPath = new Map((noteChecksState.syncHeldFilesByVaultId[papelizVaultId] ?? []).map((syncHeldFile) => [syncHeldFile.vaultFileRelativePath, syncHeldFile]))
+  const vaultFileRelativePaths = new Set<string>(syncHeldFilesByPath.keys())
+  for (const noteCheckSource of [noteChecksState.newerLeftoversByNoteCheckKey, noteChecksState.broughtBackNotesByNoteCheckKey]) {
+    for (const noteCheckSourceItem of Object.values(noteCheckSource)) {
+      if (noteCheckSourceItem.papelizVaultId === papelizVaultId) vaultFileRelativePaths.add(noteCheckSourceItem.vaultFileRelativePath)
+    }
+  }
+  const noteChecks: PapelizNoteCheck[] = []
+  for (const vaultFileRelativePath of [...vaultFileRelativePaths].sort((firstPath, secondPath) => firstPath.localeCompare(secondPath))) {
+    const noteCheckKind = findPapelizNoteCheckKind(noteChecksState, papelizVaultId, vaultFileRelativePath, syncHeldFilesByPath.get(vaultFileRelativePath))
+    if (noteCheckKind === null) continue
+    noteChecks.push({ papelizVaultId, vaultFileRelativePath, noteCheckKind, isNoteCheckWaitingForChoice: noteCheckKind !== 'brought-back-after-power-cut' })
+  }
+  return noteChecks
+}
+
+export function findPapelizNoteCheck(noteChecksState: PapelizNoteChecksState, papelizVaultId: string, vaultFileRelativePath: string): PapelizNoteCheck | null {
+  const syncHeldFile = noteChecksState.syncHeldFilesByVaultId[papelizVaultId]?.find((heldFile) => heldFile.vaultFileRelativePath === vaultFileRelativePath)
+  const noteCheckKind = findPapelizNoteCheckKind(noteChecksState, papelizVaultId, vaultFileRelativePath, syncHeldFile)
+  return noteCheckKind === null ? null : { papelizVaultId, vaultFileRelativePath, noteCheckKind, isNoteCheckWaitingForChoice: noteCheckKind !== 'brought-back-after-power-cut' }
+}
+
+// The file list's label: Check for a note that waits, Brought Back for one brought back by itself and not opened
+// since, or none.
+export function findPapelizNoteCheckFileListLabelKind(
+  noteChecksState: PapelizNoteChecksState,
+  papelizVaultId: string,
+  vaultFileRelativePath: string,
+): 'waiting-for-choice' | 'brought-back' | null {
+  const noteCheck = findPapelizNoteCheck(noteChecksState, papelizVaultId, vaultFileRelativePath)
+  if (noteCheck === null) return null
+  if (noteCheck.isNoteCheckWaitingForChoice) return 'waiting-for-choice'
+  const broughtBackNote = noteChecksState.broughtBackNotesByNoteCheckKey[makePapelizNoteCheckKey(papelizVaultId, vaultFileRelativePath)]
+  return broughtBackNote !== undefined && !broughtBackNote.isOpenedSinceBroughtBack ? 'brought-back' : null
+}
+
+// The notes that wait for a choice, for the status bar's count and its press: only those the file list shows (given
+// as `listedVaultFileRelativePaths`), so the press never opens a hidden file or an attachment as text.
+export function listPapelizNotesWaitingForChoice(
+  noteChecksState: PapelizNoteChecksState,
+  papelizVaultId: string,
+  listedVaultFileRelativePaths?: ReadonlySet<string>,
+): string[] {
+  return listPapelizNoteChecks(noteChecksState, papelizVaultId)
+    .filter((noteCheck) => noteCheck.isNoteCheckWaitingForChoice)
+    .map((noteCheck) => noteCheck.vaultFileRelativePath)
+    .filter((vaultFileRelativePath) => listedVaultFileRelativePaths === undefined || listedVaultFileRelativePaths.has(vaultFileRelativePath))
+}
+
+// The note after the open one among those waiting, wrapping round; the first when the open one isn't among them.
+export function pickPapelizNextNoteToCheck(vaultFileRelativePathsWaiting: readonly string[], openVaultFileRelativePath: string | null): string | null {
+  if (vaultFileRelativePathsWaiting.length === 0) return null
+  const openNoteIndex = openVaultFileRelativePath === null ? -1 : vaultFileRelativePathsWaiting.indexOf(openVaultFileRelativePath)
+  return vaultFileRelativePathsWaiting[(openNoteIndex + 1) % vaultFileRelativePathsWaiting.length] ?? null
+}
+
+// ---- Changes to the store. ----
+
+export function setPapelizNoteChecksSyncHeldFiles(syncHeldFilesByVaultId: Record<string, readonly PapelizSyncHeldFileReading[]>): void {
+  usePapelizNoteChecksStore.setState({ syncHeldFilesByVaultId })
+}
+
+export function setPapelizZeroByteRestoreState(heldFileKey: string, zeroByteRestoreState: PapelizZeroByteRestoreState | null): void {
+  usePapelizNoteChecksStore.setState((noteChecksState) => {
+    const zeroByteRestoreStatesByHeldFileKey = { ...noteChecksState.zeroByteRestoreStatesByHeldFileKey }
+    if (zeroByteRestoreState === null) delete zeroByteRestoreStatesByHeldFileKey[heldFileKey]
+    else zeroByteRestoreStatesByHeldFileKey[heldFileKey] = zeroByteRestoreState
+    return { zeroByteRestoreStatesByHeldFileKey }
+  })
+}
+
+export function notePapelizNoteBroughtBack(papelizVaultId: string, vaultFileRelativePath: string, isOpenNow: boolean, broughtBackAt = Date.now()): void {
+  usePapelizNoteChecksStore.setState((noteChecksState) => ({
+    broughtBackNotesByNoteCheckKey: {
+      ...noteChecksState.broughtBackNotesByNoteCheckKey,
+      [makePapelizNoteCheckKey(papelizVaultId, vaultFileRelativePath)]: { papelizVaultId, vaultFileRelativePath, broughtBackAt, isOpenedSinceBroughtBack: isOpenNow },
+    },
+  }))
+}
+
+// The note is open: a brought-back note's label goes (its strip stays until Got It).
+export function notePapelizNoteOpenedForNoteChecks(papelizVaultId: string, vaultFileRelativePath: string): void {
+  const noteCheckKey = makePapelizNoteCheckKey(papelizVaultId, vaultFileRelativePath)
+  const broughtBackNote = usePapelizNoteChecksStore.getState().broughtBackNotesByNoteCheckKey[noteCheckKey]
+  if (broughtBackNote === undefined || broughtBackNote.isOpenedSinceBroughtBack) return
+  usePapelizNoteChecksStore.setState((noteChecksState) => ({
+    broughtBackNotesByNoteCheckKey: { ...noteChecksState.broughtBackNotesByNoteCheckKey, [noteCheckKey]: { ...broughtBackNote, isOpenedSinceBroughtBack: true } },
+  }))
+}
+
+// Got It.
+export function dismissPapelizBroughtBackNote(papelizVaultId: string, vaultFileRelativePath: string): void {
+  usePapelizNoteChecksStore.setState((noteChecksState) => {
+    const broughtBackNotesByNoteCheckKey = { ...noteChecksState.broughtBackNotesByNoteCheckKey }
+    delete broughtBackNotesByNoteCheckKey[makePapelizNoteCheckKey(papelizVaultId, vaultFileRelativePath)]
+    return { broughtBackNotesByNoteCheckKey }
+  })
+}
+
+// The open vault's newer typing found on the desktop, replacing what an earlier look found for it. Each note's own
+// latest save since the finder began to look comes with it.
+export function setPapelizNoteChecksNewerLeftovers(
+  papelizVaultId: string,
+  desktopVaultFolderPath: string,
+  newerLeftoverSavingFiles: readonly PapelizDesktopNewerLeftoverSavingFile[],
+  noteCheckFindStartedAt: number,
+  readLatestOwnNoteSaveSinceFind: (vaultFileRelativePath: string) => PapelizOwnNoteSave | null,
+): void {
+  usePapelizNoteChecksStore.setState((noteChecksState) => {
+    const newerLeftoversByNoteCheckKey: Record<string, PapelizNoteCheckNewerLeftover> = {}
+    for (const [noteCheckKey, newerLeftover] of Object.entries(noteChecksState.newerLeftoversByNoteCheckKey)) {
+      if (newerLeftover.papelizVaultId !== papelizVaultId) newerLeftoversByNoteCheckKey[noteCheckKey] = newerLeftover
+    }
+    for (const newerLeftoverSavingFile of newerLeftoverSavingFiles) {
+      newerLeftoversByNoteCheckKey[makePapelizNoteCheckKey(papelizVaultId, newerLeftoverSavingFile.vaultFileRelativePath)] = {
+        ...newerLeftoverSavingFile,
+        papelizVaultId,
+        desktopVaultFolderPath,
+        vaultFileRelativePathAtFind: newerLeftoverSavingFile.vaultFileRelativePath,
+        noteCheckFindStartedAt,
+        latestOwnNoteSave: readLatestOwnNoteSaveSinceFind(newerLeftoverSavingFile.vaultFileRelativePath),
+      }
+    }
+    return { newerLeftoversByNoteCheckKey }
+  })
+}
+
+// A vault opens (again): what was found for it before goes, before anything is looked for afresh.
+export function clearPapelizNoteChecksNewerLeftoversOfVault(papelizVaultId: string): void {
+  usePapelizNoteChecksStore.setState((noteChecksState) => ({
+    newerLeftoversByNoteCheckKey: Object.fromEntries(
+      Object.entries(noteChecksState.newerLeftoversByNoteCheckKey).filter(([, newerLeftover]) => newerLeftover.papelizVaultId !== papelizVaultId),
+    ),
+  }))
+}
+
+// The path a rename or move gives a note at or inside `fromVaultEntryRelativePath`, or null when it isn't there.
+function readPapelizPathAfterRename(vaultFileRelativePath: string, fromVaultEntryRelativePath: string, toVaultEntryRelativePath: string): string | null {
+  if (vaultFileRelativePath === fromVaultEntryRelativePath) return toVaultEntryRelativePath
+  if (!isVaultRelativePathInsideFolder(vaultFileRelativePath, fromVaultEntryRelativePath)) return null
+  return `${toVaultEntryRelativePath}${vaultFileRelativePath.slice(fromVaultEntryRelativePath.length)}`
+}
+
+// A note or a folder renamed or moved, in Papeliz or by Sync: its checks move with it.
+export function movePapelizNoteChecksAfterRename(papelizVaultId: string, fromVaultEntryRelativePath: string, toVaultEntryRelativePath: string): void {
+  usePapelizNoteChecksStore.setState((noteChecksState) => {
+    const moveKeyedNoteChecks = <NoteCheckItem extends { papelizVaultId: string; vaultFileRelativePath: string }>(noteChecksByKey: Readonly<Record<string, NoteCheckItem>>) =>
+      Object.fromEntries(
+        Object.values(noteChecksByKey).map((noteCheckItem) => {
+          const movedVaultFileRelativePath =
+            noteCheckItem.papelizVaultId === papelizVaultId ? readPapelizPathAfterRename(noteCheckItem.vaultFileRelativePath, fromVaultEntryRelativePath, toVaultEntryRelativePath) : null
+          const movedNoteCheckItem = movedVaultFileRelativePath === null ? noteCheckItem : { ...noteCheckItem, vaultFileRelativePath: movedVaultFileRelativePath }
+          return [makePapelizNoteCheckKey(movedNoteCheckItem.papelizVaultId, movedNoteCheckItem.vaultFileRelativePath), movedNoteCheckItem]
+        }),
+      )
+    return {
+      newerLeftoversByNoteCheckKey: moveKeyedNoteChecks(noteChecksState.newerLeftoversByNoteCheckKey),
+      broughtBackNotesByNoteCheckKey: moveKeyedNoteChecks(noteChecksState.broughtBackNotesByNoteCheckKey),
+      noteCheckFailureWordsByNoteCheckKey: {},
+    }
+  })
+}
+
+// A note or a folder moved to the trash, in Papeliz or by Sync: its checks go.
+export function clearPapelizNoteChecksInside(papelizVaultId: string, vaultEntryRelativePath: string): void {
+  const isNoteCheckInside = (noteCheckItem: { papelizVaultId: string; vaultFileRelativePath: string }) =>
+    noteCheckItem.papelizVaultId === papelizVaultId &&
+    (noteCheckItem.vaultFileRelativePath === vaultEntryRelativePath || isVaultRelativePathInsideFolder(noteCheckItem.vaultFileRelativePath, vaultEntryRelativePath))
+  usePapelizNoteChecksStore.setState((noteChecksState) => ({
+    newerLeftoversByNoteCheckKey: Object.fromEntries(Object.entries(noteChecksState.newerLeftoversByNoteCheckKey).filter(([, noteCheckItem]) => !isNoteCheckInside(noteCheckItem))),
+    broughtBackNotesByNoteCheckKey: Object.fromEntries(Object.entries(noteChecksState.broughtBackNotesByNoteCheckKey).filter(([, noteCheckItem]) => !isNoteCheckInside(noteCheckItem))),
+  }))
+}
+
+// Papeliz saved the note: its check, if it has one, now expects the note as that save left it.
+export function notePapelizNoteCheckOwnNoteSave(papelizVaultId: string, vaultFileRelativePath: string, ownNoteSave: PapelizOwnNoteSave): void {
+  const noteCheckKey = makePapelizNoteCheckKey(papelizVaultId, vaultFileRelativePath)
+  const newerLeftover = usePapelizNoteChecksStore.getState().newerLeftoversByNoteCheckKey[noteCheckKey]
+  if (newerLeftover === undefined) return
+  usePapelizNoteChecksStore.setState((noteChecksState) => ({
+    newerLeftoversByNoteCheckKey: { ...noteChecksState.newerLeftoversByNoteCheckKey, [noteCheckKey]: { ...newerLeftover, latestOwnNoteSave: ownNoteSave } },
+  }))
+}
+
+export function removePapelizNoteCheckNewerLeftover(papelizVaultId: string, vaultFileRelativePath: string): void {
+  usePapelizNoteChecksStore.setState((noteChecksState) => {
+    const newerLeftoversByNoteCheckKey = { ...noteChecksState.newerLeftoversByNoteCheckKey }
+    delete newerLeftoversByNoteCheckKey[makePapelizNoteCheckKey(papelizVaultId, vaultFileRelativePath)]
+    return { newerLeftoversByNoteCheckKey }
+  })
+}
+
+// Runs one choice for a note: its buttons wait meanwhile, and a choice that fails leaves its words on the strip.
+export async function settlePapelizNoteCheckChoice(
+  papelizVaultId: string,
+  vaultFileRelativePath: string,
+  runNoteCheckChoice: () => Promise<{ noteCheckChoiceFailureWords: string } | null>,
+): Promise<void> {
+  const noteCheckKey = makePapelizNoteCheckKey(papelizVaultId, vaultFileRelativePath)
+  if (usePapelizNoteChecksStore.getState().noteCheckKeysBeingSettled.includes(noteCheckKey)) return
+  usePapelizNoteChecksStore.setState((noteChecksState) => {
+    const noteCheckFailureWordsByNoteCheckKey = { ...noteChecksState.noteCheckFailureWordsByNoteCheckKey }
+    delete noteCheckFailureWordsByNoteCheckKey[noteCheckKey]
+    return { noteCheckKeysBeingSettled: [...noteChecksState.noteCheckKeysBeingSettled, noteCheckKey], noteCheckFailureWordsByNoteCheckKey }
+  })
+  let noteCheckChoiceFailure: { noteCheckChoiceFailureWords: string } | null = null
+  try {
+    noteCheckChoiceFailure = await runNoteCheckChoice()
+  } finally {
+    usePapelizNoteChecksStore.setState((noteChecksState) => ({
+      noteCheckKeysBeingSettled: noteChecksState.noteCheckKeysBeingSettled.filter((settledKey) => settledKey !== noteCheckKey),
+      noteCheckFailureWordsByNoteCheckKey:
+        noteCheckChoiceFailure === null
+          ? noteChecksState.noteCheckFailureWordsByNoteCheckKey
+          : { ...noteChecksState.noteCheckFailureWordsByNoteCheckKey, [noteCheckKey]: noteCheckChoiceFailure.noteCheckChoiceFailureWords },
+    }))
+  }
+}

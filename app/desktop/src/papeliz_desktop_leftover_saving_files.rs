@@ -1,0 +1,560 @@
+// Saving files a stop left behind (papeliz_desktop_power_safe_saves.rs), found when a vault opens. A save
+// that Papeliz or the computer stopped in the middle of leaves its saving file beside its file, never removed:
+// it may hold typing that never reached the file. Each is matched to its file by the name hash in its name,
+// among the files in its own folder. A saving file this run of Papeliz is still writing is passed over: its
+// save may still finish.
+//
+// Every other saving file found is given back to the page, with what it is, and none stays hidden: the page offers
+// the newer typing on its note, or moves the saving file to the vault's trash with a line in the device log
+// (app/web/src/modules/note-checks/papeliz-note-checks-workspace-watch.ts).
+// - Newer typing: its file is the only one in its folder with that hash, its bytes differ from the file's and are
+//   text, and it changed later. When a file has two such, the newest is offered, with every saving file of that
+//   file, so either choice sends them all to the trash.
+// - Every other one, with its kind: the same as its file, older, holding no typing (empty, or all zero bytes, as a
+//   power cut can leave it), not text, matching no file or two, or unreadable.
+//
+// Hidden folders (`.trash/`, `.papeliz/`, `.git/`) aren't looked in, so a saving file sent to the trash
+// isn't found again.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use tauri::{AppHandle, Runtime};
+
+use crate::papeliz_desktop_power_safe_saves::{
+    check_papeliz_desktop_file_path_in_scope, is_papeliz_desktop_saving_file_being_written, papeliz_desktop_saving_file_name_hash,
+    PAPELIZ_DESKTOP_POWER_SAFE_SAVING_FILE_SUFFIX,
+};
+
+// A saving file that holds newer typing than its file, for the page's "Newer Changes Were Found".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PapelizDesktopNewerLeftoverSavingFile {
+    // The newest of its file's saving files that holds newer typing.
+    pub leftover_saving_file_path: String,
+    // Its file, in the vault, with "/" between folders.
+    pub vault_file_relative_path: String,
+    // Milliseconds since 1970.
+    pub leftover_saved_at: u64,
+    // Its file as the finder saw it: when it last changed, and its length in bytes. The page acts on the newer typing
+    // only while the file is still so, or changed by Papeliz's own saves since.
+    pub vault_file_modified_at: u64,
+    pub vault_file_byte_count: u64,
+    // Every saving file of its file, this one included, all sent to the trash by either choice.
+    pub every_leftover_saving_file_path: Vec<String>,
+}
+
+// What a saving file that isn't offered is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PapelizDesktopLeftoverSavingFileKind {
+    SameAsItsFile,
+    OlderThanItsFile,
+    HoldsNoTyping,
+    NotText,
+    MatchesNoFile,
+    MatchesSeveralFiles,
+    Unreadable,
+}
+
+// A saving file that isn't offered, for the page to move to the vault's trash.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PapelizDesktopOtherLeftoverSavingFile {
+    pub leftover_saving_file_path: String,
+    // Its file, in the vault, when it matches exactly one; the trash names it after that file.
+    pub vault_file_relative_path: Option<String>,
+    pub leftover_saving_file_kind: PapelizDesktopLeftoverSavingFileKind,
+    // How many files in its folder share its name hash (2 or more for "matches several files").
+    pub matched_vault_file_count: usize,
+}
+
+// Every saving file a vault's folders hold, except those this run is still writing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PapelizDesktopVaultLeftoverSavingFiles {
+    pub newer_leftover_saving_files: Vec<PapelizDesktopNewerLeftoverSavingFile>,
+    pub other_leftover_saving_files: Vec<PapelizDesktopOtherLeftoverSavingFile>,
+}
+
+// What a saving file is. The ones that match exactly one file carry that file's path in the vault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PapelizDesktopLeftoverSavingFileFinding {
+    NewerChanges(PapelizDesktopNewerLeftoverSavingFile),
+    SameAsItsFile(String),
+    OlderThanItsFile(String),
+    HoldsNoTyping(String),
+    NotText(String),
+    MatchesNoFile,
+    MatchesSeveralFiles(usize),
+    Unreadable,
+}
+
+impl PapelizDesktopLeftoverSavingFileFinding {
+    fn matched_vault_file_relative_path(&self) -> Option<&str> {
+        match self {
+            Self::NewerChanges(newer_leftover_saving_file) => Some(&newer_leftover_saving_file.vault_file_relative_path),
+            Self::SameAsItsFile(vault_file_relative_path)
+            | Self::OlderThanItsFile(vault_file_relative_path)
+            | Self::HoldsNoTyping(vault_file_relative_path)
+            | Self::NotText(vault_file_relative_path) => Some(vault_file_relative_path),
+            Self::MatchesNoFile | Self::MatchesSeveralFiles(_) | Self::Unreadable => None,
+        }
+    }
+
+    // Its kind, for one that isn't newer typing; None for newer typing.
+    fn other_leftover_saving_file_kind(&self) -> Option<(PapelizDesktopLeftoverSavingFileKind, usize)> {
+        match self {
+            Self::NewerChanges(_) => None,
+            Self::SameAsItsFile(_) => Some((PapelizDesktopLeftoverSavingFileKind::SameAsItsFile, 1)),
+            Self::OlderThanItsFile(_) => Some((PapelizDesktopLeftoverSavingFileKind::OlderThanItsFile, 1)),
+            Self::HoldsNoTyping(_) => Some((PapelizDesktopLeftoverSavingFileKind::HoldsNoTyping, 1)),
+            Self::NotText(_) => Some((PapelizDesktopLeftoverSavingFileKind::NotText, 1)),
+            Self::MatchesNoFile => Some((PapelizDesktopLeftoverSavingFileKind::MatchesNoFile, 0)),
+            Self::MatchesSeveralFiles(matched_file_count) => Some((PapelizDesktopLeftoverSavingFileKind::MatchesSeveralFiles, *matched_file_count)),
+            Self::Unreadable => Some((PapelizDesktopLeftoverSavingFileKind::Unreadable, 0)),
+        }
+    }
+}
+
+// `.<8 hex>-<12 hex>.papeliz-saving`, as create_papeliz_desktop_power_safe_saving_file_path names it: the
+// name hash, or None for any other name.
+fn read_papeliz_desktop_leftover_saving_file_name_hash(leftover_saving_file_name: &str) -> Option<u32> {
+    let saving_file_name_middle = leftover_saving_file_name.strip_prefix('.')?.strip_suffix(PAPELIZ_DESKTOP_POWER_SAFE_SAVING_FILE_SUFFIX)?;
+    let (name_hash_digits, unique_digits) = saving_file_name_middle.split_once('-')?;
+    let is_hex_of_length = |hex_digits: &str, hex_length: usize| hex_digits.len() == hex_length && hex_digits.bytes().all(|hex_byte| hex_byte.is_ascii_hexdigit());
+    if !is_hex_of_length(name_hash_digits, 8) || !is_hex_of_length(unique_digits, 12) {
+        return None;
+    }
+    u32::from_str_radix(name_hash_digits, 16).ok()
+}
+
+fn read_papeliz_desktop_modified_milliseconds(desktop_file_info: &std::fs::Metadata) -> Option<u64> {
+    let modified_at = desktop_file_info.modified().ok()?;
+    Some(modified_at.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
+}
+
+fn describe_papeliz_desktop_vault_relative_path(vault_folder_path: &Path, desktop_entry_path: &Path) -> String {
+    let vault_relative_path = desktop_entry_path.strip_prefix(vault_folder_path).unwrap_or(desktop_entry_path);
+    vault_relative_path.components().map(|path_component| path_component.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
+}
+
+fn judge_papeliz_desktop_leftover_saving_file(
+    vault_folder_path: &Path,
+    leftover_saving_file_path: &Path,
+    matched_vault_file_paths: &[PathBuf],
+) -> PapelizDesktopLeftoverSavingFileFinding {
+    let vault_file_path = match matched_vault_file_paths {
+        [] => return PapelizDesktopLeftoverSavingFileFinding::MatchesNoFile,
+        [vault_file_path] => vault_file_path,
+        _ => return PapelizDesktopLeftoverSavingFileFinding::MatchesSeveralFiles(matched_vault_file_paths.len()),
+    };
+    let vault_file_relative_path = describe_papeliz_desktop_vault_relative_path(vault_folder_path, vault_file_path);
+    let (Ok(leftover_bytes), Ok(leftover_info), Ok(vault_file_bytes), Ok(vault_file_info)) = (
+        std::fs::read(leftover_saving_file_path),
+        std::fs::metadata(leftover_saving_file_path),
+        std::fs::read(vault_file_path),
+        std::fs::metadata(vault_file_path),
+    ) else {
+        return PapelizDesktopLeftoverSavingFileFinding::Unreadable;
+    };
+    if leftover_bytes.iter().all(|leftover_byte| *leftover_byte == 0) {
+        return PapelizDesktopLeftoverSavingFileFinding::HoldsNoTyping(vault_file_relative_path);
+    }
+    if leftover_bytes == vault_file_bytes {
+        return PapelizDesktopLeftoverSavingFileFinding::SameAsItsFile(vault_file_relative_path);
+    }
+    let (Some(leftover_saved_at), Some(vault_file_modified_at)) = (read_papeliz_desktop_modified_milliseconds(&leftover_info), read_papeliz_desktop_modified_milliseconds(&vault_file_info)) else {
+        return PapelizDesktopLeftoverSavingFileFinding::Unreadable;
+    };
+    if leftover_saved_at <= vault_file_modified_at {
+        return PapelizDesktopLeftoverSavingFileFinding::OlderThanItsFile(vault_file_relative_path);
+    }
+    // Papeliz saves text as UTF-8; anything else can't be newer typing, and would come out garbled.
+    if std::str::from_utf8(&leftover_bytes).is_err() {
+        return PapelizDesktopLeftoverSavingFileFinding::NotText(vault_file_relative_path);
+    }
+    let leftover_saving_file_path = leftover_saving_file_path.to_string_lossy().into_owned();
+    PapelizDesktopLeftoverSavingFileFinding::NewerChanges(PapelizDesktopNewerLeftoverSavingFile {
+        every_leftover_saving_file_path: vec![leftover_saving_file_path.clone()],
+        leftover_saving_file_path,
+        vault_file_relative_path,
+        leftover_saved_at,
+        vault_file_modified_at,
+        vault_file_byte_count: vault_file_bytes.len() as u64,
+    })
+}
+
+// Every saving file in the vault's folders that aren't hidden, with what it is, except those this run is still
+// writing. Links to folders aren't followed, so a link can't lead outside the vault or round in a circle.
+pub(crate) fn find_papeliz_desktop_leftover_saving_files(vault_folder_path: &Path) -> Vec<(PathBuf, PapelizDesktopLeftoverSavingFileFinding)> {
+    let mut leftover_saving_file_findings = Vec::new();
+    let mut folders_to_look_in = vec![vault_folder_path.to_path_buf()];
+    while let Some(folder_path) = folders_to_look_in.pop() {
+        let Ok(folder_entries) = std::fs::read_dir(&folder_path) else {
+            continue;
+        };
+        let mut leftover_saving_files: Vec<(PathBuf, u32)> = Vec::new();
+        let mut vault_file_paths_by_name_hash: Vec<(u32, PathBuf)> = Vec::new();
+        for folder_entry in folder_entries.flatten() {
+            let Ok(folder_entry_type) = folder_entry.file_type() else {
+                continue;
+            };
+            let folder_entry_name = folder_entry.file_name().to_string_lossy().into_owned();
+            if folder_entry_type.is_dir() {
+                if !folder_entry_name.starts_with('.') {
+                    folders_to_look_in.push(folder_entry.path());
+                }
+            } else if folder_entry_type.is_file() {
+                if let Some(leftover_name_hash) = read_papeliz_desktop_leftover_saving_file_name_hash(&folder_entry_name) {
+                    if !is_papeliz_desktop_saving_file_being_written(&folder_entry.path()) {
+                        leftover_saving_files.push((folder_entry.path(), leftover_name_hash));
+                    }
+                } else if !folder_entry_name.ends_with(PAPELIZ_DESKTOP_POWER_SAFE_SAVING_FILE_SUFFIX) {
+                    vault_file_paths_by_name_hash.push((papeliz_desktop_saving_file_name_hash(&folder_entry.path()), folder_entry.path()));
+                }
+            }
+        }
+        for (leftover_saving_file_path, leftover_name_hash) in leftover_saving_files {
+            let matched_vault_file_paths: Vec<PathBuf> = vault_file_paths_by_name_hash
+                .iter()
+                .filter(|(vault_file_name_hash, _)| *vault_file_name_hash == leftover_name_hash)
+                .map(|(_, vault_file_path)| vault_file_path.clone())
+                .collect();
+            let leftover_saving_file_finding = judge_papeliz_desktop_leftover_saving_file(vault_folder_path, &leftover_saving_file_path, &matched_vault_file_paths);
+            leftover_saving_file_findings.push((leftover_saving_file_path, leftover_saving_file_finding));
+        }
+    }
+    leftover_saving_file_findings.sort_by(|first_finding, second_finding| first_finding.0.cmp(&second_finding.0));
+    leftover_saving_file_findings
+}
+
+// One offer per file: the newest of its saving files that holds newer typing (by when it changed), with every
+// saving file of that file. Every saving file of a file with no offer is given back with its kind.
+pub(crate) fn gather_papeliz_desktop_vault_leftover_saving_files(
+    leftover_saving_file_findings: &[(PathBuf, PapelizDesktopLeftoverSavingFileFinding)],
+) -> PapelizDesktopVaultLeftoverSavingFiles {
+    let mut newest_by_vault_file_relative_path: BTreeMap<String, PapelizDesktopNewerLeftoverSavingFile> = BTreeMap::new();
+    for (_, leftover_saving_file_finding) in leftover_saving_file_findings {
+        let PapelizDesktopLeftoverSavingFileFinding::NewerChanges(newer_leftover_saving_file) = leftover_saving_file_finding else {
+            continue;
+        };
+        let is_newest_so_far = newest_by_vault_file_relative_path
+            .get(&newer_leftover_saving_file.vault_file_relative_path)
+            .is_none_or(|newest_so_far| newer_leftover_saving_file.leftover_saved_at > newest_so_far.leftover_saved_at);
+        if is_newest_so_far {
+            newest_by_vault_file_relative_path.insert(newer_leftover_saving_file.vault_file_relative_path.clone(), newer_leftover_saving_file.clone());
+        }
+    }
+    let other_leftover_saving_files = leftover_saving_file_findings
+        .iter()
+        .filter(|(_, leftover_saving_file_finding)| {
+            leftover_saving_file_finding
+                .matched_vault_file_relative_path()
+                .is_none_or(|vault_file_relative_path| !newest_by_vault_file_relative_path.contains_key(vault_file_relative_path))
+        })
+        .filter_map(|(leftover_saving_file_path, leftover_saving_file_finding)| {
+            let (leftover_saving_file_kind, matched_vault_file_count) = leftover_saving_file_finding.other_leftover_saving_file_kind()?;
+            Some(PapelizDesktopOtherLeftoverSavingFile {
+                leftover_saving_file_path: leftover_saving_file_path.to_string_lossy().into_owned(),
+                vault_file_relative_path: leftover_saving_file_finding.matched_vault_file_relative_path().map(str::to_string),
+                leftover_saving_file_kind,
+                matched_vault_file_count,
+            })
+        })
+        .collect();
+    let newer_leftover_saving_files = newest_by_vault_file_relative_path
+        .into_values()
+        .map(|mut newest_leftover_saving_file| {
+            newest_leftover_saving_file.every_leftover_saving_file_path = leftover_saving_file_findings
+                .iter()
+                .filter(|(_, leftover_saving_file_finding)| {
+                    leftover_saving_file_finding.matched_vault_file_relative_path() == Some(newest_leftover_saving_file.vault_file_relative_path.as_str())
+                })
+                .map(|(leftover_saving_file_path, _)| leftover_saving_file_path.to_string_lossy().into_owned())
+                .collect();
+            newest_leftover_saving_file
+        })
+        .collect();
+    PapelizDesktopVaultLeftoverSavingFiles { newer_leftover_saving_files, other_leftover_saving_files }
+}
+
+// The page asks when a vault opens: every saving file a stop left, the newer typing to offer and the rest.
+#[tauri::command]
+pub async fn find_papeliz_desktop_vault_leftover_saving_files<R: Runtime>(
+    app_handle: AppHandle<R>,
+    desktop_vault_folder_path: String,
+) -> Result<PapelizDesktopVaultLeftoverSavingFiles, String> {
+    let vault_folder_path = PathBuf::from(desktop_vault_folder_path);
+    check_papeliz_desktop_file_path_in_scope(&app_handle, &vault_folder_path)?;
+    Ok(gather_papeliz_desktop_vault_leftover_saving_files(&find_papeliz_desktop_leftover_saving_files(&vault_folder_path)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::papeliz_desktop_power_safe_saves::{create_papeliz_desktop_power_safe_saving_file_path, PapelizDesktopSavingFileBeingWritten};
+    use std::time::{Duration, SystemTime};
+
+    fn leftover_test_vault_folder(leftover_test_case_name: &str) -> PathBuf {
+        let since_1970_nanoseconds = SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let leftover_test_vault_folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("papeliz-desktop-leftover-saving-file-tests")
+            .join(format!("{leftover_test_case_name}-{since_1970_nanoseconds}"));
+        std::fs::create_dir_all(&leftover_test_vault_folder).unwrap();
+        leftover_test_vault_folder
+    }
+
+    // A file, with its last change set to `seconds_ago` before now.
+    fn write_leftover_test_file(leftover_test_file_path: &Path, leftover_test_file_bytes: &[u8], seconds_ago: u64) {
+        std::fs::write(leftover_test_file_path, leftover_test_file_bytes).unwrap();
+        let leftover_test_file = std::fs::OpenOptions::new().write(true).open(leftover_test_file_path).unwrap();
+        leftover_test_file.set_modified(SystemTime::now() - Duration::from_secs(seconds_ago)).unwrap();
+    }
+
+    // A saving file as a stopped save of that file leaves it.
+    fn write_leftover_saving_file(vault_file_path: &Path, leftover_bytes: &[u8], seconds_ago: u64) -> PathBuf {
+        let leftover_saving_file_path = create_papeliz_desktop_power_safe_saving_file_path(vault_file_path);
+        write_leftover_test_file(&leftover_saving_file_path, leftover_bytes, seconds_ago);
+        leftover_saving_file_path
+    }
+
+    // A saving file of that file with a fixed unique part (12 hex digits), so its place in a sort by path is known.
+    fn write_leftover_saving_file_named(vault_file_path: &Path, unique_digits: &str, leftover_bytes: &[u8], seconds_ago: u64) -> PathBuf {
+        let saving_file_name = format!(".{:08x}-{unique_digits}{PAPELIZ_DESKTOP_POWER_SAFE_SAVING_FILE_SUFFIX}", papeliz_desktop_saving_file_name_hash(vault_file_path));
+        let leftover_saving_file_path = vault_file_path.parent().unwrap().join(saving_file_name);
+        write_leftover_test_file(&leftover_saving_file_path, leftover_bytes, seconds_ago);
+        leftover_saving_file_path
+    }
+
+    fn find_one_leftover_finding(vault_folder_path: &Path) -> PapelizDesktopLeftoverSavingFileFinding {
+        let leftover_saving_file_findings = find_papeliz_desktop_leftover_saving_files(vault_folder_path);
+        assert_eq!(leftover_saving_file_findings.len(), 1, "{leftover_saving_file_findings:?}");
+        leftover_saving_file_findings[0].1.clone()
+    }
+
+    #[test]
+    fn a_saving_file_with_newer_different_typing_shows_with_its_file() {
+        let vault_folder = leftover_test_vault_folder("newer");
+        std::fs::create_dir_all(vault_folder.join("Garden")).unwrap();
+        let vault_file_path = vault_folder.join("Garden").join("Seeds.md");
+        write_leftover_test_file(&vault_file_path, b"- Tomato\n- Basil\n", 120);
+        let leftover_saving_file_path = write_leftover_saving_file(&vault_file_path, b"- Tomato\n- Basil\n- Carrot\n", 5);
+        let PapelizDesktopLeftoverSavingFileFinding::NewerChanges(newer_leftover_saving_file) = find_one_leftover_finding(&vault_folder) else {
+            panic!("not found as newer changes");
+        };
+        assert_eq!(newer_leftover_saving_file.vault_file_relative_path, "Garden/Seeds.md");
+        assert_eq!(PathBuf::from(&newer_leftover_saving_file.leftover_saving_file_path), leftover_saving_file_path);
+        assert!(newer_leftover_saving_file.leftover_saved_at > newer_leftover_saving_file.vault_file_modified_at);
+        // The file as the finder saw it: its time and its length.
+        let vault_file_info = std::fs::metadata(&vault_file_path).unwrap();
+        assert_eq!(Some(newer_leftover_saving_file.vault_file_modified_at), read_papeliz_desktop_modified_milliseconds(&vault_file_info));
+        assert_eq!(newer_leftover_saving_file.vault_file_byte_count, "- Tomato\n- Basil\n".len() as u64);
+    }
+
+    #[test]
+    fn a_saving_file_the_same_as_its_file_or_older_is_given_back_with_its_kind() {
+        let same_vault_folder = leftover_test_vault_folder("same");
+        let same_vault_file_path = same_vault_folder.join("Plan.md");
+        write_leftover_test_file(&same_vault_file_path, b"## Spring\n", 120);
+        write_leftover_saving_file(&same_vault_file_path, b"## Spring\n", 5);
+        assert_eq!(find_one_leftover_finding(&same_vault_folder), PapelizDesktopLeftoverSavingFileFinding::SameAsItsFile("Plan.md".to_string()));
+
+        let older_vault_folder = leftover_test_vault_folder("older");
+        let older_vault_file_path = older_vault_folder.join("Plan.md");
+        write_leftover_test_file(&older_vault_file_path, b"## Spring, saved since\n", 5);
+        write_leftover_saving_file(&older_vault_file_path, b"## Spring\n", 120);
+        assert_eq!(find_one_leftover_finding(&older_vault_folder), PapelizDesktopLeftoverSavingFileFinding::OlderThanItsFile("Plan.md".to_string()));
+    }
+
+    #[test]
+    fn a_saving_file_that_holds_no_typing_is_given_back_with_its_kind() {
+        for (leftover_test_case_name, leftover_bytes) in [("empty", Vec::new()), ("zero-filled", vec![0_u8; 300])] {
+            let vault_folder = leftover_test_vault_folder(leftover_test_case_name);
+            let vault_file_path = vault_folder.join("Plan.md");
+            write_leftover_test_file(&vault_file_path, b"## Spring\n", 120);
+            write_leftover_saving_file(&vault_file_path, &leftover_bytes, 5);
+            assert_eq!(find_one_leftover_finding(&vault_folder), PapelizDesktopLeftoverSavingFileFinding::HoldsNoTyping("Plan.md".to_string()), "{leftover_test_case_name}");
+        }
+    }
+
+    #[test]
+    fn a_saving_file_that_matches_no_file_or_two_is_given_back_with_its_kind() {
+        let vault_folder = leftover_test_vault_folder("unmatched");
+        // Its file was renamed or deleted since.
+        let gone_vault_file_path = vault_folder.join("Gone.md");
+        let unmatched_saving_file_path = write_leftover_saving_file(&gone_vault_file_path, b"text\n", 5);
+        // "costarring" and "liquid" share a name hash, so a saving file for either matches both.
+        std::fs::create_dir_all(vault_folder.join("Words")).unwrap();
+        assert_eq!(
+            papeliz_desktop_saving_file_name_hash(Path::new("costarring")),
+            papeliz_desktop_saving_file_name_hash(Path::new("liquid"))
+        );
+        write_leftover_test_file(&vault_folder.join("Words").join("costarring"), b"one\n", 120);
+        write_leftover_test_file(&vault_folder.join("Words").join("liquid"), b"two\n", 120);
+        let ambiguous_saving_file_path = write_leftover_saving_file(&vault_folder.join("Words").join("liquid"), b"two, typed on\n", 5);
+
+        let leftover_saving_file_findings = find_papeliz_desktop_leftover_saving_files(&vault_folder);
+        let finding_of = |leftover_saving_file_path: &Path| {
+            leftover_saving_file_findings
+                .iter()
+                .find(|(found_path, _)| found_path == leftover_saving_file_path)
+                .map(|(_, finding)| finding.clone())
+                .unwrap()
+        };
+        assert_eq!(finding_of(&unmatched_saving_file_path), PapelizDesktopLeftoverSavingFileFinding::MatchesNoFile);
+        assert_eq!(finding_of(&ambiguous_saving_file_path), PapelizDesktopLeftoverSavingFileFinding::MatchesSeveralFiles(2));
+
+        let vault_leftover_saving_files = gather_papeliz_desktop_vault_leftover_saving_files(&leftover_saving_file_findings);
+        assert!(vault_leftover_saving_files.newer_leftover_saving_files.is_empty());
+        let mut other_leftover_saving_files = vault_leftover_saving_files.other_leftover_saving_files;
+        other_leftover_saving_files.sort_by_key(|other_leftover_saving_file| other_leftover_saving_file.matched_vault_file_count);
+        assert_eq!(
+            other_leftover_saving_files,
+            vec![
+                PapelizDesktopOtherLeftoverSavingFile {
+                    leftover_saving_file_path: unmatched_saving_file_path.to_string_lossy().into_owned(),
+                    vault_file_relative_path: None,
+                    leftover_saving_file_kind: PapelizDesktopLeftoverSavingFileKind::MatchesNoFile,
+                    matched_vault_file_count: 0,
+                },
+                PapelizDesktopOtherLeftoverSavingFile {
+                    leftover_saving_file_path: ambiguous_saving_file_path.to_string_lossy().into_owned(),
+                    vault_file_relative_path: None,
+                    leftover_saving_file_kind: PapelizDesktopLeftoverSavingFileKind::MatchesSeveralFiles,
+                    matched_vault_file_count: 2,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn every_saving_file_not_offered_is_given_back_with_its_kind_so_none_stays_hidden() {
+        let vault_folder = leftover_test_vault_folder("every-kind");
+        let write_note = |note_name: &str, note_bytes: &[u8]| {
+            let vault_file_path = vault_folder.join(note_name);
+            write_leftover_test_file(&vault_file_path, note_bytes, 120);
+            vault_file_path
+        };
+        let offered_saving_file_path = write_leftover_saving_file(&write_note("Seeds.md", b"- Tomato\n"), b"- Tomato\n- Carrot\n", 5);
+        let same_saving_file_path = write_leftover_saving_file(&write_note("Ideas.md", b"- A bench\n"), b"- A bench\n", 5);
+        let older_saving_file_path = write_leftover_saving_file(&write_note("Plan.md", b"## Spring\n"), b"## Winter\n", 300);
+        let no_typing_saving_file_path = write_leftover_saving_file(&write_note("Week 48.md", b"- Frost\n"), &[0_u8; 64], 5);
+        let not_text_saving_file_path = write_leftover_saving_file(&write_note("Notes.md", b"- One\n"), &[0x2d, 0x20, 0xff, 0xfe, 0x0a], 5);
+        let no_file_saving_file_path = write_leftover_saving_file(&vault_folder.join("Gone.md"), b"- Gone\n", 5);
+
+        let vault_leftover_saving_files = gather_papeliz_desktop_vault_leftover_saving_files(&find_papeliz_desktop_leftover_saving_files(&vault_folder));
+        assert_eq!(vault_leftover_saving_files.newer_leftover_saving_files.len(), 1);
+        assert_eq!(PathBuf::from(&vault_leftover_saving_files.newer_leftover_saving_files[0].leftover_saving_file_path), offered_saving_file_path);
+        let mut other_kinds: Vec<(PathBuf, Option<String>, PapelizDesktopLeftoverSavingFileKind)> = vault_leftover_saving_files
+            .other_leftover_saving_files
+            .into_iter()
+            .map(|other_leftover_saving_file| {
+                (PathBuf::from(other_leftover_saving_file.leftover_saving_file_path), other_leftover_saving_file.vault_file_relative_path, other_leftover_saving_file.leftover_saving_file_kind)
+            })
+            .collect();
+        other_kinds.sort();
+        let mut expected_other_kinds = vec![
+            (same_saving_file_path, Some("Ideas.md".to_string()), PapelizDesktopLeftoverSavingFileKind::SameAsItsFile),
+            (older_saving_file_path, Some("Plan.md".to_string()), PapelizDesktopLeftoverSavingFileKind::OlderThanItsFile),
+            (no_typing_saving_file_path, Some("Week 48.md".to_string()), PapelizDesktopLeftoverSavingFileKind::HoldsNoTyping),
+            (not_text_saving_file_path, Some("Notes.md".to_string()), PapelizDesktopLeftoverSavingFileKind::NotText),
+            (no_file_saving_file_path, None, PapelizDesktopLeftoverSavingFileKind::MatchesNoFile),
+        ];
+        expected_other_kinds.sort();
+        assert_eq!(other_kinds, expected_other_kinds);
+        // As the page reads it.
+        let other_kind_json = serde_json::to_value(PapelizDesktopLeftoverSavingFileKind::MatchesSeveralFiles).unwrap();
+        assert_eq!(other_kind_json, serde_json::json!("matches-several-files"));
+    }
+
+    #[test]
+    fn a_saving_file_in_the_trash_or_another_hidden_folder_is_never_found() {
+        let vault_folder = leftover_test_vault_folder("hidden-folders");
+        let vault_file_path = vault_folder.join("Seeds.md");
+        write_leftover_test_file(&vault_file_path, b"- Tomato\n", 120);
+        let leftover_saving_file_path = write_leftover_saving_file(&vault_file_path, b"- Tomato\n- Carrot\n", 5);
+        assert!(matches!(find_one_leftover_finding(&vault_folder), PapelizDesktopLeftoverSavingFileFinding::NewerChanges(_)));
+        // Either choice sends it to the vault's trash, named after its file; it's never found again.
+        std::fs::create_dir_all(vault_folder.join(".trash")).unwrap();
+        std::fs::rename(&leftover_saving_file_path, vault_folder.join(".trash").join("Seeds.md")).unwrap();
+        assert!(find_papeliz_desktop_leftover_saving_files(&vault_folder).is_empty());
+        std::fs::create_dir_all(vault_folder.join(".papeliz")).unwrap();
+        let papeliz_folder_file_path = vault_folder.join(".papeliz").join("vault.json");
+        write_leftover_test_file(&papeliz_folder_file_path, b"{}", 120);
+        write_leftover_saving_file(&papeliz_folder_file_path, b"{\"a\":1}", 5);
+        assert!(find_papeliz_desktop_leftover_saving_files(&vault_folder).is_empty());
+    }
+
+    #[test]
+    fn the_newest_of_two_saving_files_for_one_note_is_offered_with_every_saving_file_of_that_note() {
+        let vault_folder = leftover_test_vault_folder("two-for-one-note");
+        let vault_file_path = vault_folder.join("Seeds.md");
+        write_leftover_test_file(&vault_file_path, b"- Tomato\n", 300);
+        // The newer one sorts first by path, so a pick of the last by path would take the older one.
+        let newer_saving_file_path = write_leftover_saving_file_named(&vault_file_path, "000000000001", b"- Tomato\n- Carrot\n- Sunflower\n", 5);
+        let same_saving_file_path = write_leftover_saving_file_named(&vault_file_path, "000000000002", b"- Tomato\n", 60);
+        let older_saving_file_path = write_leftover_saving_file_named(&vault_file_path, "ffffffffffff", b"- Tomato\n- Carrot\n", 120);
+        let leftover_saving_file_findings = find_papeliz_desktop_leftover_saving_files(&vault_folder);
+        let findings_in_path_order: Vec<&PathBuf> = leftover_saving_file_findings.iter().map(|(found_path, _)| found_path).collect();
+        assert_eq!(findings_in_path_order, vec![&newer_saving_file_path, &same_saving_file_path, &older_saving_file_path]);
+        let vault_leftover_saving_files = gather_papeliz_desktop_vault_leftover_saving_files(&leftover_saving_file_findings);
+        assert_eq!(vault_leftover_saving_files.newer_leftover_saving_files.len(), 1, "{vault_leftover_saving_files:?}");
+        let newer_leftover_saving_file = &vault_leftover_saving_files.newer_leftover_saving_files[0];
+        assert_eq!(PathBuf::from(&newer_leftover_saving_file.leftover_saving_file_path), newer_saving_file_path);
+        let every_saving_file_path: Vec<PathBuf> = newer_leftover_saving_file.every_leftover_saving_file_path.iter().map(PathBuf::from).collect();
+        assert_eq!(every_saving_file_path, vec![newer_saving_file_path, same_saving_file_path, older_saving_file_path]);
+        // They all go with the offer, so none is given back apart from it.
+        assert!(vault_leftover_saving_files.other_leftover_saving_files.is_empty());
+    }
+
+    #[test]
+    fn a_saving_file_this_run_is_still_writing_is_passed_over() {
+        let vault_folder = leftover_test_vault_folder("still-writing");
+        let vault_file_path = vault_folder.join("Seeds.md");
+        write_leftover_test_file(&vault_file_path, b"- Tomato\n", 120);
+        let saving_file_path = write_leftover_saving_file(&vault_file_path, b"- Tomato\n- Carrot\n", 5);
+        let saving_file_being_written = PapelizDesktopSavingFileBeingWritten::begin(&saving_file_path);
+        assert!(find_papeliz_desktop_leftover_saving_files(&vault_folder).is_empty());
+        drop(saving_file_being_written);
+        assert!(matches!(find_one_leftover_finding(&vault_folder), PapelizDesktopLeftoverSavingFileFinding::NewerChanges(_)));
+    }
+
+    #[test]
+    fn a_newer_saving_file_that_isnt_text_is_given_back_as_not_text() {
+        let vault_folder = leftover_test_vault_folder("not-text");
+        let vault_file_path = vault_folder.join("Seeds.md");
+        write_leftover_test_file(&vault_file_path, b"- Tomato\n", 120);
+        let not_text_saving_file_path = write_leftover_saving_file(&vault_file_path, &[0x2d, 0x20, 0xff, 0xfe, 0x41, 0x0a], 5);
+        let leftover_saving_file_findings = find_papeliz_desktop_leftover_saving_files(&vault_folder);
+        assert_eq!(leftover_saving_file_findings.len(), 1);
+        assert_eq!(leftover_saving_file_findings[0].1, PapelizDesktopLeftoverSavingFileFinding::NotText("Seeds.md".to_string()));
+        let vault_leftover_saving_files = gather_papeliz_desktop_vault_leftover_saving_files(&leftover_saving_file_findings);
+        assert!(vault_leftover_saving_files.newer_leftover_saving_files.is_empty());
+        assert_eq!(
+            vault_leftover_saving_files.other_leftover_saving_files,
+            vec![PapelizDesktopOtherLeftoverSavingFile {
+                leftover_saving_file_path: not_text_saving_file_path.to_string_lossy().into_owned(),
+                vault_file_relative_path: Some("Seeds.md".to_string()),
+                leftover_saving_file_kind: PapelizDesktopLeftoverSavingFileKind::NotText,
+                matched_vault_file_count: 1,
+            }]
+        );
+    }
+
+    #[test]
+    fn only_a_saving_files_own_name_shape_counts() {
+        assert_eq!(read_papeliz_desktop_leftover_saving_file_name_hash(".0a1b2c3d-00112233aabb.papeliz-saving"), Some(0x0a1b_2c3d));
+        for other_file_name in [
+            "Plan.md.papeliz-saving",
+            ".0a1b2c3d-00112233aab.papeliz-saving",
+            ".0a1b2c3g-00112233aabb.papeliz-saving",
+            "0a1b2c3d-00112233aabb.papeliz-saving",
+            ".0a1b2c3d-00112233aabb.papeliz-saving.md",
+        ] {
+            assert_eq!(read_papeliz_desktop_leftover_saving_file_name_hash(other_file_name), None, "{other_file_name}");
+        }
+    }
+}

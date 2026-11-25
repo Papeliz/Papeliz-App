@@ -8,6 +8,7 @@ import { PapelizAssistantInlineEditCard } from '../assistant/papeliz-assistant-i
 import { usePapelizInlineEditStore } from '../assistant/papeliz-assistant-inline-edit-store'
 import { usePapelizAssistantPanelUiStore } from '../assistant/papeliz-assistant-panel-ui-store'
 import { PapelizMdViewRenderedPage } from '../md-view/papeliz-md-view-rendered-page'
+import { PapelizNoteCheckStrip } from '../note-checks/papeliz-note-check-strip'
 import { PapelizNoteContextMenu } from '../note-editor/papeliz-note-context-menu'
 import {
   PapelizNoteEditor,
@@ -420,6 +421,9 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
           </span>
         )}
       </nav>
+
+      {/* What happened to this note after a stop or in another app, with its choices (note-checks/). */}
+      <PapelizNoteCheckStrip papelizVaultId={openVault.papelizVaultId} vaultNoteRelativePath={activeVaultNoteRelativePath} />
 
       {activeLoadedVaultNote.noteLoadState === 'loading' && <PapelizLoadingCoverCard loadingWords={`Opening the ${openedThingWord}`} loadingCoverPlacement="in-place" />}
 

@@ -1,4 +1,10 @@
-import type { PapelizDesktopFileSystem, PapelizDesktopPlatformLoadResult } from '../src/modules/desktop/papeliz-desktop-platform-contract'
+import type {
+  PapelizDesktopFileSystem,
+  PapelizDesktopFileSystemEntry,
+  PapelizDesktopNewerLeftoverSavingFile,
+  PapelizDesktopOtherLeftoverSavingFile,
+  PapelizDesktopPlatformLoadResult,
+} from '../src/modules/desktop/papeliz-desktop-platform-contract'
 import type {
   PapelizDesktopSubscriptions,
   PapelizSubscriptionCheckResult,
@@ -24,9 +30,25 @@ interface PapelizBrowserTestDesktopSubscriptions {
   subscriptionNoteToolAnswers?: { noteToolCallId: string; noteToolOutcomeText: string; noteToolCallSucceeded: boolean }[]
 }
 
+// What a test sets before the page loads for a folder vault on a disk kept in memory: the folder Open Vault picks,
+// its files by absolute path (Windows' "\\" between folders), and what the native finder of saving files a stop
+// left would answer. The stand-in keeps every change here, for the test to read, and the device log's text too.
+interface PapelizBrowserTestDesktopFolders {
+  desktopFolderPathPicked: string
+  desktopFileTextsByPath: Record<string, string>
+  // When each seeded file last changed (milliseconds since 1970); a file left out, and any file written, takes now.
+  desktopFileChangedAtsByPath?: Record<string, number>
+  desktopFolderPaths?: string[]
+  // The finder gives each one with its file's time and length as the disk holds them when the vault opens.
+  newerLeftoverSavingFiles?: Omit<PapelizDesktopNewerLeftoverSavingFile, 'vaultFileModifiedAt' | 'vaultFileByteCount'>[]
+  otherLeftoverSavingFiles?: PapelizDesktopOtherLeftoverSavingFile[]
+  deviceLogText?: string
+}
+
 declare global {
   interface Window {
     papelizBrowserTestDesktopSubscriptions?: PapelizBrowserTestDesktopSubscriptions
+    papelizBrowserTestDesktopFolders?: PapelizBrowserTestDesktopFolders
   }
 }
 
@@ -165,14 +187,94 @@ const browserTestDesktopFileSystem: PapelizDesktopFileSystem = {
   joinDesktopPath: (desktopFolderPath, ...desktopPathNames) => [desktopFolderPath, ...desktopPathNames].join(String.fromCharCode(92)),
 }
 
+// A disk kept in memory, for a test that seeded `window.papelizBrowserTestDesktopFolders`: files hold text, a
+// folder is there when it was seeded or made, or holds a file; a whole-file write replaces the file at once.
+function createBrowserTestDesktopFileSystemInMemory(browserTestDesktopFolders: PapelizBrowserTestDesktopFolders): PapelizDesktopFileSystem {
+  const desktopPathSeparator = String.fromCharCode(92)
+  const desktopFileTextsByPath = browserTestDesktopFolders.desktopFileTextsByPath
+  const desktopFileChangedAtsByPath = new Map<string, number>(Object.entries(browserTestDesktopFolders.desktopFileChangedAtsByPath ?? {}))
+  browserTestDesktopFolders.desktopFolderPaths ??= []
+  const desktopFolderPaths = browserTestDesktopFolders.desktopFolderPaths
+  const readParentFolderPath = (desktopEntryPath: string) => desktopEntryPath.slice(0, desktopEntryPath.lastIndexOf(desktopPathSeparator))
+  const isDesktopFolderThere = (desktopFolderPath: string) =>
+    desktopFolderPaths.includes(desktopFolderPath) ||
+    Object.keys(desktopFileTextsByPath).some((desktopFilePath) => desktopFilePath.startsWith(`${desktopFolderPath}${desktopPathSeparator}`))
+  const failDesktopFileCall = (failureWords: string, desktopFileSystemFailureKind: string): never => {
+    throw Object.assign(new Error(failureWords), { desktopFileSystemFailureKind })
+  }
+  const readDesktopFileTextOrFail = (desktopFilePath: string): string => desktopFileTextsByPath[desktopFilePath] ?? failDesktopFileCall(`Not found: ${desktopFilePath}`, 'not-found')
+  const writeDesktopFileWhole = (desktopFilePath: string, desktopFileText: string) => {
+    if (!isDesktopFolderThere(readParentFolderPath(desktopFilePath))) failDesktopFileCall(`No folder for ${desktopFilePath}`, 'not-found')
+    desktopFileTextsByPath[desktopFilePath] = desktopFileText
+    desktopFileChangedAtsByPath.set(desktopFilePath, Date.now())
+  }
+  return {
+    listDesktopFolderEntries: async (desktopFolderPath) => {
+      if (!isDesktopFolderThere(desktopFolderPath)) failDesktopFileCall(`Not found: ${desktopFolderPath}`, 'not-found')
+      const desktopEntriesByName = new Map<string, PapelizDesktopFileSystemEntry>()
+      for (const desktopEntryPath of [...desktopFolderPaths, ...Object.keys(desktopFileTextsByPath)]) {
+        if (!desktopEntryPath.startsWith(`${desktopFolderPath}${desktopPathSeparator}`)) continue
+        const [desktopEntryName, ...deeperNames] = desktopEntryPath.slice(desktopFolderPath.length + 1).split(desktopPathSeparator)
+        const isDesktopEntryFolder = deeperNames.length > 0 || desktopFolderPaths.includes(desktopEntryPath)
+        desktopEntriesByName.set(desktopEntryName!, { desktopEntryName: desktopEntryName!, isDesktopEntryFolder, desktopFileByteCount: null, desktopEntryModifiedAt: null })
+      }
+      return [...desktopEntriesByName.values()]
+    },
+    readDesktopEntry: async (desktopEntryPath) => {
+      const desktopEntryName = desktopEntryPath.slice(desktopEntryPath.lastIndexOf(desktopPathSeparator) + 1)
+      const desktopFileText = desktopFileTextsByPath[desktopEntryPath]
+      if (desktopFileText !== undefined) {
+        return {
+          desktopEntryName,
+          isDesktopEntryFolder: false,
+          desktopFileByteCount: new TextEncoder().encode(desktopFileText).length,
+          desktopEntryModifiedAt: desktopFileChangedAtsByPath.get(desktopEntryPath) ?? 0,
+        }
+      }
+      return isDesktopFolderThere(desktopEntryPath) ? { desktopEntryName, isDesktopEntryFolder: true, desktopFileByteCount: null, desktopEntryModifiedAt: null } : null
+    },
+    readDesktopFileText: async (desktopFilePath) => readDesktopFileTextOrFail(desktopFilePath),
+    readDesktopFileBytes: async (desktopFilePath) => new TextEncoder().encode(readDesktopFileTextOrFail(desktopFilePath)),
+    writeDesktopFileText: async (desktopFilePath, desktopFileText) => writeDesktopFileWhole(desktopFilePath, desktopFileText),
+    writeDesktopFileBytes: async (desktopFilePath, desktopFileBytes) => writeDesktopFileWhole(desktopFilePath, new TextDecoder().decode(desktopFileBytes)),
+    makeDesktopFolder: async (desktopFolderPath) => {
+      if (!desktopFolderPaths.includes(desktopFolderPath)) desktopFolderPaths.push(desktopFolderPath)
+    },
+    // A rename keeps each file's last change, as the desktop's does.
+    renameDesktopEntry: async (fromDesktopEntryPath, toDesktopEntryPath) => {
+      if (desktopFileTextsByPath[toDesktopEntryPath] !== undefined || isDesktopFolderThere(toDesktopEntryPath)) failDesktopFileCall(`Taken: ${toDesktopEntryPath}`, 'name-taken')
+      for (const desktopFilePath of Object.keys(desktopFileTextsByPath)) {
+        if (desktopFilePath !== fromDesktopEntryPath && !desktopFilePath.startsWith(`${fromDesktopEntryPath}${desktopPathSeparator}`)) continue
+        const renamedDesktopFilePath = `${toDesktopEntryPath}${desktopFilePath.slice(fromDesktopEntryPath.length)}`
+        desktopFileTextsByPath[renamedDesktopFilePath] = desktopFileTextsByPath[desktopFilePath]!
+        delete desktopFileTextsByPath[desktopFilePath]
+        const desktopFileChangedAt = desktopFileChangedAtsByPath.get(desktopFilePath)
+        if (desktopFileChangedAt !== undefined) desktopFileChangedAtsByPath.set(renamedDesktopFilePath, desktopFileChangedAt)
+        desktopFileChangedAtsByPath.delete(desktopFilePath)
+      }
+    },
+    copyDesktopEntry: async (fromDesktopEntryPath, toDesktopEntryPath) => {
+      if (desktopFileTextsByPath[toDesktopEntryPath] !== undefined) failDesktopFileCall(`Taken: ${toDesktopEntryPath}`, 'name-taken')
+      desktopFileTextsByPath[toDesktopEntryPath] = readDesktopFileTextOrFail(fromDesktopEntryPath)
+      desktopFileChangedAtsByPath.set(toDesktopEntryPath, Date.now())
+    },
+    removeDesktopEntry: async (desktopEntryPath) => {
+      delete desktopFileTextsByPath[desktopEntryPath]
+    },
+    joinDesktopPath: (desktopFolderPath, ...desktopPathNames) => [desktopFolderPath, ...desktopPathNames].join(desktopPathSeparator),
+  }
+}
+
 export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatformLoadResult> {
+  const browserTestDesktopFolders = window.papelizBrowserTestDesktopFolders
+  const createdBrowserTestDesktopFileSystem = browserTestDesktopFolders === undefined ? null : createBrowserTestDesktopFileSystemInMemory(browserTestDesktopFolders)
   return {
     papelizDesktopPlatformAvailability: 'in-the-desktop-app',
     papelizDesktopPlatform: {
       desktopAppVersion: '0.0.0-browser-test',
       desktopAppDistribution: 'microsoft-store',
-      desktopFileSystem: browserTestDesktopFileSystem,
-      pickDesktopFolderPath: async () => null,
+      desktopFileSystem: createdBrowserTestDesktopFileSystem ?? browserTestDesktopFileSystem,
+      pickDesktopFolderPath: async () => browserTestDesktopFolders?.desktopFolderPathPicked ?? null,
       readDesktopNewVaultDefaultParentFolderPath: async () => null,
       rememberDesktopVaultFolderPath: async () => undefined,
       forgetDesktopVaultFolderPath: async () => undefined,
@@ -198,6 +300,40 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
       },
       fetchFromDesktopNativeSide: fetch,
       checkForDesktopAppUpdate: async () => null,
+      // A seeded test's device log and saving files a stop left (see PapelizBrowserTestDesktopFolders).
+      ...(browserTestDesktopFolders === undefined
+        ? {}
+        : {
+            appendDesktopDeviceLogLine: async (deviceLogKind: string, deviceLogWords: string) => {
+              browserTestDesktopFolders.deviceLogText = `${browserTestDesktopFolders.deviceLogText ?? ''}${new Date().toISOString()} ${deviceLogKind} ${deviceLogWords}\n`
+            },
+            readDesktopDeviceLogText: async () => browserTestDesktopFolders.deviceLogText ?? '',
+            findDesktopVaultLeftoverSavingFiles: async (desktopVaultFolderPath: string) => {
+              const desktopPathSeparator = String.fromCharCode(92)
+              const isSavingFileOfVaultThere = (leftoverSavingFilePath: string) =>
+                leftoverSavingFilePath.startsWith(`${desktopVaultFolderPath}${desktopPathSeparator}`) &&
+                browserTestDesktopFolders.desktopFileTextsByPath[leftoverSavingFilePath] !== undefined
+              const browserTestDesktopFileSystem = createdBrowserTestDesktopFileSystem!
+              const newerLeftoverSavingFiles: PapelizDesktopNewerLeftoverSavingFile[] = []
+              for (const newerLeftoverSeed of browserTestDesktopFolders.newerLeftoverSavingFiles ?? []) {
+                if (!isSavingFileOfVaultThere(newerLeftoverSeed.leftoverSavingFilePath)) continue
+                const vaultFileEntry = await browserTestDesktopFileSystem.readDesktopEntry(
+                  [desktopVaultFolderPath, ...newerLeftoverSeed.vaultFileRelativePath.split('/')].join(desktopPathSeparator),
+                )
+                newerLeftoverSavingFiles.push({
+                  ...newerLeftoverSeed,
+                  vaultFileModifiedAt: vaultFileEntry?.desktopEntryModifiedAt ?? 0,
+                  vaultFileByteCount: vaultFileEntry?.desktopFileByteCount ?? 0,
+                })
+              }
+              return {
+                newerLeftoverSavingFiles,
+                otherLeftoverSavingFiles: (browserTestDesktopFolders.otherLeftoverSavingFiles ?? []).filter((otherLeftoverSavingFile) =>
+                  isSavingFileOfVaultThere(otherLeftoverSavingFile.leftoverSavingFilePath),
+                ),
+              }
+            },
+          }),
       desktopSubscriptions: browserTestDesktopSubscriptions,
     },
   }

@@ -9,6 +9,9 @@ import type {
   PapelizSyncEngineEvent,
   PapelizSyncEnginePlatform,
   PapelizSyncEngineSnapshot,
+  PapelizSyncHeldFileDamageKind,
+  PapelizSyncHeldFileEvent,
+  PapelizSyncHeldFileOutcome,
   PapelizSyncLinkedLocalVaultReading,
   PapelizSyncLocalVaultFiles,
   PapelizSyncLocalVaultReading,
@@ -1193,6 +1196,83 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   changeFakeSyncVaultPassphraseElsewhere(papelizSyncVaultId: string, otherDeviceSyncVaultPassphrase: string): void {
     this.fakeVaultPassphrasesBySyncVaultId.set(papelizSyncVaultId, otherDeviceSyncVaultPassphrase)
     this.fakeVaultPassphraseChangedElsewhereSyncVaultIds.add(papelizSyncVaultId)
+  }
+
+  // ---- Held files: a note that looks damaged or emptied, held instead of sent, for the notes to check. ----
+  // Each held file's bytes from before it was damaged, which bring it back.
+  private readonly fakeHeldFileSyncedBytesByKey = new Map<string, Uint8Array>()
+  private readonly fakeHeldFileEventListeners = new Set<(syncHeldFileEvent: PapelizSyncHeldFileEvent) => void>()
+  // Set by a test: bringing a held file back fails, as it does offline.
+  isFakeHeldFileRestoreRefused = false
+
+  // For the tests: a note in an attached vault is damaged, as another app emptying it or a power cut zeroing it
+  // would, and Sync holds it. Its bytes from before are kept as its synced version.
+  async holdFakeSyncFile(papelizVaultId: string, vaultFileRelativePath: string, syncHeldFileDamageKind: PapelizSyncHeldFileDamageKind): Promise<void> {
+    const syncLocalVaultFiles = this.fakeAttachedVaultsById.get(papelizVaultId)?.syncLocalVaultFiles
+    if (syncLocalVaultFiles === undefined) throw new Error(`Fake engine: ${papelizVaultId} isn't attached`)
+    const syncedVaultFileBytes = await syncLocalVaultFiles.readVaultFileBytes(vaultFileRelativePath)
+    this.fakeHeldFileSyncedBytesByKey.set(`${papelizVaultId}\n${vaultFileRelativePath}`, syncedVaultFileBytes)
+    await syncLocalVaultFiles.writeVaultFileBytes(
+      vaultFileRelativePath,
+      syncHeldFileDamageKind === 'emptied' ? new Uint8Array() : new Uint8Array(Math.max(1, syncedVaultFileBytes.length)),
+    )
+    this.changeFakeHeldFiles(papelizVaultId, (syncHeldFiles) => [
+      ...syncHeldFiles.filter((syncHeldFile) => syncHeldFile.vaultFileRelativePath !== vaultFileRelativePath),
+      { vaultFileRelativePath, syncHeldFileDamageKind, syncFileHeldAt: this.fakeCurrentTime() },
+    ])
+    for (const heldFileEventListener of [...this.fakeHeldFileEventListeners]) {
+      heldFileEventListener({ syncHeldFileEventKind: 'file-held', papelizVaultId, vaultFileRelativePath, syncHeldFileDamageKind })
+    }
+  }
+
+  private changeFakeHeldFiles(
+    papelizVaultId: string,
+    changeSyncHeldFiles: (syncHeldFiles: NonNullable<PapelizSyncLocalVaultReading['syncHeldFiles']>) => NonNullable<PapelizSyncLocalVaultReading['syncHeldFiles']>,
+  ): void {
+    this.changeFakeSnapshot({
+      syncLocalVaults: this.fakeEngineSnapshot.syncLocalVaults.map((syncLocalVault) =>
+        syncLocalVault.papelizVaultId === papelizVaultId ? { ...syncLocalVault, syncHeldFiles: changeSyncHeldFiles(syncLocalVault.syncHeldFiles ?? []) } : syncLocalVault,
+      ),
+    })
+  }
+
+  private letGoFakeHeldFile(papelizVaultId: string, vaultFileRelativePath: string, syncHeldFileOutcome: PapelizSyncHeldFileOutcome): boolean {
+    const syncLocalVault = this.fakeEngineSnapshot.syncLocalVaults.find((localVault) => localVault.papelizVaultId === papelizVaultId)
+    const syncHeldFile = syncLocalVault?.syncHeldFiles?.find((heldFile) => heldFile.vaultFileRelativePath === vaultFileRelativePath)
+    if (syncHeldFile === undefined) return false
+    this.changeFakeHeldFiles(papelizVaultId, (syncHeldFiles) => syncHeldFiles.filter((heldFile) => heldFile.vaultFileRelativePath !== vaultFileRelativePath))
+    this.fakeHeldFileSyncedBytesByKey.delete(`${papelizVaultId}\n${vaultFileRelativePath}`)
+    for (const heldFileEventListener of [...this.fakeHeldFileEventListeners]) {
+      heldFileEventListener({
+        syncHeldFileEventKind: 'held-file-let-go',
+        papelizVaultId,
+        vaultFileRelativePath,
+        syncHeldFileDamageKind: syncHeldFile.syncHeldFileDamageKind,
+        syncHeldFileOutcome,
+      })
+    }
+    return true
+  }
+
+  async restoreSyncHeldFile(papelizVaultId: string, vaultFileRelativePath: string): Promise<PapelizSyncActionOutcome> {
+    await this.waitForFakeCall('restoreSyncHeldFile')
+    const syncedVaultFileBytes = this.fakeHeldFileSyncedBytesByKey.get(`${papelizVaultId}\n${vaultFileRelativePath}`)
+    const syncLocalVaultFiles = this.fakeAttachedVaultsById.get(papelizVaultId)?.syncLocalVaultFiles
+    if (syncedVaultFileBytes === undefined || syncLocalVaultFiles === undefined) return createFakeFailedOutcome('not-found')
+    if (this.isFakeHeldFileRestoreRefused) return createFakeFailedOutcome('offline')
+    await syncLocalVaultFiles.writeVaultFileBytes(vaultFileRelativePath, syncedVaultFileBytes)
+    this.letGoFakeHeldFile(papelizVaultId, vaultFileRelativePath, 'restored')
+    return createFakeDoneOutcome(null)
+  }
+
+  async keepSyncHeldFileAsItIs(papelizVaultId: string, vaultFileRelativePath: string): Promise<PapelizSyncActionOutcome> {
+    await this.waitForFakeCall('keepSyncHeldFileAsItIs')
+    return this.letGoFakeHeldFile(papelizVaultId, vaultFileRelativePath, 'kept-as-it-is') ? createFakeDoneOutcome(null) : createFakeFailedOutcome('not-found')
+  }
+
+  subscribeToSyncHeldFileEvents(syncHeldFileEventListener: (syncHeldFileEvent: PapelizSyncHeldFileEvent) => void): () => void {
+    this.fakeHeldFileEventListeners.add(syncHeldFileEventListener)
+    return () => this.fakeHeldFileEventListeners.delete(syncHeldFileEventListener)
   }
 
   attachSyncToOpenVault(openLocalVault: PapelizSyncOpenLocalVault): () => void {

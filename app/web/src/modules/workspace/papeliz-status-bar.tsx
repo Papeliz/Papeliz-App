@@ -3,6 +3,7 @@ import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availabili
 import { useDeferredValue, useMemo, useState } from 'react'
 import { PapelizDesktopAppUpdateStatusBarLine } from '../desktop/papeliz-desktop-app-update-parts'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
+import { PapelizNoteChecksStatusBarCount } from '../note-checks/papeliz-note-checks-status-bar-count'
 import { PapelizLoadingWords } from '../ui/papeliz-loading-dots'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { PapelizPopoverMenu, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
@@ -218,6 +219,8 @@ export function PapelizStatusBar() {
         )}
         {/* Papeliz for Windows: a newer version ready, pressed to restart into it. */}
         <PapelizDesktopAppUpdateStatusBarLine />
+        {/* Notes that wait for a choice after a stop or another app, "1 Note to Check" (note-checks/). */}
+        <PapelizNoteChecksStatusBarCount papelizVaultId={openVault.papelizVaultId} />
         {openVaultKind === 'browser-vault-in-opfs' && <PapelizBrowserVaultBackupStatus papelizVaultId={openVault.papelizVaultId} />}
         {isNoteReady && activeVaultNoteRelativePath !== null && (
           <>

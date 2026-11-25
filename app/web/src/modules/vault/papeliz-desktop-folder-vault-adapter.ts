@@ -459,5 +459,15 @@ export function createPapelizDesktopFolderVaultAdapter(desktopVaultFolderPath: s
       await desktopFileSystem.makeDesktopFolder(desktopEntryPath)
     },
   }
+  papelizDesktopVaultFolderPathsByAdapter.set(desktopFolderVaultAdapter, desktopVaultFolderPath)
   return desktopFolderVaultAdapter
+}
+
+// Each desktop folder vault's folder on disk, by its adapter, for what looks at the folder as a whole: the
+// saving files a stop left in it (papeliz-note-checks-desktop-leftovers.ts). An End-to-end vault's adapter
+// wraps this one, so it has none: its saving files hold encrypted bytes.
+const papelizDesktopVaultFolderPathsByAdapter = new WeakMap<PapelizVaultAdapter, string>()
+
+export function readPapelizDesktopVaultFolderPath(papelizVaultAdapter: PapelizVaultAdapter): string | null {
+  return papelizDesktopVaultFolderPathsByAdapter.get(papelizVaultAdapter) ?? null
 }

@@ -98,6 +98,7 @@ import {
 import { pickPapelizRememberedNoteTabsStillInVault, readPapelizRememberedNoteTabs, writePapelizRememberedNoteTabs } from '../vault/papeliz-remembered-note-tabs'
 import { carryPapelizOwnNoteSavesAfterRename, notePapelizOwnNoteSave, readPapelizOwnNoteSavesBeforeRename } from '../device-log/papeliz-own-note-saves'
 import { startPapelizDeviceLogWorkspaceWatch } from '../device-log/papeliz-device-log-workspace-watch'
+import { startPapelizNoteChecksWorkspaceWatch } from '../note-checks/papeliz-note-checks-workspace-watch'
 import {
   announcePapelizVaultChange,
   createPapelizVaultChangeReloadScheduler,
@@ -331,6 +332,14 @@ interface PapelizWorkspaceState {
   // and is saved right away; a closed note is written straight to the vault. Both throw on failure.
   // `assistantVaultNoteWritePurpose` 'saved-chat-session' marks the Assistant's own saved chat, which
   // is kept up to date whatever is locked.
+  // An open note with nothing unsaved takes its file's text again, after something in this tab (Sync bringing a
+  // note back, say) changed the file without the workspace: other tabs hear of such a change, this one doesn't.
+  readVaultNoteAgainAfterChangeHere: (vaultNoteRelativePath: string) => Promise<void>
+  // Use Newer Changes (note-checks/): the note's own typing is saved first, and must be; then, in the vault's order,
+  // `readStoppedSaveTypingKeepingReplacedNote` judges the note as saved, keeps it (copies it to the trash) and gives
+  // the stopped save's typing, which is written, and the editor shows it. Throws, with nothing changed, when the note
+  // is locked, its typing can't be saved first, or that call throws.
+  replaceVaultNoteWithStoppedSaveTyping: (vaultNoteRelativePath: string, readStoppedSaveTypingKeepingReplacedNote: () => Promise<string>) => Promise<void>
   writeVaultNoteTextFromAssistant: (
     vaultNoteRelativePath: string,
     newVaultNoteText: string,
@@ -2008,6 +2017,78 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       return restoredVaultEntryRelativePath
     },
 
+    readVaultNoteAgainAfterChangeHere: async (vaultNoteRelativePath) => {
+      const openVault = getWorkspaceState().openVault
+      if (openVault !== null) await adoptVaultNoteSavedElsewhere(openVault, vaultNoteRelativePath)
+    },
+
+    replaceVaultNoteWithStoppedSaveTyping: async (vaultNoteRelativePath, readStoppedSaveTypingKeepingReplacedNote) => {
+      const openVault = getWorkspaceState().openVault
+      if (openVault === null) throw new PapelizVaultOperationError('No Vault Open')
+      // A locked note isn't changed, and nothing is copied or written for it.
+      const refuseLockedVaultNote = () => {
+        const workspaceState = getWorkspaceState()
+        const vaultNoteEditingLock = findVaultNoteEditingLock(workspaceState.isWholeVaultEditingLocked, workspaceState.lockedVaultEntryRelativePaths, vaultNoteRelativePath)
+        if (vaultNoteEditingLock?.vaultNoteEditingLockKind === 'hidden-folder') throw new PapelizVaultOperationError('Hidden Folder')
+        if (vaultNoteEditingLock?.vaultNoteEditingLockKind === 'whole-vault') throw new PapelizVaultOperationError('All Notes Locked')
+        if (vaultNoteEditingLock?.vaultNoteEditingLockKind === 'vault-entry') {
+          throw new PapelizVaultOperationError(vaultNoteEditingLock.lockingVaultEntryRelativePath === vaultNoteRelativePath ? 'Note Locked' : 'Folder Locked')
+        }
+      }
+      refuseLockedVaultNote()
+      // The note's own typing reaches the disk first, through its own save (after any save already running), and must
+      // get there: a save that fails or meets a clash stops this, with nothing changed.
+      const loadedVaultNoteAtStart = getWorkspaceState().loadedVaultNotesByRelativePath[vaultNoteRelativePath]
+      const loadedNoteSessionId = loadedVaultNoteAtStart?.noteLoadState === 'loaded' ? loadedVaultNoteAtStart.loadedNoteSessionId : null
+      const readLoadedVaultNoteForSession = (sessionId: number) => {
+        const sessionVaultNoteRelativePath = findVaultNoteRelativePathForSession(getWorkspaceState().loadedVaultNotesByRelativePath, sessionId)
+        return sessionVaultNoteRelativePath === null ? undefined : getWorkspaceState().loadedVaultNotesByRelativePath[sessionVaultNoteRelativePath]
+      }
+      if (loadedNoteSessionId !== null) {
+        await saveLoadedVaultNote(loadedNoteSessionId)
+        const savedVaultNote = readLoadedVaultNoteForSession(loadedNoteSessionId)
+        if (
+          savedVaultNote === undefined ||
+          savedVaultNote.noteSaveState !== 'saved' ||
+          savedVaultNote.draftVaultNoteText !== savedVaultNote.savedVaultNoteText ||
+          getWorkspaceState().vaultNoteSaveConflictsByLoadedNoteSessionId[loadedNoteSessionId] !== undefined
+        ) {
+          throw new PapelizVaultOperationError(savedVaultNote?.noteSaveErrorMessage ?? 'Not Saved')
+        }
+      }
+      // Then, in the vault's own order, so no save runs in between: the caller judges the note as saved, keeps it
+      // (copies it to the trash) and gives the stopped save's typing, which is written; only then does the editor show it.
+      await runVaultOperationInOrder(async () => {
+        if (getWorkspaceState().openVault !== openVault) throw new PapelizVaultOperationError('No Vault Open')
+        refuseLockedVaultNote()
+        const savedVaultNoteTextBeforeReplace = loadedNoteSessionId === null ? null : (readLoadedVaultNoteForSession(loadedNoteSessionId)?.savedVaultNoteText ?? null)
+        const stoppedSaveVaultNoteText = await readStoppedSaveTypingKeepingReplacedNote()
+        await openVault.papelizVaultAdapter.writeVaultNoteText(vaultNoteRelativePath, stoppedSaveVaultNoteText)
+        notePapelizOwnNoteSave(openVault.papelizVaultId, vaultNoteRelativePath, stoppedSaveVaultNoteText)
+        announceVaultChangeHere([vaultNoteRelativePath])
+        reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, vaultNoteRelativePath)
+        if (loadedNoteSessionId === null || savedVaultNoteTextBeforeReplace === null) return
+        let needsAnotherSave = false
+        updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => {
+          // Typed on meanwhile: that typing is folded onto the stopped save's text, or kept as it is when the two clash.
+          let nextDraftVaultNoteText = stoppedSaveVaultNoteText
+          if (note.draftVaultNoteText !== savedVaultNoteTextBeforeReplace) {
+            const typedOnMergeResult = mergePapelizVaultNoteText(savedVaultNoteTextBeforeReplace, stoppedSaveVaultNoteText, note.draftVaultNoteText)
+            nextDraftVaultNoteText = typedOnMergeResult.mergeOutcome === 'clean' ? typedOnMergeResult.mergedVaultNoteText : note.draftVaultNoteText
+          }
+          needsAnotherSave = nextDraftVaultNoteText !== stoppedSaveVaultNoteText
+          return {
+            ...note,
+            savedVaultNoteText: stoppedSaveVaultNoteText,
+            draftVaultNoteText: nextDraftVaultNoteText,
+            noteSaveState: needsAnotherSave ? 'unsaved' : 'saved',
+            noteSaveErrorMessage: null,
+          }
+        })
+        if (needsAnotherSave) scheduleAutosave(loadedNoteSessionId)
+      })
+    },
+
     writeVaultNoteTextFromAssistant: async (vaultNoteRelativePath, newVaultNoteText, assistantVaultNoteWritePurpose = 'accepted-change') => {
       const openVault = getWorkspaceState().openVault
       if (openVault === null) throw new PapelizVaultOperationError('No Vault Open')
@@ -2460,3 +2541,7 @@ export function hasUnsavedPapelizVaultNotes(): boolean {
 // Notices how Papeliz stopped last time as the app starts, and logs a note save that fails, on this
 // device only (papeliz-device-log-workspace-watch.ts).
 startPapelizDeviceLogWorkspaceWatch(usePapelizWorkspaceStore)
+
+// The notes to check after a stop or another app: a note brought back by itself loses its label once opened, and
+// on the desktop the newer typing a stopped save kept is found (note-checks/papeliz-note-checks-workspace-watch.ts).
+startPapelizNoteChecksWorkspaceWatch(usePapelizWorkspaceStore)

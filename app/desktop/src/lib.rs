@@ -4,6 +4,7 @@
 
 mod papeliz_desktop_app_distribution;
 mod papeliz_desktop_device_log;
+mod papeliz_desktop_leftover_saving_files;
 mod papeliz_desktop_power_safe_saves;
 // What only the native side keeps: this Windows account's registry (picks, remembered vault folders).
 mod papeliz_desktop_registry_text_store;
@@ -109,6 +110,8 @@ pub fn run_papeliz_desktop_app() {
             papeliz_desktop_power_safe_saves::copy_papeliz_desktop_file_flushed_command,
             papeliz_desktop_running_mark::read_papeliz_desktop_previous_run_stop,
             papeliz_desktop_device_log::append_papeliz_desktop_device_log_line,
+            papeliz_desktop_device_log::read_papeliz_desktop_device_log_text,
+            papeliz_desktop_leftover_saving_files::find_papeliz_desktop_vault_leftover_saving_files,
             papeliz_desktop_vault_folders::pick_papeliz_desktop_vault_folder,
             papeliz_desktop_vault_folders::remember_papeliz_desktop_vault_folder,
             papeliz_desktop_vault_folders::forget_papeliz_desktop_vault_folder,
