@@ -27,6 +27,7 @@ function useScriptedCodexOnThisComputer(subscriptionTurnScripts: PapelizTestSubs
   const desktopSubscriptions: PapelizDesktopSubscriptions = {
     readSubscriptionProgramStatus: vi.fn(),
     chooseSubscriptionProgramFilePath: vi.fn(),
+    chooseSubscriptionProfileFolderPath: vi.fn(),
     startSubscriptionTurn: (subscriptionTurnRequest, onSubscriptionTurnEvent) => {
       startedSubscriptionTurnRequests.push(subscriptionTurnRequest)
       const subscriptionTurnScript = subscriptionTurnScripts[startedSubscriptionTurnRequests.length - 1]

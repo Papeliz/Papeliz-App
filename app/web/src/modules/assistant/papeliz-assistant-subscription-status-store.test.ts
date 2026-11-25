@@ -8,6 +8,7 @@ import type {
 } from '../desktop/papeliz-desktop-subscriptions-contract'
 import { usePapelizAssistantPanelUiStore } from './papeliz-assistant-panel-ui-store'
 import {
+  choosePapelizSubscriptionProfileFolderPath,
   choosePapelizSubscriptionProgramFilePath,
   clearPapelizSubscriptionChecksOpenRequest,
   readPapelizSubscriptionProgramStatus,
@@ -50,6 +51,7 @@ function standInDesktopSubscriptions(): {
         ),
     ),
     chooseSubscriptionProgramFilePath: vi.fn(async () => 'D:/Test Tools/codex.exe'),
+    chooseSubscriptionProfileFolderPath: vi.fn(async () => 'D:/Test Profiles/codex-second'),
     startSubscriptionTurn: vi.fn(() => ({ cancelSubscriptionTurn: () => undefined })),
     answerSubscriptionNoteToolCall: vi.fn(async () => undefined),
   }
@@ -105,6 +107,17 @@ describe('subscription status in Settings', () => {
     })
   })
 
+  it('picks a profile folder in the native side’s own dialog, for that program, never from a path the page names', async () => {
+    const { testDesktopSubscriptions } = standInDesktopSubscriptions()
+    const pickDesktopFolderPath = vi.fn(async () => 'D:/Test Pages/a-folder-the-page-could-reach')
+    usePapelizDesktopPlatformStore.setState({
+      papelizDesktopPlatform: { desktopSubscriptions: testDesktopSubscriptions, pickDesktopFolderPath } as unknown as PapelizDesktopPlatform,
+    })
+    expect(await choosePapelizSubscriptionProfileFolderPath('codex')).toBe('D:/Test Profiles/codex-second')
+    expect(testDesktopSubscriptions.chooseSubscriptionProfileFolderPath).toHaveBeenCalledWith('codex')
+    expect(pickDesktopFolderPath).not.toHaveBeenCalled()
+  })
+
   it('reaches no program outside the desktop app', async () => {
     await readPapelizSubscriptionProgramStatus('muse', defaultProgramSettings)
     expect(usePapelizAssistantSubscriptionStatusStore.getState().subscriptionProgramStatusByProgramId.muse).toEqual({
@@ -113,6 +126,7 @@ describe('subscription status in Settings', () => {
       subscriptionStatusReadFailureText: 'Subscriptions run only in the desktop app.',
     })
     expect(await choosePapelizSubscriptionProgramFilePath('muse')).toBeNull()
+    expect(await choosePapelizSubscriptionProfileFolderPath('muse')).toBeNull()
   })
 
   it('opens Settings on AI Provider for a failed answer’s Open Checks, naming the program and the check', () => {

@@ -54,6 +54,7 @@ const papelizDesktopRustCommandNames = {
   bringForwardWindowWithVault: 'bring_forward_papeliz_desktop_window_with_vault',
   readSubscriptionProgramStatus: 'read_papeliz_desktop_subscription_program_status',
   chooseSubscriptionProgramFilePath: 'choose_papeliz_desktop_subscription_program_file_path',
+  chooseSubscriptionProfileFolderPath: 'choose_papeliz_desktop_subscription_profile_folder_path',
   startSubscriptionTurn: 'start_papeliz_desktop_subscription_turn',
   cancelSubscriptionTurn: 'cancel_papeliz_desktop_subscription_turn',
   answerSubscriptionNoteToolCall: 'answer_papeliz_desktop_subscription_note_tool_call',
@@ -280,6 +281,10 @@ function createPapelizTauriDesktopSubscriptions(): PapelizDesktopSubscriptions {
     // The system's own file dialog opens from Rust, which remembers the file for this program.
     chooseSubscriptionProgramFilePath: (subscriptionProgramId) =>
       invoke<string | null>(papelizDesktopRustCommandNames.chooseSubscriptionProgramFilePath, { subscriptionProgramId }),
+    // The folder dialog opens from Rust too, which remembers the folder for this program; a start accepts
+    // only that folder.
+    chooseSubscriptionProfileFolderPath: (subscriptionProgramId) =>
+      invoke<string | null>(papelizDesktopRustCommandNames.chooseSubscriptionProfileFolderPath, { subscriptionProgramId }),
     startSubscriptionTurn(subscriptionTurnRequest, onSubscriptionTurnEvent) {
       const subscriptionTurnRunId = crypto.randomUUID()
       let hasSubscriptionTurnEnded = false

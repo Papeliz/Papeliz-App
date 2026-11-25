@@ -106,11 +106,13 @@ export async function choosePapelizSubscriptionProgramFilePath(subscriptionProgr
   return papelizDesktopSubscriptions === null ? null : papelizDesktopSubscriptions.chooseSubscriptionProgramFilePath(subscriptionProgramId)
 }
 
-// The system's own folder dialog, for a profile folder. Null when the person cancels, or outside the
-// desktop app.
-export async function choosePapelizSubscriptionProfileFolderPath(subscriptionProfileFolderPickerTitle: string): Promise<string | null> {
-  const papelizDesktopPlatform = usePapelizDesktopPlatformStore.getState().papelizDesktopPlatform ?? (await loadPapelizDesktopPlatformOnce())
-  return papelizDesktopPlatform === null ? null : papelizDesktopPlatform.pickDesktopFolderPath(subscriptionProfileFolderPickerTitle)
+// The system's own folder dialog, on the native side, for a program's profile folder. The native side
+// keeps the pick for that program and accepts no other folder, so a path the page names itself never
+// becomes the program's settings folder. The path to show, or null when the person cancels, or outside
+// the desktop app.
+export async function choosePapelizSubscriptionProfileFolderPath(subscriptionProgramId: PapelizSubscriptionProgramId): Promise<string | null> {
+  const papelizDesktopSubscriptions = await loadPapelizDesktopSubscriptions()
+  return papelizDesktopSubscriptions === null ? null : papelizDesktopSubscriptions.chooseSubscriptionProfileFolderPath(subscriptionProgramId)
 }
 
 // Called from a failed answer's Open Checks: opens Settings on AI Provider, and the page opens that

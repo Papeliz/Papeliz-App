@@ -51,7 +51,10 @@ export interface PapelizSubscriptionProgramSettings {
   // only a path its own file dialog gave back for this program; any other fails the find-program check.
   chosenProgramFilePath: string | null
   // The program's own settings folder for a second account, never a token (Codex: CODEX_HOME). Papeliz
-  // never switches it by itself, and never offers another one when a plan's limit is reached.
+  // never switches it by itself, and never offers another one when a plan's limit is reached. Null: no
+  // profile folder, which always works. Otherwise the native side accepts only the folder its own dialog
+  // gave back for this program (chooseSubscriptionProfileFolderPath); any other fails the start check,
+  // since the program would load whatever settings that folder holds.
   programProfileFolderPath: string | null
   // The longest the native side waits for any message from the program during a turn.
   answerTimeLimitSeconds: number | null
@@ -154,6 +157,10 @@ export interface PapelizDesktopSubscriptions {
   // Choose Location: the system's own file dialog, on the native side. The chosen file's path, or null
   // when the person cancels or picks a file that isn't this program.
   chooseSubscriptionProgramFilePath(subscriptionProgramId: PapelizSubscriptionProgramId): Promise<string | null>
+  // Choose Profile Folder: the system's own folder dialog, on the native side, which remembers the pick
+  // for this program. The chosen folder's path, for the settings and for display, or null when the
+  // person cancels.
+  chooseSubscriptionProfileFolderPath(subscriptionProgramId: PapelizSubscriptionProgramId): Promise<string | null>
   // Starts one turn. Every outcome arrives as an event, a failure to start included.
   startSubscriptionTurn(
     subscriptionTurnRequest: PapelizSubscriptionTurnRequest,

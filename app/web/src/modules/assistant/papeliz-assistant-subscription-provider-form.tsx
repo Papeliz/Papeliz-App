@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleMinus, Clock, Copy, ExternalLink, LoaderCircle, Lock, Power, RefreshCw, Terminal } from 'lucide-react'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useState, type ReactNode } from 'react'
 import type { PapelizSubscriptionCheckName, PapelizSubscriptionProgramSettings } from '../desktop/papeliz-desktop-subscriptions-contract'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
@@ -30,6 +30,7 @@ import {
   listPapelizSubscriptionCheckResultsInRunOrder,
   papelizSubscriptionCheckLabels,
   readPapelizSubscriptionCommandText,
+  splitPapelizSubscriptionPathAfterSeparators,
   summarizePapelizSubscriptionChecks,
   type PapelizSubscriptionStatusCard,
   type PapelizSubscriptionStatusCardTone,
@@ -242,7 +243,19 @@ function PapelizSubscriptionChecksList({
                 {papelizSubscriptionCheckLabels[subscriptionCheckName]}
                 <span className="sr-only">: {subscriptionCheckResult.subscriptionCheckOutcome === 'not-run' ? 'not run' : subscriptionCheckResult.subscriptionCheckOutcome}</span>
               </span>
-              <span className="text-[12.5px] [overflow-wrap:anywhere] text-papeliz-ink-muted">{subscriptionCheckDetail}</span>
+              {subscriptionCheckName === 'find-program' ? (
+                // The program's path wraps only between folders.
+                <span className="text-[12.5px] [overflow-wrap:break-word] text-papeliz-ink-muted">
+                  {splitPapelizSubscriptionPathAfterSeparators(subscriptionCheckDetail).map((subscriptionPathPiece, subscriptionPathPieceIndex) => (
+                    <Fragment key={subscriptionPathPieceIndex}>
+                      {subscriptionPathPiece}
+                      <wbr />
+                    </Fragment>
+                  ))}
+                </span>
+              ) : (
+                <span className="text-[12.5px] [overflow-wrap:anywhere] text-papeliz-ink-muted">{subscriptionCheckDetail}</span>
+              )}
             </span>
           </li>
         )
@@ -373,7 +386,7 @@ export function PapelizAssistantSubscriptionProviderForm({
     runSubscriptionChecks({ ...editedProgramSettings, chosenProgramFilePath: null })
   }
   const chooseProfileFolder = () =>
-    void choosePapelizSubscriptionProfileFolderPath(`${subscriptionProviderName}'s Profile Folder`).then((pickedProfileFolderPath) => {
+    void choosePapelizSubscriptionProfileFolderPath(subscriptionProgramId).then((pickedProfileFolderPath) => {
       if (pickedProfileFolderPath === null) return
       setProgramProfileFolderPath(pickedProfileFolderPath)
       runSubscriptionChecks({ ...editedProgramSettings, programProfileFolderPath: pickedProfileFolderPath })

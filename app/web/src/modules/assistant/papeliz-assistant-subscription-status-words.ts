@@ -13,6 +13,12 @@ export function readPapelizSubscriptionCommandText(programCommandText: string | 
   return trimmedProgramCommandText.length > 0 ? trimmedProgramCommandText : null
 }
 
+// A path in pieces, each ending after a folder separator (\ or /), so a long path wraps between
+// folders and never inside a name ("cod / ex.exe").
+export function splitPapelizSubscriptionPathAfterSeparators(subscriptionPathText: string): string[] {
+  return subscriptionPathText.match(/[^\\/]*[\\/]|[^\\/]+$/g) ?? [subscriptionPathText]
+}
+
 // The name the Checks list shows for each named check. A failure anywhere in the app names its program
 // and one of these.
 export const papelizSubscriptionCheckLabels: Readonly<Record<PapelizSubscriptionCheckName, string>> = {

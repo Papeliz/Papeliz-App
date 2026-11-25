@@ -41,6 +41,7 @@ function createScriptedDesktopSubscriptions(
   const desktopSubscriptions: PapelizDesktopSubscriptions = {
     readSubscriptionProgramStatus: vi.fn(),
     chooseSubscriptionProgramFilePath: vi.fn(),
+    chooseSubscriptionProfileFolderPath: vi.fn(),
     startSubscriptionTurn: (subscriptionTurnRequest, onSubscriptionTurnEvent) => {
       startedSubscriptionTurnRequests.push(subscriptionTurnRequest)
       void Promise.resolve().then(() =>

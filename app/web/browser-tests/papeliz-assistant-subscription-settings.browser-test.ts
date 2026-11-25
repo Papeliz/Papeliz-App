@@ -126,9 +126,82 @@ test('the desktop app’s Add Provider opens on Subscription: a ready program is
   await codexDialog.getByRole('button', { name: 'Choose Location' }).click()
   await expect(codexDialog.getByText('Your location', { exact: true })).toBeVisible()
   await expect(codexDialog.getByRole('button', { name: 'Use Found Location' })).toBeVisible()
+
+  // The profile folder comes from the native side's own folder dialog, which keeps the pick, and the
+  // checks run with it. Use Default sends no folder at all.
+  const readLastStatusReadProfileFolderPath = () =>
+    page.evaluate(() => window.papelizBrowserTestDesktopSubscriptions?.subscriptionStatusReads?.at(-1)?.subscriptionProgramSettings.programProfileFolderPath)
+  await codexDialog.getByRole('button', { name: 'Choose Folder' }).click()
+  await expect(codexDialog.getByText('D:\\Test Profiles\\codex-second', { exact: true })).toBeVisible()
+  await expect.poll(readLastStatusReadProfileFolderPath).toBe('D:\\Test Profiles\\codex-second')
+  await codexDialog.getByRole('button', { name: 'Use Default' }).click()
+  await expect(codexDialog.getByText('Codex\'s own default')).toBeVisible()
+  await expect.poll(readLastStatusReadProfileFolderPath).toBeNull()
+  await codexDialog.getByRole('button', { name: 'Choose Folder' }).click()
+  await expect(codexDialog.getByText('D:\\Test Profiles\\codex-second', { exact: true })).toBeVisible()
+
   await codexDialog.getByRole('textbox', { name: /^Answer Time Limit/ }).fill('0')
   await expect(codexDialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
   await codexDialog.getByRole('textbox', { name: /^Answer Time Limit/ }).fill('180')
   await codexDialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(codexDialog).toBeHidden()
+
+  // Saved with the picked folder: the gear opens on it.
+  await savedProvidersList.getByRole('button', { name: 'Codex Settings' }).click()
+  await codexDialog.getByRole('button', { name: /^Advanced/ }).click()
+  await expect(codexDialog.getByText('D:\\Test Profiles\\codex-second', { exact: true })).toBeVisible()
+})
+
+test('a long program path in Checks wraps only after a folder separator, never inside a name', { tag: '@papeliz-desktop-app' }, async ({ page }, testInfo) => {
+  test.skip(!isPapelizDesktopBrowserTestProject(testInfo.project.name), 'The desktop build only.')
+  const longProgramFilePath = 'C:\\Users\\papeliz-test-person\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\vendor\\x86_64-pc-windows-msvc\\codex\\codex.exe'
+  await page.addInitScript((recordedProgramFilePath) => {
+    window.papelizBrowserTestDesktopSubscriptions = {
+      subscriptionProgramStatusesByProgramId: {
+        codex: {
+          subscriptionProgramId: 'codex',
+          foundProgramFilePath: recordedProgramFilePath,
+          programVersion: '0.162.1',
+          programVersionSupported: true,
+          signInState: 'signed-in',
+          signedInPlanName: 'Plus',
+          signInCommandText: 'codex login',
+          updateCommandText: 'npm install -g @openai/codex@latest',
+          subscriptionCheckResults: [
+            { subscriptionCheckName: 'find-program', subscriptionCheckOutcome: 'passed', subscriptionCheckDetail: recordedProgramFilePath },
+            { subscriptionCheckName: 'version', subscriptionCheckOutcome: 'passed', subscriptionCheckDetail: '0.162.1, tested 0.162' },
+            { subscriptionCheckName: 'sign-in', subscriptionCheckOutcome: 'passed', subscriptionCheckDetail: 'Plus' },
+          ],
+        },
+      },
+    }
+  }, longProgramFilePath)
+  await refuseOutsideRequests(page)
+  const settingsPanel = await openAssistantProviderSettings(page)
+  await settingsPanel.getByRole('button', { name: 'Add Provider', exact: true }).click()
+  const addProviderDialog = page.getByRole('dialog', { name: 'Add Provider' })
+  await addProviderDialog.getByRole('option', { name: /^Codex/ }).click()
+  const programCheckRow = addProviderDialog.getByRole('list', { name: 'Checks' }).getByRole('listitem').filter({ hasText: 'Program' })
+  const programPathText = programCheckRow.getByText(longProgramFilePath, { exact: true })
+  await expect(programPathText).toBeVisible()
+
+  // The text of each line the path takes, read from where its letters land.
+  const programPathLineTexts = await programPathText.evaluate((programPathElement) => {
+    const programPathLineTextsByTop = new Map<number, string>()
+    const programPathTextWalker = document.createTreeWalker(programPathElement, NodeFilter.SHOW_TEXT)
+    for (let programPathTextNode = programPathTextWalker.nextNode(); programPathTextNode !== null; programPathTextNode = programPathTextWalker.nextNode()) {
+      const programPathNodeText = programPathTextNode.textContent ?? ''
+      for (let programPathCharacterIndex = 0; programPathCharacterIndex < programPathNodeText.length; programPathCharacterIndex += 1) {
+        const programPathCharacterRange = document.createRange()
+        programPathCharacterRange.setStart(programPathTextNode, programPathCharacterIndex)
+        programPathCharacterRange.setEnd(programPathTextNode, programPathCharacterIndex + 1)
+        const programPathCharacterTop = Math.round(programPathCharacterRange.getBoundingClientRect().top)
+        programPathLineTextsByTop.set(programPathCharacterTop, (programPathLineTextsByTop.get(programPathCharacterTop) ?? '') + programPathNodeText[programPathCharacterIndex])
+      }
+    }
+    return [...programPathLineTextsByTop.entries()].sort(([firstLineTop], [secondLineTop]) => firstLineTop - secondLineTop).map(([, programPathLineText]) => programPathLineText)
+  })
+  expect(programPathLineTexts.length).toBeGreaterThan(1)
+  expect(programPathLineTexts.join('')).toBe(longProgramFilePath)
+  for (const programPathLineText of programPathLineTexts.slice(0, -1)) expect(programPathLineText.endsWith('\\')).toBe(true)
 })

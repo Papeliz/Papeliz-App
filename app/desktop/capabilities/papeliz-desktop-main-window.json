@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "papeliz-desktop-main-window",
-  "description": "What the page in each Papeliz window may ask of the desktop app: its own window's buttons, the folders and files the person picks in the app's own dialogs (opened from Rust), links in the system browser, updates, calls to the providers a web page can't reach, and assistant turns through the person's own AI program (the native side starts only the known programs, never a command line from the page).",
+  "description": "What the page in each Papeliz window may ask of the desktop app: its own window's buttons, files only in the folders and files the person picks in the app's own dialogs (opened from Rust) and never in the app's own folders, links in the system browser, updates, calls to the providers a web page can't reach, and assistant turns through the person's own AI program (the native side starts only the known programs, never a command line from the page).",
   "windows": ["main", "papeliz-window-*"],
   "permissions": [
     "core:default",
@@ -10,7 +10,7 @@
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "core:window:allow-destroy",
-    "fs:default",
+    "fs:deny-default",
     "fs:allow-read-dir",
     "fs:allow-read-file",
     "fs:allow-read-text-file",

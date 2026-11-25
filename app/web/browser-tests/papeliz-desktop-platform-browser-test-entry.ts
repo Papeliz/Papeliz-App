@@ -3,6 +3,7 @@ import type {
   PapelizDesktopSubscriptions,
   PapelizSubscriptionCheckResult,
   PapelizSubscriptionProgramId,
+  PapelizSubscriptionProgramSettings,
   PapelizSubscriptionProgramStatus,
   PapelizSubscriptionTurnEvent,
   PapelizSubscriptionTurnRequest,
@@ -16,7 +17,9 @@ interface PapelizBrowserTestDesktopSubscriptions {
   subscriptionProgramStatusesByProgramId?: Partial<Record<PapelizSubscriptionProgramId, PapelizSubscriptionProgramStatus>>
   // The events each turn plays back, in order. A note-tool-call event waits until the page answers it.
   subscriptionTurnEvents?: PapelizSubscriptionTurnEvent[]
-  // Written by the stand-in: each turn asked for, and each note tool call's answer.
+  // Written by the stand-in: each status read with the settings it was sent, each turn asked for, and
+  // each note tool call's answer.
+  subscriptionStatusReads?: { subscriptionProgramId: PapelizSubscriptionProgramId; subscriptionProgramSettings: PapelizSubscriptionProgramSettings }[]
   subscriptionTurnRequests?: PapelizSubscriptionTurnRequest[]
   subscriptionNoteToolAnswers?: { noteToolCallId: string; noteToolOutcomeText: string; noteToolCallSucceeded: boolean }[]
 }
@@ -79,13 +82,22 @@ const browserTestSubscriptionTurnEventGapMilliseconds = 20
 const waitingBrowserTestNoteToolCalls = new Map<string, () => void>()
 
 // Papeliz for Windows' subscriptions, stood in: nothing is started. Checks answer with the recorded
-// status (or the one the test set), Choose Location gives back a fixed path, and a turn plays back the
-// recorded events (or the test's).
+// status (or the one the test set), Choose Location and Choose Folder give back fixed paths, and a turn
+// plays back the recorded events (or the test's).
 const browserTestDesktopSubscriptions: PapelizDesktopSubscriptions = {
-  readSubscriptionProgramStatus: async (subscriptionProgramId, subscriptionProgramSettings) =>
-    readBrowserTestDesktopSubscriptions().subscriptionProgramStatusesByProgramId?.[subscriptionProgramId] ??
-    buildBrowserTestSubscriptionProgramStatus(subscriptionProgramId, subscriptionProgramSettings.chosenProgramFilePath),
+  readSubscriptionProgramStatus: async (subscriptionProgramId, subscriptionProgramSettings) => {
+    const browserTestDesktopSubscriptionsState = readBrowserTestDesktopSubscriptions()
+    browserTestDesktopSubscriptionsState.subscriptionStatusReads = [
+      ...(browserTestDesktopSubscriptionsState.subscriptionStatusReads ?? []),
+      { subscriptionProgramId, subscriptionProgramSettings },
+    ]
+    return (
+      browserTestDesktopSubscriptionsState.subscriptionProgramStatusesByProgramId?.[subscriptionProgramId] ??
+      buildBrowserTestSubscriptionProgramStatus(subscriptionProgramId, subscriptionProgramSettings.chosenProgramFilePath)
+    )
+  },
   chooseSubscriptionProgramFilePath: async (subscriptionProgramId) => `D:\\Test Tools\\${subscriptionProgramId}.exe`,
+  chooseSubscriptionProfileFolderPath: async (subscriptionProgramId) => `D:\\Test Profiles\\${subscriptionProgramId}-second`,
   startSubscriptionTurn: (subscriptionTurnRequest, onSubscriptionTurnEvent) => {
     const browserTestDesktopSubscriptionsState = readBrowserTestDesktopSubscriptions()
     browserTestDesktopSubscriptionsState.subscriptionTurnRequests = [...(browserTestDesktopSubscriptionsState.subscriptionTurnRequests ?? []), subscriptionTurnRequest]

@@ -117,6 +117,7 @@ pub fn run_papeliz_desktop_app() {
             papeliz_desktop_windows::bring_forward_papeliz_desktop_window_with_vault,
             papeliz_desktop_subscription_runner::read_papeliz_desktop_subscription_program_status,
             papeliz_desktop_subscription_runner::choose_papeliz_desktop_subscription_program_file_path,
+            papeliz_desktop_subscription_runner::choose_papeliz_desktop_subscription_profile_folder_path,
             papeliz_desktop_subscription_runner::start_papeliz_desktop_subscription_turn,
             papeliz_desktop_subscription_runner::cancel_papeliz_desktop_subscription_turn,
             papeliz_desktop_subscription_runner::answer_papeliz_desktop_subscription_note_tool_call,

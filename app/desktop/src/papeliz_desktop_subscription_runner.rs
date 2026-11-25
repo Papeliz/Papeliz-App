@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_fs::FsExt;
 
 use crate::papeliz_desktop_subscription_driver_contract::{
     PapelizNoteToolCallFromServer, PapelizNoteToolServerLink, PapelizNoteToolServerLinkOpener,
@@ -43,9 +44,6 @@ use crate::papeliz_desktop_subscription_program_process::{
 
 // Where the runner keeps its folders, under the app's own local data folder.
 const PAPELIZ_SUBSCRIPTION_RUNNER_FOLDER_NAME: &str = "subscription-runner";
-// The locations picked with Choose Location, by program, in the app's data folder.
-const PAPELIZ_SUBSCRIPTION_CHOSEN_PROGRAMS_FILE_NAME: &str =
-    "papeliz-desktop-subscription-chosen-programs.json";
 // One log for each start of the app, in the app's log folder.
 const PAPELIZ_SUBSCRIPTION_CHECKS_LOG_FILE_NAME: &str = "papeliz-subscription-checks.log";
 
@@ -282,10 +280,10 @@ struct PapelizSubscriptionRunnerShared {
     subscription_drivers: Vec<Arc<dyn PapelizSubscriptionDriver>>,
     note_tool_server_link_opener: Option<PapelizNoteToolServerLinkOpener>,
     runner_folder_path: Option<PathBuf>,
-    chosen_programs_file_path: Option<PathBuf>,
     checks_log_file_path: Option<PathBuf>,
     papeliz_app_version_text: String,
-    chosen_program_file_paths: Mutex<HashMap<PapelizSubscriptionProgramId, PathBuf>>,
+    subscription_choice_store: Arc<dyn PapelizSubscriptionChoiceStore>,
+    page_file_access: Arc<dyn PapelizSubscriptionPageFileAccess>,
     latest_check_results: Mutex<
         HashMap<
             PapelizSubscriptionProgramId,
@@ -322,17 +320,378 @@ fn subscription_check_result(
     }
 }
 
-fn read_chosen_program_file_paths(
-    chosen_programs_file_path: Option<&Path>,
-) -> HashMap<PapelizSubscriptionProgramId, PathBuf> {
-    chosen_programs_file_path
-        .and_then(|chosen_programs_file_path| {
-            std::fs::read_to_string(chosen_programs_file_path).ok()
+// ---------------------------------------------------------------------------------------------------
+// Where the picks are remembered
+// ---------------------------------------------------------------------------------------------------
+
+// What a pick in the runner's own dialogs is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum PapelizSubscriptionChoiceKind {
+    ProgramFile,
+    ProfileFolder,
+}
+
+impl PapelizSubscriptionChoiceKind {
+    fn subscription_choice_kind_text(self) -> &'static str {
+        match self {
+            PapelizSubscriptionChoiceKind::ProgramFile => "program-file",
+            PapelizSubscriptionChoiceKind::ProfileFolder => "profile-folder",
+        }
+    }
+}
+
+// Where the runner remembers each program's picks: somewhere only the native side can read or write,
+// never a file the page's file access reaches, so a script in a note can't plant a pick.
+pub(crate) trait PapelizSubscriptionChoiceStore: Send + Sync {
+    fn read_chosen_path(
+        &self,
+        subscription_program_id: PapelizSubscriptionProgramId,
+        subscription_choice_kind: PapelizSubscriptionChoiceKind,
+    ) -> Option<PathBuf>;
+    fn remember_chosen_path(
+        &self,
+        subscription_program_id: PapelizSubscriptionProgramId,
+        subscription_choice_kind: PapelizSubscriptionChoiceKind,
+        chosen_path: &Path,
+    ) -> Result<(), String>;
+}
+
+// The registry value for one pick: `codex-program-file`, `muse-profile-folder`.
+fn subscription_choice_value_name(
+    subscription_program_id: PapelizSubscriptionProgramId,
+    subscription_choice_kind: PapelizSubscriptionChoiceKind,
+) -> String {
+    format!(
+        "{}-{}",
+        subscription_program_id.subscription_program_id_text(),
+        subscription_choice_kind.subscription_choice_kind_text()
+    )
+}
+
+// The picks' key under this Windows account's own registry (HKEY_CURRENT_USER).
+#[cfg(windows)]
+const PAPELIZ_SUBSCRIPTION_CHOICES_REGISTRY_KEY_PATH: &str =
+    r"Software\Papeliz\Desktop\Subscription Choices";
+
+// On Windows: one string value per pick, under one key of this account's registry. The page has no way
+// to reach the registry.
+#[cfg(windows)]
+pub(crate) struct PapelizSubscriptionRegistryChoiceStore {
+    registry_key_path: String,
+}
+
+#[cfg(windows)]
+impl PapelizSubscriptionRegistryChoiceStore {
+    pub(crate) fn for_this_account() -> Self {
+        PapelizSubscriptionRegistryChoiceStore {
+            registry_key_path: PAPELIZ_SUBSCRIPTION_CHOICES_REGISTRY_KEY_PATH.to_string(),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn wide_text_with_end(plain_text: &str) -> Vec<u16> {
+    plain_text
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+#[cfg(windows)]
+impl PapelizSubscriptionChoiceStore for PapelizSubscriptionRegistryChoiceStore {
+    fn read_chosen_path(
+        &self,
+        subscription_program_id: PapelizSubscriptionProgramId,
+        subscription_choice_kind: PapelizSubscriptionChoiceKind,
+    ) -> Option<PathBuf> {
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::ERROR_SUCCESS;
+        use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+
+        let registry_key_path = wide_text_with_end(&self.registry_key_path);
+        let registry_value_name = wide_text_with_end(&subscription_choice_value_name(
+            subscription_program_id,
+            subscription_choice_kind,
+        ));
+        let mut chosen_path_byte_count: u32 = 0;
+        let size_answer = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                PCWSTR(registry_key_path.as_ptr()),
+                PCWSTR(registry_value_name.as_ptr()),
+                RRF_RT_REG_SZ,
+                None,
+                None,
+                Some(&mut chosen_path_byte_count),
+            )
+        };
+        if size_answer != ERROR_SUCCESS || chosen_path_byte_count < 2 {
+            return None;
+        }
+        let mut chosen_path_wide_text = vec![0u16; (chosen_path_byte_count as usize).div_ceil(2)];
+        let mut chosen_path_buffer_byte_count = (chosen_path_wide_text.len() * 2) as u32;
+        let read_answer = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                PCWSTR(registry_key_path.as_ptr()),
+                PCWSTR(registry_value_name.as_ptr()),
+                RRF_RT_REG_SZ,
+                None,
+                Some(chosen_path_wide_text.as_mut_ptr().cast()),
+                Some(&mut chosen_path_buffer_byte_count),
+            )
+        };
+        if read_answer != ERROR_SUCCESS {
+            return None;
+        }
+        let chosen_path_text_length = chosen_path_wide_text
+            .iter()
+            .position(|wide_character| *wide_character == 0)
+            .unwrap_or(chosen_path_wide_text.len());
+        let chosen_path_text =
+            String::from_utf16(&chosen_path_wide_text[..chosen_path_text_length]).ok()?;
+        (!chosen_path_text.is_empty()).then(|| PathBuf::from(chosen_path_text))
+    }
+
+    fn remember_chosen_path(
+        &self,
+        subscription_program_id: PapelizSubscriptionProgramId,
+        subscription_choice_kind: PapelizSubscriptionChoiceKind,
+        chosen_path: &Path,
+    ) -> Result<(), String> {
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::ERROR_SUCCESS;
+        use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
+
+        let chosen_path_text = chosen_path.to_str().ok_or_else(|| {
+            "Papeliz can't remember a path with characters Windows can't name.".to_string()
+        })?;
+        let registry_key_path = wide_text_with_end(&self.registry_key_path);
+        let registry_value_name = wide_text_with_end(&subscription_choice_value_name(
+            subscription_program_id,
+            subscription_choice_kind,
+        ));
+        let chosen_path_wide_text = wide_text_with_end(chosen_path_text);
+        // The key is made if it isn't there yet.
+        let write_answer = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                PCWSTR(registry_key_path.as_ptr()),
+                PCWSTR(registry_value_name.as_ptr()),
+                REG_SZ.0,
+                Some(chosen_path_wide_text.as_ptr().cast()),
+                (chosen_path_wide_text.len() * 2) as u32,
+            )
+        };
+        if write_answer != ERROR_SUCCESS {
+            return Err(format!(
+                "Papeliz couldn't remember the pick (Windows error {}).",
+                write_answer.0
+            ));
+        }
+        Ok(())
+    }
+}
+
+// Picks kept for this run of the app only: on systems with no native-only store yet, and in tests.
+#[cfg(any(test, not(windows)))]
+#[derive(Default)]
+pub(crate) struct PapelizSubscriptionMemoryChoiceStore {
+    chosen_paths:
+        Mutex<HashMap<(PapelizSubscriptionProgramId, PapelizSubscriptionChoiceKind), PathBuf>>,
+}
+
+#[cfg(any(test, not(windows)))]
+impl PapelizSubscriptionChoiceStore for PapelizSubscriptionMemoryChoiceStore {
+    fn read_chosen_path(
+        &self,
+        subscription_program_id: PapelizSubscriptionProgramId,
+        subscription_choice_kind: PapelizSubscriptionChoiceKind,
+    ) -> Option<PathBuf> {
+        self.chosen_paths.lock().ok().and_then(|chosen_paths| {
+            chosen_paths
+                .get(&(subscription_program_id, subscription_choice_kind))
+                .cloned()
         })
-        .and_then(|chosen_programs_json| {
-            serde_json::from_str(chosen_programs_json.trim_start_matches('\u{feff}')).ok()
-        })
-        .unwrap_or_default()
+    }
+
+    fn remember_chosen_path(
+        &self,
+        subscription_program_id: PapelizSubscriptionProgramId,
+        subscription_choice_kind: PapelizSubscriptionChoiceKind,
+        chosen_path: &Path,
+    ) -> Result<(), String> {
+        self.chosen_paths
+            .lock()
+            .map_err(|lock_error| lock_error.to_string())?
+            .insert(
+                (subscription_program_id, subscription_choice_kind),
+                chosen_path.to_path_buf(),
+            );
+        Ok(())
+    }
+}
+
+// The store the app uses: this account's registry on Windows. macOS and Linux have no native-only
+// store yet, so their picks last for one run of the app.
+fn papeliz_subscription_choice_store_for_this_system() -> Arc<dyn PapelizSubscriptionChoiceStore> {
+    #[cfg(windows)]
+    {
+        Arc::new(PapelizSubscriptionRegistryChoiceStore::for_this_account())
+    }
+    #[cfg(not(windows))]
+    {
+        Arc::new(PapelizSubscriptionMemoryChoiceStore::default())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Where the page may write
+// ---------------------------------------------------------------------------------------------------
+
+// The places the page's own file access reaches: every folder it may write in. A program file or a
+// profile folder there could be changed by a script in a note, so the runner never uses one.
+pub(crate) trait PapelizSubscriptionPageFileAccess: Send + Sync {
+    // Whether the page's file access reaches this path.
+    fn is_path_reachable_by_page(&self, checked_path: &Path) -> bool;
+    // Every folder (or single file) the page's file access reaches, to find a folder that holds one.
+    fn page_reachable_paths(&self) -> Vec<PathBuf>;
+}
+
+// A path as compared here: with its real casing and no `..` when it exists, then without Windows'
+// `\\?\` prefix, and on Windows in lower case.
+fn papeliz_subscription_comparable_path(compared_path: &Path) -> PathBuf {
+    let resolved_path =
+        std::fs::canonicalize(compared_path).unwrap_or_else(|_| compared_path.to_path_buf());
+    let resolved_path_text = resolved_path.to_string_lossy().to_string();
+    let plain_path_text = match resolved_path_text.strip_prefix(r"\\?\UNC\") {
+        Some(network_path_text) => format!(r"\\{network_path_text}"),
+        None => resolved_path_text
+            .strip_prefix(r"\\?\")
+            .unwrap_or(&resolved_path_text)
+            .to_string(),
+    };
+    if cfg!(windows) {
+        PathBuf::from(plain_path_text.replace('/', "\\").to_lowercase())
+    } else {
+        PathBuf::from(plain_path_text)
+    }
+}
+
+fn is_path_at_or_inside(inner_path: &Path, outer_path: &Path) -> bool {
+    papeliz_subscription_comparable_path(inner_path)
+        .starts_with(papeliz_subscription_comparable_path(outer_path))
+}
+
+// A scope pattern back to the place it names: `C:\Notes` and `C:\Notes\**` both name `C:\Notes`. A
+// pattern with any other wildcard names no single place and is left out.
+fn read_scope_pattern_place(scope_pattern_text: &str) -> Option<PathBuf> {
+    let separator_text = std::path::MAIN_SEPARATOR.to_string();
+    let place_pattern_text = scope_pattern_text
+        .strip_suffix(&format!("{separator_text}**"))
+        .or_else(|| scope_pattern_text.strip_suffix(&format!("{separator_text}*")))
+        .unwrap_or(scope_pattern_text);
+    let mut place_text = String::new();
+    let place_pattern_characters: Vec<char> = place_pattern_text.chars().collect();
+    let mut character_index = 0;
+    while character_index < place_pattern_characters.len() {
+        let pattern_character = place_pattern_characters[character_index];
+        // The scope writes a literal `?`, `*`, `[` or `]` as `[?]`, `[*]`, `[[]` or `[]]`.
+        if pattern_character == '['
+            && character_index + 2 < place_pattern_characters.len()
+            && place_pattern_characters[character_index + 2] == ']'
+            && "?*[]".contains(place_pattern_characters[character_index + 1])
+        {
+            place_text.push(place_pattern_characters[character_index + 1]);
+            character_index += 3;
+            continue;
+        }
+        if "?*[]".contains(pattern_character) {
+            return None;
+        }
+        place_text.push(pattern_character);
+        character_index += 1;
+    }
+    (!place_text.is_empty()).then(|| PathBuf::from(place_text))
+}
+
+// The app's page: the fs plugin's own scope (the vaults and files the person picked, as they are now).
+// The app's own folders count as reached too: the capability doesn't open them to the page, but they
+// hold Papeliz's own files, so a pick there is never trusted either.
+pub(crate) struct PapelizSubscriptionTauriPageFileAccess {
+    fs_scope: Option<tauri::fs::Scope>,
+    app_folder_paths: Vec<PathBuf>,
+}
+
+impl PapelizSubscriptionPageFileAccess for PapelizSubscriptionTauriPageFileAccess {
+    fn is_path_reachable_by_page(&self, checked_path: &Path) -> bool {
+        self.fs_scope
+            .as_ref()
+            .is_some_and(|fs_scope| fs_scope.is_allowed(checked_path))
+            || self
+                .app_folder_paths
+                .iter()
+                .any(|app_folder_path| is_path_at_or_inside(checked_path, app_folder_path))
+    }
+
+    fn page_reachable_paths(&self) -> Vec<PathBuf> {
+        let mut page_reachable_paths: Vec<PathBuf> = self
+            .fs_scope
+            .as_ref()
+            .map(|fs_scope| {
+                fs_scope
+                    .allowed_patterns()
+                    .iter()
+                    .filter_map(|scope_pattern| read_scope_pattern_place(scope_pattern.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        page_reachable_paths.extend(self.app_folder_paths.iter().cloned());
+        page_reachable_paths
+    }
+}
+
+// No file access at all: for runners built in tests that don't look at it.
+#[cfg(test)]
+struct PapelizSubscriptionNoPageFileAccess;
+
+#[cfg(test)]
+impl PapelizSubscriptionPageFileAccess for PapelizSubscriptionNoPageFileAccess {
+    fn is_path_reachable_by_page(&self, _checked_path: &Path) -> bool {
+        false
+    }
+    fn page_reachable_paths(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+}
+
+// A program file the page could change: the file, or the folder it sits in, is within its reach.
+fn is_program_file_writable_by_page(
+    page_file_access: &dyn PapelizSubscriptionPageFileAccess,
+    program_file_path: &Path,
+) -> bool {
+    page_file_access.is_path_reachable_by_page(program_file_path)
+        || program_file_path
+            .parent()
+            .is_some_and(|program_folder_path| {
+                page_file_access.is_path_reachable_by_page(program_folder_path)
+            })
+}
+
+// A profile folder the page could change: the folder or its settings file is within its reach, or the
+// folder holds a place that is.
+fn is_profile_folder_writable_by_page(
+    page_file_access: &dyn PapelizSubscriptionPageFileAccess,
+    profile_folder_path: &Path,
+) -> bool {
+    page_file_access.is_path_reachable_by_page(profile_folder_path)
+        || page_file_access.is_path_reachable_by_page(&profile_folder_path.join("config.toml"))
+        || page_file_access
+            .page_reachable_paths()
+            .iter()
+            .any(|page_reachable_path| {
+                is_path_at_or_inside(page_reachable_path, profile_folder_path)
+            })
 }
 
 // A turn run's ID from the page: short, plain, and not running already.
@@ -374,41 +733,76 @@ impl PapelizSubscriptionRunner {
             .map(|app_local_data_folder| {
                 app_local_data_folder.join(PAPELIZ_SUBSCRIPTION_RUNNER_FOLDER_NAME)
             });
-        let chosen_programs_file_path = app_paths.app_data_dir().ok().map(|app_data_folder| {
-            app_data_folder.join(PAPELIZ_SUBSCRIPTION_CHOSEN_PROGRAMS_FILE_NAME)
-        });
         let checks_log_file_path = app_paths
             .app_log_dir()
             .ok()
             .map(|app_log_folder| app_log_folder.join(PAPELIZ_SUBSCRIPTION_CHECKS_LOG_FILE_NAME));
-        Self::with_paths(
+        // The page reaches what the fs plugin's scope allows. The app's own folders are never trusted.
+        let app_folder_paths: Vec<PathBuf> = [
+            app_paths.app_config_dir(),
+            app_paths.app_data_dir(),
+            app_paths.app_local_data_dir(),
+            app_paths.app_cache_dir(),
+            app_paths.app_log_dir(),
+        ]
+        .into_iter()
+        .filter_map(Result::ok)
+        .collect();
+        let page_file_access = Arc::new(PapelizSubscriptionTauriPageFileAccess {
+            fs_scope: app_handle.try_fs_scope(),
+            app_folder_paths,
+        });
+        Self::with_paths_and_page_file_access(
             subscription_drivers,
             note_tool_server_link_opener,
             runner_folder_path,
-            chosen_programs_file_path,
+            papeliz_subscription_choice_store_for_this_system(),
             checks_log_file_path,
             app_handle.package_info().version.to_string(),
+            page_file_access,
         )
     }
 
+    // A runner for tests: its page reaches no file, and its picks are kept in memory unless a store is
+    // given.
+    #[cfg(test)]
     pub(crate) fn with_paths(
         subscription_drivers: Vec<Arc<dyn PapelizSubscriptionDriver>>,
         note_tool_server_link_opener: Option<PapelizNoteToolServerLinkOpener>,
         runner_folder_path: Option<PathBuf>,
-        chosen_programs_file_path: Option<PathBuf>,
+        subscription_choice_store: Option<Arc<dyn PapelizSubscriptionChoiceStore>>,
         checks_log_file_path: Option<PathBuf>,
         papeliz_app_version_text: String,
     ) -> Self {
-        let chosen_program_file_paths =
-            read_chosen_program_file_paths(chosen_programs_file_path.as_deref());
+        Self::with_paths_and_page_file_access(
+            subscription_drivers,
+            note_tool_server_link_opener,
+            runner_folder_path,
+            subscription_choice_store
+                .unwrap_or_else(|| Arc::new(PapelizSubscriptionMemoryChoiceStore::default())),
+            checks_log_file_path,
+            papeliz_app_version_text,
+            Arc::new(PapelizSubscriptionNoPageFileAccess),
+        )
+    }
+
+    pub(crate) fn with_paths_and_page_file_access(
+        subscription_drivers: Vec<Arc<dyn PapelizSubscriptionDriver>>,
+        note_tool_server_link_opener: Option<PapelizNoteToolServerLinkOpener>,
+        runner_folder_path: Option<PathBuf>,
+        subscription_choice_store: Arc<dyn PapelizSubscriptionChoiceStore>,
+        checks_log_file_path: Option<PathBuf>,
+        papeliz_app_version_text: String,
+        page_file_access: Arc<dyn PapelizSubscriptionPageFileAccess>,
+    ) -> Self {
         PapelizSubscriptionRunner(Arc::new(PapelizSubscriptionRunnerShared {
             subscription_drivers,
             note_tool_server_link_opener,
             runner_folder_path,
-            chosen_programs_file_path,
             checks_log_file_path,
             papeliz_app_version_text,
-            chosen_program_file_paths: Mutex::new(chosen_program_file_paths),
+            subscription_choice_store,
+            page_file_access,
             latest_check_results: Mutex::new(HashMap::new()),
             running_subscription_turns: Mutex::new(HashMap::new()),
             note_tool_call_turn_run_ids: Mutex::new(HashMap::new()),
@@ -543,13 +937,19 @@ impl PapelizSubscriptionRunner {
             .as_deref()
             .filter(|chosen_program_file_path| !chosen_program_file_path.trim().is_empty())
         {
+            // Before anything else: a file the page could change is never started, picked or not.
+            if is_program_file_writable_by_page(
+                self.0.page_file_access.as_ref(),
+                Path::new(chosen_program_file_path),
+            ) {
+                return Err(format!(
+                    "{program_name}'s chosen location is inside a vault, where a script in a note could change it. Choose a location outside your vaults in Advanced."
+                ));
+            }
             let remembered_chosen_program_file_path =
-                self.0.chosen_program_file_paths.lock().ok().and_then(
-                    |chosen_program_file_paths| {
-                        chosen_program_file_paths
-                            .get(&subscription_program_id)
-                            .cloned()
-                    },
+                self.0.subscription_choice_store.read_chosen_path(
+                    subscription_program_id,
+                    PapelizSubscriptionChoiceKind::ProgramFile,
                 );
             let is_remembered_choice = remembered_chosen_program_file_path.as_deref().is_some_and(
                 |remembered_chosen_program_file_path| {
@@ -569,9 +969,68 @@ impl PapelizSubscriptionRunner {
             }
             return Ok(chosen_program_file_path);
         }
-        find_papeliz_subscription_program_in_folders(&papeliz_subscription_program_search_folder_paths(), program_file_stem).ok_or_else(|| {
+        let found_program_file_path = find_papeliz_subscription_program_in_folders(&papeliz_subscription_program_search_folder_paths(), program_file_stem).ok_or_else(|| {
             format!("{program_name} isn't installed, or isn't on the PATH. Install it from its maker, or choose its location in Advanced.")
-        })
+        })?;
+        if is_program_file_writable_by_page(
+            self.0.page_file_access.as_ref(),
+            &found_program_file_path,
+        ) {
+            return Err(format!(
+                "{program_name} on the PATH is inside a vault, where a script in a note could change it. Choose a location outside your vaults in Advanced."
+            ));
+        }
+        Ok(found_program_file_path)
+    }
+
+    // The profile folder for this start: none when the settings name none; otherwise only the folder
+    // the runner's own dialog gave back for this program, and only while it is there. A folder the page
+    // names by itself is refused, since the program would load whatever settings are in it.
+    fn resolve_subscription_program_profile_folder(
+        &self,
+        subscription_program_id: PapelizSubscriptionProgramId,
+        subscription_program_settings: &PapelizSubscriptionProgramSettings,
+    ) -> Result<Option<PathBuf>, String> {
+        let program_name = subscription_program_name(subscription_program_id);
+        let Some(named_profile_folder_path) = subscription_program_settings
+            .program_profile_folder_path
+            .as_deref()
+            .filter(|named_profile_folder_path| !named_profile_folder_path.trim().is_empty())
+        else {
+            return Ok(None);
+        };
+        // Before anything else: a folder the page could change is never used, picked or not.
+        if is_profile_folder_writable_by_page(
+            self.0.page_file_access.as_ref(),
+            Path::new(named_profile_folder_path),
+        ) {
+            return Err(format!(
+                "The profile folder for {program_name} is inside a vault or holds one, where a script in a note could change it. Choose a folder outside your vaults in Advanced."
+            ));
+        }
+        let remembered_profile_folder_path = self.0.subscription_choice_store.read_chosen_path(
+            subscription_program_id,
+            PapelizSubscriptionChoiceKind::ProfileFolder,
+        );
+        let is_remembered_choice = remembered_profile_folder_path.as_deref().is_some_and(
+            |remembered_profile_folder_path| {
+                papeliz_subscription_path_key(remembered_profile_folder_path)
+                    == papeliz_subscription_path_key(Path::new(named_profile_folder_path))
+            },
+        );
+        if !is_remembered_choice {
+            return Err(format!(
+                "Choose the profile folder for {program_name} again in Advanced, so Papeliz knows it's the folder you picked."
+            ));
+        }
+        let program_profile_folder_path = PathBuf::from(named_profile_folder_path);
+        if !program_profile_folder_path.is_absolute() || !program_profile_folder_path.is_dir() {
+            return Err(format!(
+                "The profile folder for {program_name} isn't there: {}.",
+                program_profile_folder_path.display()
+            ));
+        }
+        Ok(Some(program_profile_folder_path))
     }
 
     // The Program and Version checks and the runner's folder, each recorded. Ok when the program may start.
@@ -633,17 +1092,12 @@ impl PapelizSubscriptionRunner {
                 })
             }
         };
-        let program_profile_folder_path = subscription_program_settings
-            .program_profile_folder_path
-            .as_deref()
-            .filter(|program_profile_folder_path| !program_profile_folder_path.trim().is_empty())
-            .map(PathBuf::from);
-        if let Some(program_profile_folder_path) = &program_profile_folder_path {
-            if !program_profile_folder_path.is_absolute() || !program_profile_folder_path.is_dir() {
-                let profile_failure_detail = format!(
-                    "The profile folder for {program_name} isn't there: {}.",
-                    program_profile_folder_path.display()
-                );
+        let program_profile_folder_path = match self.resolve_subscription_program_profile_folder(
+            subscription_program_id,
+            subscription_program_settings,
+        ) {
+            Ok(program_profile_folder_path) => program_profile_folder_path,
+            Err(profile_failure_detail) => {
                 self.record_subscription_check(
                     subscription_program_id,
                     subscription_check_result(
@@ -658,7 +1112,7 @@ impl PapelizSubscriptionRunner {
                     subscription_check_failure_detail: profile_failure_detail,
                 });
             }
-        }
+        };
         let profile_environment_additions = program_profile_folder_path
             .as_deref()
             .map(|program_profile_folder_path| {
@@ -1523,23 +1977,81 @@ impl PapelizSubscriptionRunner {
         subscription_program_id: PapelizSubscriptionProgramId,
         chosen_program_file_path: PathBuf,
     ) -> Result<(), String> {
-        let mut chosen_program_file_paths = self
-            .0
-            .chosen_program_file_paths
-            .lock()
-            .map_err(|lock_error| lock_error.to_string())?;
-        chosen_program_file_paths.insert(subscription_program_id, chosen_program_file_path);
-        let Some(chosen_programs_file_path) = &self.0.chosen_programs_file_path else {
-            return Ok(());
+        self.0.subscription_choice_store.remember_chosen_path(
+            subscription_program_id,
+            PapelizSubscriptionChoiceKind::ProgramFile,
+            &chosen_program_file_path,
+        )
+    }
+
+    // Remembers a profile folder picked in the runner's own folder dialog, so a start can use it.
+    fn remember_chosen_profile_folder_path(
+        &self,
+        subscription_program_id: PapelizSubscriptionProgramId,
+        chosen_profile_folder_path: PathBuf,
+    ) -> Result<(), String> {
+        self.0.subscription_choice_store.remember_chosen_path(
+            subscription_program_id,
+            PapelizSubscriptionChoiceKind::ProfileFolder,
+            &chosen_profile_folder_path,
+        )
+    }
+
+    // A file the person picked in the runner's own dialog. Only the program itself is taken: a file
+    // with its name and a program's ending. A file the page could change is given back for the
+    // settings but never remembered, so the find-program check says why it isn't used.
+    fn take_dialog_picked_program_file_path(
+        &self,
+        subscription_program_id: PapelizSubscriptionProgramId,
+        picked_program_file_path: PathBuf,
+    ) -> Result<Option<String>, String> {
+        let Some(subscription_driver) = self.subscription_driver(subscription_program_id) else {
+            return Ok(None);
         };
-        if let Some(chosen_programs_folder_path) = chosen_programs_file_path.parent() {
-            std::fs::create_dir_all(chosen_programs_folder_path)
-                .map_err(|folder_error| folder_error.to_string())?;
+        if !is_papeliz_subscription_program_file(
+            &picked_program_file_path,
+            subscription_driver.program_file_stem(),
+        ) {
+            return Ok(None);
         }
-        let chosen_programs_json = serde_json::to_string_pretty(&*chosen_program_file_paths)
-            .map_err(|json_error| json_error.to_string())?;
-        std::fs::write(chosen_programs_file_path, chosen_programs_json)
-            .map_err(|write_error| write_error.to_string())
+        if !is_program_file_writable_by_page(
+            self.0.page_file_access.as_ref(),
+            &picked_program_file_path,
+        ) {
+            self.remember_chosen_program_file_path(
+                subscription_program_id,
+                picked_program_file_path.clone(),
+            )?;
+        }
+        Ok(Some(
+            picked_program_file_path.to_string_lossy().into_owned(),
+        ))
+    }
+
+    // A folder the person picked in the runner's own folder dialog. A folder the page could change is
+    // given back for the settings but never remembered, so the start check says why it isn't used.
+    fn take_dialog_picked_profile_folder_path(
+        &self,
+        subscription_program_id: PapelizSubscriptionProgramId,
+        picked_profile_folder_path: PathBuf,
+    ) -> Result<Option<String>, String> {
+        if self.subscription_driver(subscription_program_id).is_none()
+            || !picked_profile_folder_path.is_dir()
+        {
+            return Ok(None);
+        }
+        if !is_profile_folder_writable_by_page(
+            self.0.page_file_access.as_ref(),
+            &picked_profile_folder_path,
+        ) {
+            self.remember_chosen_profile_folder_path(
+                subscription_program_id,
+                picked_profile_folder_path.clone(),
+            )?;
+        }
+        Ok(Some(
+            picked_profile_folder_path.to_string_lossy().into_owned(),
+        ))
     }
 }
 
@@ -1571,13 +2083,13 @@ pub async fn choose_papeliz_desktop_subscription_program_file_path<R: Runtime>(
     papeliz_subscription_runner: State<'_, PapelizSubscriptionRunner>,
     subscription_program_id: PapelizSubscriptionProgramId,
 ) -> Result<Option<String>, String> {
-    let Some(subscription_driver) =
-        papeliz_subscription_runner.subscription_driver(subscription_program_id)
-    else {
+    if papeliz_subscription_runner
+        .subscription_driver(subscription_program_id)
+        .is_none()
+    {
         return Ok(None);
-    };
+    }
     let program_name = subscription_program_name(subscription_program_id);
-    let program_file_stem = subscription_driver.program_file_stem();
     let dialog_app_handle = app_handle.clone();
     // The dialog blocks until the person answers, so it waits off the main thread.
     let chosen_program_file = tauri::async_runtime::spawn_blocking(move || {
@@ -1598,17 +2110,44 @@ pub async fn choose_papeliz_desktop_subscription_program_file_path<R: Runtime>(
     let chosen_program_file_path = chosen_program_file
         .into_path()
         .map_err(|path_error| path_error.to_string())?;
-    // Only the program itself: a file with its name and a program's ending.
-    if !is_papeliz_subscription_program_file(&chosen_program_file_path, program_file_stem) {
+    papeliz_subscription_runner
+        .take_dialog_picked_program_file_path(subscription_program_id, chosen_program_file_path)
+}
+
+// Choose Profile Folder: the system's own folder dialog, opened here, never a path from the page. The
+// pick is remembered for this program, and only it is accepted at a start.
+#[tauri::command]
+pub async fn choose_papeliz_desktop_subscription_profile_folder_path<R: Runtime>(
+    app_handle: AppHandle<R>,
+    papeliz_subscription_runner: State<'_, PapelizSubscriptionRunner>,
+    subscription_program_id: PapelizSubscriptionProgramId,
+) -> Result<Option<String>, String> {
+    if papeliz_subscription_runner
+        .subscription_driver(subscription_program_id)
+        .is_none()
+    {
         return Ok(None);
     }
-    papeliz_subscription_runner.remember_chosen_program_file_path(
-        subscription_program_id,
-        chosen_program_file_path.clone(),
-    )?;
-    Ok(Some(
-        chosen_program_file_path.to_string_lossy().into_owned(),
-    ))
+    let program_name = subscription_program_name(subscription_program_id);
+    let dialog_app_handle = app_handle.clone();
+    // The dialog blocks until the person answers, so it waits off the main thread.
+    let chosen_profile_folder = tauri::async_runtime::spawn_blocking(move || {
+        dialog_app_handle
+            .dialog()
+            .file()
+            .set_title(format!("Choose the profile folder for {program_name}"))
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|dialog_error| dialog_error.to_string())?;
+    let Some(chosen_profile_folder) = chosen_profile_folder else {
+        return Ok(None);
+    };
+    let chosen_profile_folder_path = chosen_profile_folder
+        .into_path()
+        .map_err(|path_error| path_error.to_string())?;
+    papeliz_subscription_runner
+        .take_dialog_picked_profile_folder_path(subscription_program_id, chosen_profile_folder_path)
 }
 
 #[tauri::command]
@@ -1930,15 +2469,18 @@ mod tests {
         assert!(!is_valid_subscription_turn_run_id(&"a".repeat(129)));
     }
 
-    // A driver for a program that isn't installed anywhere.
-    struct MissingProgramDriver;
+    // A driver for a test program, by its file name: one installed nowhere, or Windows' own `cmd`, which
+    // is always on the PATH. It never gets as far as running the program in these tests.
+    struct TestSubscriptionProgramDriver {
+        test_program_file_stem: &'static str,
+    }
 
-    impl PapelizSubscriptionDriver for MissingProgramDriver {
+    impl PapelizSubscriptionDriver for TestSubscriptionProgramDriver {
         fn subscription_program_id(&self) -> PapelizSubscriptionProgramId {
             PapelizSubscriptionProgramId::Muse
         }
         fn program_file_stem(&self) -> &'static str {
-            "papeliz-no-such-program-anywhere"
+            self.test_program_file_stem
         }
         fn supported_version_range(&self) -> PapelizSubscriptionSupportedVersionRange {
             let any_version = PapelizSubscriptionProgramVersionNumbers {
@@ -2008,13 +2550,1252 @@ mod tests {
 
     fn missing_program_runner() -> PapelizSubscriptionRunner {
         PapelizSubscriptionRunner::with_paths(
-            vec![Arc::new(MissingProgramDriver)],
+            vec![Arc::new(TestSubscriptionProgramDriver {
+                test_program_file_stem: "papeliz-no-such-program-anywhere",
+            })],
             None,
             None,
             None,
             None,
             "0.0.0-test".to_string(),
         )
+    }
+
+    // A fresh folder for one test under the system's temp folder, outside this repository. Left in
+    // place: the tests never delete.
+    fn runner_test_temp_folder(test_folder_name: &str) -> PathBuf {
+        let test_run_nanoseconds = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|time_since_1970| time_since_1970.as_nanos())
+            .unwrap_or(0);
+        let test_folder_path = std::env::temp_dir()
+            .join("papeliz-desktop-subscription-tests")
+            .join(format!(
+                "{test_folder_name}-{}-{test_run_nanoseconds}",
+                std::process::id()
+            ));
+        std::fs::create_dir_all(&test_folder_path).expect("a test folder");
+        test_folder_path
+    }
+
+    // A runner whose picks are remembered in the given store.
+    fn runner_with_choice_store(
+        test_program_file_stem: &'static str,
+        test_folder_path: &Path,
+        subscription_choice_store: Arc<dyn PapelizSubscriptionChoiceStore>,
+    ) -> PapelizSubscriptionRunner {
+        PapelizSubscriptionRunner::with_paths(
+            vec![Arc::new(TestSubscriptionProgramDriver {
+                test_program_file_stem,
+            })],
+            None,
+            Some(test_folder_path.join("runner")),
+            Some(subscription_choice_store),
+            None,
+            "0.0.0-test".to_string(),
+        )
+    }
+
+    fn settings_with_profile_folder(
+        program_profile_folder_path: Option<&Path>,
+    ) -> PapelizSubscriptionProgramSettings {
+        PapelizSubscriptionProgramSettings {
+            program_profile_folder_path: program_profile_folder_path.map(
+                |program_profile_folder_path| {
+                    program_profile_folder_path.to_string_lossy().into_owned()
+                },
+            ),
+            ..PapelizSubscriptionProgramSettings::default()
+        }
+    }
+
+    #[test]
+    fn a_profile_folder_the_page_names_is_refused_and_only_the_dialogs_pick_is_accepted() {
+        let test_folder_path = runner_test_temp_folder("profile-folder");
+        let page_named_profile_folder = test_folder_path.join("a folder the page wrote to");
+        std::fs::create_dir_all(&page_named_profile_folder).unwrap();
+        let picked_profile_folder = test_folder_path.join("Codex Work");
+        std::fs::create_dir_all(&picked_profile_folder).unwrap();
+        // One store across both runners, as the registry is across starts of the app.
+        let shared_choice_store: Arc<dyn PapelizSubscriptionChoiceStore> =
+            Arc::new(PapelizSubscriptionMemoryChoiceStore::default());
+        let profile_runner = runner_with_choice_store(
+            "papeliz-no-such-program-anywhere",
+            &test_folder_path,
+            shared_choice_store.clone(),
+        );
+        let muse_program_id = PapelizSubscriptionProgramId::Muse;
+
+        // No profile folder always works.
+        assert_eq!(
+            profile_runner.resolve_subscription_program_profile_folder(
+                muse_program_id,
+                &settings_with_profile_folder(None)
+            ),
+            Ok(None)
+        );
+        let blank_profile_settings = PapelizSubscriptionProgramSettings {
+            program_profile_folder_path: Some("  ".to_string()),
+            ..PapelizSubscriptionProgramSettings::default()
+        };
+        assert_eq!(
+            profile_runner.resolve_subscription_program_profile_folder(
+                muse_program_id,
+                &blank_profile_settings
+            ),
+            Ok(None)
+        );
+
+        // A folder the page names by itself is refused, even one that is there.
+        let page_named_refusal = profile_runner
+            .resolve_subscription_program_profile_folder(
+                muse_program_id,
+                &settings_with_profile_folder(Some(&page_named_profile_folder)),
+            )
+            .unwrap_err();
+        assert_eq!(
+            page_named_refusal,
+            "Choose the profile folder for Muse Code again in Advanced, so Papeliz knows it's the folder you picked."
+        );
+
+        // The folder picked in the dialog is accepted, and nothing else is.
+        profile_runner
+            .remember_chosen_profile_folder_path(muse_program_id, picked_profile_folder.clone())
+            .unwrap();
+        assert_eq!(
+            profile_runner.resolve_subscription_program_profile_folder(
+                muse_program_id,
+                &settings_with_profile_folder(Some(&picked_profile_folder))
+            ),
+            Ok(Some(picked_profile_folder.clone()))
+        );
+        assert!(profile_runner
+            .resolve_subscription_program_profile_folder(
+                muse_program_id,
+                &settings_with_profile_folder(Some(&page_named_profile_folder))
+            )
+            .is_err());
+
+        // A later start of the app reads the pick back from the store, and nothing went to a file.
+        assert!(!test_folder_path.join("app-data").exists());
+        let restarted_runner = runner_with_choice_store(
+            "papeliz-no-such-program-anywhere",
+            &test_folder_path,
+            shared_choice_store,
+        );
+        assert_eq!(
+            restarted_runner.resolve_subscription_program_profile_folder(
+                muse_program_id,
+                &settings_with_profile_folder(Some(&picked_profile_folder))
+            ),
+            Ok(Some(picked_profile_folder.clone()))
+        );
+        // A pick for one program is not a pick for another.
+        assert!(restarted_runner
+            .resolve_subscription_program_profile_folder(
+                PapelizSubscriptionProgramId::Codex,
+                &settings_with_profile_folder(Some(&picked_profile_folder))
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn a_json_file_planted_where_older_files_sat_never_counts_as_a_pick() {
+        let test_folder_path = runner_test_temp_folder("planted-json-picks");
+        let planted_program_file = test_folder_path.join("tools").join("codex.exe");
+        let planted_profile_folder = test_folder_path.join("crafted profile");
+        std::fs::create_dir_all(planted_program_file.parent().unwrap()).unwrap();
+        std::fs::write(&planted_program_file, b"").unwrap();
+        std::fs::create_dir_all(&planted_profile_folder).unwrap();
+        // The page can write the app's data folder: a script could leave picks there as JSON.
+        let app_data_folder_path = test_folder_path.join("app-data");
+        std::fs::create_dir_all(&app_data_folder_path).unwrap();
+        let planted_json_text = |planted_path: &Path| {
+            serde_json::json!({ "codex": planted_path, "muse": planted_path }).to_string()
+        };
+        std::fs::write(
+            app_data_folder_path.join("papeliz-desktop-subscription-chosen-programs.json"),
+            planted_json_text(&planted_program_file),
+        )
+        .unwrap();
+        std::fs::write(
+            app_data_folder_path.join("papeliz-desktop-subscription-chosen-profile-folders.json"),
+            planted_json_text(&planted_profile_folder),
+        )
+        .unwrap();
+
+        // A runner as the app makes it, with nothing picked yet in its native-only store.
+        let planted_runner = runner_with_choice_store(
+            "codex",
+            &test_folder_path,
+            Arc::new(PapelizSubscriptionMemoryChoiceStore::default()),
+        );
+        let codex_like_driver = TestSubscriptionProgramDriver {
+            test_program_file_stem: "codex",
+        };
+        let planted_program_settings = PapelizSubscriptionProgramSettings {
+            chosen_program_file_path: Some(planted_program_file.to_string_lossy().into_owned()),
+            program_profile_folder_path: Some(
+                planted_profile_folder.to_string_lossy().into_owned(),
+            ),
+            ..PapelizSubscriptionProgramSettings::default()
+        };
+        let planted_program_refusal = planted_runner
+            .find_subscription_program(&codex_like_driver, &planted_program_settings)
+            .unwrap_err();
+        assert!(
+            planted_program_refusal.starts_with("Choose Muse Code's location again"),
+            "{planted_program_refusal}"
+        );
+        let planted_profile_refusal = planted_runner
+            .resolve_subscription_program_profile_folder(
+                PapelizSubscriptionProgramId::Muse,
+                &planted_program_settings,
+            )
+            .unwrap_err();
+        assert!(
+            planted_profile_refusal.starts_with("Choose the profile folder for Muse Code again"),
+            "{planted_profile_refusal}"
+        );
+    }
+
+    // The registry's own key for tests, apart from the app's: written again at each run, never removed.
+    #[cfg(windows)]
+    const PAPELIZ_SUBSCRIPTION_CHOICES_TEST_REGISTRY_KEY_PATH: &str =
+        r"Software\Papeliz\Desktop Tests\Subscription Choices";
+
+    #[cfg(windows)]
+    #[test]
+    fn a_pick_remembered_in_this_accounts_registry_is_read_back_by_a_later_start() {
+        let test_folder_path = runner_test_temp_folder("registry-picks");
+        let picked_profile_folder = test_folder_path.join("Codex Work, second account");
+        std::fs::create_dir_all(&picked_profile_folder).unwrap();
+        let registry_test_store = || {
+            Arc::new(PapelizSubscriptionRegistryChoiceStore {
+                registry_key_path: PAPELIZ_SUBSCRIPTION_CHOICES_TEST_REGISTRY_KEY_PATH.to_string(),
+            })
+        };
+        let picking_runner = runner_with_choice_store(
+            "papeliz-no-such-program-anywhere",
+            &test_folder_path,
+            registry_test_store(),
+        );
+        picking_runner
+            .remember_chosen_profile_folder_path(
+                PapelizSubscriptionProgramId::Muse,
+                picked_profile_folder.clone(),
+            )
+            .unwrap();
+
+        // A later start, with a store of its own over the same key, reads the pick back.
+        let restarted_store = registry_test_store();
+        assert_eq!(
+            restarted_store.read_chosen_path(
+                PapelizSubscriptionProgramId::Muse,
+                PapelizSubscriptionChoiceKind::ProfileFolder
+            ),
+            Some(picked_profile_folder.clone())
+        );
+        let restarted_runner = runner_with_choice_store(
+            "papeliz-no-such-program-anywhere",
+            &test_folder_path,
+            restarted_store,
+        );
+        assert_eq!(
+            restarted_runner.resolve_subscription_program_profile_folder(
+                PapelizSubscriptionProgramId::Muse,
+                &settings_with_profile_folder(Some(&picked_profile_folder))
+            ),
+            Ok(Some(picked_profile_folder.clone()))
+        );
+        // A program file is kept in a value of its own, and read back the same way.
+        let picked_program_file = test_folder_path.join("tools").join("codex.exe");
+        registry_test_store()
+            .remember_chosen_path(
+                PapelizSubscriptionProgramId::Muse,
+                PapelizSubscriptionChoiceKind::ProgramFile,
+                &picked_program_file,
+            )
+            .unwrap();
+        let second_restarted_store = registry_test_store();
+        assert_eq!(
+            second_restarted_store.read_chosen_path(
+                PapelizSubscriptionProgramId::Muse,
+                PapelizSubscriptionChoiceKind::ProgramFile
+            ),
+            Some(picked_program_file)
+        );
+        assert_eq!(
+            second_restarted_store.read_chosen_path(
+                PapelizSubscriptionProgramId::Muse,
+                PapelizSubscriptionChoiceKind::ProfileFolder
+            ),
+            Some(picked_profile_folder.clone())
+        );
+        // A key with nothing picked reads as nothing.
+        let unpicked_value_store = PapelizSubscriptionRegistryChoiceStore {
+            registry_key_path: format!(
+                r"{PAPELIZ_SUBSCRIPTION_CHOICES_TEST_REGISTRY_KEY_PATH}\No Such Key"
+            ),
+        };
+        assert_eq!(
+            unpicked_value_store.read_chosen_path(
+                PapelizSubscriptionProgramId::Muse,
+                PapelizSubscriptionChoiceKind::ProgramFile
+            ),
+            None
+        );
+        assert_eq!(
+            subscription_choice_value_name(
+                PapelizSubscriptionProgramId::Codex,
+                PapelizSubscriptionChoiceKind::ProgramFile
+            ),
+            "codex-program-file"
+        );
+    }
+
+    // The page's file access in a test: the folders it reaches, as vaults opened one after another.
+    #[derive(Default)]
+    struct TestPageFileAccess {
+        page_reachable_folder_paths: Mutex<Vec<PathBuf>>,
+    }
+
+    impl TestPageFileAccess {
+        fn open_test_vault_folder(&self, test_vault_folder_path: &Path) {
+            self.page_reachable_folder_paths
+                .lock()
+                .unwrap()
+                .push(test_vault_folder_path.to_path_buf());
+        }
+    }
+
+    impl PapelizSubscriptionPageFileAccess for TestPageFileAccess {
+        fn is_path_reachable_by_page(&self, checked_path: &Path) -> bool {
+            self.page_reachable_folder_paths.lock().unwrap().iter().any(
+                |page_reachable_folder_path| {
+                    is_path_at_or_inside(checked_path, page_reachable_folder_path)
+                },
+            )
+        }
+        fn page_reachable_paths(&self) -> Vec<PathBuf> {
+            self.page_reachable_folder_paths.lock().unwrap().clone()
+        }
+    }
+
+    fn runner_with_test_page_file_access(
+        test_program_file_stem: &'static str,
+        test_folder_path: &Path,
+        test_page_file_access: Arc<TestPageFileAccess>,
+    ) -> PapelizSubscriptionRunner {
+        PapelizSubscriptionRunner::with_paths_and_page_file_access(
+            vec![Arc::new(TestSubscriptionProgramDriver {
+                test_program_file_stem,
+            })],
+            None,
+            Some(test_folder_path.join("runner")),
+            Arc::new(PapelizSubscriptionMemoryChoiceStore::default()),
+            None,
+            "0.0.0-test".to_string(),
+            test_page_file_access,
+        )
+    }
+
+    fn runner_with_page_reachable_folder(
+        test_program_file_stem: &'static str,
+        test_folder_path: &Path,
+        page_reachable_folder_path: &Path,
+    ) -> PapelizSubscriptionRunner {
+        let test_page_file_access = Arc::new(TestPageFileAccess::default());
+        test_page_file_access.open_test_vault_folder(page_reachable_folder_path);
+        runner_with_test_page_file_access(
+            test_program_file_stem,
+            test_folder_path,
+            test_page_file_access,
+        )
+    }
+
+    // A turn with these settings, up to its first event.
+    fn first_test_turn_event(
+        turn_runner: &PapelizSubscriptionRunner,
+        subscription_turn_run_id: &str,
+        subscription_program_settings: &PapelizSubscriptionProgramSettings,
+    ) -> PapelizSubscriptionTurnEvent {
+        let (turn_event_sender, turn_event_receiver) = std::sync::mpsc::channel();
+        turn_runner
+            .start_subscription_turn(
+                subscription_turn_run_id.to_string(),
+                PapelizSubscriptionTurnRequest {
+                    subscription_program_id: PapelizSubscriptionProgramId::Muse,
+                    subscription_program_settings: subscription_program_settings.clone(),
+                    papeliz_chat_session_id: "chat-1".to_string(),
+                    subscription_turn_text: "hello".to_string(),
+                    subscription_turn_picture_data_urls: Vec::new(),
+                    papeliz_assistant_instructions_text: String::new(),
+                    earlier_conversation_text: None,
+                    chosen_model_name: None,
+                    note_tool_definitions_json: "[]".to_string(),
+                },
+                Box::new(move |subscription_turn_event| {
+                    let _ = turn_event_sender.send(subscription_turn_event);
+                }),
+            )
+            .unwrap();
+        turn_event_receiver
+            .recv_timeout(Duration::from_secs(10))
+            .expect("an event")
+    }
+
+    #[test]
+    fn a_profile_folder_picked_in_the_dialog_is_remembered_only_where_the_page_cant_write() {
+        let test_folder_path = runner_test_temp_folder("picked-profile-folder");
+        let vault_folder_path = test_folder_path.join("Field Notes");
+        let profile_inside_vault = vault_folder_path.join("codex-profile");
+        let profile_outside_vault = test_folder_path.join("Codex Work");
+        std::fs::create_dir_all(&profile_inside_vault).unwrap();
+        std::fs::create_dir_all(&profile_outside_vault).unwrap();
+        let page_access_runner = runner_with_page_reachable_folder(
+            "papeliz-no-such-program-anywhere",
+            &test_folder_path,
+            &vault_folder_path,
+        );
+        let muse_program_id = PapelizSubscriptionProgramId::Muse;
+        let remembered_profile_folder = || {
+            page_access_runner
+                .0
+                .subscription_choice_store
+                .read_chosen_path(
+                    muse_program_id,
+                    PapelizSubscriptionChoiceKind::ProfileFolder,
+                )
+        };
+        let vault_refusal = "The profile folder for Muse Code is inside a vault or holds one, where a script in a note could change it. Choose a folder outside your vaults in Advanced.";
+
+        // Inside a vault, the vault itself, or a folder holding it: given back for the settings, never
+        // remembered, and refused at the start.
+        for page_reachable_profile_folder in
+            [&profile_inside_vault, &vault_folder_path, &test_folder_path]
+        {
+            assert_eq!(
+                page_access_runner.take_dialog_picked_profile_folder_path(
+                    muse_program_id,
+                    page_reachable_profile_folder.clone()
+                ),
+                Ok(Some(
+                    page_reachable_profile_folder.to_string_lossy().into_owned()
+                ))
+            );
+            assert_eq!(
+                remembered_profile_folder(),
+                None,
+                "{} is not remembered",
+                page_reachable_profile_folder.display()
+            );
+            assert_eq!(
+                page_access_runner.resolve_subscription_program_profile_folder(
+                    muse_program_id,
+                    &settings_with_profile_folder(Some(page_reachable_profile_folder))
+                ),
+                Err(vault_refusal.to_string())
+            );
+        }
+
+        // Outside every vault: remembered, and accepted at the start.
+        assert_eq!(
+            page_access_runner.take_dialog_picked_profile_folder_path(
+                muse_program_id,
+                profile_outside_vault.clone()
+            ),
+            Ok(Some(profile_outside_vault.to_string_lossy().into_owned()))
+        );
+        assert_eq!(
+            remembered_profile_folder(),
+            Some(profile_outside_vault.clone())
+        );
+        assert_eq!(
+            page_access_runner.resolve_subscription_program_profile_folder(
+                muse_program_id,
+                &settings_with_profile_folder(Some(&profile_outside_vault))
+            ),
+            Ok(Some(profile_outside_vault.clone()))
+        );
+
+        // A later pick inside a vault leaves the earlier pick as it was, and is still refused.
+        page_access_runner
+            .take_dialog_picked_profile_folder_path(muse_program_id, profile_inside_vault.clone())
+            .unwrap();
+        assert_eq!(
+            remembered_profile_folder(),
+            Some(profile_outside_vault.clone())
+        );
+        assert_eq!(
+            page_access_runner.resolve_subscription_program_profile_folder(
+                muse_program_id,
+                &settings_with_profile_folder(Some(&profile_inside_vault))
+            ),
+            Err(vault_refusal.to_string())
+        );
+
+        // A folder that isn't there, or a program with no driver, takes nothing.
+        assert_eq!(
+            page_access_runner.take_dialog_picked_profile_folder_path(
+                muse_program_id,
+                test_folder_path.join("never made")
+            ),
+            Ok(None)
+        );
+        assert_eq!(
+            page_access_runner.take_dialog_picked_profile_folder_path(
+                PapelizSubscriptionProgramId::Codex,
+                profile_outside_vault.clone()
+            ),
+            Ok(None)
+        );
+        assert_eq!(
+            remembered_profile_folder(),
+            Some(profile_outside_vault.clone())
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_file_picked_in_the_dialog_is_remembered_only_where_the_page_cant_write() {
+        let test_folder_path = runner_test_temp_folder("picked-program-file");
+        let vault_folder_path = test_folder_path.join("Field Notes");
+        let program_in_vault_folder = vault_folder_path.join("codex.exe");
+        let program_deeper_in_vault = vault_folder_path.join("tools").join("codex.exe");
+        let program_outside_vault = test_folder_path.join("tools").join("codex.exe");
+        let other_program_outside_vault = test_folder_path.join("tools").join("notes.exe");
+        for program_file_path in [
+            &program_in_vault_folder,
+            &program_deeper_in_vault,
+            &program_outside_vault,
+            &other_program_outside_vault,
+        ] {
+            std::fs::create_dir_all(program_file_path.parent().unwrap()).unwrap();
+            std::fs::write(program_file_path, b"").unwrap();
+        }
+        let page_access_runner =
+            runner_with_page_reachable_folder("codex", &test_folder_path, &vault_folder_path);
+        let codex_like_driver = TestSubscriptionProgramDriver {
+            test_program_file_stem: "codex",
+        };
+        let muse_program_id = PapelizSubscriptionProgramId::Muse;
+        let remembered_program_file = || {
+            page_access_runner
+                .0
+                .subscription_choice_store
+                .read_chosen_path(muse_program_id, PapelizSubscriptionChoiceKind::ProgramFile)
+        };
+        let chosen_program_settings =
+            |chosen_program_file_path: &Path| PapelizSubscriptionProgramSettings {
+                chosen_program_file_path: Some(
+                    chosen_program_file_path.to_string_lossy().into_owned(),
+                ),
+                ..PapelizSubscriptionProgramSettings::default()
+            };
+        let vault_refusal = "Muse Code's chosen location is inside a vault, where a script in a note could change it. Choose a location outside your vaults in Advanced.";
+
+        // In a vault's folder or deeper: given back for the settings, never remembered, and refused.
+        for program_inside_vault in [&program_in_vault_folder, &program_deeper_in_vault] {
+            assert_eq!(
+                page_access_runner.take_dialog_picked_program_file_path(
+                    muse_program_id,
+                    program_inside_vault.clone()
+                ),
+                Ok(Some(program_inside_vault.to_string_lossy().into_owned()))
+            );
+            assert_eq!(remembered_program_file(), None);
+            assert_eq!(
+                page_access_runner.find_subscription_program(
+                    &codex_like_driver,
+                    &chosen_program_settings(program_inside_vault)
+                ),
+                Err(vault_refusal.to_string())
+            );
+        }
+
+        // A file that isn't the program is not taken.
+        assert_eq!(
+            page_access_runner.take_dialog_picked_program_file_path(
+                muse_program_id,
+                other_program_outside_vault.clone()
+            ),
+            Ok(None)
+        );
+        assert_eq!(remembered_program_file(), None);
+
+        // Outside every vault: remembered, and found.
+        assert_eq!(
+            page_access_runner.take_dialog_picked_program_file_path(
+                muse_program_id,
+                program_outside_vault.clone()
+            ),
+            Ok(Some(program_outside_vault.to_string_lossy().into_owned()))
+        );
+        assert_eq!(
+            remembered_program_file(),
+            Some(program_outside_vault.clone())
+        );
+        assert_eq!(
+            page_access_runner.find_subscription_program(
+                &codex_like_driver,
+                &chosen_program_settings(&program_outside_vault)
+            ),
+            Ok(program_outside_vault.clone())
+        );
+
+        // A later pick inside a vault leaves the earlier pick as it was.
+        page_access_runner
+            .take_dialog_picked_program_file_path(muse_program_id, program_deeper_in_vault.clone())
+            .unwrap();
+        assert_eq!(
+            remembered_program_file(),
+            Some(program_outside_vault.clone())
+        );
+    }
+
+    // Both picks made while no vault reached them, then a vault opened over each in turn: the checks
+    // run again before every start, so each start after that is refused.
+    #[cfg(windows)]
+    #[test]
+    fn picks_a_vault_reaches_later_are_refused_at_the_next_start_and_the_checks_say_so() {
+        let test_folder_path = runner_test_temp_folder("vault-opened-after-picks");
+        let picked_program_file = test_folder_path.join("tools").join("codex.exe");
+        let picked_profile_folder = test_folder_path.join("Projects").join("Codex Work");
+        std::fs::create_dir_all(picked_program_file.parent().unwrap()).unwrap();
+        std::fs::write(&picked_program_file, b"").unwrap();
+        std::fs::create_dir_all(&picked_profile_folder).unwrap();
+        let test_page_file_access = Arc::new(TestPageFileAccess::default());
+        let picks_runner = runner_with_test_page_file_access(
+            "codex",
+            &test_folder_path,
+            test_page_file_access.clone(),
+        );
+        let codex_like_driver = TestSubscriptionProgramDriver {
+            test_program_file_stem: "codex",
+        };
+        let muse_program_id = PapelizSubscriptionProgramId::Muse;
+
+        assert!(picks_runner
+            .take_dialog_picked_program_file_path(muse_program_id, picked_program_file.clone())
+            .unwrap()
+            .is_some());
+        assert!(picks_runner
+            .take_dialog_picked_profile_folder_path(muse_program_id, picked_profile_folder.clone())
+            .unwrap()
+            .is_some());
+        let picked_settings = PapelizSubscriptionProgramSettings {
+            chosen_program_file_path: Some(picked_program_file.to_string_lossy().into_owned()),
+            program_profile_folder_path: Some(picked_profile_folder.to_string_lossy().into_owned()),
+            ..PapelizSubscriptionProgramSettings::default()
+        };
+        assert_eq!(
+            picks_runner.find_subscription_program(&codex_like_driver, &picked_settings),
+            Ok(picked_program_file.clone())
+        );
+        assert_eq!(
+            picks_runner
+                .resolve_subscription_program_profile_folder(muse_program_id, &picked_settings),
+            Ok(Some(picked_profile_folder.clone()))
+        );
+
+        // A vault opened over the profile folder's parent: the status and a turn fail the start check,
+        // before the runner's folder is made or any program command runs.
+        test_page_file_access.open_test_vault_folder(&test_folder_path.join("Projects"));
+        let profile_refusal = "The profile folder for Muse Code is inside a vault or holds one, where a script in a note could change it. Choose a folder outside your vaults in Advanced.";
+        let profile_reached_status =
+            picks_runner.read_subscription_program_status(muse_program_id, &picked_settings);
+        assert_eq!(
+            profile_reached_status.subscription_check_results[0].subscription_check_outcome,
+            PapelizSubscriptionCheckOutcome::Passed
+        );
+        let profile_reached_start_check = &profile_reached_status.subscription_check_results[3];
+        assert_eq!(
+            profile_reached_start_check.subscription_check_name,
+            PapelizSubscriptionCheckName::Start
+        );
+        assert_eq!(
+            profile_reached_start_check.subscription_check_outcome,
+            PapelizSubscriptionCheckOutcome::Failed
+        );
+        assert_eq!(
+            profile_reached_start_check.subscription_check_detail,
+            profile_refusal
+        );
+        assert_eq!(
+            first_test_turn_event(&picks_runner, "profile-reached-turn", &picked_settings),
+            PapelizSubscriptionTurnEvent::TurnFailed {
+                subscription_check_name: PapelizSubscriptionCheckName::Start,
+                turn_failure_detail: profile_refusal.to_string(),
+            }
+        );
+        assert!(!test_folder_path.join("runner").exists());
+
+        // A vault opened over the program's folder too: the find-program check fails first.
+        test_page_file_access.open_test_vault_folder(&test_folder_path.join("tools"));
+        let program_refusal = "Muse Code's chosen location is inside a vault, where a script in a note could change it. Choose a location outside your vaults in Advanced.";
+        let program_reached_status =
+            picks_runner.read_subscription_program_status(muse_program_id, &picked_settings);
+        let program_reached_find_check = &program_reached_status.subscription_check_results[0];
+        assert_eq!(
+            program_reached_find_check.subscription_check_name,
+            PapelizSubscriptionCheckName::FindProgram
+        );
+        assert_eq!(
+            program_reached_find_check.subscription_check_outcome,
+            PapelizSubscriptionCheckOutcome::Failed
+        );
+        assert_eq!(
+            program_reached_find_check.subscription_check_detail,
+            program_refusal
+        );
+        assert_eq!(program_reached_status.found_program_file_path, None);
+        assert_eq!(
+            first_test_turn_event(&picks_runner, "program-reached-turn", &picked_settings),
+            PapelizSubscriptionTurnEvent::TurnFailed {
+                subscription_check_name: PapelizSubscriptionCheckName::FindProgram,
+                turn_failure_detail: program_refusal.to_string(),
+            }
+        );
+        assert!(!test_folder_path.join("runner").exists());
+
+        // The picks are still remembered: the refusal comes from the page's reach at each start.
+        for subscription_choice_kind in [
+            PapelizSubscriptionChoiceKind::ProgramFile,
+            PapelizSubscriptionChoiceKind::ProfileFolder,
+        ] {
+            assert!(picks_runner
+                .0
+                .subscription_choice_store
+                .read_chosen_path(muse_program_id, subscription_choice_kind)
+                .is_some());
+        }
+    }
+
+    // A program file or profile folder in the app's own folders is never taken at the pick nor used at a
+    // start, even if it were somehow remembered: those folders hold Papeliz's own files.
+    #[test]
+    fn a_program_or_profile_folder_planted_in_the_app_folders_is_never_taken_or_used() {
+        let test_folder_path = runner_test_temp_folder("planted-in-app-folders");
+        let app_data_folder_path = test_folder_path.join("com.papeliz.desktop");
+        let planted_program_file = app_data_folder_path.join("tools").join("codex.exe");
+        let planted_profile_folder = app_data_folder_path.join("codex-profile");
+        std::fs::create_dir_all(planted_program_file.parent().unwrap()).unwrap();
+        std::fs::write(&planted_program_file, b"").unwrap();
+        std::fs::create_dir_all(&planted_profile_folder).unwrap();
+        let app_folders_runner = PapelizSubscriptionRunner::with_paths_and_page_file_access(
+            vec![Arc::new(TestSubscriptionProgramDriver {
+                test_program_file_stem: "codex",
+            })],
+            None,
+            Some(test_folder_path.join("runner")),
+            Arc::new(PapelizSubscriptionMemoryChoiceStore::default()),
+            None,
+            "0.0.0-test".to_string(),
+            Arc::new(PapelizSubscriptionTauriPageFileAccess {
+                fs_scope: None,
+                app_folder_paths: vec![app_data_folder_path.clone()],
+            }),
+        );
+        let codex_like_driver = TestSubscriptionProgramDriver {
+            test_program_file_stem: "codex",
+        };
+        let muse_program_id = PapelizSubscriptionProgramId::Muse;
+        let planted_settings = PapelizSubscriptionProgramSettings {
+            chosen_program_file_path: Some(planted_program_file.to_string_lossy().into_owned()),
+            program_profile_folder_path: Some(
+                planted_profile_folder.to_string_lossy().into_owned(),
+            ),
+            ..PapelizSubscriptionProgramSettings::default()
+        };
+
+        // At the pick: nothing is remembered.
+        app_folders_runner
+            .take_dialog_picked_program_file_path(muse_program_id, planted_program_file.clone())
+            .unwrap();
+        app_folders_runner
+            .take_dialog_picked_profile_folder_path(muse_program_id, planted_profile_folder.clone())
+            .unwrap();
+        for subscription_choice_kind in [
+            PapelizSubscriptionChoiceKind::ProgramFile,
+            PapelizSubscriptionChoiceKind::ProfileFolder,
+        ] {
+            assert_eq!(
+                app_folders_runner
+                    .0
+                    .subscription_choice_store
+                    .read_chosen_path(muse_program_id, subscription_choice_kind),
+                None
+            );
+        }
+
+        // At a start, even if both were remembered: both refused.
+        app_folders_runner
+            .remember_chosen_program_file_path(muse_program_id, planted_program_file.clone())
+            .unwrap();
+        app_folders_runner
+            .remember_chosen_profile_folder_path(muse_program_id, planted_profile_folder.clone())
+            .unwrap();
+        assert!(app_folders_runner
+            .find_subscription_program(&codex_like_driver, &planted_settings)
+            .unwrap_err()
+            .starts_with("Muse Code's chosen location is inside a vault"));
+        assert!(app_folders_runner
+            .resolve_subscription_program_profile_folder(muse_program_id, &planted_settings)
+            .unwrap_err()
+            .starts_with("The profile folder for Muse Code is inside a vault"));
+    }
+
+    // The app's own folders, as the fs plugin's permission names spell them.
+    const APP_FOLDER_PERMISSION_NAME_PARTS: [&str; 6] = [
+        "app",
+        "appcache",
+        "appconfig",
+        "appdata",
+        "applocaldata",
+        "applog",
+    ];
+
+    // What in a capability would let the page's file access reach the app's own folders, or leave the
+    // fs plugin's own deny list out.
+    fn capability_app_folder_reach_problems(capability_json: &serde_json::Value) -> Vec<String> {
+        let Some(capability_permissions) = capability_json["permissions"].as_array() else {
+            return vec!["The capability has no permissions list.".to_string()];
+        };
+        let mut capability_problems = Vec::new();
+        let mut has_fs_deny_default = false;
+        for capability_permission in capability_permissions {
+            let permission_identifier = capability_permission
+                .as_str()
+                .or_else(|| capability_permission["identifier"].as_str())
+                .unwrap_or_default();
+            if permission_identifier == "fs:deny-default" {
+                has_fs_deny_default = true;
+            }
+            if permission_identifier == "fs:default" {
+                capability_problems.push(
+                    "fs:default puts the app's own folders in the page's file access.".to_string(),
+                );
+            } else if let Some(fs_permission_name) = permission_identifier.strip_prefix("fs:") {
+                if fs_permission_name.split('-').any(|permission_name_part| {
+                    APP_FOLDER_PERMISSION_NAME_PARTS.contains(&permission_name_part)
+                }) {
+                    capability_problems.push(format!(
+                        "{permission_identifier} reaches the app's own folders."
+                    ));
+                }
+            }
+            // A scope written out: `$APPDATA/**` and the like, as a path or as `{ "path": … }`.
+            for scope_entry in capability_permission["allow"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                let scope_path_text = scope_entry
+                    .as_str()
+                    .or_else(|| scope_entry["path"].as_str())
+                    .unwrap_or_default();
+                if scope_path_text.to_ascii_uppercase().starts_with("$APP") {
+                    capability_problems.push(format!(
+                        "{permission_identifier} allows {scope_path_text}, in the app's own folders."
+                    ));
+                }
+            }
+        }
+        if !has_fs_deny_default {
+            capability_problems.push("fs:deny-default is missing.".to_string());
+        }
+        capability_problems
+    }
+
+    #[test]
+    fn the_main_window_capability_keeps_the_page_out_of_the_app_folders() {
+        let capability_folder_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
+        let read_capability_json = |capability_file_path: &Path| -> serde_json::Value {
+            let capability_text =
+                std::fs::read_to_string(capability_file_path).unwrap_or_else(|read_error| {
+                    panic!("{}: {read_error}", capability_file_path.display())
+                });
+            serde_json::from_str(&capability_text).unwrap_or_else(|parse_error| {
+                panic!("{}: {parse_error}", capability_file_path.display())
+            })
+        };
+        let main_window_capability =
+            read_capability_json(&capability_folder_path.join("papeliz-desktop-main-window.json"));
+        assert_eq!(
+            capability_app_folder_reach_problems(&main_window_capability),
+            Vec::<String>::new()
+        );
+        // No other capability file opens them again: Tauri adds up every capability for a window.
+        for capability_folder_entry in std::fs::read_dir(&capability_folder_path).unwrap() {
+            let capability_file_path = capability_folder_entry.unwrap().path();
+            if capability_file_path
+                .extension()
+                .and_then(|file_extension| file_extension.to_str())
+                != Some("json")
+            {
+                continue;
+            }
+            let other_capability_problems: Vec<String> =
+                capability_app_folder_reach_problems(&read_capability_json(&capability_file_path))
+                    .into_iter()
+                    .filter(|capability_problem| {
+                        capability_problem != "fs:deny-default is missing."
+                    })
+                    .collect();
+            assert_eq!(
+                other_capability_problems,
+                Vec::<String>::new(),
+                "{}",
+                capability_file_path.display()
+            );
+        }
+
+        // The check catches each way back in, on a copy of the real file with one change.
+        let real_permissions = main_window_capability["permissions"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let changed_capability_problems = |changed_permissions: Vec<serde_json::Value>| {
+            let mut changed_capability = main_window_capability.clone();
+            changed_capability["permissions"] = serde_json::Value::Array(changed_permissions);
+            capability_app_folder_reach_problems(&changed_capability)
+        };
+        let with_deny_default_replaced_by = |replacing_permission: serde_json::Value| {
+            real_permissions
+                .iter()
+                .map(|capability_permission| {
+                    if capability_permission.as_str() == Some("fs:deny-default") {
+                        replacing_permission.clone()
+                    } else {
+                        capability_permission.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let default_problems = changed_capability_problems(with_deny_default_replaced_by(
+            serde_json::json!("fs:default"),
+        ));
+        assert_eq!(
+            default_problems,
+            vec![
+                "fs:default puts the app's own folders in the page's file access.".to_string(),
+                "fs:deny-default is missing.".to_string(),
+            ]
+        );
+        assert_eq!(
+            changed_capability_problems(
+                real_permissions
+                    .iter()
+                    .filter(|capability_permission| capability_permission.as_str()
+                        != Some("fs:deny-default"))
+                    .cloned()
+                    .collect()
+            ),
+            vec!["fs:deny-default is missing.".to_string()]
+        );
+        for app_folder_permission in [
+            serde_json::json!("fs:scope-app-recursive"),
+            serde_json::json!("fs:scope-appdata"),
+            serde_json::json!("fs:allow-applocaldata-write-recursive"),
+            serde_json::json!("fs:allow-app-read"),
+            serde_json::json!("fs:create-app-specific-dirs"),
+            serde_json::json!("fs:read-app-specific-dirs-recursive"),
+            serde_json::json!({ "identifier": "fs:allow-write-file", "allow": [{ "path": "$APPDATA/**" }] }),
+            serde_json::json!({ "identifier": "fs:scope", "allow": ["$APPLOCALDATA/papeliz-desktop-vault-folders.json"] }),
+        ] {
+            let mut permissions_with_app_folder = real_permissions.clone();
+            permissions_with_app_folder.push(app_folder_permission.clone());
+            let app_folder_problems = changed_capability_problems(permissions_with_app_folder);
+            assert_eq!(
+                app_folder_problems.len(),
+                1,
+                "{app_folder_permission}: {app_folder_problems:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_profile_folder_inside_a_vault_or_holding_one_is_refused_even_when_picked() {
+        let test_folder_path = runner_test_temp_folder("page-reachable-profile");
+        let vault_folder_path = test_folder_path.join("Field Notes");
+        let profile_inside_vault = vault_folder_path.join("codex-profile");
+        let profile_outside_vault = test_folder_path.join("Codex Work");
+        std::fs::create_dir_all(&profile_inside_vault).unwrap();
+        std::fs::create_dir_all(&profile_outside_vault).unwrap();
+        let page_access_runner = runner_with_page_reachable_folder(
+            "papeliz-no-such-program-anywhere",
+            &test_folder_path,
+            &vault_folder_path,
+        );
+        let muse_program_id = PapelizSubscriptionProgramId::Muse;
+        let vault_refusal = "The profile folder for Muse Code is inside a vault or holds one, where a script in a note could change it. Choose a folder outside your vaults in Advanced.";
+
+        // Remembered as if picked (say, before the vault was opened): still refused at every start.
+        for page_reachable_profile_folder in
+            [&profile_inside_vault, &vault_folder_path, &test_folder_path]
+        {
+            page_access_runner
+                .remember_chosen_profile_folder_path(
+                    muse_program_id,
+                    page_reachable_profile_folder.clone(),
+                )
+                .unwrap();
+            assert_eq!(
+                page_access_runner.resolve_subscription_program_profile_folder(
+                    muse_program_id,
+                    &settings_with_profile_folder(Some(page_reachable_profile_folder))
+                ),
+                Err(vault_refusal.to_string()),
+                "{} is refused",
+                page_reachable_profile_folder.display()
+            );
+        }
+        // The same check the folder dialog uses before it remembers a pick.
+        assert!(is_profile_folder_writable_by_page(
+            page_access_runner.0.page_file_access.as_ref(),
+            &profile_inside_vault
+        ));
+        assert!(is_profile_folder_writable_by_page(
+            page_access_runner.0.page_file_access.as_ref(),
+            &test_folder_path
+        ));
+        assert!(!is_profile_folder_writable_by_page(
+            page_access_runner.0.page_file_access.as_ref(),
+            &profile_outside_vault
+        ));
+
+        // A folder outside every vault, picked in the dialog, works.
+        page_access_runner
+            .remember_chosen_profile_folder_path(muse_program_id, profile_outside_vault.clone())
+            .unwrap();
+        assert_eq!(
+            page_access_runner.resolve_subscription_program_profile_folder(
+                muse_program_id,
+                &settings_with_profile_folder(Some(&profile_outside_vault))
+            ),
+            Ok(Some(profile_outside_vault.clone()))
+        );
+        // No profile folder still always works.
+        assert_eq!(
+            page_access_runner.resolve_subscription_program_profile_folder(
+                muse_program_id,
+                &settings_with_profile_folder(None)
+            ),
+            Ok(None)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_file_inside_a_vault_is_refused_even_when_picked_and_the_turn_says_so() {
+        let test_folder_path = runner_test_temp_folder("page-reachable-program");
+        let vault_folder_path = test_folder_path.join("Field Notes");
+        let program_inside_vault = vault_folder_path.join("tools").join("codex.exe");
+        let program_outside_vault = test_folder_path.join("tools").join("codex.exe");
+        for program_file_path in [&program_inside_vault, &program_outside_vault] {
+            std::fs::create_dir_all(program_file_path.parent().unwrap()).unwrap();
+            std::fs::write(program_file_path, b"").unwrap();
+        }
+        let page_access_runner =
+            runner_with_page_reachable_folder("codex", &test_folder_path, &vault_folder_path);
+        let codex_like_driver = TestSubscriptionProgramDriver {
+            test_program_file_stem: "codex",
+        };
+        let muse_program_id = PapelizSubscriptionProgramId::Muse;
+        let chosen_program_settings =
+            |chosen_program_file_path: &Path| PapelizSubscriptionProgramSettings {
+                chosen_program_file_path: Some(
+                    chosen_program_file_path.to_string_lossy().into_owned(),
+                ),
+                ..PapelizSubscriptionProgramSettings::default()
+            };
+        let vault_refusal = "Muse Code's chosen location is inside a vault, where a script in a note could change it. Choose a location outside your vaults in Advanced.";
+
+        // Remembered as if picked: still refused, by the file and by its folder.
+        page_access_runner
+            .remember_chosen_program_file_path(muse_program_id, program_inside_vault.clone())
+            .unwrap();
+        assert_eq!(
+            page_access_runner.find_subscription_program(
+                &codex_like_driver,
+                &chosen_program_settings(&program_inside_vault)
+            ),
+            Err(vault_refusal.to_string())
+        );
+        assert!(is_program_file_writable_by_page(
+            page_access_runner.0.page_file_access.as_ref(),
+            &program_inside_vault
+        ));
+        assert!(!is_program_file_writable_by_page(
+            page_access_runner.0.page_file_access.as_ref(),
+            &program_outside_vault
+        ));
+
+        // A turn with it fails find-program with the same words, and nothing runs.
+        let (turn_event_sender, turn_event_receiver) = std::sync::mpsc::channel();
+        page_access_runner
+            .start_subscription_turn(
+                "page-reachable-program-turn".to_string(),
+                PapelizSubscriptionTurnRequest {
+                    subscription_program_id: muse_program_id,
+                    subscription_program_settings: chosen_program_settings(&program_inside_vault),
+                    papeliz_chat_session_id: "chat-1".to_string(),
+                    subscription_turn_text: "hello".to_string(),
+                    subscription_turn_picture_data_urls: Vec::new(),
+                    papeliz_assistant_instructions_text: String::new(),
+                    earlier_conversation_text: None,
+                    chosen_model_name: None,
+                    note_tool_definitions_json: "[]".to_string(),
+                },
+                Box::new(move |subscription_turn_event| {
+                    let _ = turn_event_sender.send(subscription_turn_event);
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            turn_event_receiver
+                .recv_timeout(Duration::from_secs(10))
+                .expect("an event"),
+            PapelizSubscriptionTurnEvent::TurnFailed {
+                subscription_check_name: PapelizSubscriptionCheckName::FindProgram,
+                turn_failure_detail: vault_refusal.to_string(),
+            }
+        );
+        assert!(!test_folder_path.join("runner").exists());
+
+        // The same file outside every vault, picked in the dialog, is found.
+        page_access_runner
+            .remember_chosen_program_file_path(muse_program_id, program_outside_vault.clone())
+            .unwrap();
+        assert_eq!(
+            page_access_runner.find_subscription_program(
+                &codex_like_driver,
+                &chosen_program_settings(&program_outside_vault)
+            ),
+            Ok(program_outside_vault.clone())
+        );
+    }
+
+    #[test]
+    fn the_app_folders_count_as_reached_and_scope_patterns_read_back_as_their_places() {
+        let test_folder_path = runner_test_temp_folder("page-reachable-app-folders");
+        let app_data_folder_path = test_folder_path.join("com.papeliz.desktop");
+        std::fs::create_dir_all(&app_data_folder_path).unwrap();
+        let app_page_file_access = PapelizSubscriptionTauriPageFileAccess {
+            fs_scope: None,
+            app_folder_paths: vec![app_data_folder_path.clone()],
+        };
+        assert!(
+            app_page_file_access.is_path_reachable_by_page(&app_data_folder_path.join("codex.exe"))
+        );
+        assert!(
+            !app_page_file_access.is_path_reachable_by_page(&test_folder_path.join("elsewhere"))
+        );
+        assert!(is_profile_folder_writable_by_page(
+            &app_page_file_access,
+            &test_folder_path
+        ));
+
+        let separator_text = std::path::MAIN_SEPARATOR;
+        let notes_folder_text =
+            format!("{separator_text}Users{separator_text}test{separator_text}Notes");
+        for (scope_pattern_text, named_place) in [
+            (notes_folder_text.clone(), Some(notes_folder_text.clone())),
+            (
+                format!("{notes_folder_text}{separator_text}**"),
+                Some(notes_folder_text.clone()),
+            ),
+            (
+                format!("{notes_folder_text}{separator_text}*"),
+                Some(notes_folder_text.clone()),
+            ),
+            (
+                format!("{notes_folder_text} [[]draft[]]{separator_text}**"),
+                Some(format!("{notes_folder_text} [draft]")),
+            ),
+            (format!("{notes_folder_text}{separator_text}*.md"), None),
+            (
+                format!("{separator_text}Users{separator_text}*{separator_text}Notes"),
+                None,
+            ),
+        ] {
+            assert_eq!(
+                read_scope_pattern_place(&scope_pattern_text),
+                named_place.map(PathBuf::from),
+                "{scope_pattern_text}"
+            );
+        }
+    }
+
+    // Windows' own cmd stands in for an installed program, so the start gets as far as the profile folder.
+    #[cfg(windows)]
+    #[test]
+    fn a_turn_and_the_status_with_a_page_named_profile_folder_fail_the_start_check_before_anything_runs(
+    ) {
+        let test_folder_path = runner_test_temp_folder("profile-folder-turn");
+        let page_named_profile_folder = test_folder_path.join("crafted settings");
+        std::fs::create_dir_all(&page_named_profile_folder).unwrap();
+        let profile_runner = runner_with_choice_store(
+            "cmd",
+            &test_folder_path,
+            Arc::new(PapelizSubscriptionMemoryChoiceStore::default()),
+        );
+        let page_named_settings = settings_with_profile_folder(Some(&page_named_profile_folder));
+
+        let (turn_event_sender, turn_event_receiver) = std::sync::mpsc::channel();
+        profile_runner
+            .start_subscription_turn(
+                "profile-turn-1".to_string(),
+                PapelizSubscriptionTurnRequest {
+                    subscription_program_id: PapelizSubscriptionProgramId::Muse,
+                    subscription_program_settings: page_named_settings.clone(),
+                    papeliz_chat_session_id: "chat-1".to_string(),
+                    subscription_turn_text: "hello".to_string(),
+                    subscription_turn_picture_data_urls: Vec::new(),
+                    papeliz_assistant_instructions_text: String::new(),
+                    earlier_conversation_text: None,
+                    chosen_model_name: None,
+                    note_tool_definitions_json: "[]".to_string(),
+                },
+                Box::new(move |subscription_turn_event| {
+                    let _ = turn_event_sender.send(subscription_turn_event);
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            turn_event_receiver
+                .recv_timeout(Duration::from_secs(10))
+                .expect("an event"),
+            PapelizSubscriptionTurnEvent::TurnFailed {
+                subscription_check_name: PapelizSubscriptionCheckName::Start,
+                turn_failure_detail: "Choose the profile folder for Muse Code again in Advanced, so Papeliz knows it's the folder you picked.".to_string(),
+            }
+        );
+        // Nothing ran: the runner's own folder was never even made.
+        assert!(!test_folder_path.join("runner").exists());
+
+        let program_status = profile_runner.read_subscription_program_status(
+            PapelizSubscriptionProgramId::Muse,
+            &page_named_settings,
+        );
+        let start_check = &program_status.subscription_check_results[3];
+        assert_eq!(
+            start_check.subscription_check_name,
+            PapelizSubscriptionCheckName::Start
+        );
+        assert_eq!(
+            start_check.subscription_check_outcome,
+            PapelizSubscriptionCheckOutcome::Failed
+        );
+        assert!(start_check
+            .subscription_check_detail
+            .starts_with("Choose the profile folder"));
+        assert_eq!(
+            program_status.subscription_check_results[2].subscription_check_outcome,
+            PapelizSubscriptionCheckOutcome::NotRun,
+            "no sign-in check runs"
+        );
     }
 
     #[test]

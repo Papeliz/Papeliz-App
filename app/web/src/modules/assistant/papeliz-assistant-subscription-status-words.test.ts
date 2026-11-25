@@ -13,6 +13,7 @@ import {
   describePapelizSubscriptionStatusUnreadCard,
   formatPapelizSubscriptionCheckDetailsForCopy,
   isPapelizSubscriptionProgramReady,
+  splitPapelizSubscriptionPathAfterSeparators,
   summarizePapelizSubscriptionChecks,
 } from './papeliz-assistant-subscription-status-words'
 
@@ -187,6 +188,17 @@ describe('a subscription’s status card and Checks', () => {
     })
     expect(describePapelizSubscriptionSavedProviderLine(null, 1)).toBe('Subscription · Not checked yet')
     expect(describePapelizSubscriptionSavedProviderDot(null)).toBe('wait')
+  })
+
+  it('splits a program’s path after each folder separator, so it never wraps inside a name', () => {
+    expect(splitPapelizSubscriptionPathAfterSeparators('C:\\Test Programs\\npm\\codex.exe')).toEqual(['C:\\', 'Test Programs\\', 'npm\\', 'codex.exe'])
+    expect(splitPapelizSubscriptionPathAfterSeparators('/home/test-person/.local/bin/muse')).toEqual(['/', 'home/', 'test-person/', '.local/', 'bin/', 'muse'])
+    expect(splitPapelizSubscriptionPathAfterSeparators('D:\\Test Tools\\')).toEqual(['D:\\', 'Test Tools\\'])
+    expect(splitPapelizSubscriptionPathAfterSeparators('Found on the PATH')).toEqual(['Found on the PATH'])
+    expect(splitPapelizSubscriptionPathAfterSeparators('')).toEqual([''])
+    // Nothing is lost or added: the pieces put back together are the path.
+    const longProgramPath = 'C:\\Users\\test-person\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\vendor\\codex.exe'
+    expect(splitPapelizSubscriptionPathAfterSeparators(longProgramPath).join('')).toBe(longProgramPath)
   })
 
   it('copies the program, its version and every check’s result, one per line', () => {
