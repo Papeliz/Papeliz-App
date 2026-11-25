@@ -515,12 +515,53 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBe(
       'Couldn’t Use the Newer Changes: It changed elsewhere too. Press Settle in the status bar, then try again.',
     )
+
+    // Typed on during the clash: the note still waits on it, so the status bar keeps Settle, as the row says.
+    typeIntoSeeds('- Tomato, 30 seeds\n- Basil, 1 packet\n- Chard, 1 packet\n')
+    expect(readLoadedSeedsNote()?.noteSaveState).toBe('save-conflict')
+    await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
+    expect(readLoadedSeedsNote()?.noteSaveState).toBe('save-conflict')
+    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBe(
+      'Couldn’t Use the Newer Changes: It changed elsewhere too. Press Settle in the status bar, then try again.',
+    )
+    expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe('- Tomato, 20 seeds\n- Basil, 1 packet\n')
   })
 
-  it('says a save that failed without a reason of its own isn’t saved yet', async () => {
+  // Settling writes a text built on the other app's version, so it's no save of Papeliz's own alone: the question ends
+  // at its next judging, even when the settled write lands before that judging reads the note.
+  it('ends the question once a clash is settled, so Try Again never puts the newer typing over the other app’s change', async () => {
+    const desktopLeftoverTestVault = await openDesktopVaultWithLeftover()
+    await vi.waitFor(() => expect(readNoteCheckKind(desktopLeftoverTestVault, 'Seeds.md')).toBe('newer-changes'))
+    await usePapelizWorkspaceStore.getState().openVaultNote('Seeds.md')
+    await settleNoteCheckJudges()
+    writeVaultFile(desktopLeftoverTestVault, 'Seeds.md', '- Tomato, 20 seeds\n- Basil, 1 packet\n', Date.now() - 5 * minuteMilliseconds)
+    typeIntoSeeds('- Tomato, 30 seeds\n- Basil, 1 packet\n')
+    await usePapelizWorkspaceStore.getState().saveVaultNoteNow('Seeds.md')
+    expect(readLoadedSeedsNote()?.noteSaveState).toBe('save-conflict')
+    await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
+
+    // Settle, keeping both lines: the settled write lands on the in-memory disk at once, before any judging runs.
+    await usePapelizWorkspaceStore.getState().resolveVaultNoteSaveConflict(readLoadedSeedsNote()!.loadedNoteSessionId, { 'conflict-1': 'both' })
+    const settledSeedsText = readVaultText(desktopLeftoverTestVault, 'Seeds.md')
+    expect(settledSeedsText).toContain('- Tomato, 20 seeds')
+    expect(settledSeedsText).toContain('- Tomato, 30 seeds')
+    await settleNoteCheckJudges()
+    expect(readNoteCheckKind(desktopLeftoverTestVault, 'Seeds.md')).toBeNull()
+
+    // Try Again then finds no question, and leaves the settled note as it is.
+    await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
+    expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe(settledSeedsText)
+    // The trash holds only the newer typing the ended question set aside, never the settled note.
+    expect(new TextDecoder().decode(readVaultBytes(desktopLeftoverTestVault, '.trash', 'Seeds.md') ?? new Uint8Array())).not.toBe(settledSeedsText)
+  })
+
+  it('says a save that failed without a reason of its own isn’t saved yet, and names each kind of clash', async () => {
     expect(describePapelizNoteCheckVaultFailureReason(new PapelizVaultOperationError('Not Saved'))).toBe('Its changes aren’t saved yet. Press Try Again to save them first.')
     expect(describePapelizNoteCheckVaultFailureReason(new PapelizVaultOperationError('Changed Elsewhere Too'))).toBe(
       'It changed elsewhere too. Press Settle in the status bar, then try again.',
+    )
+    expect(describePapelizNoteCheckVaultFailureReason(new PapelizVaultOperationError('Moved Or Deleted Elsewhere'))).toBe(
+      'It was moved or deleted elsewhere. Press Settle in the status bar, then try again.',
     )
   })
 

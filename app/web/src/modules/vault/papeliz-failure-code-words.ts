@@ -106,6 +106,8 @@ export function describePapelizFailureCode(failureCode: string, failureCodeConte
     // Its save met a change made elsewhere, and waits until that clash is settled, in the status bar's words.
     case 'Changed Elsewhere Too':
       return 'It changed elsewhere too. Press Settle in the status bar, then try again.'
+    case 'Moved Or Deleted Elsewhere':
+      return 'It was moved or deleted elsewhere. Press Settle in the status bar, then try again.'
     case 'Not Synced':
       return 'Papeliz Sync doesn’t carry this kind of file.'
     case 'Not Supported Yet':

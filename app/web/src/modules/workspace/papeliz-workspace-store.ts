@@ -683,6 +683,20 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     })
   }
 
+  // The failure code of the clash a note's save waits on, by its kind, as the status bar names it; null with none.
+  const readVaultNoteSaveConflictCode = (loadedNoteSessionId: number): 'Changed Elsewhere Too' | 'Moved Or Deleted Elsewhere' | null => {
+    const vaultNoteSaveConflict = getWorkspaceState().vaultNoteSaveConflictsByLoadedNoteSessionId[loadedNoteSessionId]
+    if (vaultNoteSaveConflict === undefined) return null
+    return vaultNoteSaveConflict.vaultNoteSaveConflictKind === 'deleted-elsewhere' ? 'Moved Or Deleted Elsewhere' : 'Changed Elsewhere Too'
+  }
+
+  // A note's save state once its text changes: still in its clash while one stands, so Settle stays offered.
+  const readNoteSaveStateAfterTyping = (loadedNoteSessionId: number, loadedVaultNote: PapelizLoadedVaultNote, typedVaultNoteText: string): PapelizNoteSaveState => {
+    if (getWorkspaceState().vaultNoteSaveConflictsByLoadedNoteSessionId[loadedNoteSessionId] !== undefined) return 'save-conflict'
+    if (loadedVaultNote.noteSaveState === 'saving') return 'saving'
+    return typedVaultNoteText === loadedVaultNote.savedVaultNoteText ? 'saved' : 'unsaved'
+  }
+
   const scheduleAutosave = (loadedNoteSessionId: number) => {
     cancelAutosaveTimer(loadedNoteSessionId)
     autosaveTimersByLoadedNoteSessionId.set(
@@ -703,13 +717,20 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       if (openVault === null || vaultNoteRelativePath === null) return
       const loadedVaultNote = workspaceState.loadedVaultNotesByRelativePath[vaultNoteRelativePath]
       if (loadedVaultNote === undefined || loadedVaultNote.noteLoadState !== 'loaded') return
+      // A clash stands until it's settled: nothing is written over the other version meanwhile, and the note stays in the
+      // clash, with Settle in the status bar, however it's typed on. Its typing waits in the editor and its recovery copy.
+      if (getWorkspaceState().vaultNoteSaveConflictsByLoadedNoteSessionId[loadedNoteSessionId] !== undefined) {
+        if (loadedVaultNote.noteSaveState !== 'save-conflict') {
+          updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => ({ ...note, noteSaveState: 'save-conflict', noteSaveErrorMessage: null }))
+        }
+        return
+      }
       if (loadedVaultNote.draftVaultNoteText === loadedVaultNote.savedVaultNoteText) {
         if (loadedVaultNote.noteSaveState !== 'saved') {
           updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => ({ ...note, noteSaveState: 'saved', noteSaveErrorMessage: null }))
         }
         return
       }
-      if (getWorkspaceState().vaultNoteSaveConflictsByLoadedNoteSessionId[loadedNoteSessionId] !== undefined) return
       const draftVaultNoteTextAtSave = loadedVaultNote.draftVaultNoteText
       updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => ({ ...note, noteSaveState: 'saving' }))
       try {
@@ -1694,9 +1715,11 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
           ? vaultNoteRelativePath
           : (findVaultNoteRelativePathForSession(getWorkspaceState().loadedVaultNotesByRelativePath, loadedVaultNote.loadedNoteSessionId) ??
             vaultNoteRelativePath)
-      if (getWorkspaceState().loadedVaultNotesByRelativePath[currentVaultNoteRelativePath]?.noteSaveState === 'save-failed') {
+      // A note whose save failed, or waits on a clash, keeps its tab open with its changes, and says why.
+      const vaultNoteSaveConflictCode = loadedVaultNote === undefined ? null : readVaultNoteSaveConflictCode(loadedVaultNote.loadedNoteSessionId)
+      if (getWorkspaceState().loadedVaultNotesByRelativePath[currentVaultNoteRelativePath]?.noteSaveState === 'save-failed' || vaultNoteSaveConflictCode !== null) {
         const closeIssueLog = startPapelizWorkspaceIssueLog('notes')
-        const closeFailureReason = readPapelizWorkspaceNoticeFailureReason('Not Saved')
+        const closeFailureReason = readPapelizWorkspaceNoticeFailureReason(vaultNoteSaveConflictCode ?? 'Not Saved')
         closeIssueLog.addIssueStep(`Closing “${getVaultNoteTitle(currentVaultNoteRelativePath)}”`)
         closeIssueLog.addIssueStep('Saving its changes first')
         closeIssueLog.addIssueDetail(currentVaultNoteRelativePath, 'files')
@@ -1727,7 +1750,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => ({
         ...note,
         draftVaultNoteText,
-        noteSaveState: note.noteSaveState === 'saving' ? 'saving' : draftVaultNoteText === note.savedVaultNoteText ? 'saved' : 'unsaved',
+        noteSaveState: readNoteSaveStateAfterTyping(loadedNoteSessionId, note, draftVaultNoteText),
       }))
       scheduleAutosave(loadedNoteSessionId)
       scheduleNoteRecoveryDraft(loadedNoteSessionId)
@@ -2082,10 +2105,11 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       if (loadedNoteSessionId !== null) {
         await saveLoadedVaultNote(loadedNoteSessionId)
         const savedVaultNote = readLoadedVaultNoteForSession(loadedNoteSessionId)
-        // A save held by a clash waits until the clash is settled, so trying again alone can't help: it says so.
-        if (savedVaultNote?.noteSaveState === 'save-conflict' || getWorkspaceState().vaultNoteSaveConflictsByLoadedNoteSessionId[loadedNoteSessionId] !== undefined) {
-          throw new PapelizVaultOperationError('Changed Elsewhere Too')
-        }
+        // A save held by a clash waits until the clash is settled, so trying again alone can't help: it says so, in the
+        // words of the clash's kind.
+        const vaultNoteSaveConflictCode = readVaultNoteSaveConflictCode(loadedNoteSessionId)
+        if (vaultNoteSaveConflictCode !== null) throw new PapelizVaultOperationError(vaultNoteSaveConflictCode)
+        if (savedVaultNote?.noteSaveState === 'save-conflict') throw new PapelizVaultOperationError('Changed Elsewhere Too')
         if (
           savedVaultNote === undefined ||
           savedVaultNote.noteSaveState !== 'saved' ||
@@ -2143,7 +2167,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       updateLoadedVaultNoteForSession(loadedVaultNote.loadedNoteSessionId, (note) => ({
         ...note,
         draftVaultNoteText: newVaultNoteText,
-        noteSaveState: newVaultNoteText === note.savedVaultNoteText ? 'saved' : 'unsaved',
+        noteSaveState: readNoteSaveStateAfterTyping(loadedVaultNote.loadedNoteSessionId, note, newVaultNoteText),
       }))
       await saveLoadedVaultNote(loadedVaultNote.loadedNoteSessionId)
       const savedVaultNoteRelativePath = findVaultNoteRelativePathForSession(getWorkspaceState().loadedVaultNotesByRelativePath, loadedVaultNote.loadedNoteSessionId)
@@ -2151,6 +2175,9 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       if (savedLoadedVaultNote?.noteSaveState === 'save-failed') {
         throw new PapelizVaultOperationError(savedLoadedVaultNote.noteSaveErrorMessage ?? 'Not Saved')
       }
+      // Held by a clash, the change waits in the note's editor, unsaved, until the clash is settled: it isn't saved yet.
+      const vaultNoteSaveConflictCode = readVaultNoteSaveConflictCode(loadedVaultNote.loadedNoteSessionId)
+      if (vaultNoteSaveConflictCode !== null) throw new PapelizVaultOperationError(vaultNoteSaveConflictCode)
     },
 
     createVaultNoteFromAssistant: async (vaultNoteRelativePath, vaultNoteText, assistantVaultNoteWritePurpose = 'accepted-change') => {
@@ -2493,20 +2520,51 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     resolveVaultNoteSaveConflict: async (loadedNoteSessionId, mergeChoicesByConflictId) => {
       const vaultNoteSaveConflict = getWorkspaceState().vaultNoteSaveConflictsByLoadedNoteSessionId[loadedNoteSessionId]
       if (vaultNoteSaveConflict?.vaultNoteSaveConflictKind !== 'same-lines-changed') return
+      const settledVaultNoteRelativePath = findVaultNoteRelativePathForSession(getWorkspaceState().loadedVaultNotesByRelativePath, loadedNoteSessionId)
+      const loadedVaultNoteAtSettle = settledVaultNoteRelativePath === null ? undefined : getWorkspaceState().loadedVaultNotesByRelativePath[settledVaultNoteRelativePath]
+      if (settledVaultNoteRelativePath === null || loadedVaultNoteAtSettle === undefined) return
+      // The settled text, then the typing done since the clash was shown laid onto it. Typing on other lines is merged
+      // in. Typing that changed the lines that clashed asks again: the clash is shown anew, with that typing as this
+      // tab's side, unless it now merges cleanly with the version saved elsewhere.
+      let settledDraftVaultNoteText = resolvePapelizVaultNoteMerge(vaultNoteSaveConflict.vaultNoteMergeResult, mergeChoicesByConflictId)
+      if (loadedVaultNoteAtSettle.draftVaultNoteText !== vaultNoteSaveConflict.myVaultNoteText) {
+        const typedSinceClashMergeResult = mergePapelizVaultNoteText(vaultNoteSaveConflict.myVaultNoteText, settledDraftVaultNoteText, loadedVaultNoteAtSettle.draftVaultNoteText)
+        if (typedSinceClashMergeResult.mergeOutcome === 'clean') {
+          settledDraftVaultNoteText = typedSinceClashMergeResult.mergedVaultNoteText
+        } else {
+          const askedAgainMergeResult = mergePapelizVaultNoteText(
+            vaultNoteSaveConflict.baseVaultNoteText,
+            vaultNoteSaveConflict.savedElsewhereVaultNoteText,
+            loadedVaultNoteAtSettle.draftVaultNoteText,
+          )
+          if (askedAgainMergeResult.mergeOutcome === 'conflict') {
+            setWorkspaceState((workspaceState) => ({
+              vaultNoteSaveConflictsByLoadedNoteSessionId: {
+                ...workspaceState.vaultNoteSaveConflictsByLoadedNoteSessionId,
+                [loadedNoteSessionId]: { ...vaultNoteSaveConflict, myVaultNoteText: loadedVaultNoteAtSettle.draftVaultNoteText, vaultNoteMergeResult: askedAgainMergeResult },
+              },
+            }))
+            updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => ({ ...note, noteSaveState: 'save-conflict', noteSaveErrorMessage: null }))
+            return
+          }
+          settledDraftVaultNoteText = askedAgainMergeResult.mergedVaultNoteText
+        }
+      }
       const remainingSaveConflicts = { ...getWorkspaceState().vaultNoteSaveConflictsByLoadedNoteSessionId }
       delete remainingSaveConflicts[loadedNoteSessionId]
       setWorkspaceState({ vaultNoteSaveConflictsByLoadedNoteSessionId: remainingSaveConflicts })
-      // The settled text is now this tab's, made on the version saved elsewhere; saving it merges again
-      // if yet another save landed meanwhile. Typing since the clash was shown is kept as typed.
+      // The settled text is now this tab's, made on the version saved elsewhere; saving it merges again if yet another
+      // save landed meanwhile.
       updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => ({
         ...note,
         savedVaultNoteText: vaultNoteSaveConflict.savedElsewhereVaultNoteText,
-        draftVaultNoteText:
-          note.draftVaultNoteText === vaultNoteSaveConflict.myVaultNoteText
-            ? resolvePapelizVaultNoteMerge(vaultNoteSaveConflict.vaultNoteMergeResult, mergeChoicesByConflictId)
-            : note.draftVaultNoteText,
+        draftVaultNoteText: settledDraftVaultNoteText,
         noteSaveState: 'unsaved',
       }))
+      // Built on the other version, what's written next is no save of Papeliz's own alone: a note asking about newer
+      // typing a stop kept ends its question at its next judging, however soon the write lands (note-checks/).
+      const settlingOpenVault = getWorkspaceState().openVault
+      if (settlingOpenVault !== null) notePapelizNoteCheckSaveTookInOutsideChange(settlingOpenVault.papelizVaultId, settledVaultNoteRelativePath)
       await saveLoadedVaultNote(loadedNoteSessionId)
     },
 
