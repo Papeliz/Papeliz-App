@@ -29,7 +29,7 @@ import {
   usePapelizNoteChecksStore,
   type PapelizNoteCheckNewerLeftover,
 } from './papeliz-note-checks-store'
-import { papelizNoteCheckChoiceFailureWords } from './papeliz-note-checks-words'
+import { describePapelizNoteCheckVaultFailureReason, papelizNoteCheckUnknownFailureReason } from './papeliz-note-checks-words'
 
 type PapelizWorkspaceStore = typeof usePapelizWorkspaceStore
 
@@ -484,12 +484,12 @@ export async function copyPapelizNoteReplacedByNewerChangesToVaultTrash(
 
 // Use Newer Changes.
 export function applyPapelizNewerChanges(papelizVaultId: string, vaultFileRelativePath: string): Promise<void> {
-  return settlePapelizNoteCheckChoice(papelizVaultId, vaultFileRelativePath, async () => {
+  return settlePapelizNoteCheckChoice(papelizVaultId, vaultFileRelativePath, 'use-newer-changes', async () => {
     if (readPapelizNewerLeftover(papelizVaultId, vaultFileRelativePath) === undefined) return null
     const papelizDesktopPlatform = await loadPapelizDesktopPlatformOnce()
     const workspaceStore = noteChecksWorkspaceStore
     if (papelizDesktopPlatform === null || workspaceStore === null || workspaceStore.getState().openVault?.papelizVaultId !== papelizVaultId) {
-      return { noteCheckChoiceFailureWords: `${papelizNoteCheckChoiceFailureWords.useNewerChanges}.` }
+      return { noteCheckFailureReason: papelizNoteCheckUnknownFailureReason }
     }
     const { desktopFileSystem } = papelizDesktopPlatform
     let replacedNoteTrashEntryName = ''
@@ -528,7 +528,7 @@ export function applyPapelizNewerChanges(papelizVaultId: string, vaultFileRelati
         }
         return null
       }
-      return { noteCheckChoiceFailureWords: `${papelizNoteCheckChoiceFailureWords.useNewerChanges}: ${describePapelizVaultError(newerChangesError)}.` }
+      return { noteCheckFailureReason: describePapelizNoteCheckVaultFailureReason(newerChangesError) }
     }
     if (newerLeftoverUsed === null) return null
     // The note has the newer typing now, so its question is answered even if a saving file can't move; one that
@@ -552,11 +552,11 @@ export function applyPapelizNewerChanges(papelizVaultId: string, vaultFileRelati
 // Keep This One. The note isn't written, so its own typing needn't be saved first; the question is still judged, and
 // one that ended says why in the log.
 export function setAsidePapelizNewerChanges(papelizVaultId: string, vaultFileRelativePath: string): Promise<void> {
-  return settlePapelizNoteCheckChoice(papelizVaultId, vaultFileRelativePath, async () => {
+  return settlePapelizNoteCheckChoice(papelizVaultId, vaultFileRelativePath, 'keep-this-one', async () => {
     const newerLeftover = readPapelizNewerLeftover(papelizVaultId, vaultFileRelativePath)
     if (newerLeftover === undefined) return null
     const papelizDesktopPlatform = await loadPapelizDesktopPlatformOnce()
-    if (papelizDesktopPlatform === null) return { noteCheckChoiceFailureWords: `${papelizNoteCheckChoiceFailureWords.keepThisOne}.` }
+    if (papelizDesktopPlatform === null) return { noteCheckFailureReason: papelizNoteCheckUnknownFailureReason }
     let savingFileTrashEntryNames: string[]
     try {
       const newerLeftoverEnding = await judgePapelizNewerLeftover(papelizDesktopPlatform.desktopFileSystem, newerLeftover)
@@ -566,7 +566,7 @@ export function setAsidePapelizNewerChanges(papelizVaultId: string, vaultFileRel
       }
       savingFileTrashEntryNames = await sendEveryPapelizSavingFileToVaultTrash(papelizDesktopPlatform.desktopFileSystem, newerLeftover)
     } catch (setAsideError) {
-      return { noteCheckChoiceFailureWords: `${papelizNoteCheckChoiceFailureWords.keepThisOne}: ${describePapelizVaultError(setAsideError)}.` }
+      return { noteCheckFailureReason: describePapelizNoteCheckVaultFailureReason(setAsideError) }
     }
     removePapelizNoteCheckNewerLeftover(papelizVaultId, vaultFileRelativePath)
     writePapelizDeviceLogLine(

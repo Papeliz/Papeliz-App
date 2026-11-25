@@ -1,4 +1,9 @@
-// The words of a note to check: the strip on the note, the file list's label and the status bar's count. They
+import type { PapelizSyncActionOutcome } from '../sync/papeliz-sync-engine-contract'
+import { describePapelizSyncActionFailureNow } from '../sync/papeliz-sync-screen-words'
+import { describePapelizFailureCode } from '../vault/papeliz-failure-code-words'
+import { describePapelizVaultError } from '../vault/papeliz-vault-adapter'
+
+// The words of a note to check: the card on the note, the file list's label and the status bar's count. They
 // are kept here, apart from the parts that show them, so they're easy to change. Titles, buttons and labels are
 // in Title Case, sentences in sentence case, and none of Papeliz's own terms for these states shows on screen.
 
@@ -12,38 +17,53 @@
 // - newer-changes: Papeliz stopped in the middle of saving it, and the save's newer typing was kept (it asks).
 export type PapelizNoteCheckKind = 'emptied' | 'damaged-by-power-cut' | 'brought-back-after-power-cut' | 'newer-changes'
 
+// Each choice a card offers, by what it does. Got It only closes the card, so it can't fail.
+export type PapelizNoteCheckSettledChoiceName = 'get-it-back' | 'keep-as-it-is' | 'use-newer-changes' | 'keep-this-one'
+export type PapelizNoteCheckChoiceName = PapelizNoteCheckSettledChoiceName | 'got-it'
+
 export interface PapelizNoteCheckNoticeWords {
   noteCheckTitle: string
-  // At most two short sentences: what happened, and what was done about it.
+  // One short sentence, on one line beside the buttons at 1280 px wide.
   noteCheckSentence: string
+  // The main action, rightmost.
+  primaryChoiceName: PapelizNoteCheckChoiceName
   primaryChoiceLabel: string
-  // Null for a notice with one button.
+  // Null for a card with one button; otherwise on the main action's left.
+  secondaryChoiceName: PapelizNoteCheckChoiceName | null
   secondaryChoiceLabel: string | null
 }
 
 export const papelizNoteCheckNoticeWords: Readonly<Record<PapelizNoteCheckKind, PapelizNoteCheckNoticeWords>> = {
   emptied: {
     noteCheckTitle: 'This Note Was Emptied',
-    noteCheckSentence: 'Your other devices still have it as it was, in case that was a mistake.',
+    noteCheckSentence: 'Your other devices still have it.',
+    primaryChoiceName: 'get-it-back',
     primaryChoiceLabel: 'Get It Back',
+    secondaryChoiceName: 'keep-as-it-is',
     secondaryChoiceLabel: 'Keep It Empty',
   },
   'damaged-by-power-cut': {
     noteCheckTitle: 'This Note Was Damaged',
-    noteCheckSentence: 'The power went out while it was being saved. Your other devices still have it as it was.',
+    noteCheckSentence: 'A power cut broke it, but your other devices have it.',
+    primaryChoiceName: 'get-it-back',
     primaryChoiceLabel: 'Get It Back',
+    secondaryChoiceName: null,
     secondaryChoiceLabel: null,
   },
   'brought-back-after-power-cut': {
     noteCheckTitle: 'Brought Back After a Power Cut',
-    noteCheckSentence: 'The power went out while it was being saved, so Sync put it back as your other devices have it.',
+    noteCheckSentence: 'Sync put it back as your other devices have it.',
+    primaryChoiceName: 'got-it',
     primaryChoiceLabel: 'Got It',
+    secondaryChoiceName: null,
     secondaryChoiceLabel: null,
   },
   'newer-changes': {
     noteCheckTitle: 'Newer Changes Were Found',
-    noteCheckSentence: 'Papeliz closed while saving this note. Its last few seconds of typing were kept separately.',
+    noteCheckSentence: 'Papeliz closed while saving it.',
+    primaryChoiceName: 'use-newer-changes',
     primaryChoiceLabel: 'Use Newer Changes',
+    secondaryChoiceName: 'keep-this-one',
     secondaryChoiceLabel: 'Keep This One',
   },
 }
@@ -59,10 +79,41 @@ export function describePapelizNotesToCheckCount(notesToCheckCount: number): str
 
 export const papelizNotesToCheckCountTooltip = 'Open the next note to check'
 
-// A choice that didn't go through, on the strip under its buttons.
-export const papelizNoteCheckChoiceFailureWords = {
-  getItBack: 'Couldn’t get it back. Check the connection, then try again.',
-  keepAsItIs: 'Couldn’t keep it as it is. Try again in a moment.',
-  useNewerChanges: 'Couldn’t use the newer changes',
-  keepThisOne: 'Couldn’t set the newer changes aside',
+// A choice that didn't go through: a slim red row joined to the bottom of its card reads its title, a colon and the
+// reason, and the choice's own button reads Try Again.
+export const papelizNoteCheckChoiceFailureTitles: Readonly<Record<PapelizNoteCheckSettledChoiceName, string>> = {
+  'get-it-back': 'Couldn’t Get It Back',
+  'keep-as-it-is': 'Couldn’t Keep It as It Is',
+  'use-newer-changes': 'Couldn’t Use the Newer Changes',
+  'keep-this-one': 'Couldn’t Set the Newer Changes Aside',
+}
+export const papelizNoteCheckTryAgainLabel = 'Try Again'
+
+// The reason when the cause isn't known: nothing on screen guesses at one.
+export const papelizNoteCheckUnknownFailureReason = 'Try again in a moment.'
+
+// Why a Sync choice (Get It Back, Keep It Empty) didn't go through, in the words Sync's own screens give each failure.
+export function describePapelizNoteCheckSyncFailureReason(syncActionOutcome: PapelizSyncActionOutcome | null): string {
+  if (syncActionOutcome === null || syncActionOutcome.syncActionOutcome === 'done') return papelizNoteCheckUnknownFailureReason
+  return describePapelizSyncActionFailureNow(syncActionOutcome)
+}
+
+// Why a choice on the disk (Use Newer Changes, Keep This One) didn't go through: the vault's own sentence for its
+// failure, or the plain one when the cause isn't known.
+export function describePapelizNoteCheckVaultFailureReason(vaultError: unknown): string {
+  const vaultFailureCode = describePapelizVaultError(vaultError)
+  return vaultFailureCode === 'Unknown Error' ? papelizNoteCheckUnknownFailureReason : describePapelizFailureCode(vaultFailureCode)
+}
+
+// The damaged note: its text isn't shown while it's away, and its Read-Only mark opens a window that says why.
+export const papelizDamagedNoteWords = {
+  textPlaceholder: 'This note’s text can’t be shown until it’s back.',
+  readOnlyMarkLabel: 'Read-Only',
+  readOnlyMarkAccessibleName: 'Read-Only: why this note can’t be edited',
+  readOnlyWindowTitle: 'This Note Is Read-Only',
+  readOnlyWindowSentences: [
+    'A power cut broke this note’s text while it was being saved.',
+    'It stays read-only so the broken text isn’t sent to your other devices, which still have it as it was.',
+  ],
+  readOnlyWindowConfirmLabel: 'Get It Back',
 } as const

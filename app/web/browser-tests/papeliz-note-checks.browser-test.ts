@@ -175,6 +175,8 @@ function readFileListLabel(page: Page, vaultNoteRelativePath: string) {
 }
 
 const noteCheckStrip = (page: Page) => page.locator('[data-papeliz-note-check-kind]')
+// A card's choices, left to right: the main action is rightmost.
+const noteCheckChoiceButtons = (page: Page) => noteCheckStrip(page).locator('[data-papeliz-note-check-choice]')
 const notesToCheckCount = (page: Page) => page.locator('#papeliz-notes-to-check-count')
 
 test('an emptied note: its Check label and count, then its strip, which names no other app; Get It Back and Keep It Empty settle it', async ({ page }, testInfo) => {
@@ -194,8 +196,8 @@ test('an emptied note: its Check label and count, then its strip, which names no
   await expect(page.locator('footer')).toContainText('Shopping.md')
   await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'emptied')
   await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('This Note Was Emptied')
-  await expect(noteCheckStrip(page)).toContainText('Your other devices still have it as it was, in case that was a mistake.')
-  await expect(noteCheckStrip(page).getByRole('button')).toHaveText(['Get It Back', 'Keep It Empty'])
+  await expect(noteCheckStrip(page)).toContainText('Your other devices still have it.')
+  await expect(noteCheckChoiceButtons(page)).toHaveText(['Keep It Empty', 'Get It Back'])
   await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '02-emptied-note-strip')
   await expectNoPapelizCodeWordsOnScreen(page)
 
@@ -228,8 +230,8 @@ test('a note turned to zero bytes comes back by itself: a Brought Back label fir
   await expect(readFileListLabel(page, 'Plan.md')).toHaveCount(0)
   await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'brought-back-after-power-cut')
   await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('Brought Back After a Power Cut')
-  await expect(noteCheckStrip(page)).toContainText('The power went out while it was being saved, so Sync put it back as your other devices have it.')
-  await expect(noteCheckStrip(page).getByRole('button')).toHaveText(['Got It'])
+  await expect(noteCheckStrip(page)).toContainText('Sync put it back as your other devices have it.')
+  await expect(noteCheckChoiceButtons(page)).toHaveText(['Got It'])
   await expect(page.locator('.cm-content')).toContainText('Turn the beds in March.')
   await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '04-brought-back-strip')
   await expectNoPapelizCodeWordsOnScreen(page)
@@ -249,34 +251,58 @@ test('a note turned to zero bytes that can’t come back now asks: This Note Was
   await notesToCheckCount(page).click()
   await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'damaged-by-power-cut')
   await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('This Note Was Damaged')
-  await expect(noteCheckStrip(page)).toContainText('The power went out while it was being saved. Your other devices still have it as it was.')
+  await expect(noteCheckStrip(page)).toContainText('A power cut broke it, but your other devices have it.')
   // Only Get It Back: keeping zero bytes would send them to every device, so the note stays held until it comes back.
-  await expect(noteCheckStrip(page).getByRole('button')).toHaveText(['Get It Back'])
+  await expect(noteCheckChoiceButtons(page)).toHaveText(['Get It Back'])
   await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '05-restore-failed-asks-strip')
 
-  // Held as zero bytes and not brought back, the note can't be typed into: typing there changes nothing, so nothing
-  // of it is saved or reported to Sync, and its zero bytes never go up with typing on them.
+  // Held as zero bytes and not brought back, the note's broken text isn't shown, in either view: a quiet line takes its
+  // place, and no editor is there to type into. Typing changes nothing, so nothing of it is saved or reported to Sync,
+  // and its zero bytes never go up with typing on them.
+  const damagedNotePlaceholder = page.locator('[data-papeliz-damaged-note-text-placeholder]')
+  await expect(damagedNotePlaceholder).toHaveText('This note’s text can’t be shown until it’s back.')
+  await expect(page.locator('#papeliz-note-panel .cm-content')).toHaveCount(0)
   const syncSaveReportsBeforeTyping = await countFakeSyncSaveReports(page)
   await page.getByRole('button', { name: 'MD Code', exact: true }).click()
-  await page.locator('.cm-content').click()
-  await page.keyboard.press('Control+End')
+  await expect(damagedNotePlaceholder).toBeVisible()
+  await expect(page.locator('#papeliz-note-panel .cm-content')).toHaveCount(0)
+  await page.locator('#papeliz-note-panel').click({ position: { x: 300, y: 300 } })
   await page.keyboard.type('- Order seed potatoes')
   await page.waitForTimeout(1500)
-  await expect(page.locator('.cm-content')).not.toContainText('Order seed potatoes')
+  await expect(page.locator('#papeliz-note-panel')).not.toContainText('Order seed potatoes')
   expect(await countFakeSyncSaveReports(page)).toBe(syncSaveReportsBeforeTyping)
   const planNoteBytesAfterTyping = await readGardenNoteBytesInPage(page, 'Plan.md')
   expect(planNoteBytesAfterTyping.length).toBeGreaterThan(0)
   expect(planNoteBytesAfterTyping.every((planNoteByte) => planNoteByte === 0)).toBe(true)
   await page.getByRole('button', { name: 'MD View', exact: true }).click()
 
-  // Still offline: the strip says so in a few words.
-  await noteCheckStrip(page).getByRole('button', { name: 'Get It Back' }).click()
-  await expect(noteCheckStrip(page).getByRole('alert')).toHaveText('Couldn’t get it back. Check the connection, then try again.')
+  // The Read-Only mark is a button: it opens a window that says why, with Get It Back and Cancel.
+  const readOnlyMark = noteCheckStrip(page).getByRole('button', { name: /^Read-Only/ })
+  await expect(readOnlyMark).toHaveAttribute('aria-haspopup', 'dialog')
+  await readOnlyMark.click()
+  const readOnlyWindow = page.getByRole('dialog', { name: 'This Note Is Read-Only' })
+  await expect(readOnlyWindow).toContainText('A power cut broke this note’s text while it was being saved.')
+  await expect(readOnlyWindow).toContainText('It stays read-only so the broken text isn’t sent to your other devices, which still have it as it was.')
+  await readOnlyWindow.getByRole('button', { name: 'Cancel' }).click()
+  await expect(readOnlyWindow).toHaveCount(0)
+  await expect(noteCheckStrip(page).getByRole('alert')).toHaveCount(0)
+
+  // Still offline: Get It Back in the window runs the card's own Get It Back, and its failure shows as a red row joined
+  // to the card: the failed choice, a colon and why, in Sync's own words. Its button reads Try Again.
+  await readOnlyMark.click()
+  await readOnlyWindow.getByRole('button', { name: 'Get It Back' }).click()
+  await expect(readOnlyWindow).toHaveCount(0)
+  await expect(noteCheckStrip(page).getByRole('alert')).toHaveText('Couldn’t Get It Back: You’re offline. Try again once you’re back online.')
+  await expect(noteCheckChoiceButtons(page)).toHaveText(['Try Again'])
   await takeNoteChecksScreenshot(page, testInfo, '06-restore-failed-try-again-light')
   await expectNoPapelizCodeWordsOnScreen(page)
 
+  // Pressed again while still offline: the row comes back with the reason.
+  await noteCheckStrip(page).getByRole('button', { name: 'Try Again' }).click()
+  await expect(noteCheckStrip(page).getByRole('alert')).toHaveText('Couldn’t Get It Back: You’re offline. Try again once you’re back online.')
+
   await setFakeRestoreRefused(page, false)
-  await noteCheckStrip(page).getByRole('button', { name: 'Get It Back' }).click()
+  await noteCheckStrip(page).getByRole('button', { name: 'Try Again' }).click()
   await expect(noteCheckStrip(page)).toHaveCount(0)
   await expect(notesToCheckCount(page)).toHaveCount(0)
   await expect(page.locator('.cm-content')).toContainText('Turn the beds in March.')
@@ -366,8 +392,8 @@ test('newer typing a stopped save kept, on the desktop: its strip, then Use Newe
   await notesToCheckCount(page).click()
   await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'newer-changes')
   await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('Newer Changes Were Found')
-  await expect(noteCheckStrip(page)).toContainText('Papeliz closed while saving this note. Its last few seconds of typing were kept separately.')
-  await expect(noteCheckStrip(page).getByRole('button')).toHaveText(['Use Newer Changes', 'Keep This One'])
+  await expect(noteCheckStrip(page)).toContainText('Papeliz closed while saving it.')
+  await expect(noteCheckChoiceButtons(page)).toHaveText(['Keep This One', 'Use Newer Changes'])
   await expect(page.locator('.cm-content')).not.toContainText('Carrot')
   await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '09-newer-changes-strip-desktop')
   await expectNoPapelizCodeWordsOnScreen(page)

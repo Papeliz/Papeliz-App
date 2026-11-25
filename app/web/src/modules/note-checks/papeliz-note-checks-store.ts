@@ -3,7 +3,7 @@ import type { PapelizDesktopNewerLeftoverSavingFile } from '../desktop/papeliz-d
 import type { PapelizOwnNoteSave } from '../device-log/papeliz-own-note-saves'
 import { isVaultRelativePathInsideFolder } from '../vault/papeliz-vault-relative-paths'
 import type { PapelizSyncHeldFileReading } from '../sync/papeliz-sync-engine-contract'
-import type { PapelizNoteCheckKind } from './papeliz-note-checks-words'
+import type { PapelizNoteCheckKind, PapelizNoteCheckSettledChoiceName } from './papeliz-note-checks-words'
 
 // The notes to check in each vault, after a stop or another app touched them. Three sources feed it:
 // - Sync's held files (papeliz-note-checks-sync-held-files.ts), mirrored here from the engine. An emptied note
@@ -47,6 +47,14 @@ export interface PapelizNoteCheckNewerLeftover extends PapelizDesktopNewerLeftov
   hasSaveTakenInOutsideChange: boolean
 }
 
+// A choice that didn't go through, for its note's card: which choice, and why, in words for the person.
+export interface PapelizNoteCheckChoiceFailure {
+  papelizVaultId: string
+  vaultFileRelativePath: string
+  failedNoteCheckChoiceName: PapelizNoteCheckSettledChoiceName
+  noteCheckFailureReason: string
+}
+
 // A zero-byte file Papeliz is bringing back right now, or one whose bring-back failed (then it asks).
 export type PapelizZeroByteRestoreState = 'restoring' | 'failed'
 
@@ -57,8 +65,9 @@ export interface PapelizNoteChecksState {
   newerLeftoversByNoteCheckKey: Readonly<Record<string, PapelizNoteCheckNewerLeftover>>
   // Choices pressed and not answered yet, so a strip's buttons can't be pressed twice.
   noteCheckKeysBeingSettled: readonly string[]
-  // The last choice that didn't go through, in a few words, on that note's strip.
-  noteCheckFailureWordsByNoteCheckKey: Readonly<Record<string, string>>
+  // The last choice that didn't go through on each note's card. It stays while the next try runs, and goes when a try
+  // succeeds or the note's check ends.
+  noteCheckChoiceFailuresByNoteCheckKey: Readonly<Record<string, PapelizNoteCheckChoiceFailure>>
 }
 
 export function makePapelizNoteCheckKey(papelizVaultId: string, vaultFileRelativePath: string): string {
@@ -76,10 +85,24 @@ export const papelizNoteChecksFirstState: PapelizNoteChecksState = {
   broughtBackNotesByNoteCheckKey: {},
   newerLeftoversByNoteCheckKey: {},
   noteCheckKeysBeingSettled: [],
-  noteCheckFailureWordsByNoteCheckKey: {},
+  noteCheckChoiceFailuresByNoteCheckKey: {},
 }
 
 export const usePapelizNoteChecksStore = create<PapelizNoteChecksState>()(() => papelizNoteChecksFirstState)
+
+// A failure belongs to its note's check: once the check ends (Sync brought the note back by itself, say), the failure
+// goes too, so a later check of the same note starts without it.
+usePapelizNoteChecksStore.subscribe((noteChecksState) => {
+  const endedCheckFailureKeys = Object.entries(noteChecksState.noteCheckChoiceFailuresByNoteCheckKey)
+    .filter(([, noteCheckChoiceFailure]) => findPapelizNoteCheck(noteChecksState, noteCheckChoiceFailure.papelizVaultId, noteCheckChoiceFailure.vaultFileRelativePath) === null)
+    .map(([noteCheckKey]) => noteCheckKey)
+  if (endedCheckFailureKeys.length === 0) return
+  usePapelizNoteChecksStore.setState((laterNoteChecksState) => {
+    const noteCheckChoiceFailuresByNoteCheckKey = { ...laterNoteChecksState.noteCheckChoiceFailuresByNoteCheckKey }
+    for (const endedCheckFailureKey of endedCheckFailureKeys) delete noteCheckChoiceFailuresByNoteCheckKey[endedCheckFailureKey]
+    return { noteCheckChoiceFailuresByNoteCheckKey }
+  })
+})
 
 // What one file shows, by these rules, first match first: a note Sync keeps from going up (emptied, or zero
 // bytes Papeliz couldn't bring back) asks; newer typing a stop left asks; a note brought back by itself tells.
@@ -276,7 +299,7 @@ export function movePapelizNoteChecksAfterRename(papelizVaultId: string, fromVau
     return {
       newerLeftoversByNoteCheckKey: moveKeyedNoteChecks(noteChecksState.newerLeftoversByNoteCheckKey),
       broughtBackNotesByNoteCheckKey: moveKeyedNoteChecks(noteChecksState.broughtBackNotesByNoteCheckKey),
-      noteCheckFailureWordsByNoteCheckKey: {},
+      noteCheckChoiceFailuresByNoteCheckKey: {},
     }
   })
 }
@@ -321,29 +344,34 @@ export function removePapelizNoteCheckNewerLeftover(papelizVaultId: string, vaul
   })
 }
 
-// Runs one choice for a note: its buttons wait meanwhile, and a choice that fails leaves its words on the strip.
+// Runs one choice for a note: its buttons wait meanwhile, and a choice that fails leaves its reason for the card. An
+// earlier failure stays while the try runs (the card hides its row meanwhile and keeps its Try Again), and is replaced
+// by the try's own failure or goes when the try succeeds.
 export async function settlePapelizNoteCheckChoice(
   papelizVaultId: string,
   vaultFileRelativePath: string,
-  runNoteCheckChoice: () => Promise<{ noteCheckChoiceFailureWords: string } | null>,
+  noteCheckChoiceName: PapelizNoteCheckSettledChoiceName,
+  runNoteCheckChoice: () => Promise<{ noteCheckFailureReason: string } | null>,
 ): Promise<void> {
   const noteCheckKey = makePapelizNoteCheckKey(papelizVaultId, vaultFileRelativePath)
   if (usePapelizNoteChecksStore.getState().noteCheckKeysBeingSettled.includes(noteCheckKey)) return
-  usePapelizNoteChecksStore.setState((noteChecksState) => {
-    const noteCheckFailureWordsByNoteCheckKey = { ...noteChecksState.noteCheckFailureWordsByNoteCheckKey }
-    delete noteCheckFailureWordsByNoteCheckKey[noteCheckKey]
-    return { noteCheckKeysBeingSettled: [...noteChecksState.noteCheckKeysBeingSettled, noteCheckKey], noteCheckFailureWordsByNoteCheckKey }
-  })
-  let noteCheckChoiceFailure: { noteCheckChoiceFailureWords: string } | null = null
+  usePapelizNoteChecksStore.setState((noteChecksState) => ({ noteCheckKeysBeingSettled: [...noteChecksState.noteCheckKeysBeingSettled, noteCheckKey] }))
+  let noteCheckChoiceFailure: { noteCheckFailureReason: string } | null = null
   try {
     noteCheckChoiceFailure = await runNoteCheckChoice()
   } finally {
-    usePapelizNoteChecksStore.setState((noteChecksState) => ({
-      noteCheckKeysBeingSettled: noteChecksState.noteCheckKeysBeingSettled.filter((settledKey) => settledKey !== noteCheckKey),
-      noteCheckFailureWordsByNoteCheckKey:
-        noteCheckChoiceFailure === null
-          ? noteChecksState.noteCheckFailureWordsByNoteCheckKey
-          : { ...noteChecksState.noteCheckFailureWordsByNoteCheckKey, [noteCheckKey]: noteCheckChoiceFailure.noteCheckChoiceFailureWords },
-    }))
+    usePapelizNoteChecksStore.setState((noteChecksState) => {
+      const noteCheckChoiceFailuresByNoteCheckKey = { ...noteChecksState.noteCheckChoiceFailuresByNoteCheckKey }
+      if (noteCheckChoiceFailure === null) delete noteCheckChoiceFailuresByNoteCheckKey[noteCheckKey]
+      else {
+        noteCheckChoiceFailuresByNoteCheckKey[noteCheckKey] = {
+          papelizVaultId,
+          vaultFileRelativePath,
+          failedNoteCheckChoiceName: noteCheckChoiceName,
+          noteCheckFailureReason: noteCheckChoiceFailure.noteCheckFailureReason,
+        }
+      }
+      return { noteCheckKeysBeingSettled: noteChecksState.noteCheckKeysBeingSettled.filter((settledKey) => settledKey !== noteCheckKey), noteCheckChoiceFailuresByNoteCheckKey }
+    })
   }
 }

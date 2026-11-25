@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 // The workspace's top bar at the widths a window, a tablet and a phone give it, on the web (`msedge`) and as
 // Papeliz for Windows builds it (`msedge-desktop`, with Windows' three buttons at the bar's right edge): no two of
 // its items overlap or leave the bar, the word Papeliz shows at every width, and the page never scrolls sideways.
-// The bar gives way in its order (the vault's name, the switch's labels, the switch's place in the centre, Export,
+// The bar gives way in its order (the open note's folders and name, the vault's name, the switch's labels, the switch's place in the centre, Export,
 // Notifications and Settings into More, then the Assistant into More), each part going at one width and staying gone
 // below it. The Assistant, Export, the bell and the gear stay their own buttons while they fit; More, drawn as the phone
 // app's square menu, shows only when it stands for two of them or more.
@@ -21,6 +21,8 @@ interface PapelizTopbarReading {
   topbarLeft: number
   topbarRight: number
   isPapelizWordShown: boolean
+  areNoteFoldersShown: boolean
+  isNoteNameShown: boolean
   isVaultNameShown: boolean
   areSwitchLabelsShown: boolean
   hasSwitchLeftTheCentre: boolean
@@ -62,6 +64,12 @@ async function readTopbar(page: Page): Promise<PapelizTopbarReading> {
     const topbarLeftSideElement = topbarElement.querySelector('[data-papeliz-topbar-side]')!
     const papelizWordElement = [...topbarLeftSideElement.querySelectorAll('span')].find((spanElement) => spanElement.textContent === 'Papeliz')!
     const switchLabelElement = topbarElement.querySelector('[role="group"][aria-label="Note view"] button span')!
+    // The open note's path. With no note open nothing of it is given up; a note with no folders gives them up with its
+    // name.
+    const noteNamePartElement = topbarElement.querySelector('[data-papeliz-topbar-note-name-part]')
+    const isNoteNameShown = noteNamePartElement === null || isShown(noteNamePartElement)
+    const noteFolderElements = [...topbarElement.querySelectorAll('[data-papeliz-topbar-note-folder]')]
+    const areNoteFoldersShown = noteFolderElements.length === 0 ? isNoteNameShown : noteFolderElements.every(isShown)
     const topbarButton = (topbarButtonLabel: string) => topbarElement.querySelector(`button[aria-label="${topbarButtonLabel}"]`)
     return {
       topbarItemBoxes,
@@ -72,6 +80,8 @@ async function readTopbar(page: Page): Promise<PapelizTopbarReading> {
         isShown(papelizWordElement) &&
         getComputedStyle(papelizWordElement).position !== 'absolute' &&
         papelizWordElement.getBoundingClientRect().right <= topbarLeftSideElement.getBoundingClientRect().right + 0.5,
+      areNoteFoldersShown,
+      isNoteNameShown,
       isVaultNameShown: isShown(topbarElement.querySelector('[data-papeliz-topbar-vault-name]')),
       areSwitchLabelsShown: getComputedStyle(switchLabelElement).position !== 'absolute',
       // The bar's own step, not Papeliz for Windows' window buttons, which also push the switch left of centre.
@@ -108,6 +118,8 @@ async function setTopbarWindowSize(page: Page, topbarWindowSize: { width: number
 // What the bar has given up, as names, so a narrower width can be checked to keep each one.
 function listTopbarGivenUpParts(topbarReading: PapelizTopbarReading): string[] {
   return [
+    !topbarReading.areNoteFoldersShown && 'the note’s folders',
+    !topbarReading.isNoteNameShown && 'the note’s name',
     !topbarReading.isVaultNameShown && 'the vault’s name',
     !topbarReading.areSwitchLabelsShown && 'the switch’s labels',
     topbarReading.hasSwitchLeftTheCentre && 'the switch’s place in the centre',
@@ -116,7 +128,7 @@ function listTopbarGivenUpParts(topbarReading: PapelizTopbarReading): string[] {
   ].filter((givenUpPart): givenUpPart is string => givenUpPart !== false)
 }
 
-const papelizTopbarGiveWayOrder = ['the vault’s name', 'the switch’s labels', 'the switch’s place in the centre', 'Export and Settings', 'the Assistant']
+const papelizTopbarGiveWayOrder = ['the note’s folders', 'the note’s name', 'the vault’s name', 'the switch’s labels', 'the switch’s place in the centre', 'Export and Settings', 'the Assistant']
 
 async function openSampleVaultWithPanelsAway(page: Page) {
   await page.goto('/')
@@ -174,9 +186,9 @@ test('the top bar fits from 1280 px down to the narrowest window, keeps the word
     if (testWindowSize.width === 1280) expect(givenUpParts, widthLabel).toEqual([])
     // A phone: the Assistant, Export and the gear beside the switch's icons, and no More. At 360 px the switch has
     // left the centre so the word Papeliz keeps its room.
-    if (!isDesktopApp && testWindowSize.width === 412) expect(givenUpParts, widthLabel).toEqual(['the vault’s name', 'the switch’s labels'])
+    if (!isDesktopApp && testWindowSize.width === 412) expect(givenUpParts, widthLabel).toEqual(['the note’s folders', 'the note’s name', 'the vault’s name', 'the switch’s labels'])
     if (!isDesktopApp && testWindowSize.width === 360) {
-      expect(givenUpParts, widthLabel).toEqual(['the vault’s name', 'the switch’s labels', 'the switch’s place in the centre'])
+      expect(givenUpParts, widthLabel).toEqual(['the note’s folders', 'the note’s name', 'the vault’s name', 'the switch’s labels', 'the switch’s place in the centre'])
     }
     if (!isDesktopApp && testWindowSize.width === 300) expect(givenUpParts.at(-1), widthLabel).toBe('Export and Settings')
     // At the narrowest, More alone on the right.

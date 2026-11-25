@@ -7,7 +7,7 @@ import {
   settlePapelizNoteCheckChoice,
   usePapelizNoteChecksStore,
 } from './papeliz-note-checks-store'
-import { papelizNoteCheckChoiceFailureWords } from './papeliz-note-checks-words'
+import { describePapelizNoteCheckSyncFailureReason } from './papeliz-note-checks-words'
 import { readPapelizNoteAgainAfterNoteCheck } from './papeliz-note-checks-workspace-watch'
 
 // Sync's held files, for the notes to check. Started once, when the Sync engine loads
@@ -81,33 +81,32 @@ export function startPapelizNoteChecksForSyncHeldFiles(papelizSyncEngine: Papeli
 }
 
 // Get It Back, for an emptied note or one Papeliz couldn't bring back: Sync brings back the note as the other
-// devices have it.
+// devices have it. A failure gives Sync's own words for why.
 export function getPapelizHeldNoteBack(papelizVaultId: string, vaultFileRelativePath: string): Promise<void> {
-  return settlePapelizNoteCheckChoice(papelizVaultId, vaultFileRelativePath, async () => {
-    const getItBackFailure = { noteCheckChoiceFailureWords: papelizNoteCheckChoiceFailureWords.getItBack }
+  return settlePapelizNoteCheckChoice(papelizVaultId, vaultFileRelativePath, 'get-it-back', async () => {
     const restoreSyncHeldFile = noteChecksSyncEngine?.restoreSyncHeldFile
-    if (noteChecksSyncEngine === null || restoreSyncHeldFile === undefined) return getItBackFailure
+    if (noteChecksSyncEngine === null || restoreSyncHeldFile === undefined) return { noteCheckFailureReason: describePapelizNoteCheckSyncFailureReason(null) }
     try {
       const restoreOutcome = await restoreSyncHeldFile.call(noteChecksSyncEngine, papelizVaultId, vaultFileRelativePath)
-      if (restoreOutcome.syncActionOutcome !== 'done') return getItBackFailure
+      if (restoreOutcome.syncActionOutcome !== 'done') return { noteCheckFailureReason: describePapelizNoteCheckSyncFailureReason(restoreOutcome) }
       await readPapelizNoteAgainAfterNoteCheck(papelizVaultId, vaultFileRelativePath)
       return null
     } catch {
-      return getItBackFailure
+      return { noteCheckFailureReason: describePapelizNoteCheckSyncFailureReason(null) }
     }
   })
 }
 
 // Keep It Empty: the note stays as it is, and Sync sends it as any change.
 export function keepPapelizHeldNoteAsItIs(papelizVaultId: string, vaultFileRelativePath: string): Promise<void> {
-  return settlePapelizNoteCheckChoice(papelizVaultId, vaultFileRelativePath, async () => {
+  return settlePapelizNoteCheckChoice(papelizVaultId, vaultFileRelativePath, 'keep-as-it-is', async () => {
     const keepSyncHeldFileAsItIs = noteChecksSyncEngine?.keepSyncHeldFileAsItIs
-    if (noteChecksSyncEngine === null || keepSyncHeldFileAsItIs === undefined) return { noteCheckChoiceFailureWords: papelizNoteCheckChoiceFailureWords.keepAsItIs }
+    if (noteChecksSyncEngine === null || keepSyncHeldFileAsItIs === undefined) return { noteCheckFailureReason: describePapelizNoteCheckSyncFailureReason(null) }
     try {
       const keepOutcome = await keepSyncHeldFileAsItIs.call(noteChecksSyncEngine, papelizVaultId, vaultFileRelativePath)
-      return keepOutcome.syncActionOutcome === 'done' ? null : { noteCheckChoiceFailureWords: papelizNoteCheckChoiceFailureWords.keepAsItIs }
+      return keepOutcome.syncActionOutcome === 'done' ? null : { noteCheckFailureReason: describePapelizNoteCheckSyncFailureReason(keepOutcome) }
     } catch {
-      return { noteCheckChoiceFailureWords: papelizNoteCheckChoiceFailureWords.keepAsItIs }
+      return { noteCheckFailureReason: describePapelizNoteCheckSyncFailureReason(null) }
     }
   })
 }

@@ -26,6 +26,7 @@ import {
   setAsidePapelizNewerChanges,
   settlePapelizNoteChecksJudgesForTests,
 } from './papeliz-note-checks-workspace-watch'
+import { papelizNoteCheckChoiceFailureTitles } from './papeliz-note-checks-words'
 
 // Newer typing a stopped save kept, in a desktop folder vault opened in the real workspace store: its notes open,
 // save, lock, rename and go to the trash as in the app. The desktop's disk is kept in memory here, so nothing is
@@ -334,8 +335,11 @@ function readNoteCheckKind(desktopLeftoverTestVault: DesktopLeftoverTestVault, v
   return findPapelizNoteCheck(usePapelizNoteChecksStore.getState(), desktopLeftoverTestVault.papelizVaultId, vaultFileRelativePath)?.noteCheckKind ?? null
 }
 
+// The card's red row: the failed choice's title, a colon, and the reason.
 function readNoteCheckFailureWords(desktopLeftoverTestVault: DesktopLeftoverTestVault, vaultFileRelativePath: string) {
-  return usePapelizNoteChecksStore.getState().noteCheckFailureWordsByNoteCheckKey[`${desktopLeftoverTestVault.papelizVaultId}\n${vaultFileRelativePath}`] ?? null
+  const noteCheckChoiceFailure = usePapelizNoteChecksStore.getState().noteCheckChoiceFailuresByNoteCheckKey[`${desktopLeftoverTestVault.papelizVaultId}\n${vaultFileRelativePath}`]
+  if (noteCheckChoiceFailure === undefined) return null
+  return `${papelizNoteCheckChoiceFailureTitles[noteCheckChoiceFailure.failedNoteCheckChoiceName]}: ${noteCheckChoiceFailure.noteCheckFailureReason}`
 }
 
 function readVaultBytes(desktopLeftoverTestVault: DesktopLeftoverTestVault, ...vaultPathNames: string[]): Uint8Array | null {
@@ -479,7 +483,7 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     expect(readLoadedSeedsNote()?.draftVaultNoteText).toBe(`${seedsNoteText}- Typing another program won’t let save\n`)
     expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe(seedsNoteText)
     expectNothingChangedForSeeds(desktopLeftoverTestVault)
-    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toMatch(/^Couldn’t use the newer changes: .+\.$/)
+    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toMatch(/^Couldn’t Use the Newer Changes: .+\.$/)
   })
 
   // The other app's change lands whole, with its time, in one step, once the note's own judging at its opening is
@@ -496,7 +500,7 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
     expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe('- Tomato, 20 seeds\n- Basil, 1 packet\n')
     expectNothingChangedForSeeds(desktopLeftoverTestVault)
-    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toMatch(/^Couldn’t use the newer changes: .+\.$/)
+    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toMatch(/^Couldn’t Use the Newer Changes: .+\.$/)
   })
 
   it('refuses a locked note before anything is copied to the trash', async () => {
@@ -506,7 +510,7 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
     expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe(seedsNoteText)
     expectNothingChangedForSeeds(desktopLeftoverTestVault)
-    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBe('Couldn’t use the newer changes: Note Locked.')
+    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBe('Couldn’t Use the Newer Changes: This note is locked. Unlock it, then try again.')
   })
 
   it('keeps the check through an autosave made while it’s up, and Use Newer Changes then still works', async () => {

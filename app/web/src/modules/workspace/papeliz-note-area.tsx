@@ -1,4 +1,4 @@
-import { ChevronRight, FilePlus, Lock, RotateCw, X } from 'lucide-react'
+import { FilePlus, RotateCw, X } from 'lucide-react'
 import type { EditorView } from '@codemirror/view'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPapelizWikilinkTargetResolver } from '../links/papeliz-wikilink-targets'
@@ -11,6 +11,7 @@ import { PapelizMdViewRenderedPage } from '../md-view/papeliz-md-view-rendered-p
 import { PapelizNoteCheckStrip } from '../note-checks/papeliz-note-check-strip'
 import { PapelizSingleFileReadOnlyStrip } from './papeliz-single-file-read-only-strip'
 import { usePapelizIsNoteHeldAsZeroBytes } from '../note-checks/papeliz-note-checks-store'
+import { papelizDamagedNoteWords } from '../note-checks/papeliz-note-checks-words'
 import { PapelizNoteContextMenu } from '../note-editor/papeliz-note-context-menu'
 import {
   PapelizNoteEditor,
@@ -51,17 +52,6 @@ import {
 import { requestPapelizSingleFileAddToVault } from './papeliz-single-file-add-to-vault-request-store'
 import { selectIsVaultTextFileTabInFront, selectShownNoteViewMode, usePapelizActiveVaultNoteEditingLock, usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
-// After a breadcrumb opens the file list, scrolls the matching row into view and puts focus on it.
-function showVaultEntryRowSoon(vaultEntryRelativePath: string): void {
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      const vaultEntryRow = document.querySelector<HTMLElement>(`[data-papeliz-vault-entry-path="${CSS.escape(vaultEntryRelativePath)}"]`)
-      vaultEntryRow?.scrollIntoView({ block: 'nearest' })
-      vaultEntryRow?.focus({ preventScroll: true })
-    }),
-  )
-}
-
 // "Guides/Links.md" + "../Start here.md" -> "Start here.md"; null when the link leaves the vault.
 function resolveRelativeNoteLinkHref(fromVaultNoteRelativePath: string, linkHref: string): string | null {
   let decodedLinkHref: string
@@ -91,8 +81,8 @@ function isNoteTypingKey(keyboardEvent: KeyboardEvent): boolean {
   return (keyboardEvent.key.length === 1 && keyboardEvent.key !== ' ') || ['Enter', 'Backspace', 'Delete'].includes(keyboardEvent.key)
 }
 
-// What typing into a note that can't be changed says, and how to change it.
-function describeLockedNoteTyping(vaultNoteEditingLock: PapelizVaultNoteEditingLock, vaultNoteRelativePath: string): PapelizWorkspaceNoticeContent {
+// What typing into a note that can't be changed says, and how to change it. The top bar's Locked chip shows it too.
+export function describeLockedNoteTyping(vaultNoteEditingLock: PapelizVaultNoteEditingLock, vaultNoteRelativePath: string): PapelizWorkspaceNoticeContent {
   if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'single-file-read-only') return describePapelizSingleFileReadOnlyNotice()
   if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'hidden-folder') {
     return isVaultNoteFileName(getVaultEntryName(vaultNoteRelativePath)) ? describePapelizHiddenFolderNoteReadOnlyNotice() : describePapelizHiddenFileReadOnlyNotice()
@@ -112,16 +102,6 @@ function describeLockedNoteTypingLogLine(vaultNoteEditingLock: PapelizVaultNoteE
   return `Its folder “${getVaultEntryName(vaultNoteEditingLock.lockingVaultEntryRelativePath)}” is locked`
 }
 
-// The short words on the path line of a locked note in MD Code, as in the status bar.
-function describeLockedNoteLabel(vaultNoteEditingLock: PapelizVaultNoteEditingLock, vaultNoteRelativePath: string): string {
-  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'single-file-read-only') return 'Read only'
-  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'hidden-folder') return 'Read-only'
-  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'whole-vault') return 'All notes locked'
-  return vaultNoteEditingLock.lockingVaultEntryRelativePath === vaultNoteRelativePath
-    ? 'Locked'
-    : `Locked with “${getVaultEntryName(vaultNoteEditingLock.lockingVaultEntryRelativePath)}”`
-}
-
 // How long after one "locked" message typing may show it again.
 const papelizLockedNoteTypingNoticeGapMilliseconds = 4000
 
@@ -129,10 +109,15 @@ interface PapelizNoteAreaProps {
   noteEditorSessionCache: PapelizNoteEditorSessionCache
 }
 
-// The note column: where the note is, then the note itself. MD Code and MD View both edit the
-// Markdown in place; MD View with the lock on is the clean rendered page.
+// The note column: the note's card when it has one, then the note itself; where the note is shows in the top bar
+// (papeliz-workspace-topbar.tsx). MD Code and MD View both edit the Markdown in place; MD View with the lock on is
+// the clean rendered page.
 // How much Ctrl+scroll adds up to one zoom step: one notch of a mouse wheel, or a short pinch.
 const papelizNoteZoomWheelStepDelta = 50
+
+// The space above the note, under the tabs, where its first line (or its card) starts: 22 px, so 110 px from the
+// window's top under the top bar's 48 px and the tab row's 40 px. Smaller screens keep 24 px.
+const papelizNotePanelTopSpaceClassName = 'pt-6 sm:pt-[22px]'
 
 export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps) {
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
@@ -152,7 +137,6 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
   const isFocusModeOn = usePapelizWorkspaceStore((workspaceState) => workspaceState.isFocusModeOn)
   const inlineEditEditorView = usePapelizInlineEditStore((inlineEditState) => inlineEditState.inlineEditEditorView)
   const openVaultNote = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVaultNote)
-  const revealVaultEntryInFileList = usePapelizWorkspaceStore((workspaceState) => workspaceState.revealVaultEntryInFileList)
   const openOrCreateVaultNoteForWikilinkTarget = usePapelizWorkspaceStore((workspaceState) => workspaceState.openOrCreateVaultNoteForWikilinkTarget)
   const updateVaultNoteDraftText = usePapelizWorkspaceStore((workspaceState) => workspaceState.updateVaultNoteDraftText)
   const createVaultNoteInFolder = usePapelizWorkspaceStore((workspaceState) => workspaceState.createVaultNoteInFolder)
@@ -377,18 +361,6 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
     )
   }
 
-  // The note's folders and its title; the vault's name is already in the topbar and the file list.
-  // Each one shows that folder (or the note) in the file list.
-  const notePathSegments = splitVaultRelativePath(activeVaultNoteRelativePath)
-  const breadcrumbs = notePathSegments.map((notePathSegment, notePathSegmentIndex) => {
-    const isNoteBreadcrumb = notePathSegmentIndex === notePathSegments.length - 1
-    return {
-      breadcrumbVaultEntryRelativePath: notePathSegments.slice(0, notePathSegmentIndex + 1).join('/'),
-      breadcrumbVaultEntryKind: isNoteBreadcrumb ? ('note' as const) : ('folder' as const),
-      breadcrumbLabel: isNoteBreadcrumb ? getVaultNoteTitle(activeVaultNoteRelativePath) : notePathSegment,
-    }
-  })
-
   // The note's text column (the "Aa" button's text width); MD Code adds room for its line numbers.
   const noteColumnMaxWidth = noteViewMode === 'md-code' ? 'calc(var(--papeliz-note-column-width) + 60px)' : 'var(--papeliz-note-column-width)'
   const openedThingWord = isActiveVaultTabTextFile ? 'file' : 'note'
@@ -400,45 +372,8 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
     <div
       key={activeLoadedVaultNote.loadedNoteSessionId}
       id="papeliz-note-panel"
-      className={`min-h-0 flex-1 overflow-y-auto px-4 pt-6 sm:px-10 sm:pt-[30px] ${isFocusModeOn ? 'pb-64' : 'pb-24'}`}
+      className={`min-h-0 flex-1 overflow-y-auto px-4 sm:px-10 ${papelizNotePanelTopSpaceClassName} ${isFocusModeOn ? 'pb-64' : 'pb-24'}`}
     >
-      {/* The path line takes the text column's width, in MD Code too (past its line numbers), and
-          moves left by its buttons' padding, so its words start where the note's text does. */}
-      <nav
-        aria-label={`Where this ${openedThingWord} is`}
-        className="relative -left-1 mx-auto mb-[18px] flex flex-wrap items-center gap-0.5 text-[13px] text-papeliz-ink-subtle"
-        style={{ maxWidth: 'var(--papeliz-note-column-width)' }}
-      >
-        {breadcrumbs.map((breadcrumb, breadcrumbIndex) => (
-          <span key={breadcrumb.breadcrumbVaultEntryRelativePath} className="flex min-w-0 items-center gap-0.5">
-            {breadcrumbIndex > 0 && <ChevronRight className="size-[13px] flex-none opacity-70" aria-hidden="true" />}
-            <button
-              type="button"
-              aria-current={breadcrumb.breadcrumbVaultEntryKind === 'note' ? 'page' : undefined}
-              title={
-                breadcrumb.breadcrumbVaultEntryKind === 'folder' ? `Show the “${breadcrumb.breadcrumbLabel}” folder in the file list` : `Show this ${openedThingWord} in the file list`
-              }
-              onClick={() => {
-                revealVaultEntryInFileList(breadcrumb.breadcrumbVaultEntryRelativePath, breadcrumb.breadcrumbVaultEntryKind)
-                showVaultEntryRowSoon(breadcrumb.breadcrumbVaultEntryRelativePath)
-              }}
-              className={`max-w-[240px] truncate rounded-md px-1.5 py-0.5 transition-colors hover:bg-papeliz-hover hover:text-papeliz-ink ${
-                breadcrumb.breadcrumbVaultEntryKind === 'note' ? 'font-medium text-papeliz-ink-muted' : ''
-              }`}
-            >
-              {breadcrumb.breadcrumbLabel}
-            </button>
-          </span>
-        ))}
-        {/* MD Code looks the same locked or not, so the path line says it is locked. */}
-        {activeVaultNoteEditingLock !== null && noteViewMode === 'md-code' && (
-          <span className="ml-auto flex min-w-0 items-center gap-1 pl-3" title={describeLockedNoteTyping(activeVaultNoteEditingLock, activeVaultNoteRelativePath).workspaceNoticeWords}>
-            <Lock className="size-[13px] flex-none" aria-hidden="true" />
-            <span className="truncate">{describeLockedNoteLabel(activeVaultNoteEditingLock, activeVaultNoteRelativePath)}</span>
-          </span>
-        )}
-      </nav>
-
       {/* What happened to this note after a stop or in another app, with its choices (note-checks/). */}
       {/* A file opened on its own: read only, with Add to a Vault…. */}
       <PapelizSingleFileReadOnlyStrip />
@@ -465,7 +400,15 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
         </div>
       )}
 
-      {activeLoadedVaultNote.noteLoadState === 'loaded' && isActiveVaultTabTextFile && (
+      {/* A note Sync holds as zero bytes: its broken bytes aren't shown, only a quiet line until it's back. It stays
+          read-only all the same. */}
+      {activeLoadedVaultNote.noteLoadState === 'loaded' && isActiveNoteHeldAsZeroBytes && (
+        <p data-papeliz-damaged-note-text-placeholder="" className="mx-auto mt-1.5 text-[15px] text-papeliz-ink-subtle" style={{ maxWidth: noteColumnMaxWidth }}>
+          {papelizDamagedNoteWords.textPlaceholder}
+        </p>
+      )}
+
+      {activeLoadedVaultNote.noteLoadState === 'loaded' && !isActiveNoteHeldAsZeroBytes && isActiveVaultTabTextFile && (
         <div className="papeliz-note-view-enter mx-auto" style={{ maxWidth: noteColumnMaxWidth }}>
           <PapelizVaultTextFileEditor
             key={activeLoadedVaultNote.loadedNoteSessionId}
@@ -480,6 +423,7 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
       )}
 
       {activeLoadedVaultNote.noteLoadState === 'loaded' &&
+        !isActiveNoteHeldAsZeroBytes &&
         !isActiveVaultTabTextFile &&
         (noteViewMode === 'md-view' && isNoteEditingLocked ? (
           <div className="papeliz-note-view-enter">

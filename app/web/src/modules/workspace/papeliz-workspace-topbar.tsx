@@ -1,4 +1,4 @@
-import { Bell, ChevronDown, Code, Eye, FilePlus2, Minimize2, Settings, Share, SquareMenu, WandSparkles, X } from 'lucide-react'
+import { Bell, ChevronDown, Code, Eye, FilePlus2, Lock, Minimize2, Settings, Share, SquareMenu, WandSparkles, X } from 'lucide-react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { PapelizDesktopAppUpdateGearDot } from '../desktop/papeliz-desktop-app-update-parts'
@@ -16,7 +16,16 @@ import { describePapelizTopbarWaitingCount, PapelizTopbarNotificationsBellButton
 import { papelizTopbarBellAttributeName, papelizTopbarMoreButtonAttributeName } from './papeliz-topbar-panel-anchor'
 import { selectWorkspaceWaitingCount, usePapelizWorkspaceWaitingItemsStore } from './papeliz-workspace-waiting-items-store'
 import { requestPapelizSingleFileAddToVault } from './papeliz-single-file-add-to-vault-request-store'
-import { selectIsVaultTextFileTabInFront, selectShownNoteViewMode, usePapelizWorkspaceStore, type PapelizNoteViewMode } from './papeliz-workspace-store'
+import { getVaultEntryName, getVaultNoteTitle, splitVaultRelativePath } from '../vault/papeliz-vault-relative-paths'
+import { describeLockedNoteTyping } from './papeliz-note-area'
+import type { PapelizVaultNoteEditingLock } from './papeliz-vault-entry-locks'
+import {
+  selectIsVaultTextFileTabInFront,
+  selectShownNoteViewMode,
+  usePapelizActiveVaultNoteEditingLock,
+  usePapelizWorkspaceStore,
+  type PapelizNoteViewMode,
+} from './papeliz-workspace-store'
 
 const papelizNoteViewChoices = [
   { noteViewMode: 'md-code', noteViewLabel: 'MD Code', NoteViewIcon: Code },
@@ -25,13 +34,15 @@ const papelizNoteViewChoices = [
 
 // What the bar gives up, in this order, when its parts don't fit the room it has. That room is the
 // bar's own width, less whatever else stands in it (Papeliz for Windows' window buttons), so the web
-// and the desktop give way at the same usable width: first the vault's name, then the view switch's
+// and the desktop give way at the same usable width: first the open note's folders, then its name, then the vault's name, then the view switch's
 // choices narrow to the width they have below 640 px (so the bar gives way the same just above 640 px as just
 // below it), then the switch's labels (and Exit Focus's), then the switch lets go of the centre and stands beside the buttons, so the
 // left side gets the room, then the gaps tighten, then Export, Notifications and Settings fold into one More menu, and
 // last the Assistant (or Exit Focus) folds into it too. The word Papeliz is never a step: it shows at
 // every width. Each step is a data attribute on the bar, which its parts' classes read.
 export const papelizTopbarGiveWayAttributeNames = [
+  'data-papeliz-topbar-note-folders-hidden',
+  'data-papeliz-topbar-note-name-hidden',
   'data-papeliz-topbar-vault-name-hidden',
   'data-papeliz-topbar-switch-compact',
   'data-papeliz-topbar-switch-labels-hidden',
@@ -41,16 +52,21 @@ export const papelizTopbarGiveWayAttributeNames = [
   'data-papeliz-topbar-assistant-folded',
 ] as const
 
-// Narrower than this, the vault's name is cut too short to read, so it goes.
-const papelizTopbarVaultNameShortestReadableWidth = 64
+// A name cut shorter than this (the vault's, or the open note's) is too short to read, so it goes. A name shorter
+// than this in full shows whole.
+const papelizTopbarNameShortestReadableWidth = 64
 
 function doesPapelizTopbarFit(topbarElement: HTMLElement): boolean {
   if (topbarElement.scrollWidth > topbarElement.clientWidth + 0.5) return false
   for (const topbarSideElement of topbarElement.querySelectorAll<HTMLElement>('[data-papeliz-topbar-side]')) {
     if (topbarSideElement.scrollWidth > topbarSideElement.clientWidth + 0.5) return false
   }
-  const vaultNameElement = topbarElement.querySelector<HTMLElement>('[data-papeliz-topbar-vault-name]')
-  return vaultNameElement === null || vaultNameElement.getClientRects().length === 0 || vaultNameElement.clientWidth >= papelizTopbarVaultNameShortestReadableWidth
+  for (const readableNameElement of topbarElement.querySelectorAll<HTMLElement>('[data-papeliz-topbar-readable-name]')) {
+    if (readableNameElement.getClientRects().length === 0) continue
+    const isNameWhole = readableNameElement.scrollWidth <= readableNameElement.clientWidth + 1
+    if (!isNameWhole && readableNameElement.clientWidth < papelizTopbarNameShortestReadableWidth) return false
+  }
+  return true
 }
 
 // Takes the fewest steps that make the bar fit, measuring after each; when even the last isn't enough,
@@ -186,8 +202,105 @@ export function PapelizNoteViewSwitch() {
   )
 }
 
-// The blue bar across the top of the workspace: the file list toggle, Papeliz and the vault's name
-// on the left, the view switch in the middle, and on the right the Assistant panel, Export, the bell
+// After a press on the path, scrolls the file list's matching row into view and puts focus on it.
+function showVaultEntryRowSoon(vaultEntryRelativePath: string): void {
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const vaultEntryRow = document.querySelector<HTMLElement>(`[data-papeliz-vault-entry-path="${CSS.escape(vaultEntryRelativePath)}"]`)
+      vaultEntryRow?.scrollIntoView({ block: 'nearest' })
+      vaultEntryRow?.focus({ preventScroll: true })
+    }),
+  )
+}
+
+// The short words on the Locked chip of a locked note in MD Code, as in the status bar.
+function describeLockedNoteLabel(vaultNoteEditingLock: PapelizVaultNoteEditingLock, vaultNoteRelativePath: string): string {
+  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'single-file-read-only') return 'Read only'
+  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'hidden-folder') return 'Read-only'
+  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'whole-vault') return 'All notes locked'
+  return vaultNoteEditingLock.lockingVaultEntryRelativePath === vaultNoteRelativePath
+    ? 'Locked'
+    : `Locked with “${getVaultEntryName(vaultNoteEditingLock.lockingVaultEntryRelativePath)}”`
+}
+
+const papelizTopbarNotePathButtonClassName =
+  'truncate rounded-md px-1 py-0.5 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white'
+
+interface PapelizTopbarNotePathProps {
+  // The note or file in front whose path the bar shows.
+  topbarNoteRelativePath: string
+  // Shown in MD Code for a locked note: MD Code looks the same locked or not, so the chip says it.
+  topbarNoteLock: PapelizVaultNoteEditingLock | null
+}
+
+// Where the note in front is, going on from the bar's "Papeliz / vault": its folders, then its name, each a button
+// that shows it in the file list, and a Locked chip after the name for a locked note in MD Code. It gives way first as
+// the bar narrows: its folders, then its name (the bar's steps above). Below 640 px, as the vault's name, it never
+// shows.
+function PapelizTopbarNotePath({ topbarNoteRelativePath, topbarNoteLock }: PapelizTopbarNotePathProps) {
+  const isVaultTextFileTabInFront = usePapelizWorkspaceStore(selectIsVaultTextFileTabInFront)
+  const revealVaultEntryInFileList = usePapelizWorkspaceStore((workspaceState) => workspaceState.revealVaultEntryInFileList)
+  const notePathSegments = splitVaultRelativePath(topbarNoteRelativePath)
+  const openedThingWord = isVaultTextFileTabInFront ? 'file' : 'note'
+  const showInFileList = (vaultEntryRelativePath: string, vaultEntryKind: 'folder' | 'note') => {
+    revealVaultEntryInFileList(vaultEntryRelativePath, vaultEntryKind)
+    showVaultEntryRowSoon(vaultEntryRelativePath)
+  }
+  return (
+    <nav aria-label={`Where this ${openedThingWord} is`} className="flex min-w-0 items-center text-sm text-white/95 max-sm:hidden">
+      {notePathSegments.slice(0, -1).map((noteFolderName, noteFolderIndex) => {
+        const noteFolderRelativePath = notePathSegments.slice(0, noteFolderIndex + 1).join('/')
+        return (
+          <span
+            key={noteFolderRelativePath}
+            data-papeliz-topbar-note-folder=""
+            className="flex flex-none items-center group-data-[papeliz-topbar-note-folders-hidden]/papeliz-topbar:hidden"
+          >
+            <span className="mx-1 text-white/60" aria-hidden="true">
+              /
+            </span>
+            <button
+              type="button"
+              title={`Show the “${noteFolderName}” folder in the file list`}
+              onClick={() => showInFileList(noteFolderRelativePath, 'folder')}
+              className={joinPapelizClassNames(papelizTopbarNotePathButtonClassName, 'max-w-40 text-white/85')}
+            >
+              {noteFolderName}
+            </button>
+          </span>
+        )
+      })}
+      <span data-papeliz-topbar-note-name-part="" className="flex min-w-0 items-center group-data-[papeliz-topbar-note-name-hidden]/papeliz-topbar:hidden">
+        <span className="mx-1 text-white/60" aria-hidden="true">
+          /
+        </span>
+        <button
+          type="button"
+          aria-current="page"
+          data-papeliz-topbar-readable-name=""
+          title={`Show this ${openedThingWord} in the file list`}
+          onClick={() => showInFileList(topbarNoteRelativePath, 'note')}
+          className={joinPapelizClassNames(papelizTopbarNotePathButtonClassName, 'min-w-0 font-semibold text-white')}
+        >
+          {getVaultNoteTitle(topbarNoteRelativePath)}
+        </button>
+        {topbarNoteLock !== null && (
+          <span
+            data-papeliz-topbar-note-lock-chip=""
+            title={describeLockedNoteTyping(topbarNoteLock, topbarNoteRelativePath).workspaceNoticeWords}
+            className="ml-1.5 flex h-[22px] max-w-48 flex-none items-center gap-1 rounded-full bg-white/20 pr-2 pl-[7px] text-[12px] font-semibold text-white"
+          >
+            <Lock className="size-3 flex-none" aria-hidden="true" />
+            <span className="truncate">{describeLockedNoteLabel(topbarNoteLock, topbarNoteRelativePath)}</span>
+          </span>
+        )}
+      </span>
+    </nav>
+  )
+}
+
+// The blue bar across the top of the workspace: the file list toggle, Papeliz and the vault's name, then where the
+// note in front is, on the left, the view switch in the middle, and on the right the Assistant panel, Export, the bell
 // (Notifications) and the Settings gear (in focus mode Exit focus takes the Assistant's place; the gear stays at
 // the edge), each its own button while they fit; More takes Export, the bell and Settings when they don't, and the Assistant at
 // the narrowest. The mark and Papeliz are only a name: pressing them does nothing (the gear's Close
@@ -212,6 +325,15 @@ export function PapelizWorkspaceTopbar() {
   const desktopWindowBarDragHandlers = usePapelizDesktopWindowBarDragHandlers()
   const topbarRef = useRef<HTMLElement>(null)
   const openVaultDisplayName = openVault?.papelizVaultDisplayName ?? null
+  // Where the note in front is: none for a file opened on its own (its name and File chip are the bar's already), with
+  // no note open, or while an Assistant proposal's preview stands in for the note.
+  const activeVaultNoteRelativePath = usePapelizWorkspaceStore((workspaceState) => workspaceState.activeVaultNoteRelativePath)
+  const isAssistantProposalPreviewShown = usePapelizWorkspaceStore((workspaceState) => workspaceState.assistantProposalPreview !== null)
+  const shownNoteViewMode = usePapelizWorkspaceStore(selectShownNoteViewMode)
+  const activeVaultNoteEditingLock = usePapelizActiveVaultNoteEditingLock()
+  const topbarNoteRelativePath = openVault === null || isOpenVaultSingleFileReadOnly || isAssistantProposalPreviewShown ? null : activeVaultNoteRelativePath
+  const topbarNoteLock = shownNoteViewMode === 'md-code' ? activeVaultNoteEditingLock : null
+  const topbarNoteLockLabel = topbarNoteRelativePath === null || topbarNoteLock === null ? null : describeLockedNoteLabel(topbarNoteLock, topbarNoteRelativePath)
 
   // Measured before the bar is painted, again whenever its width changes, and once the fonts have
   // loaded, since the words' widths change with them. A width change refits in the next frame, not in
@@ -238,7 +360,7 @@ export function PapelizWorkspaceTopbar() {
       cancelAnimationFrame(topbarRefitFrame)
       topbarResizeObserver.disconnect()
     }
-  }, [openVaultDisplayName, isFocusModeOn])
+  }, [openVaultDisplayName, isFocusModeOn, topbarNoteRelativePath, topbarNoteLockLabel])
 
   return (
     <header
@@ -272,10 +394,15 @@ export function PapelizWorkspaceTopbar() {
         </div>
         {/* Below 640 px the switch's choices are narrower, which gave the vault's name room again just under
             640 px after it had gone a little above, so it never shows there. */}
+        {/* While the note's path shows after it, the vault's name keeps its width, so the path gives way first. */}
         {openVault !== null && (
           <span
             data-papeliz-topbar-vault-name=""
-            className="min-w-0 truncate text-sm text-white/95 max-sm:hidden group-data-[papeliz-topbar-vault-name-hidden]/papeliz-topbar:hidden"
+            data-papeliz-topbar-readable-name=""
+            className={joinPapelizClassNames(
+              'min-w-0 truncate text-sm text-white/95 max-sm:hidden group-data-[papeliz-topbar-vault-name-hidden]/papeliz-topbar:hidden',
+              topbarNoteRelativePath !== null && 'shrink-0 group-data-[papeliz-topbar-note-name-hidden]/papeliz-topbar:shrink',
+            )}
           >
             <span className="mx-1 text-white/60" aria-hidden="true">
               /
@@ -283,6 +410,7 @@ export function PapelizWorkspaceTopbar() {
             {openVault.papelizVaultDisplayName}
           </span>
         )}
+        {topbarNoteRelativePath !== null && <PapelizTopbarNotePath topbarNoteRelativePath={topbarNoteRelativePath} topbarNoteLock={topbarNoteLock} />}
         {/* The File chip: a file opened on its own, read only. Its menu adds it to a vault or closes it. */}
         {isOpenVaultSingleFileReadOnly && (
           <button

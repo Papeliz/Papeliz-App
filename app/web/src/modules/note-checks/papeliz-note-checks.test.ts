@@ -11,6 +11,7 @@ import {
   notePapelizNoteOpenedForNoteChecks,
   papelizNoteChecksFirstState,
   pickPapelizNextNoteToCheck,
+  settlePapelizNoteCheckChoice,
   usePapelizNoteChecksStore,
 } from './papeliz-note-checks-store'
 import {
@@ -19,7 +20,15 @@ import {
   keepPapelizHeldNoteAsItIs,
   startPapelizNoteChecksForSyncHeldFiles,
 } from './papeliz-note-checks-sync-held-files'
-import { describePapelizNotesToCheckCount, papelizNoteCheckChoiceFailureWords, papelizNoteCheckNoticeWords } from './papeliz-note-checks-words'
+import {
+  describePapelizNoteCheckSyncFailureReason,
+  describePapelizNoteCheckVaultFailureReason,
+  describePapelizNotesToCheckCount,
+  papelizNoteCheckChoiceFailureTitles,
+  papelizNoteCheckNoticeWords,
+  papelizNoteCheckUnknownFailureReason,
+} from './papeliz-note-checks-words'
+import { PapelizVaultOperationError } from '../vault/papeliz-vault-adapter'
 import { startPapelizNoteChecksWorkspaceWatch } from './papeliz-note-checks-workspace-watch'
 import { create } from 'zustand'
 import type { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
@@ -133,12 +142,18 @@ describe('the notes to check, from Sync’s held files', () => {
     expect(listPapelizNotesWaitingForChoice(readNoteChecksState(), gardenVaultId)).toEqual(['Plan.md'])
     expect([...(vaultFileBytesByPath.get('Plan.md') ?? [])].every((planNoteByte) => planNoteByte === 0)).toBe(true)
 
-    // Still offline: the strip says so, and only that; nothing changes. It never suggests editing or deleting the
-    // note, which would send its zero bytes on.
+    // Still offline: the card says why in Sync's own words, and only that; nothing changes. It never suggests editing
+    // or deleting the note, which would send its zero bytes on.
     await getPapelizHeldNoteBack(gardenVaultId, 'Plan.md')
-    const damagedNoteFailureWords = readNoteChecksState().noteCheckFailureWordsByNoteCheckKey[`${gardenVaultId}\nPlan.md`]
-    expect(damagedNoteFailureWords).toBe(papelizNoteCheckChoiceFailureWords.getItBack)
-    expect(damagedNoteFailureWords).not.toMatch(/edit|delet/i)
+    const damagedNoteChoiceFailure = readNoteChecksState().noteCheckChoiceFailuresByNoteCheckKey[`${gardenVaultId}\nPlan.md`]
+    expect(damagedNoteChoiceFailure).toEqual({
+      papelizVaultId: gardenVaultId,
+      vaultFileRelativePath: 'Plan.md',
+      failedNoteCheckChoiceName: 'get-it-back',
+      noteCheckFailureReason: 'You’re offline. Try again once you’re back online.',
+    })
+    expect(papelizNoteCheckChoiceFailureTitles['get-it-back']).toBe('Couldn’t Get It Back')
+    expect(damagedNoteChoiceFailure?.noteCheckFailureReason).not.toMatch(/edit|delet/i)
     expect(findPapelizNoteCheck(readNoteChecksState(), gardenVaultId, 'Plan.md')?.noteCheckKind).toBe('damaged-by-power-cut')
 
     // Back online.
@@ -146,7 +161,79 @@ describe('the notes to check, from Sync’s held files', () => {
     await getPapelizHeldNoteBack(gardenVaultId, 'Plan.md')
     expect(readVaultFileText(vaultFileBytesByPath, 'Plan.md')).toBe(planNoteText)
     expect(listPapelizNoteChecks(readNoteChecksState(), gardenVaultId)).toEqual([])
-    expect(readNoteChecksState().noteCheckFailureWordsByNoteCheckKey).toEqual({})
+    expect(readNoteChecksState().noteCheckChoiceFailuresByNoteCheckKey).toEqual({})
+  })
+
+  it('keeps a failure while the next try runs, then shows that try’s own reason, and drops it when the try works', async () => {
+    const { papelizSyncFakeEngine } = startFakeEngineWithGardenVault()
+    papelizSyncFakeEngine.isFakeHeldFileRestoreRefused = true
+    await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Plan.md', 'zero-filled')
+    await vi.waitFor(() => expect(findPapelizNoteCheck(readNoteChecksState(), gardenVaultId, 'Plan.md')?.noteCheckKind).toBe('damaged-by-power-cut'))
+    const planNoteCheckKey = `${gardenVaultId}\nPlan.md`
+    await settlePapelizNoteCheckChoice(gardenVaultId, 'Plan.md', 'get-it-back', async () => ({ noteCheckFailureReason: 'First reason.' }))
+    expect(readNoteChecksState().noteCheckChoiceFailuresByNoteCheckKey[planNoteCheckKey]?.noteCheckFailureReason).toBe('First reason.')
+
+    let finishSecondTry: (secondTryFailure: { noteCheckFailureReason: string } | null) => void = () => undefined
+    const secondTrySettling = settlePapelizNoteCheckChoice(
+      gardenVaultId,
+      'Plan.md',
+      'get-it-back',
+      () => new Promise((resolveSecondTry) => (finishSecondTry = resolveSecondTry)),
+    )
+    expect(readNoteChecksState().noteCheckKeysBeingSettled).toEqual([planNoteCheckKey])
+    expect(readNoteChecksState().noteCheckChoiceFailuresByNoteCheckKey[planNoteCheckKey]?.noteCheckFailureReason).toBe('First reason.')
+    finishSecondTry({ noteCheckFailureReason: 'Second reason.' })
+    await secondTrySettling
+    expect(readNoteChecksState().noteCheckKeysBeingSettled).toEqual([])
+    expect(readNoteChecksState().noteCheckChoiceFailuresByNoteCheckKey[planNoteCheckKey]?.noteCheckFailureReason).toBe('Second reason.')
+
+    await settlePapelizNoteCheckChoice(gardenVaultId, 'Plan.md', 'get-it-back', async () => null)
+    expect(readNoteChecksState().noteCheckChoiceFailuresByNoteCheckKey).toEqual({})
+  })
+
+  it('drops a failure once its note’s check ends another way, so a later check of the note starts without it', async () => {
+    const { papelizSyncFakeEngine } = startFakeEngineWithGardenVault()
+    papelizSyncFakeEngine.isFakeHeldFileRestoreRefused = true
+    await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Shopping.md', 'emptied')
+    await getPapelizHeldNoteBack(gardenVaultId, 'Shopping.md')
+    expect(readNoteChecksState().noteCheckChoiceFailuresByNoteCheckKey[`${gardenVaultId}\nShopping.md`]?.failedNoteCheckChoiceName).toBe('get-it-back')
+
+    // Sync lets the note go by itself, as when it comes back online: the check ends, and its failure with it.
+    papelizSyncFakeEngine.isFakeHeldFileRestoreRefused = false
+    await papelizSyncFakeEngine.restoreSyncHeldFile(gardenVaultId, 'Shopping.md')
+    await vi.waitFor(() => expect(findPapelizNoteCheck(readNoteChecksState(), gardenVaultId, 'Shopping.md')).toBeNull())
+    expect(readNoteChecksState().noteCheckChoiceFailuresByNoteCheckKey).toEqual({})
+
+    await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Shopping.md', 'emptied')
+    expect(findPapelizNoteCheck(readNoteChecksState(), gardenVaultId, 'Shopping.md')?.noteCheckKind).toBe('emptied')
+    expect(readNoteChecksState().noteCheckChoiceFailuresByNoteCheckKey).toEqual({})
+  })
+
+  it('says why a choice failed in true words: Sync’s own for its failures, the vault’s for the disk’s, and a plain line when the cause isn’t known', () => {
+    const failedSyncOutcome = (syncActionFailureKind: 'offline' | 'service-error' | 'signed-out' | 'locked') =>
+      ({ syncActionOutcome: 'failed', syncActionFailureKind, syncActionFailureMessage: 'For the log', syncRetryAt: null }) as const
+    expect(describePapelizNoteCheckSyncFailureReason(failedSyncOutcome('offline'))).toBe('You’re offline. Try again once you’re back online.')
+    expect(describePapelizNoteCheckSyncFailureReason(failedSyncOutcome('service-error'))).toBe('Papeliz Sync didn’t answer. Try again in a moment.')
+    expect(describePapelizNoteCheckSyncFailureReason(failedSyncOutcome('signed-out'))).toBe('Sign in to Papeliz Sync first.')
+    expect(describePapelizNoteCheckSyncFailureReason(failedSyncOutcome('locked'))).toBe('Enter this vault’s passphrase on this device first.')
+    expect(describePapelizNoteCheckSyncFailureReason(null)).toBe(papelizNoteCheckUnknownFailureReason)
+    expect(papelizNoteCheckUnknownFailureReason).toBe('Try again in a moment.')
+
+    expect(describePapelizNoteCheckVaultFailureReason(new PapelizVaultOperationError('Note Locked'))).toBe('This note is locked. Unlock it, then try again.')
+    expect(describePapelizNoteCheckVaultFailureReason(new DOMException('In use', 'NoModificationAllowedError'))).toBe(
+      'Another program has this file open. Close it there, then try again.',
+    )
+    expect(describePapelizNoteCheckVaultFailureReason(new DOMException('Full', 'QuotaExceededError'))).toBe('The disk is full. Free some space, then try again.')
+    const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    expect(describePapelizNoteCheckVaultFailureReason(new Error('Something unexpected'))).toBe(papelizNoteCheckUnknownFailureReason)
+    consoleWarnSpy.mockRestore()
+
+    expect(papelizNoteCheckChoiceFailureTitles).toEqual({
+      'get-it-back': 'Couldn’t Get It Back',
+      'keep-as-it-is': 'Couldn’t Keep It as It Is',
+      'use-newer-changes': 'Couldn’t Use the Newer Changes',
+      'keep-this-one': 'Couldn’t Set the Newer Changes Aside',
+    })
   })
 
   // Held as zero bytes and not brought back yet, a note is read-only in the editor.
@@ -172,7 +259,7 @@ describe('the notes to check, from Sync’s held files', () => {
     expect(findPapelizNoteCheck(readNoteChecksState(), gardenVaultId, 'Shopping.md')?.noteCheckKind).toBe('emptied')
     const emptiedNoteWords = papelizNoteCheckNoticeWords.emptied
     expect(emptiedNoteWords.noteCheckTitle).toBe('This Note Was Emptied')
-    expect(emptiedNoteWords.noteCheckSentence).toBe('Your other devices still have it as it was, in case that was a mistake.')
+    expect(emptiedNoteWords.noteCheckSentence).toBe('Your other devices still have it.')
     for (const shownWords of [emptiedNoteWords.noteCheckTitle, emptiedNoteWords.noteCheckSentence]) expect(shownWords).not.toMatch(/another app|other program/i)
   })
 
