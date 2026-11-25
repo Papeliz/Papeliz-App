@@ -513,6 +513,18 @@ function matchesMediaQuery(mediaQueryText: string): boolean {
   return typeof window !== 'undefined' && window.matchMedia(mediaQueryText).matches
 }
 
+// A new note made with the file list closed: the cursor goes into its text as soon as its editor shows,
+// trying for up to a third of a second.
+const papelizNewVaultNoteFocusFrameCount = 20
+function focusNewVaultNoteText(focusFramesLeft = papelizNewVaultNoteFocusFrameCount): void {
+  if (typeof document === 'undefined') return
+  requestAnimationFrame(() => {
+    const newVaultNoteTextElement = document.querySelector<HTMLElement>('.papeliz-note-editor .cm-content')
+    if (newVaultNoteTextElement !== null) newVaultNoteTextElement.focus()
+    else if (focusFramesLeft > 0) focusNewVaultNoteText(focusFramesLeft - 1)
+  })
+}
+
 // Whether this device keeps the open vault's tabs and recovery copies of unsaved typing in its browser
 // database (papeliz-remembered-note-tabs.ts, papeliz-note-recovery-drafts.ts). Both are note names and
 // text in plain, so an End-to-end vault keeps neither there; the sample vault starts afresh anyway.
@@ -1757,10 +1769,20 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         return
       }
       await loadVaultTreeEntriesAfterChange()
+      // A new note never opens the file list, which in a narrow window is a drawer over the note. With the list
+      // showing (read before the note opens, since opening a note shuts the drawer), the list stays and the note's
+      // name box shows there; otherwise the note keeps its "Untitled" name, with the cursor in it, ready to type,
+      // and is renamed later the usual way.
+      const workspaceStateBeforeNewNote = getWorkspaceState()
+      const isFileListShownForNewNote = workspaceStateBeforeNewNote.isExplorerPanelOpen && !workspaceStateBeforeNewNote.isFocusModeOn
       // A new note opens in the view already showing (MD Code or MD View); both are for writing.
       await getWorkspaceState().openVaultNote(newVaultNoteRelativePath)
-      getWorkspaceState().setExplorerPanelOpen(true)
-      setWorkspaceState({ vaultEntryBeingRenamedRelativePath: newVaultNoteRelativePath, newVaultNoteBeingNamedRelativePath: newVaultNoteRelativePath })
+      if (isFileListShownForNewNote) {
+        getWorkspaceState().setExplorerPanelOpen(true)
+        setWorkspaceState({ vaultEntryBeingRenamedRelativePath: newVaultNoteRelativePath, newVaultNoteBeingNamedRelativePath: newVaultNoteRelativePath })
+        return
+      }
+      focusNewVaultNoteText()
     },
 
     createVaultFolderInFolder: async (vaultFolderRelativePath) => {

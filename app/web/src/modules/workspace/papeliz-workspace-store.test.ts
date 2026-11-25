@@ -546,17 +546,34 @@ describe('editing locks', () => {
 })
 
 describe('creating and moving to the trash', () => {
-  it('picks a free name for a new note and starts renaming it', async () => {
+  it('picks a free name for a new note and, with the file list showing, starts renaming it there', async () => {
     await openTestVault([{ vaultNoteRelativePath: 'Untitled.md', vaultNoteText: '' }])
+    usePapelizWorkspaceStore.getState().setExplorerPanelOpen(true)
     await usePapelizWorkspaceStore.getState().createVaultNoteInFolder('')
     const workspaceState = usePapelizWorkspaceStore.getState()
     expect(workspaceState.activeVaultNoteRelativePath).toBe('Untitled 2.md')
     expect(workspaceState.vaultEntryBeingRenamedRelativePath).toBe('Untitled 2.md')
   })
 
+  it('never opens a closed file list for a new note: the note opens as Untitled, with no name box', async () => {
+    await openTestVault([{ vaultNoteRelativePath: 'Untitled.md', vaultNoteText: '' }])
+    usePapelizWorkspaceStore.getState().setExplorerPanelOpen(false)
+    await usePapelizWorkspaceStore.getState().createVaultNoteInFolder('')
+    const workspaceState = usePapelizWorkspaceStore.getState()
+    expect(workspaceState.isExplorerPanelOpen).toBe(false)
+    expect(workspaceState.activeVaultNoteRelativePath).toBe('Untitled 2.md')
+    expect(workspaceState.vaultEntryBeingRenamedRelativePath).toBeNull()
+    expect(workspaceState.newVaultNoteBeingNamedRelativePath).toBeNull()
+    // New Folder still opens the list, for its name box there.
+    usePapelizWorkspaceStore.getState().createVaultFolderInFolder('')
+    expect(usePapelizWorkspaceStore.getState().isExplorerPanelOpen).toBe(true)
+  })
+
   it('takes a new note back on Escape while it is empty, and keeps any other', async () => {
     const vaultAdapter = await openTestVault([{ vaultNoteRelativePath: 'Inbox.md', vaultNoteText: 'hello' }])
     await usePapelizWorkspaceStore.getState().openVaultNote('Inbox.md')
+    // The name box, and its Escape, are in the file list, so it shows.
+    usePapelizWorkspaceStore.getState().setExplorerPanelOpen(true)
     await usePapelizWorkspaceStore.getState().createVaultNoteInFolder('')
     expect(usePapelizWorkspaceStore.getState().newVaultNoteBeingNamedRelativePath).toBe('Untitled.md')
     expect(await usePapelizWorkspaceStore.getState().cancelRenamingVaultEntry()).toBe(true)
