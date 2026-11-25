@@ -6,9 +6,9 @@
 // file (`.<name hash>-<unique>.papeliz-saving`), so any name that fits on the disk saves. The fs plugin's own
 // write and rename flush neither.
 //
-// Saving files a crash leaves: each carries a hash of its file's name, so once that file saves again, its
-// saving files from over a minute before (a save takes far less) are cleared: the new save supersedes them.
-// One whose file never saves again stays where it is, hidden from the vault, and is never deleted.
+// Saving files a stop leaves (Papeliz or the computer stopped during a save): no later save removes one, as it
+// may hold a save that never reached its file. Each stays where it was written, hidden from the vault, and
+// carries a hash of its file's name, which tells the file it belongs to.
 //
 // The page names files by absolute path, as it does for the fs plugin, and these commands reach only
 // what the plugin's scope allows: a folder the person picked, a remembered vault folder, New Vault's

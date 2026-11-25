@@ -117,7 +117,7 @@ impl PapelizDesktopRunningMarkState {
     }
 
     // Found once, the first time anything asks: at start, from the refresh thread, or from a window.
-    fn read_previous_run_stop<R: Runtime>(&self, app_handle: &AppHandle<R>) -> &PapelizDesktopPreviousRunStopReading {
+    fn read_previous_run_stop(&self, device_log: &PapelizDesktopDeviceLog) -> &PapelizDesktopPreviousRunStopReading {
         self.previous_run_stop_reading.get_or_init(|| {
             let (this_run_started_at, this_app_version) = {
                 let this_run_mark = self.this_run_mark.lock().unwrap_or_else(|poisoned_lock| poisoned_lock.into_inner());
@@ -131,7 +131,7 @@ impl PapelizDesktopRunningMarkState {
                 read_papeliz_desktop_system_stop_entries,
             );
             if let Some(unclean_stop_log_words) = describe_papeliz_desktop_unclean_stop_for_device_log(&previous_run_stop_reading) {
-                let _ = app_handle.state::<PapelizDesktopDeviceLog>().append_device_log_line("unclean-stop", &unclean_stop_log_words, papeliz_desktop_now_milliseconds());
+                let _ = device_log.append_device_log_line("unclean-stop", &unclean_stop_log_words, papeliz_desktop_now_milliseconds());
             }
             previous_run_stop_reading
         })
@@ -260,7 +260,23 @@ fn start_papeliz_desktop_running_mark<R: Runtime>(app_handle: &AppHandle<R>) {
     let local_data_folder_path = app_handle.path().app_local_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("com.papeliz.desktop"));
     let _ = std::fs::create_dir_all(&local_data_folder_path);
     app_handle.manage(PapelizDesktopDeviceLog::new(local_data_folder_path.clone()));
+    app_handle.manage(begin_papeliz_desktop_running_mark(&local_data_folder_path, app_handle.package_info().version.to_string()));
 
+    // Off the start's own thread: the previous stop is found and logged (reading the system's log), then
+    // the mark is refreshed every 5 minutes until Papeliz ends.
+    let refresh_app_handle = app_handle.clone();
+    let _ = std::thread::Builder::new().name("papeliz-running-mark".into()).spawn(move || {
+        let running_mark_state = refresh_app_handle.state::<PapelizDesktopRunningMarkState>();
+        running_mark_state.read_previous_run_stop(&refresh_app_handle.state::<PapelizDesktopDeviceLog>());
+        loop {
+            std::thread::sleep(PAPELIZ_DESKTOP_RUNNING_MARK_REFRESH_INTERVAL);
+            running_mark_state.refresh_last_seen();
+        }
+    });
+}
+
+// This run's mark in the app's local data folder, written once the previous run's mark has been read.
+fn begin_papeliz_desktop_running_mark(local_data_folder_path: &Path, this_app_version: String) -> PapelizDesktopRunningMarkState {
     let running_mark_file_path = local_data_folder_path.join(PAPELIZ_DESKTOP_RUNNING_MARK_FILE_NAME);
     let previous_running_mark = read_papeliz_desktop_previous_running_mark(&running_mark_file_path);
     let this_run_started_at = papeliz_desktop_now_milliseconds();
@@ -268,7 +284,7 @@ fn start_papeliz_desktop_running_mark<R: Runtime>(app_handle: &AppHandle<R>) {
         running_mark_format: PAPELIZ_DESKTOP_RUNNING_MARK_FORMAT,
         papeliz_started_at: this_run_started_at,
         papeliz_last_seen_at: this_run_started_at,
-        papeliz_app_version: app_handle.package_info().version.to_string(),
+        papeliz_app_version: this_app_version,
         papeliz_stopped_cleanly_at: None,
     };
     let running_mark_state = PapelizDesktopRunningMarkState {
@@ -278,25 +294,18 @@ fn start_papeliz_desktop_running_mark<R: Runtime>(app_handle: &AppHandle<R>) {
         previous_run_stop_reading: OnceLock::new(),
     };
     running_mark_state.write_this_run_mark(&this_run_mark);
-    app_handle.manage(running_mark_state);
-
-    // Off the start's own thread: the previous stop is found and logged (reading the system's log), then
-    // the mark is refreshed every 5 minutes until Papeliz ends.
-    let refresh_app_handle = app_handle.clone();
-    let _ = std::thread::Builder::new().name("papeliz-running-mark".into()).spawn(move || {
-        let running_mark_state = refresh_app_handle.state::<PapelizDesktopRunningMarkState>();
-        running_mark_state.read_previous_run_stop(&refresh_app_handle);
-        loop {
-            std::thread::sleep(PAPELIZ_DESKTOP_RUNNING_MARK_REFRESH_INTERVAL);
-            running_mark_state.refresh_last_seen();
-        }
-    });
+    running_mark_state
 }
 
 // How the previous run stopped, for the page: Sync holds an emptied file found after an unclean stop.
 #[tauri::command]
 pub async fn read_papeliz_desktop_previous_run_stop<R: Runtime>(app_handle: AppHandle<R>) -> Result<PapelizDesktopPreviousRunStopReading, String> {
-    tauri::async_runtime::spawn_blocking(move || app_handle.state::<PapelizDesktopRunningMarkState>().read_previous_run_stop(&app_handle).clone())
+    tauri::async_runtime::spawn_blocking(move || {
+        app_handle
+            .state::<PapelizDesktopRunningMarkState>()
+            .read_previous_run_stop(&app_handle.state::<PapelizDesktopDeviceLog>())
+            .clone()
+    })
         .await
         .map_err(|read_error| read_error.to_string())
 }
@@ -417,3 +426,8 @@ mod tests {
         assert!(reading_json.get("systemStopEntries").is_none());
     }
 }
+
+// A forced stop during a save, in a child process the test ends.
+#[cfg(test)]
+#[path = "papeliz_desktop_forced_stop_tests.rs"]
+mod papeliz_desktop_forced_stop_tests;

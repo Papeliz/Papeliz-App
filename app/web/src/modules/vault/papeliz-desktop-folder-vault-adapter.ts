@@ -173,6 +173,21 @@ export function createPapelizDesktopFolderVaultAdapter(desktopVaultFolderPath: s
     },
   }
 
+  // An empty file's own last change on the disk, in whole milliseconds as the native stat gives it. Sync, and
+  // the records of Papeliz's own saves, count an empty note as cleared in Papeliz only when nothing wrote it
+  // after Papeliz's empty save, so a listing's time, always later, would never let it count. Only empty files
+  // take this extra call. Null when the stat fails or the file is no longer empty, so the listing's time
+  // stands and Sync holds the note, the safe side.
+  const readEmptyDesktopVaultFileModifiedAt = async (vaultFileRelativePath: string): Promise<number | null> => {
+    try {
+      const desktopFileEntry = await desktopFileSystem.readDesktopEntry(resolveDesktopVaultPath(vaultFileRelativePath))
+      if (desktopFileEntry === null || desktopFileEntry.isDesktopEntryFolder || desktopFileEntry.desktopFileByteCount !== 0) return null
+      return desktopFileEntry.desktopEntryModifiedAt
+    } catch {
+      return null
+    }
+  }
+
   // Every file, with its size and last change, in the folders and of the paths the two rules let in.
   const collectDesktopVaultFileStats = async (
     isVaultFolderSearched: (vaultParentFolderRelativePath: string, vaultFolderName: string) => boolean,
@@ -189,10 +204,15 @@ export function createPapelizDesktopFolderVaultAdapter(desktopVaultFolderPath: s
           // A size the listing doesn't give is measured by reading the file. A time it doesn't give
           // is the time of this listing, so Sync reads the file and compares what is in it rather
           // than taking it as unchanged.
+          const vaultFileByteLength = desktopFolderEntry.desktopFileByteCount ?? (await desktopFileSystem.readDesktopFileBytes(resolveDesktopVaultPath(vaultEntryRelativePath))).length
+          const listedVaultFileModifiedAt = desktopFolderEntry.desktopEntryModifiedAt ?? Date.now()
           collectedVaultFileStats.push({
             vaultFileRelativePath: vaultEntryRelativePath,
-            vaultFileByteLength: desktopFolderEntry.desktopFileByteCount ?? (await desktopFileSystem.readDesktopFileBytes(resolveDesktopVaultPath(vaultEntryRelativePath))).length,
-            vaultFileModifiedAt: desktopFolderEntry.desktopEntryModifiedAt ?? Date.now(),
+            vaultFileByteLength,
+            vaultFileModifiedAt:
+              vaultFileByteLength === 0 && desktopFolderEntry.desktopEntryModifiedAt === null
+                ? ((await readEmptyDesktopVaultFileModifiedAt(vaultEntryRelativePath)) ?? listedVaultFileModifiedAt)
+                : listedVaultFileModifiedAt,
           })
         }
       }
