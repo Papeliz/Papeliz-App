@@ -3,13 +3,14 @@
 // in Title Case, sentences in sentence case, and none of Papeliz's own terms for these states shows on screen.
 
 // What happened to a note:
-// - emptied-by-another-app: another app emptied it, and Sync kept it from going up (it asks);
+// - emptied: it was emptied, and Sync kept it from going up (it asks). Another app may have emptied it, or the person
+//   cleared it in Papeliz just before a stop, which Sync can't tell apart, so its words fit both;
 // - damaged-by-power-cut: it turned to zero bytes, and bringing it back by itself didn't work. It offers only Get It
-//   Back: keeping zero bytes would send them to every device, and the note stays held, so nothing uploads, until it
-//   comes back or the person deletes it;
+//   Back: keeping zero bytes would send them to every device. Until it comes back the note is read-only, so no typing
+//   lands on its zero bytes and lets them go up, and nothing on screen suggests editing or deleting it;
 // - brought-back-after-power-cut: it turned to zero bytes, and Papeliz brought it back by itself (it tells);
 // - newer-changes: Papeliz stopped in the middle of saving it, and the save's newer typing was kept (it asks).
-export type PapelizNoteCheckKind = 'emptied-by-another-app' | 'damaged-by-power-cut' | 'brought-back-after-power-cut' | 'newer-changes'
+export type PapelizNoteCheckKind = 'emptied' | 'damaged-by-power-cut' | 'brought-back-after-power-cut' | 'newer-changes'
 
 export interface PapelizNoteCheckNoticeWords {
   noteCheckTitle: string
@@ -21,8 +22,8 @@ export interface PapelizNoteCheckNoticeWords {
 }
 
 export const papelizNoteCheckNoticeWords: Readonly<Record<PapelizNoteCheckKind, PapelizNoteCheckNoticeWords>> = {
-  'emptied-by-another-app': {
-    noteCheckTitle: 'Another App Emptied This Note',
+  emptied: {
+    noteCheckTitle: 'This Note Was Emptied',
     noteCheckSentence: 'Your other devices still have it as it was, in case that was a mistake.',
     primaryChoiceLabel: 'Get It Back',
     secondaryChoiceLabel: 'Keep It Empty',
@@ -58,11 +59,9 @@ export function describePapelizNotesToCheckCount(notesToCheckCount: number): str
 
 export const papelizNotesToCheckCountTooltip = 'Open the next note to check'
 
-// A choice that didn't go through, on the strip under its buttons. A damaged note stays held until it comes back,
-// so its line also says what else ends that.
+// A choice that didn't go through, on the strip under its buttons.
 export const papelizNoteCheckChoiceFailureWords = {
   getItBack: 'Couldn’t get it back. Check the connection, then try again.',
-  getDamagedNoteBack: 'Couldn’t get it back. Check the connection, then try again. Editing or deleting the note also ends this.',
   keepAsItIs: 'Couldn’t keep it as it is. Try again in a moment.',
   useNewerChanges: 'Couldn’t use the newer changes',
   keepThisOne: 'Couldn’t set the newer changes aside',

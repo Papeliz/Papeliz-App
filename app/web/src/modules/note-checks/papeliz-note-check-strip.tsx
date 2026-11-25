@@ -34,7 +34,7 @@ export function PapelizNoteCheckStrip({ papelizVaultId, vaultNoteRelativePath }:
   const noteCheckFailureWords = usePapelizNoteChecksStore((noteChecksState) => noteChecksState.noteCheckFailureWordsByNoteCheckKey[noteCheckKey] ?? null)
   if (noteCheckKind === null) return null
   const noteCheckNoticeWords = papelizNoteCheckNoticeWords[noteCheckKind]
-  const isNoteCheckAmber = noteCheckKind === 'emptied-by-another-app' || noteCheckKind === 'damaged-by-power-cut'
+  const isNoteCheckAmber = noteCheckKind === 'emptied' || noteCheckKind === 'damaged-by-power-cut'
   const NoteCheckIcon = isNoteCheckAmber ? CircleAlert : History
   const noteCheckTitleId = `papeliz-note-check-title-${noteCheckKind}`
   return (

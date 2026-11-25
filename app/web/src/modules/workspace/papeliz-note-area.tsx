@@ -9,6 +9,7 @@ import { usePapelizInlineEditStore } from '../assistant/papeliz-assistant-inline
 import { usePapelizAssistantPanelUiStore } from '../assistant/papeliz-assistant-panel-ui-store'
 import { PapelizMdViewRenderedPage } from '../md-view/papeliz-md-view-rendered-page'
 import { PapelizNoteCheckStrip } from '../note-checks/papeliz-note-check-strip'
+import { usePapelizIsNoteHeldAsZeroBytes } from '../note-checks/papeliz-note-checks-store'
 import { PapelizNoteContextMenu } from '../note-editor/papeliz-note-context-menu'
 import {
   PapelizNoteEditor,
@@ -138,7 +139,10 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
   const noteViewMode = usePapelizWorkspaceStore(selectShownNoteViewMode)
   // The open note is locked by itself or by a folder it is in.
   const activeVaultNoteEditingLock = usePapelizActiveVaultNoteEditingLock()
-  const isNoteEditingLocked = activeVaultNoteEditingLock !== null
+  // A note Sync holds as zero bytes stays read-only until it comes back, as a locked note is (note-checks/): typing on
+  // its zero bytes would send them to every device.
+  const isActiveNoteHeldAsZeroBytes = usePapelizIsNoteHeldAsZeroBytes(openVault?.papelizVaultId ?? null, activeVaultNoteRelativePath)
+  const isNoteEditingLocked = activeVaultNoteEditingLock !== null || isActiveNoteHeldAsZeroBytes
   const isFocusModeOn = usePapelizWorkspaceStore((workspaceState) => workspaceState.isFocusModeOn)
   const inlineEditEditorView = usePapelizInlineEditStore((inlineEditState) => inlineEditState.inlineEditEditorView)
   const openVaultNote = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVaultNote)

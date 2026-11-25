@@ -438,7 +438,7 @@ describe('the notes to check, from the real Sync engine on a desktop folder vaul
     await vi.waitFor(() =>
       expect(listPapelizNoteChecks(usePapelizNoteChecksStore.getState(), papelizSyncTestVaultId).map(({ vaultFileRelativePath, noteCheckKind }) => [vaultFileRelativePath, noteCheckKind])).toEqual([
         [planNoteRelativePath, 'brought-back-after-power-cut'],
-        [shoppingNoteRelativePath, 'emptied-by-another-app'],
+        [shoppingNoteRelativePath, 'emptied'],
       ]),
     )
     expect(listPapelizNotesWaitingForChoice(usePapelizNoteChecksStore.getState(), papelizSyncTestVaultId)).toEqual([shoppingNoteRelativePath])

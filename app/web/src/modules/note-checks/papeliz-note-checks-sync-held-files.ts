@@ -1,6 +1,5 @@
 import type { PapelizSyncEngine, PapelizSyncEngineSnapshot, PapelizSyncHeldFileReading } from '../sync/papeliz-sync-engine-contract'
 import {
-  findPapelizNoteCheck,
   makePapelizSyncHeldFileKey,
   notePapelizNoteBroughtBack,
   setPapelizNoteChecksSyncHeldFiles,
@@ -85,10 +84,7 @@ export function startPapelizNoteChecksForSyncHeldFiles(papelizSyncEngine: Papeli
 // devices have it.
 export function getPapelizHeldNoteBack(papelizVaultId: string, vaultFileRelativePath: string): Promise<void> {
   return settlePapelizNoteCheckChoice(papelizVaultId, vaultFileRelativePath, async () => {
-    const isDamagedNote = findPapelizNoteCheck(usePapelizNoteChecksStore.getState(), papelizVaultId, vaultFileRelativePath)?.noteCheckKind === 'damaged-by-power-cut'
-    const getItBackFailure = {
-      noteCheckChoiceFailureWords: isDamagedNote ? papelizNoteCheckChoiceFailureWords.getDamagedNoteBack : papelizNoteCheckChoiceFailureWords.getItBack,
-    }
+    const getItBackFailure = { noteCheckChoiceFailureWords: papelizNoteCheckChoiceFailureWords.getItBack }
     const restoreSyncHeldFile = noteChecksSyncEngine?.restoreSyncHeldFile
     if (noteChecksSyncEngine === null || restoreSyncHeldFile === undefined) return getItBackFailure
     try {

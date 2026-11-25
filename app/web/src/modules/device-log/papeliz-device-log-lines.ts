@@ -29,6 +29,9 @@ export type PapelizDeviceLogKind =
   // same as its note, older, holding no typing or bytes that aren't text, matching no file or two, unreadable, for
   // a file that isn't a listed note, or its note changed outside Papeliz since.
   | 'leftover-save-moved-to-trash'
+  // A saving file a stop left that stays where it is for now, with why: it or its note can't be read, or it couldn't
+  // move to the trash. The next opening of the vault judges it again.
+  | 'leftover-save-left-in-place'
   // Something Sync didn't expect (the engine's own problem report).
   | 'sync-problem'
 

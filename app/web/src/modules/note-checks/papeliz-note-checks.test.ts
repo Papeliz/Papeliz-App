@@ -5,6 +5,7 @@ import {
   dismissPapelizBroughtBackNote,
   findPapelizNoteCheck,
   findPapelizNoteCheckFileListLabelKind,
+  isPapelizNoteHeldAsZeroBytes,
   listPapelizNoteChecks,
   listPapelizNotesWaitingForChoice,
   notePapelizNoteOpenedForNoteChecks,
@@ -80,7 +81,7 @@ describe('the notes to check, from Sync’s held files', () => {
     const { papelizSyncFakeEngine, vaultFileBytesByPath } = startFakeEngineWithGardenVault()
     await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Shopping.md', 'emptied')
     expect(listPapelizNoteChecks(readNoteChecksState(), gardenVaultId)).toEqual([
-      { papelizVaultId: gardenVaultId, vaultFileRelativePath: 'Shopping.md', noteCheckKind: 'emptied-by-another-app', isNoteCheckWaitingForChoice: true },
+      { papelizVaultId: gardenVaultId, vaultFileRelativePath: 'Shopping.md', noteCheckKind: 'emptied', isNoteCheckWaitingForChoice: true },
     ])
     expect(findPapelizNoteCheckFileListLabelKind(readNoteChecksState(), gardenVaultId, 'Shopping.md')).toBe('waiting-for-choice')
     expect(describePapelizNotesToCheckCount(listPapelizNotesWaitingForChoice(readNoteChecksState(), gardenVaultId).length)).toBe('1 Note to Check')
@@ -132,11 +133,12 @@ describe('the notes to check, from Sync’s held files', () => {
     expect(listPapelizNotesWaitingForChoice(readNoteChecksState(), gardenVaultId)).toEqual(['Plan.md'])
     expect([...(vaultFileBytesByPath.get('Plan.md') ?? [])].every((planNoteByte) => planNoteByte === 0)).toBe(true)
 
-    // Still offline: the strip says so, and that editing or deleting the note ends it too; nothing changes.
+    // Still offline: the strip says so, and only that; nothing changes. It never suggests editing or deleting the
+    // note, which would send its zero bytes on.
     await getPapelizHeldNoteBack(gardenVaultId, 'Plan.md')
     const damagedNoteFailureWords = readNoteChecksState().noteCheckFailureWordsByNoteCheckKey[`${gardenVaultId}\nPlan.md`]
-    expect(damagedNoteFailureWords).toMatch(/^Couldn’t get it back\. .*Editing or deleting the note also ends this\.$/)
-    expect(damagedNoteFailureWords).not.toBe(papelizNoteCheckChoiceFailureWords.getItBack)
+    expect(damagedNoteFailureWords).toBe(papelizNoteCheckChoiceFailureWords.getItBack)
+    expect(damagedNoteFailureWords).not.toMatch(/edit|delet/i)
     expect(findPapelizNoteCheck(readNoteChecksState(), gardenVaultId, 'Plan.md')?.noteCheckKind).toBe('damaged-by-power-cut')
 
     // Back online.
@@ -145,6 +147,33 @@ describe('the notes to check, from Sync’s held files', () => {
     expect(readVaultFileText(vaultFileBytesByPath, 'Plan.md')).toBe(planNoteText)
     expect(listPapelizNoteChecks(readNoteChecksState(), gardenVaultId)).toEqual([])
     expect(readNoteChecksState().noteCheckFailureWordsByNoteCheckKey).toEqual({})
+  })
+
+  // Held as zero bytes and not brought back yet, a note is read-only in the editor.
+  it('takes a note held as zero bytes for read-only until it comes back, and no other held note', async () => {
+    const { papelizSyncFakeEngine } = startFakeEngineWithGardenVault()
+    papelizSyncFakeEngine.isFakeHeldFileRestoreRefused = true
+    await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Plan.md', 'zero-filled')
+    await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Shopping.md', 'emptied')
+    await vi.waitFor(() => expect(findPapelizNoteCheck(readNoteChecksState(), gardenVaultId, 'Plan.md')?.noteCheckKind).toBe('damaged-by-power-cut'))
+    expect(isPapelizNoteHeldAsZeroBytes(readNoteChecksState(), gardenVaultId, 'Plan.md')).toBe(true)
+    expect(isPapelizNoteHeldAsZeroBytes(readNoteChecksState(), gardenVaultId, 'Shopping.md')).toBe(false)
+    expect(isPapelizNoteHeldAsZeroBytes(readNoteChecksState(), gardenVaultId, 'Week 48.md')).toBe(false)
+    papelizSyncFakeEngine.isFakeHeldFileRestoreRefused = false
+    await getPapelizHeldNoteBack(gardenVaultId, 'Plan.md')
+    expect(isPapelizNoteHeldAsZeroBytes(readNoteChecksState(), gardenVaultId, 'Plan.md')).toBe(false)
+  })
+
+  // Sync holds a note cleared in Papeliz just before an unclean stop as emptied, as it does one
+  // another app emptied (papeliz-sync-held-files.ts in the sync client), so the words fit both.
+  it('asks about an emptied note without naming another app, as it may have been cleared in Papeliz before a stop', async () => {
+    const { papelizSyncFakeEngine } = startFakeEngineWithGardenVault()
+    await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Shopping.md', 'emptied')
+    expect(findPapelizNoteCheck(readNoteChecksState(), gardenVaultId, 'Shopping.md')?.noteCheckKind).toBe('emptied')
+    const emptiedNoteWords = papelizNoteCheckNoticeWords.emptied
+    expect(emptiedNoteWords.noteCheckTitle).toBe('This Note Was Emptied')
+    expect(emptiedNoteWords.noteCheckSentence).toBe('Your other devices still have it as it was, in case that was a mistake.')
+    for (const shownWords of [emptiedNoteWords.noteCheckTitle, emptiedNoteWords.noteCheckSentence]) expect(shownWords).not.toMatch(/another app|other program/i)
   })
 
   it('offers only Get It Back for a damaged note, which stays held so nothing uploads until it comes back', async () => {
@@ -222,7 +251,7 @@ describe('the notes to check’s words', () => {
     })
 
   it('say each notice in word Set 1, in Title Case and at most two sentences, with none of Papeliz’s own terms', () => {
-    expect(papelizNoteCheckNoticeWords['emptied-by-another-app'].noteCheckTitle).toBe('Another App Emptied This Note')
+    expect(papelizNoteCheckNoticeWords.emptied.noteCheckTitle).toBe('This Note Was Emptied')
     expect(papelizNoteCheckNoticeWords['damaged-by-power-cut'].noteCheckTitle).toBe('This Note Was Damaged')
     expect(papelizNoteCheckNoticeWords['brought-back-after-power-cut'].noteCheckTitle).toBe('Brought Back After a Power Cut')
     expect(papelizNoteCheckNoticeWords['newer-changes'].noteCheckTitle).toBe('Newer Changes Were Found')

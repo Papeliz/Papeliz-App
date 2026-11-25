@@ -38,16 +38,19 @@ type PapelizWorkspaceStore = typeof usePapelizWorkspaceStore
 // - each time a desktop folder vault opens (a new adapter, not a rename of the vault), what was found for it before
 //   goes, and every saving file a stop left is looked for afresh (app/desktop/src/papeliz_desktop_leftover_saving_files.rs).
 //   None stays hidden: newer typing for a note the vault lists asks on that note; every other saving file goes to the
-//   vault's `.trash/` at once, with a line in the device log that says why;
+//   vault's `.trash/` at once, under a name the file list shows, with a line in the device log that says why. One that
+//   can't be read with its note now stays where it is, with a log line, to be judged again at the next opening;
 // - while a note asks, the person's own saves of it (papeliz-own-note-saves.ts) keep the question. The note must be as
 //   the finder saw it, or as Papeliz's own latest save left it: a Sync write, another app's change, or a different
-//   file at its path ends the question, and its saving files go to the trash with a log line. That's judged when the
-//   note is opened or its text changes, when Sync writes it, and again at either button;
+//   file at its path ends the question, and its saving files go to the trash with a log line. So does a save in
+//   Papeliz that took in another app's change. That's judged when the note is opened or its text changes, when Sync
+//   writes it, and again at either button;
 // - a note renamed or moved, in Papeliz or by Sync, takes its question along (its saving file keeps its own path for
 //   this run; after a restart it matches no note, so it goes to the trash); one moved to the trash loses it.
 // Use Newer Changes runs in the note's own save queue (the workspace's `replaceVaultNoteWithStoppedSaveTyping`): the
 // note's own typing is saved first; then, in the vault's order, the question is judged, the note as saved is copied
-// to the vault's `.trash/` under its own name, and the newer typing is written. Keep This One leaves the note as it
+// to the vault's `.trash/` under its own name, the note is read again, and only if it's still as it was is the newer
+// typing written. Keep This One leaves the note as it
 // is. Either way every saving file of the note goes to the vault's `.trash/`, named after the note, never deleted.
 
 let noteChecksWorkspaceStore: PapelizWorkspaceStore | null = null
@@ -143,6 +146,15 @@ export async function findPapelizNoteChecksNewerLeftovers(openVault: PapelizOpen
     })
   }
   for (const otherLeftover of vaultLeftoverSavingFiles.otherLeftoverSavingFiles) {
+    // One that can't be read with its note now (another program holds the note, say) stays where it is, to be judged
+    // again at the next opening, when it may hold newer typing to offer.
+    if (otherLeftover.leftoverSavingFileKind === 'unreadable') {
+      writePapelizDeviceLogLine(
+        'leftover-save-left-in-place',
+        `${describeLeftoverSubjectForDeviceLog(papelizVaultId, desktopVaultFolderPath, otherLeftover.vaultFileRelativePath, otherLeftover.leftoverSavingFilePath)}: a save that never finished couldn’t be read with its note, so it stays where it is until the vault opens again.`,
+      )
+      continue
+    }
     await movePapelizLeftoverSavingFilesToVaultTrash(desktopFileSystem, papelizVaultId, desktopVaultFolderPath, {
       leftoverSavingFilePaths: [otherLeftover.leftoverSavingFilePath],
       vaultFileRelativePath: otherLeftover.vaultFileRelativePath,
@@ -178,10 +190,20 @@ const papelizLeftoverTrashReasonWords: Readonly<Record<PapelizLeftoverTrashReaso
   'different-note-at-path': () => 'the note at its path isn’t the one a save that never finished was for',
 }
 
-// A saving file that matches no note (or two, or can't be read), or whose note isn't the one at its path any more,
-// keeps its own name in the trash; every other one takes its note's name.
-function isPapelizLeftoverTrashedUnderItsOwnName(leftoverTrashReason: PapelizLeftoverTrashReason): boolean {
-  return ['matches-no-file', 'matches-several-files', 'unreadable', 'note-gone', 'different-note-at-path'].includes(leftoverTrashReason)
+// The trash never takes a saving file's own `.papeliz-saving` name, which the file list leaves out and Restore can't
+// find. One with a note takes the note's name; one with none is typing from a stopped save when its bytes are text,
+// a note the file list shows, or a stopped save otherwise. The trash's own free-name pick adds a number when taken.
+const papelizStoppedSaveTypingTrashEntryName = 'Typing From a Stopped Save.md'
+const papelizStoppedSaveTrashEntryName = 'Stopped Save'
+
+async function namePapelizLeftoverInVaultTrash(desktopFileSystem: PapelizDesktopFileSystem, leftoverSavingFilePath: string, vaultFileRelativePath: string | null): Promise<string> {
+  if (vaultFileRelativePath !== null) return getVaultEntryName(vaultFileRelativePath)
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(await desktopFileSystem.readDesktopFileBytes(leftoverSavingFilePath))
+    return papelizStoppedSaveTypingTrashEntryName
+  } catch {
+    return papelizStoppedSaveTrashEntryName
+  }
 }
 
 function readPapelizDesktopEntryNameOfPath(desktopEntryPath: string): string {
@@ -209,18 +231,19 @@ async function pickPapelizVaultTrashPath(
   return { vaultTrashEntryName, vaultTrashEntryPath: desktopFileSystem.joinDesktopPath(vaultTrashFolderPath, vaultTrashEntryName) }
 }
 
-// Saving files into the vault's `.trash/`, in the order given, each named after the note (or after itself); one
-// already gone is passed over. Gives back the names they took there.
+// Saving files into the vault's `.trash/`, in the order given, each under a name the file list shows: its note's
+// name when known (namePapelizLeftoverInVaultTrash). One already gone is passed over. Gives back the names they took.
 async function sendPapelizSavingFilesToVaultTrash(
   desktopFileSystem: PapelizDesktopFileSystem,
   desktopVaultFolderPath: string,
   leftoverSavingFilePaths: readonly string[],
-  vaultTrashEntryNameFor: (leftoverSavingFilePath: string) => string,
+  vaultFileRelativePath: string | null,
 ): Promise<string[]> {
   const vaultTrashEntryNames: string[] = []
   for (const leftoverSavingFilePath of new Set(leftoverSavingFilePaths)) {
     if ((await desktopFileSystem.readDesktopEntry(leftoverSavingFilePath)) === null) continue
-    const { vaultTrashEntryName, vaultTrashEntryPath } = await pickPapelizVaultTrashPath(desktopFileSystem, desktopVaultFolderPath, vaultTrashEntryNameFor(leftoverSavingFilePath))
+    const vaultTrashEntryNameWanted = await namePapelizLeftoverInVaultTrash(desktopFileSystem, leftoverSavingFilePath, vaultFileRelativePath)
+    const { vaultTrashEntryName, vaultTrashEntryPath } = await pickPapelizVaultTrashPath(desktopFileSystem, desktopVaultFolderPath, vaultTrashEntryNameWanted)
     await desktopFileSystem.renameDesktopEntry(leftoverSavingFilePath, vaultTrashEntryPath)
     vaultTrashEntryNames.push(vaultTrashEntryName)
   }
@@ -233,7 +256,7 @@ export function sendEveryPapelizSavingFileToVaultTrash(desktopFileSystem: Papeli
     desktopFileSystem,
     newerLeftover.desktopVaultFolderPath,
     [newerLeftover.leftoverSavingFilePath, ...newerLeftover.everyLeftoverSavingFilePath],
-    () => getVaultEntryName(newerLeftover.vaultFileRelativePath),
+    newerLeftover.vaultFileRelativePath,
   )
 }
 
@@ -241,6 +264,12 @@ function describeVaultOfNoteCheckForDeviceLog(papelizVaultId: string, vaultFileR
   const openVault = noteChecksWorkspaceStore?.getState().openVault ?? null
   const vaultDisplayName = openVault !== null && openVault.papelizVaultId === papelizVaultId ? openVault.papelizVaultDisplayName : 'a vault not open here'
   return describePapelizVaultFileForDeviceLog(vaultDisplayName, vaultFileRelativePath)
+}
+
+// What a device log line about a saving file names: its note when it has one, else the saving file by its place in
+// the vault.
+function describeLeftoverSubjectForDeviceLog(papelizVaultId: string, desktopVaultFolderPath: string, vaultFileRelativePath: string | null, leftoverSavingFilePath: string): string {
+  return describeVaultOfNoteCheckForDeviceLog(papelizVaultId, vaultFileRelativePath ?? describePapelizSavingFileVaultRelativePath(desktopVaultFolderPath, leftoverSavingFilePath))
 }
 
 function describeQuotedNamesForDeviceLog(quotedNames: readonly string[]): string {
@@ -264,16 +293,10 @@ async function movePapelizLeftoverSavingFilesToVaultTrash(
   const { leftoverSavingFilePaths, vaultFileRelativePath, leftoverTrashReason, matchedVaultFileCount } = leftoverToTrash
   const firstLeftoverSavingFilePath = leftoverSavingFilePaths[0]
   if (firstLeftoverSavingFilePath === undefined) return
-  const isTrashedUnderItsOwnName = vaultFileRelativePath === null || isPapelizLeftoverTrashedUnderItsOwnName(leftoverTrashReason)
-  const deviceLogSubject = describeVaultOfNoteCheckForDeviceLog(
-    papelizVaultId,
-    vaultFileRelativePath ?? describePapelizSavingFileVaultRelativePath(desktopVaultFolderPath, firstLeftoverSavingFilePath),
-  )
+  const deviceLogSubject = describeLeftoverSubjectForDeviceLog(papelizVaultId, desktopVaultFolderPath, vaultFileRelativePath, firstLeftoverSavingFilePath)
   const reasonWords = papelizLeftoverTrashReasonWords[leftoverTrashReason](matchedVaultFileCount)
   try {
-    const vaultTrashEntryNames = await sendPapelizSavingFilesToVaultTrash(desktopFileSystem, desktopVaultFolderPath, leftoverSavingFilePaths, (leftoverSavingFilePath) =>
-      isTrashedUnderItsOwnName ? readPapelizDesktopEntryNameOfPath(leftoverSavingFilePath) : getVaultEntryName(vaultFileRelativePath),
-    )
+    const vaultTrashEntryNames = await sendPapelizSavingFilesToVaultTrash(desktopFileSystem, desktopVaultFolderPath, leftoverSavingFilePaths, vaultFileRelativePath)
     if (vaultTrashEntryNames.length === 0) return
     const whereWords =
       vaultTrashEntryNames.length === 1
@@ -282,7 +305,7 @@ async function movePapelizLeftoverSavingFilesToVaultTrash(
     writePapelizDeviceLogLine('leftover-save-moved-to-trash', `${deviceLogSubject}: ${reasonWords}, ${whereWords}.`)
   } catch (vaultTrashError) {
     writePapelizDeviceLogLine(
-      'leftover-save-moved-to-trash',
+      'leftover-save-left-in-place',
       `${deviceLogSubject}: ${reasonWords}, but it couldn’t move to the vault's trash (${describePapelizVaultError(vaultTrashError)}), so it stays where it is until the vault opens again.`,
     )
   }
@@ -313,6 +336,18 @@ function isPapelizNoteCheckBeingSettled(papelizVaultId: string, vaultFileRelativ
 
 function areBytesTheSame(firstBytes: Uint8Array, secondBytes: Uint8Array): boolean {
   return firstBytes.length === secondBytes.length && firstBytes.every((firstByte, byteIndex) => firstByte === secondBytes[byteIndex])
+}
+
+// The same file in both readings: there each time, with the same length and the same last change.
+function isPapelizDesktopFileEntryUnchanged(firstFileEntry: PapelizDesktopFileSystemEntry | null, secondFileEntry: PapelizDesktopFileSystemEntry | null): boolean {
+  return (
+    firstFileEntry !== null &&
+    secondFileEntry !== null &&
+    !firstFileEntry.isDesktopEntryFolder &&
+    !secondFileEntry.isDesktopEntryFolder &&
+    firstFileEntry.desktopFileByteCount === secondFileEntry.desktopFileByteCount &&
+    firstFileEntry.desktopEntryModifiedAt === secondFileEntry.desktopEntryModifiedAt
+  )
 }
 
 // Two readings of one file's last change may round its time apart by a millisecond.
@@ -354,7 +389,7 @@ async function judgePapelizNewerLeftover(desktopFileSystem: PapelizDesktopFileSy
   ) {
     return 'different-note-at-path'
   }
-  if (!isPapelizNoteAsItsCheckExpects(newerLeftover, vaultNoteEntry)) return 'note-changed-outside-papeliz'
+  if (newerLeftover.hasSaveTakenInOutsideChange || !isPapelizNoteAsItsCheckExpects(newerLeftover, vaultNoteEntry)) return 'note-changed-outside-papeliz'
   const [vaultNoteBytes, leftoverBytes] = await Promise.all([
     desktopFileSystem.readDesktopFileBytes(vaultNoteDesktopPath),
     desktopFileSystem.readDesktopFileBytes(newerLeftover.leftoverSavingFilePath),
@@ -463,7 +498,15 @@ export function applyPapelizNewerChanges(papelizVaultId: string, vaultFileRelati
         } catch {
           throw new PapelizNewerLeftoverEndedError(newerLeftover, 'not-text')
         }
+        const vaultNoteDesktopPath = desktopFileSystem.joinDesktopPath(newerLeftover.desktopVaultFolderPath, ...newerLeftover.vaultFileRelativePath.split('/'))
+        const vaultNoteEntryBeforeCopy = await desktopFileSystem.readDesktopEntry(vaultNoteDesktopPath)
         replacedNoteTrashEntryName = await copyPapelizNoteReplacedByNewerChangesToVaultTrash(desktopFileSystem, newerLeftover)
+        // Read again right before the write: a change that landed during the copy (a Sync download, say) isn't written
+        // over; the question ends, and the copy already in the trash stays.
+        const vaultNoteEntryAfterCopy = await desktopFileSystem.readDesktopEntry(vaultNoteDesktopPath)
+        if (!isPapelizDesktopFileEntryUnchanged(vaultNoteEntryBeforeCopy, vaultNoteEntryAfterCopy)) {
+          throw new PapelizNewerLeftoverEndedError(newerLeftover, 'note-changed-outside-papeliz')
+        }
         newerLeftoverUsed = newerLeftover
         return newerTypingText
       })

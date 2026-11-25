@@ -42,6 +42,9 @@ export interface PapelizNoteCheckNewerLeftover extends PapelizDesktopNewerLeftov
   // the note must still be as the finder saw it, or as that save left it.
   noteCheckFindStartedAt: number
   latestOwnNoteSave: PapelizOwnNoteSave | null
+  // A save in Papeliz took in another app's change since (the workspace merges one found on the disk into the
+  // person's typing): the note changed outside Papeliz, so the question ends at its next judging.
+  hasSaveTakenInOutsideChange: boolean
 }
 
 // A zero-byte file Papeliz is bringing back right now, or one whose bring-back failed (then it asks).
@@ -87,7 +90,7 @@ function findPapelizNoteCheckKind(
   vaultFileRelativePath: string,
   syncHeldFile: PapelizSyncHeldFileReading | undefined,
 ): PapelizNoteCheckKind | null {
-  if (syncHeldFile?.syncHeldFileDamageKind === 'emptied') return 'emptied-by-another-app'
+  if (syncHeldFile?.syncHeldFileDamageKind === 'emptied') return 'emptied'
   if (syncHeldFile?.syncHeldFileDamageKind === 'zero-filled') {
     const zeroByteRestoreState = noteChecksState.zeroByteRestoreStatesByHeldFileKey[makePapelizSyncHeldFileKey(papelizVaultId, syncHeldFile)]
     if (zeroByteRestoreState === 'failed') return 'damaged-by-power-cut'
@@ -96,6 +99,20 @@ function findPapelizNoteCheckKind(
   if (noteChecksState.newerLeftoversByNoteCheckKey[noteCheckKey] !== undefined) return 'newer-changes'
   if (syncHeldFile === undefined && noteChecksState.broughtBackNotesByNoteCheckKey[noteCheckKey] !== undefined) return 'brought-back-after-power-cut'
   return null
+}
+
+// Held by Sync as zero bytes, and not brought back yet: the editor shows the note read-only (papeliz-note-area.tsx), so
+// no typing lands on its zero bytes, which a save would then send to every device.
+export function isPapelizNoteHeldAsZeroBytes(noteChecksState: PapelizNoteChecksState, papelizVaultId: string, vaultFileRelativePath: string): boolean {
+  return (noteChecksState.syncHeldFilesByVaultId[papelizVaultId] ?? []).some(
+    (syncHeldFile) => syncHeldFile.vaultFileRelativePath === vaultFileRelativePath && syncHeldFile.syncHeldFileDamageKind === 'zero-filled',
+  )
+}
+
+export function usePapelizIsNoteHeldAsZeroBytes(papelizVaultId: string | null, vaultFileRelativePath: string | null): boolean {
+  return usePapelizNoteChecksStore(
+    (noteChecksState) => papelizVaultId !== null && vaultFileRelativePath !== null && isPapelizNoteHeldAsZeroBytes(noteChecksState, papelizVaultId, vaultFileRelativePath),
+  )
 }
 
 // Every note to check in a vault, by its path.
@@ -221,6 +238,7 @@ export function setPapelizNoteChecksNewerLeftovers(
         vaultFileRelativePathAtFind: newerLeftoverSavingFile.vaultFileRelativePath,
         noteCheckFindStartedAt,
         latestOwnNoteSave: readLatestOwnNoteSaveSinceFind(newerLeftoverSavingFile.vaultFileRelativePath),
+        hasSaveTakenInOutsideChange: false,
       }
     }
     return { newerLeftoversByNoteCheckKey }
@@ -281,6 +299,17 @@ export function notePapelizNoteCheckOwnNoteSave(papelizVaultId: string, vaultFil
   if (newerLeftover === undefined) return
   usePapelizNoteChecksStore.setState((noteChecksState) => ({
     newerLeftoversByNoteCheckKey: { ...noteChecksState.newerLeftoversByNoteCheckKey, [noteCheckKey]: { ...newerLeftover, latestOwnNoteSave: ownNoteSave } },
+  }))
+}
+
+// A save of the note in Papeliz took in another app's change (papeliz-workspace-store.ts, before the save is kept as
+// Papeliz's own): its question, if it has one, ends at its next judging.
+export function notePapelizNoteCheckSaveTookInOutsideChange(papelizVaultId: string, vaultFileRelativePath: string): void {
+  const noteCheckKey = makePapelizNoteCheckKey(papelizVaultId, vaultFileRelativePath)
+  const newerLeftover = usePapelizNoteChecksStore.getState().newerLeftoversByNoteCheckKey[noteCheckKey]
+  if (newerLeftover === undefined) return
+  usePapelizNoteChecksStore.setState((noteChecksState) => ({
+    newerLeftoversByNoteCheckKey: { ...noteChecksState.newerLeftoversByNoteCheckKey, [noteCheckKey]: { ...newerLeftover, hasSaveTakenInOutsideChange: true } },
   }))
 }
 

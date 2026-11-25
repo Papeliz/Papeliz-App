@@ -235,7 +235,8 @@ export type PapelizDesktopLeftoverSavingFileKind =
 // A saving file that isn't offered, for the page to move to the vault's trash.
 export interface PapelizDesktopOtherLeftoverSavingFile {
   leftoverSavingFilePath: string
-  // Its file, in the vault, when it matches exactly one; the trash names it after that file.
+  // Its file, in the vault, when it matches exactly one (an unreadable one always does); the trash names it after
+  // that file. An unreadable one stays where it is, to be judged again at the next opening.
   vaultFileRelativePath: string | null
   leftoverSavingFileKind: PapelizDesktopLeftoverSavingFileKind
   // How many files in its folder share its name hash.

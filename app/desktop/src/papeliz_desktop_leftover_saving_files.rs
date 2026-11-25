@@ -11,7 +11,8 @@
 //   text, and it changed later. When a file has two such, the newest is offered, with every saving file of that
 //   file, so either choice sends them all to the trash.
 // - Every other one, with its kind: the same as its file, older, holding no typing (empty, or all zero bytes, as a
-//   power cut can leave it), not text, matching no file or two, or unreadable.
+//   power cut can leave it), not text, matching no file or two, or unreadable (it or its one file can't be read now;
+//   the page leaves it where it is, to be judged again at the next opening).
 //
 // Hidden folders (`.trash/`, `.papeliz/`, `.git/`) aren't looked in, so a saving file sent to the trash
 // isn't found again.
@@ -63,7 +64,8 @@ pub enum PapelizDesktopLeftoverSavingFileKind {
 #[serde(rename_all = "camelCase")]
 pub struct PapelizDesktopOtherLeftoverSavingFile {
     pub leftover_saving_file_path: String,
-    // Its file, in the vault, when it matches exactly one; the trash names it after that file.
+    // Its file, in the vault, when it matches exactly one (an unreadable one always does); the trash names it after
+    // that file.
     pub vault_file_relative_path: Option<String>,
     pub leftover_saving_file_kind: PapelizDesktopLeftoverSavingFileKind,
     // How many files in its folder share its name hash (2 or more for "matches several files").
@@ -88,7 +90,7 @@ pub(crate) enum PapelizDesktopLeftoverSavingFileFinding {
     NotText(String),
     MatchesNoFile,
     MatchesSeveralFiles(usize),
-    Unreadable,
+    Unreadable(String),
 }
 
 impl PapelizDesktopLeftoverSavingFileFinding {
@@ -98,8 +100,9 @@ impl PapelizDesktopLeftoverSavingFileFinding {
             Self::SameAsItsFile(vault_file_relative_path)
             | Self::OlderThanItsFile(vault_file_relative_path)
             | Self::HoldsNoTyping(vault_file_relative_path)
-            | Self::NotText(vault_file_relative_path) => Some(vault_file_relative_path),
-            Self::MatchesNoFile | Self::MatchesSeveralFiles(_) | Self::Unreadable => None,
+            | Self::NotText(vault_file_relative_path)
+            | Self::Unreadable(vault_file_relative_path) => Some(vault_file_relative_path),
+            Self::MatchesNoFile | Self::MatchesSeveralFiles(_) => None,
         }
     }
 
@@ -113,7 +116,7 @@ impl PapelizDesktopLeftoverSavingFileFinding {
             Self::NotText(_) => Some((PapelizDesktopLeftoverSavingFileKind::NotText, 1)),
             Self::MatchesNoFile => Some((PapelizDesktopLeftoverSavingFileKind::MatchesNoFile, 0)),
             Self::MatchesSeveralFiles(matched_file_count) => Some((PapelizDesktopLeftoverSavingFileKind::MatchesSeveralFiles, *matched_file_count)),
-            Self::Unreadable => Some((PapelizDesktopLeftoverSavingFileKind::Unreadable, 0)),
+            Self::Unreadable(_) => Some((PapelizDesktopLeftoverSavingFileKind::Unreadable, 1)),
         }
     }
 }
@@ -157,7 +160,7 @@ fn judge_papeliz_desktop_leftover_saving_file(
         std::fs::read(vault_file_path),
         std::fs::metadata(vault_file_path),
     ) else {
-        return PapelizDesktopLeftoverSavingFileFinding::Unreadable;
+        return PapelizDesktopLeftoverSavingFileFinding::Unreadable(vault_file_relative_path);
     };
     if leftover_bytes.iter().all(|leftover_byte| *leftover_byte == 0) {
         return PapelizDesktopLeftoverSavingFileFinding::HoldsNoTyping(vault_file_relative_path);
@@ -166,7 +169,7 @@ fn judge_papeliz_desktop_leftover_saving_file(
         return PapelizDesktopLeftoverSavingFileFinding::SameAsItsFile(vault_file_relative_path);
     }
     let (Some(leftover_saved_at), Some(vault_file_modified_at)) = (read_papeliz_desktop_modified_milliseconds(&leftover_info), read_papeliz_desktop_modified_milliseconds(&vault_file_info)) else {
-        return PapelizDesktopLeftoverSavingFileFinding::Unreadable;
+        return PapelizDesktopLeftoverSavingFileFinding::Unreadable(vault_file_relative_path);
     };
     if leftover_saved_at <= vault_file_modified_at {
         return PapelizDesktopLeftoverSavingFileFinding::OlderThanItsFile(vault_file_relative_path);
@@ -542,6 +545,31 @@ mod tests {
                 matched_vault_file_count: 1,
             }]
         );
+    }
+
+    // A file another program holds open without sharing can't be read now; its saving file comes back as unreadable,
+    // with its one file, and holds newer typing again once the file can be read.
+    #[cfg(windows)]
+    #[test]
+    fn a_saving_file_whose_file_cant_be_read_now_is_given_back_with_its_one_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let vault_folder = leftover_test_vault_folder("unreadable");
+        let vault_file_path = vault_folder.join("Seeds.md");
+        write_leftover_test_file(&vault_file_path, b"- Tomato\n", 120);
+        let saving_file_path = write_leftover_saving_file(&vault_file_path, b"- Tomato\n- Carrot\n", 5);
+        let vault_file_held_open = std::fs::OpenOptions::new().read(true).share_mode(0).open(&vault_file_path).unwrap();
+        assert_eq!(find_one_leftover_finding(&vault_folder), PapelizDesktopLeftoverSavingFileFinding::Unreadable("Seeds.md".to_string()));
+        assert_eq!(
+            gather_papeliz_desktop_vault_leftover_saving_files(&find_papeliz_desktop_leftover_saving_files(&vault_folder)).other_leftover_saving_files,
+            vec![PapelizDesktopOtherLeftoverSavingFile {
+                leftover_saving_file_path: saving_file_path.to_string_lossy().into_owned(),
+                vault_file_relative_path: Some("Seeds.md".to_string()),
+                leftover_saving_file_kind: PapelizDesktopLeftoverSavingFileKind::Unreadable,
+                matched_vault_file_count: 1,
+            }]
+        );
+        drop(vault_file_held_open);
+        assert!(matches!(find_one_leftover_finding(&vault_folder), PapelizDesktopLeftoverSavingFileFinding::NewerChanges(_)));
     }
 
     #[test]

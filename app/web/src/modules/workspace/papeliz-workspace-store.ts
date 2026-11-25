@@ -99,6 +99,7 @@ import { pickPapelizRememberedNoteTabsStillInVault, readPapelizRememberedNoteTab
 import { carryPapelizOwnNoteSavesAfterRename, notePapelizOwnNoteSave, readPapelizOwnNoteSavesBeforeRename } from '../device-log/papeliz-own-note-saves'
 import { startPapelizDeviceLogWorkspaceWatch } from '../device-log/papeliz-device-log-workspace-watch'
 import { startPapelizNoteChecksWorkspaceWatch } from '../note-checks/papeliz-note-checks-workspace-watch'
+import { notePapelizNoteCheckSaveTookInOutsideChange } from '../note-checks/papeliz-note-checks-store'
 import {
   announcePapelizVaultChange,
   createPapelizVaultChangeReloadScheduler,
@@ -740,6 +741,9 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
           vaultNoteTextBeingSaved = vaultNoteMergeResult.mergedVaultNoteText
         }
         await openVault.papelizVaultAdapter.writeVaultNoteText(vaultNoteRelativePath, vaultNoteTextBeingSaved)
+        // A save that took in another app's change (merged above) is no save of Papeliz's own alone: a note asking
+        // about newer typing a stop kept ends its question at its next judging (note-checks/).
+        if (vaultNoteTextBeingSaved !== draftVaultNoteTextAtSave) notePapelizNoteCheckSaveTookInOutsideChange(openVault.papelizVaultId, vaultNoteRelativePath)
         // Kept as Papeliz's own save of the note, against this vault, whether or not Sync is loaded
         // (papeliz-own-note-saves.ts).
         notePapelizOwnNoteSave(openVault.papelizVaultId, vaultNoteRelativePath, vaultNoteTextBeingSaved)

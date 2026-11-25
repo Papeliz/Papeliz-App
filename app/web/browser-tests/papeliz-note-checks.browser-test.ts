@@ -140,6 +140,24 @@ async function damageGardenNote(page: Page, vaultNoteRelativePath: string, syncH
   )
 }
 
+// How many times the fake engine was told a file was saved in Papeliz.
+async function countFakeSyncSaveReports(page: Page): Promise<number> {
+  return page.evaluate(async () => {
+    const { usePapelizSyncEngineStore } = await import('/src/modules/sync/papeliz-sync-engine-store.ts')
+    const papelizSyncFakeEngine = usePapelizSyncEngineStore.getState().papelizSyncEngine as unknown as { fakeEngineCallNames: string[] }
+    return papelizSyncFakeEngine.fakeEngineCallNames.filter((fakeEngineCallName) => fakeEngineCallName === 'reportSyncVaultFileSaved').length
+  })
+}
+
+// A note's bytes as the open vault holds them.
+async function readGardenNoteBytesInPage(page: Page, vaultNoteRelativePath: string): Promise<number[]> {
+  return page.evaluate(async (readNoteRelativePath) => {
+    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+    const papelizVaultAdapter = usePapelizWorkspaceStore.getState().openVault!.papelizVaultAdapter as unknown as { readVaultFileBytes: (vaultFileRelativePath: string) => Promise<Uint8Array> }
+    return Array.from(await papelizVaultAdapter.readVaultFileBytes(readNoteRelativePath))
+  }, vaultNoteRelativePath)
+}
+
 async function setFakeRestoreRefused(page: Page, isRestoreRefused: boolean): Promise<void> {
   await page.evaluate(async (isFakeRestoreRefused) => {
     const { usePapelizSyncEngineStore } = await import('/src/modules/sync/papeliz-sync-engine-store.ts')
@@ -159,7 +177,7 @@ function readFileListLabel(page: Page, vaultNoteRelativePath: string) {
 const noteCheckStrip = (page: Page) => page.locator('[data-papeliz-note-check-kind]')
 const notesToCheckCount = (page: Page) => page.locator('#papeliz-notes-to-check-count')
 
-test('a note another app emptied: its Check label and count, then its strip; Get It Back and Keep It Empty settle it', async ({ page }, testInfo) => {
+test('an emptied note: its Check label and count, then its strip, which names no other app; Get It Back and Keep It Empty settle it', async ({ page }, testInfo) => {
   await openGardenBrowserVaultWithSync(page)
   await openGardenNote(page, 'Ideas.md')
   await damageGardenNote(page, 'Shopping.md', 'emptied')
@@ -174,8 +192,8 @@ test('a note another app emptied: its Check label and count, then its strip; Get
   // The count opens it.
   await notesToCheckCount(page).click()
   await expect(page.locator('footer')).toContainText('Shopping.md')
-  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'emptied-by-another-app')
-  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('Another App Emptied This Note')
+  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'emptied')
+  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('This Note Was Emptied')
   await expect(noteCheckStrip(page)).toContainText('Your other devices still have it as it was, in case that was a mistake.')
   await expect(noteCheckStrip(page).getByRole('button')).toHaveText(['Get It Back', 'Keep It Empty'])
   await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '02-emptied-note-strip')
@@ -190,7 +208,7 @@ test('a note another app emptied: its Check label and count, then its strip; Get
 
   // Emptied again: Keep It Empty leaves it empty.
   await damageGardenNote(page, 'Shopping.md', 'emptied')
-  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'emptied-by-another-app')
+  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'emptied')
   await noteCheckStrip(page).getByRole('button', { name: 'Keep It Empty' }).click()
   await expect(noteCheckStrip(page)).toHaveCount(0)
   await expect(notesToCheckCount(page)).toHaveCount(0)
@@ -236,9 +254,24 @@ test('a note turned to zero bytes that can’t come back now asks: This Note Was
   await expect(noteCheckStrip(page).getByRole('button')).toHaveText(['Get It Back'])
   await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '05-restore-failed-asks-strip')
 
+  // Held as zero bytes and not brought back, the note can't be typed into: typing there changes nothing, so nothing
+  // of it is saved or reported to Sync, and its zero bytes never go up with typing on them.
+  const syncSaveReportsBeforeTyping = await countFakeSyncSaveReports(page)
+  await page.getByRole('button', { name: 'MD Code', exact: true }).click()
+  await page.locator('.cm-content').click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type('- Order seed potatoes')
+  await page.waitForTimeout(1500)
+  await expect(page.locator('.cm-content')).not.toContainText('Order seed potatoes')
+  expect(await countFakeSyncSaveReports(page)).toBe(syncSaveReportsBeforeTyping)
+  const planNoteBytesAfterTyping = await readGardenNoteBytesInPage(page, 'Plan.md')
+  expect(planNoteBytesAfterTyping.length).toBeGreaterThan(0)
+  expect(planNoteBytesAfterTyping.every((planNoteByte) => planNoteByte === 0)).toBe(true)
+  await page.getByRole('button', { name: 'MD View', exact: true }).click()
+
   // Still offline: the strip says so in a few words.
   await noteCheckStrip(page).getByRole('button', { name: 'Get It Back' }).click()
-  await expect(noteCheckStrip(page).getByRole('alert')).toHaveText('Couldn’t get it back. Check the connection, then try again. Editing or deleting the note also ends this.')
+  await expect(noteCheckStrip(page).getByRole('alert')).toHaveText('Couldn’t get it back. Check the connection, then try again.')
   await takeNoteChecksScreenshot(page, testInfo, '06-restore-failed-try-again-light')
   await expectNoPapelizCodeWordsOnScreen(page)
 
