@@ -1,6 +1,6 @@
 # How Papeliz is built
 
-Papeliz has no server. The app, the website and the help site are static files. Your notes stay
+Papeliz has no server. The app is static files. Your notes stay
 in a folder on your disk, and the assistant talks straight from your browser to the AI provider
 you choose, with your own key.
 
@@ -9,9 +9,7 @@ you choose, with your own key.
 | Folder | What it is | Built with |
 | --- | --- | --- |
 | `app/web/` | The app, served at `app.papeliz.com` | Vite, React, TypeScript, Tailwind CSS, zustand |
-| `site/main/` | The website, served at `/` | Next.js static export |
-| `site/help/` | The help site, served at `/help/` | Next.js static export |
-| `build_tools/` | Launchers for every OS, the deploy-folder assembly, image tools | Node.js, no packages |
+| `build_tools/` | Launchers for every OS, image tools | Node.js, no packages |
 | `branding/` | The logo and the link-preview banner | |
 
 One pnpm workspace ties them together (`package.json`, `pnpm-workspace.yaml`).
@@ -37,20 +35,15 @@ One pnpm workspace ties them together (`package.json`, `pnpm-workspace.yaml`).
 
 Tests sit beside the code they test (`*.test.ts`, Vitest).
 
-## Two addresses, two static Workers
+## A static Worker
 
-Papeliz is served from papeliz.com and app.papeliz.com by Cloudflare Workers static assets: files
-only, with no code running on a server.
+The app is served from app.papeliz.com by Cloudflare Workers static assets: files only, with no
+code running on a server.
 
-- `pnpm deploy:assemble` builds all three and puts the website and the help site in one folder,
-  `deploy/`: the website at the root and the help site in `help/`. The `papeliz-site` Worker
-  (`site/main/wrangler.jsonc`) serves it on papeliz.com.
 - The webapp builds into `app/web/dist/`, for the root of its own address, and its own `papeliz-app`
-  Worker (`app/web/wrangler.jsonc`) serves it on the custom domain `app.papeliz.com`, so the app is
-  deployed on its own. After the build, `webapp:build` writes that Worker's response headers and
-  redirects (`build_tools/webapp/papeliz-webapp-worker-headers.mjs`).
-- `papeliz.com/app` and everything under it are sent to `app.papeliz.com` with a permanent redirect,
-  from the website's `_redirects` (`site/main/app/%5Fredirects/route.ts`).
+  Worker (`app/web/wrangler.jsonc`) serves it on the custom domain `app.papeliz.com`. After the
+  build, `webapp:build` writes that Worker's response headers and redirects
+  (`build_tools/webapp/papeliz-webapp-worker-headers.mjs`).
 
 ## Run it
 
@@ -61,5 +54,5 @@ pnpm install
 pnpm webapp:dev
 ```
 
-`webapp:*`, `site:*` and `help:*` scripts build, test, lint and type-check each piece; the
-launchers in `build_tools/<webapp|site>/<windows|macos|linux>/` do the same with one command.
+`webapp:*` scripts build, test, lint and type-check the app; the launchers in
+`build_tools/webapp/<windows|macos|linux>/` do the same with one command.

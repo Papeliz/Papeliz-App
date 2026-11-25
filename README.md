@@ -523,8 +523,7 @@ pnpm install
 pnpm webapp:dev
 ```
 
-The app opens at `http://127.0.0.1:14201`. The `webapp:*`, `site:*` and `help:*` scripts build, test, lint and
-type-check each piece.
+The app opens at `http://127.0.0.1:14201`. The `webapp:*` scripts build, test, lint and type-check it.
 
 ## Code layout
 
@@ -534,8 +533,6 @@ type-check each piece.
 | [`app/desktop/`](app/desktop/) | Papeliz for Windows: the same app in a small native shell, and its installer. |
 | [`app/mobile/`](app/mobile/) | Papeliz for Android: the same app in a small native shell, with its phone layout. |
 | [`app/html-export-astro-site/`](app/html-export-astro-site/) | The website project that HTML Export puts beside an exported website, to restyle it and build it again. |
-| [`site/main/`](site/main/) | The website at papeliz.com, exported as static pages. |
-| [`site/help/`](site/help/) | The Help guides at papeliz.com/help. |
 | [`build_tools/`](build_tools/) | Launchers that start and build each piece on Windows, macOS and Linux, and shared tools such as the picture-metadata strip. |
 | [`docs/`](docs/) | How Papeliz is built, and the pictures in this README. |
 | [`branding/`](branding/) | The logo and the social banner. |
@@ -562,25 +559,16 @@ Your key is stored only on your device and is sent only to the provider you pick
 
 ## Deploying
 
-The app, the website and Help are static files, so any static host can serve them.
+The app is static files, so any static host can serve it.
 
 ```bash
-pnpm deploy:assemble
+pnpm webapp:build
 ```
 
-This builds the website, the app and Help. The app has an address of its own, so it stays in `app/web/dist/`, built
-for the root of that address. The website and Help go in one folder, `deploy/`, for one domain:
+This builds the app into `app/web/dist/`, for the root of its own address.
 
-| Path | What it serves | Built from |
-| --- | --- | --- |
-| `/` | The website | `site/main/out` |
-| `/help/` | Help | `site/help/out` |
-
-- **The app's headers:** the app's build also writes `app/web/dist/_headers`, with the Content-Security-Policy for
-  every file. Give the app's address the same headers on your host, so the app's background workers get the policy too.
-- **`/app` on the website's domain** is sent to `https://app.papeliz.com/` by the website's own `_redirects`.
-- **An earlier `deploy/` folder** goes to the Recycle Bin or Trash through the `trash` command. If that command is
-  missing, the old folder is kept and the build stops.
+- **The app's headers:** the build also writes `app/web/dist/_headers`, with the Content-Security-Policy for every
+  file. Give the app's address the same headers on your host, so the app's background workers get the policy too.
 
 ## Tests
 
@@ -588,13 +576,12 @@ for the root of that address. The website and Help go in one folder, `deploy/`, 
 | --- | --- | --- |
 | The app's unit tests | `pnpm webapp:test` | 1,219 passed and 1 skipped, in 148 files, on 2026-11-05 |
 | The app's browser tests, in Edge | `pnpm webapp:browser-test --project=msedge --project=msedge-desktop` | 90 passed and 2 skipped, in 6 minutes, on 2026-11-05 |
-| The website's tests | `pnpm site:test` | 97 passed, on 2026-11-05 |
 
 - **The browser tests** start their own copy of the app and run it in the Edge installed on your computer, in a fresh
   profile. `msedge-desktop` runs it as Papeliz for Windows builds it.
 - **`pnpm webapp:browser-test` on its own** also runs the Firefox and WebKit projects, which need those browsers
   installed for the test runner first.
-- **Type checks and lint:** `pnpm webapp:typecheck` and `pnpm webapp:lint`, and the same for `site:` and `help:`.
+- **Type checks and lint:** `pnpm webapp:typecheck` and `pnpm webapp:lint`.
 
 ## Technical notes
 
@@ -715,7 +702,6 @@ vaults and the Windows and Android apps. The [changelog](CHANGELOG.md) has each 
 | [MiniSearch](https://lucaong.github.io/minisearch/) | Full-text search | MIT |
 | [zustand](https://zustand.docs.pmnd.rs) | App state | MIT |
 | [Lucide](https://lucide.dev) | Icons | ISC |
-| [Next.js](https://nextjs.org) | The website and help site (static export) | MIT |
 | [Figtree](https://fonts.google.com/specimen/Figtree) via [Fontsource](https://fontsource.org) | Typeface | OFL-1.1 |
 | [Charis SIL](https://software.sil.org/charis/) and [Noto Sans](https://fonts.google.com/noto/specimen/Noto+Sans) via Fontsource | Serif notes and other scripts in PDFs | OFL-1.1 |
 

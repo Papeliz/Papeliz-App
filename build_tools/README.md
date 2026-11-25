@@ -9,8 +9,6 @@ build_tools/
 │   ├── windows/      start.bat, build.bat
 │   ├── macos/        start.sh,  build.sh
 │   └── linux/        start.sh,  build.sh
-├── site/             the public website (same layout)
-│   └── help/         the help site (same layout)
 ├── design/           design tools
 │   ├── windows/      image-to-svg.bat, strip-image-metadata.bat
 │   ├── macos/        image-to-svg.sh,  strip-image-metadata.sh
@@ -27,19 +25,8 @@ build_tools/
 | --- | --- | --- | --- |
 | Webapp · start | `build_tools\webapp\windows\start.bat` | `build_tools/webapp/<macos\|linux>/start.sh` | http://127.0.0.1:14201 |
 | Webapp · build | `build_tools\webapp\windows\build.bat` | `build_tools/webapp/<macos\|linux>/build.sh` | — |
-| Site · start | `build_tools\site\windows\start.bat` | `build_tools/site/<macos\|linux>/start.sh` | http://127.0.0.1:14203 |
-| Site · build | `build_tools\site\windows\build.bat` | `build_tools/site/<macos\|linux>/build.sh` | — |
-| Help · start | `build_tools\site\help\windows\start.bat` | `build_tools/site/help/<macos\|linux>/start.sh` | http://127.0.0.1:14205/help/ |
-| Help · build | `build_tools\site\help\windows\build.bat` | `build_tools/site/help/<macos\|linux>/build.sh` | — |
 
 Options: `--help`, `--dry-run` (print the plan, run nothing), `--no-open` (don't open the browser).
-
-The deploy folder puts the site at `/`, the webapp at `/app/` and the help site at `/help/`, as
-they will be hosted. Pass `deploy` to the site launchers: `build_tools\site\windows\build.bat deploy` builds all three and
-assembles `deploy/`, and `build_tools\site\windows\start.bat deploy` serves it at
-http://127.0.0.1:14206. A `deploy/` folder from an earlier run goes to the Trash through
-[trash-cli](https://github.com/sindresorhus/trash-cli); without it, move the folder to the Trash
-yourself first.
 
 ## What the launcher does
 
