@@ -29,7 +29,15 @@ interface PapelizSaveFilePickerOptions {
   types?: Array<{ description?: string; accept: Record<string, string[]> }>
 }
 
+interface PapelizOpenFilePickerOptions {
+  id?: string
+  multiple?: boolean
+  excludeAcceptAllOption?: boolean
+  types?: Array<{ description?: string; accept: Record<string, string[]> }>
+}
+
 interface Window {
+  showOpenFilePicker?: (openFilePickerOptions?: PapelizOpenFilePickerOptions) => Promise<FileSystemFileHandle[]>
   showDirectoryPicker?: (directoryPickerOptions?: PapelizDirectoryPickerOptions) => Promise<FileSystemDirectoryHandle>
   showSaveFilePicker?: (saveFilePickerOptions?: PapelizSaveFilePickerOptions) => Promise<FileSystemFileHandle>
 }

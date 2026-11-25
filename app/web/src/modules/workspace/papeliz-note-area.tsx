@@ -9,6 +9,7 @@ import { usePapelizInlineEditStore } from '../assistant/papeliz-assistant-inline
 import { usePapelizAssistantPanelUiStore } from '../assistant/papeliz-assistant-panel-ui-store'
 import { PapelizMdViewRenderedPage } from '../md-view/papeliz-md-view-rendered-page'
 import { PapelizNoteCheckStrip } from '../note-checks/papeliz-note-check-strip'
+import { PapelizSingleFileReadOnlyStrip } from './papeliz-single-file-read-only-strip'
 import { usePapelizIsNoteHeldAsZeroBytes } from '../note-checks/papeliz-note-checks-store'
 import { PapelizNoteContextMenu } from '../note-editor/papeliz-note-context-menu'
 import {
@@ -39,6 +40,7 @@ import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-sto
 import {
   describePapelizAllNotesLockedNotice,
   describePapelizHiddenFileReadOnlyNotice,
+  describePapelizSingleFileReadOnlyNotice,
   describePapelizHiddenFolderNoteReadOnlyNotice,
   describePapelizNoteFolderLockedNotice,
   describePapelizNoteLockedNotice,
@@ -46,6 +48,7 @@ import {
   readPapelizWorkspaceNoticeFailureReason,
   type PapelizWorkspaceNoticeContent,
 } from './papeliz-workspace-notice-catalogue'
+import { requestPapelizSingleFileAddToVault } from './papeliz-single-file-add-to-vault-request-store'
 import { selectIsVaultTextFileTabInFront, selectShownNoteViewMode, usePapelizActiveVaultNoteEditingLock, usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 // After a breadcrumb opens the file list, scrolls the matching row into view and puts focus on it.
@@ -90,6 +93,7 @@ function isNoteTypingKey(keyboardEvent: KeyboardEvent): boolean {
 
 // What typing into a note that can't be changed says, and how to change it.
 function describeLockedNoteTyping(vaultNoteEditingLock: PapelizVaultNoteEditingLock, vaultNoteRelativePath: string): PapelizWorkspaceNoticeContent {
+  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'single-file-read-only') return describePapelizSingleFileReadOnlyNotice()
   if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'hidden-folder') {
     return isVaultNoteFileName(getVaultEntryName(vaultNoteRelativePath)) ? describePapelizHiddenFolderNoteReadOnlyNotice() : describePapelizHiddenFileReadOnlyNotice()
   }
@@ -101,6 +105,7 @@ function describeLockedNoteTyping(vaultNoteEditingLock: PapelizVaultNoteEditingL
 
 // Why the note can't be typed into, as its log says it.
 function describeLockedNoteTypingLogLine(vaultNoteEditingLock: PapelizVaultNoteEditingLock, vaultNoteRelativePath: string): string {
+  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'single-file-read-only') return 'It’s a file opened on its own, read only'
   if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'hidden-folder') return isVaultNoteFileName(getVaultEntryName(vaultNoteRelativePath)) ? 'It’s in a hidden folder' : 'It’s a hidden file'
   if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'whole-vault') return 'Lock All Notes is on'
   if (vaultNoteEditingLock.lockingVaultEntryRelativePath === vaultNoteRelativePath) return 'The note is locked'
@@ -109,6 +114,7 @@ function describeLockedNoteTypingLogLine(vaultNoteEditingLock: PapelizVaultNoteE
 
 // The short words on the path line of a locked note in MD Code, as in the status bar.
 function describeLockedNoteLabel(vaultNoteEditingLock: PapelizVaultNoteEditingLock, vaultNoteRelativePath: string): string {
+  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'single-file-read-only') return 'Read only'
   if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'hidden-folder') return 'Read-only'
   if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'whole-vault') return 'All notes locked'
   return vaultNoteEditingLock.lockingVaultEntryRelativePath === vaultNoteRelativePath
@@ -333,7 +339,14 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
       const lockedTypingIssueLog = startPapelizWorkspaceIssueLog('locks')
       lockedTypingIssueLog.addIssueStep(`Asked to edit “${getVaultNoteTitle(lockedTypingNotice.activeVaultNoteRelativePath)}”`)
       lockedTypingIssueLog.addIssueStep(lockedTypingNotice.readOnlyNoteTypingLogLine ?? 'It can’t be changed', 'warn')
-      showWorkspaceIssueNotice(lockedTypingNotice.readOnlyNoteTypingNotice, lockedTypingIssueLog)
+      // A file opened on its own offers Add to a Vault…, which makes it editable.
+      showWorkspaceIssueNotice(
+        lockedTypingNotice.readOnlyNoteTypingNotice,
+        lockedTypingIssueLog,
+        usePapelizWorkspaceStore.getState().openVault?.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only'
+          ? { workspaceNoticeActionLabel: 'Add to a Vault…', onWorkspaceNoticeAction: requestPapelizSingleFileAddToVault }
+          : undefined,
+      )
     }
     window.addEventListener('pointerdown', rememberPointerDownPlace, true)
     window.addEventListener('keydown', explainLockedNoteTyping, true)
@@ -427,6 +440,8 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
       </nav>
 
       {/* What happened to this note after a stop or in another app, with its choices (note-checks/). */}
+      {/* A file opened on its own: read only, with Add to a Vault…. */}
+      <PapelizSingleFileReadOnlyStrip />
       <PapelizNoteCheckStrip papelizVaultId={openVault.papelizVaultId} vaultNoteRelativePath={activeVaultNoteRelativePath} />
 
       {activeLoadedVaultNote.noteLoadState === 'loading' && <PapelizLoadingCoverCard loadingWords={`Opening the ${openedThingWord}`} loadingCoverPlacement="in-place" />}

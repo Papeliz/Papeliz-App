@@ -71,14 +71,28 @@ fn bring_papeliz_desktop_window_forward<R: Runtime>(app_handle: &AppHandle<R>, w
 }
 
 /// A new window on the start screen, down and to the right of the window in front and at its size,
-/// or centered at the starting size when that wouldn't fit on its screen.
-pub fn open_papeliz_desktop_new_window(app_handle: &AppHandle) -> tauri::Result<()> {
+/// or centered at the starting size when that wouldn't fit on its screen. Gives back its label.
+pub fn open_papeliz_desktop_new_window(app_handle: &AppHandle) -> tauri::Result<String> {
     let new_window_number = NEXT_PAPELIZ_DESKTOP_NEW_WINDOW_NUMBER.fetch_add(1, Ordering::Relaxed);
     let new_window_label = format!("{PAPELIZ_DESKTOP_NEW_WINDOW_LABEL_PREFIX}{new_window_number}");
     let new_window_placement = read_papeliz_desktop_new_window_placement(app_handle);
     let new_window = crate::create_papeliz_desktop_window(app_handle, &new_window_label, new_window_placement)?;
     let _ = new_window.set_focus();
-    Ok(())
+    Ok(new_window_label)
+}
+
+/// The window that shows this vault (or this file opened on its own, by its claim), brought forward; false
+/// when no window shows it.
+pub fn bring_forward_papeliz_desktop_window_showing<R: Runtime>(app_handle: &AppHandle<R>, papeliz_vault_id: &str) -> bool {
+    let showing_window_label =
+        with_papeliz_desktop_window_vault_claims(app_handle, |window_vault_claims| window_vault_claims.find_other_window_showing_vault(papeliz_vault_id, ""));
+    match showing_window_label {
+        Some(showing_window_label) => {
+            bring_papeliz_desktop_window_forward(app_handle, &showing_window_label);
+            true
+        }
+        None => false,
+    }
 }
 
 fn read_papeliz_desktop_new_window_placement(app_handle: &AppHandle) -> PapelizDesktopWindowPlacement {
@@ -161,7 +175,9 @@ fn cascade_papeliz_desktop_new_window_top_left(
 /// on Windows a window made inside a synchronous command can hang.
 #[tauri::command]
 pub async fn open_papeliz_desktop_new_window_from_page(app_handle: AppHandle) -> Result<(), String> {
-    open_papeliz_desktop_new_window(&app_handle).map_err(|new_window_error| new_window_error.to_string())
+    open_papeliz_desktop_new_window(&app_handle)
+        .map(|_| ())
+        .map_err(|new_window_error| new_window_error.to_string())
 }
 
 /// This window now shows that folder vault. False when another window already shows it: that window

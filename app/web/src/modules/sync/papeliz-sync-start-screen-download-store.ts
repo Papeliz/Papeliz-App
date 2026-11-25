@@ -3,7 +3,7 @@ import { describePapelizFolderAccessOffReason } from '../vault/papeliz-folder-ac
 import { PapelizFolderOnDiskVaultAdapter } from '../vault/papeliz-folder-on-disk-vault-adapter'
 import { listPapelizRecentVaults, reopenPapelizRecentVault, type PapelizRecentVault } from '../vault/papeliz-recent-vaults'
 import { openPapelizVaultFolderHandle, pickPapelizVaultFolderHandle, type PapelizOpenVault } from '../vault/papeliz-open-vault'
-import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
+import { isPapelizVaultKeptBeyondThisTab, type PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
 import { usePapelizBrowserStorageStore } from '../workspace/papeliz-browser-storage-store'
 import { startPapelizWorkspaceIssueLog } from '../workspace/papeliz-workspace-issue-log-store'
 import { describePapelizSyncVaultDownloadedNotice, describePapelizVaultNotFoundNotice, describePapelizVaultOpenFailedNotice } from '../workspace/papeliz-workspace-notice-catalogue'
@@ -96,7 +96,7 @@ function forgetSyncStartScreenDownload(papelizVaultId: string): void {
 
 function attachSyncToDownloadedVault(papelizSyncEngine: PapelizSyncEngine, papelizOpenVault: PapelizOpenVault): () => void {
   const papelizVaultKind = papelizOpenVault.papelizVaultAdapter.papelizVaultKind
-  if (papelizVaultKind === 'sample-vault-in-memory') return () => undefined
+  if (!isPapelizVaultKeptBeyondThisTab(papelizVaultKind)) return () => undefined
   return papelizSyncEngine.attachSyncToOpenVault({
     papelizVaultId: papelizOpenVault.papelizVaultId,
     papelizVaultKind,

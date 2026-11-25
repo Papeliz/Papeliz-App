@@ -2,15 +2,17 @@ import type { PapelizDesktopFileSystemFailureKind } from '../desktop/papeliz-des
 import type { PapelizVaultImportFile, PapelizVaultImportOptions } from './papeliz-vault-folder-import'
 
 // One interface for every place a vault can live: the bundled sample vault in memory, a folder on
-// the user's disk, or a browser vault in the browser's Origin Private File System. The rest of the
-// app talks only to this interface.
+// the user's disk, or a browser vault in the browser's Origin Private File System. One .md, .markdown
+// or .txt file opened on its own is a vault of that one note, read only, until it is added to a vault
+// (papeliz-single-file-read-only-vault-adapter.ts). The rest of the app talks only to this interface.
 
-export type PapelizVaultKind = 'sample-vault-in-memory' | 'folder-on-disk' | 'browser-vault-in-opfs'
+export type PapelizVaultKind = 'sample-vault-in-memory' | 'folder-on-disk' | 'browser-vault-in-opfs' | 'single-file-read-only'
 
 // A folder or a browser vault outlives this tab: other tabs (and, for a folder, other apps) can
-// change it, and unsaved typing gets recovery copies. The sample vault is this tab's alone.
-export function isPapelizVaultKeptBeyondThisTab(papelizVaultKind: PapelizVaultKind): boolean {
-  return papelizVaultKind !== 'sample-vault-in-memory'
+// change it, unsaved typing gets recovery copies, and it can sync. The sample vault is this tab's
+// alone, and a file opened on its own is only read.
+export function isPapelizVaultKeptBeyondThisTab(papelizVaultKind: PapelizVaultKind): papelizVaultKind is 'folder-on-disk' | 'browser-vault-in-opfs' {
+  return papelizVaultKind === 'folder-on-disk' || papelizVaultKind === 'browser-vault-in-opfs'
 }
 
 // A text file is a plain-text file that isn't a note (JSON, YAML, `.gitignore`, a script):

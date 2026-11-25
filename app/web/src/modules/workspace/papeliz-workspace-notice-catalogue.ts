@@ -58,6 +58,7 @@ export const papelizWorkspaceNoticeWindowTitles = {
   F09: '{count} Vaults Were Deleted',
   F10: 'Couldn’t Delete {failed} of {count} Vaults',
   F11: 'Couldn’t Rename the Vault',
+  F12: 'Couldn’t Open the File',
   B01: 'Your Backup Was Saved',
   B02: 'Backup Download Was Blocked',
   B03: 'Changes Since Backup {since}',
@@ -82,6 +83,7 @@ export const papelizWorkspaceNoticeWindowTitles = {
   L04: 'Your Note Is Unlocked',
   L05: 'Hidden Folder Notes Are Read-Only',
   L06: 'Hidden Files Are Read-Only',
+  L07: 'This File Is Read Only',
   A01: 'Couldn’t Save Your Chat',
   A02: 'Couldn’t Open Your Chat',
   A03: 'Couldn’t Save Your Plan',
@@ -504,6 +506,9 @@ export const describePapelizFolderCreateFailedNotice = (folderName: string, fail
 export const describePapelizVaultOpenFailedNotice = (failureWords: string) =>
   makePapelizWorkspaceNoticeContent('error', failureWords, fillPapelizWorkspaceNoticeWindowTitle('F02'), 'The vault didn’t open.', [])
 
+export const describePapelizSingleFileOpenFailedNotice = (failureWords: string) =>
+  makePapelizWorkspaceNoticeContent('error', failureWords, fillPapelizWorkspaceNoticeWindowTitle('F12'), 'The file didn’t open.', [])
+
 export const describePapelizVaultNotFoundNotice = (vaultName: string | null) =>
   makePapelizWorkspaceNoticeContent(
     'error',
@@ -807,6 +812,15 @@ export const describePapelizHiddenFolderNoteReadOnlyNotice = () =>
     fillPapelizWorkspaceNoticeWindowTitle('L05'),
     'Folders whose names start with a dot belong to other apps, so their notes open read-only.',
     ['Copy the note into a regular folder to edit it there.'],
+  )
+
+export const describePapelizSingleFileReadOnlyNotice = () =>
+  makePapelizWorkspaceNoticeContent(
+    'warning',
+    'This file is read only. Add it to a vault to edit it.',
+    fillPapelizWorkspaceNoticeWindowTitle('L07'),
+    'Papeliz opened this file on its own, so it only reads it.',
+    ['Press Add to a Vault…, then edit it where it is or copy it into a vault.'],
   )
 
 export const describePapelizHiddenFileReadOnlyNotice = () =>

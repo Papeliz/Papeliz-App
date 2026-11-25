@@ -182,8 +182,9 @@ pub fn forbid_papeliz_desktop_app_folders_in_page_file_scope(page_file_scope: &t
 }
 
 // At start, before the page loads: the app's own folders are forbidden first, then every remembered
-// vault folder still on disk is allowed again. One that has gone stays remembered, so a drive that comes
-// back later works again. If the app's folders can't be forbidden, no remembered folder is allowed.
+// vault folder still on disk is allowed again, and every file remembered from Open File
+// (papeliz_desktop_single_files.rs). One that has gone stays remembered, so a drive that comes back later
+// works again. If the app's folders can't be forbidden, nothing remembered is allowed.
 pub fn set_up_papeliz_desktop_page_file_scope<R: Runtime>(app_handle: &AppHandle<R>) {
     if forbid_papeliz_desktop_app_folders_in_page_file_scope(&app_handle.fs_scope(), &papeliz_desktop_app_folder_paths(app_handle)).is_err() {
         return;
@@ -193,11 +194,12 @@ pub fn set_up_papeliz_desktop_page_file_scope<R: Runtime>(app_handle: &AppHandle
             let _ = allow_vault_folder_for_file_calls(app_handle, &remembered_vault_folder_path);
         }
     }
+    crate::papeliz_desktop_single_files::allow_remembered_papeliz_desktop_single_files(app_handle);
 }
 
 // The app's own folders that are on disk, resolved like a picked folder, to tell whether a folder is
 // inside one. One not made yet can't hold a folder.
-fn resolve_papeliz_desktop_app_folder_paths<R: Runtime>(app_handle: &AppHandle<R>) -> Vec<PathBuf> {
+pub(crate) fn resolve_papeliz_desktop_app_folder_paths<R: Runtime>(app_handle: &AppHandle<R>) -> Vec<PathBuf> {
     papeliz_desktop_app_folder_paths(app_handle)
         .iter()
         .filter_map(|app_folder_path| std::fs::canonicalize(app_folder_path).ok())
@@ -206,7 +208,7 @@ fn resolve_papeliz_desktop_app_folder_paths<R: Runtime>(app_handle: &AppHandle<R
 
 // A folder at or inside one of the app's own folders (its settings, data, cache or logs) can never be a
 // vault: the page's file calls can't reach it.
-fn is_folder_inside_papeliz_app_folders(resolved_folder_path: &Path, resolved_app_folder_paths: &[PathBuf]) -> bool {
+pub(crate) fn is_folder_inside_papeliz_app_folders(resolved_folder_path: &Path, resolved_app_folder_paths: &[PathBuf]) -> bool {
     is_vault_folder_inside_an_allowed_folder(resolved_folder_path, resolved_app_folder_paths)
 }
 

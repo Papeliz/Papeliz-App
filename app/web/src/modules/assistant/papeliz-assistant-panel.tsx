@@ -17,6 +17,12 @@ import { findPapelizAssistantPlanActiveStep } from './papeliz-assistant-plan-doc
 import { usePapelizAssistantRunOptionsStore, type PapelizAssistantMode } from './papeliz-assistant-run-options-store'
 import { PapelizAssistantSessionsView } from './papeliz-assistant-sessions-view'
 import { PapelizAssistantUsageView } from './papeliz-assistant-usage-view'
+import {
+  papelizAssistantSingleFileHintText,
+  papelizAssistantSingleFileWaitingModeTitle,
+  readPapelizAssistantModeShown,
+  usePapelizAssistantOnSingleFile,
+} from './papeliz-assistant-single-file'
 import { PapelizEndToEndVaultAssistantLine } from '../workspace/papeliz-vault-encryption-parts'
 
 interface PapelizAssistantPanelProps {
@@ -108,7 +114,12 @@ export function PapelizAssistantPanel({ onAssistantPanelClose }: PapelizAssistan
   const assistantPanelTab = usePapelizAssistantPanelUiStore((panelUiState) => panelUiState.assistantPanelTab)
   const setAssistantPanelTab = usePapelizAssistantPanelUiStore((panelUiState) => panelUiState.setAssistantPanelTab)
   const startNewAssistantChat = usePapelizAssistantConversationStore((conversationState) => conversationState.startNewAssistantChat)
-  const assistantMode = usePapelizAssistantRunOptionsStore((runOptionsState) => runOptionsState.assistantMode)
+  // On a file opened on its own the Assistant asks only (papeliz-assistant-single-file.ts).
+  const isAssistantOnSingleFile = usePapelizAssistantOnSingleFile()
+  const assistantMode = readPapelizAssistantModeShown(
+    usePapelizAssistantRunOptionsStore((runOptionsState) => runOptionsState.assistantMode),
+    isAssistantOnSingleFile,
+  )
   const setAssistantMode = usePapelizAssistantRunOptionsStore((runOptionsState) => runOptionsState.setAssistantMode)
   const isBypassPermissionOn = usePapelizAssistantRunOptionsStore((runOptionsState) => runOptionsState.assistantChangePermission === 'bypass-permission')
   const isAssistantPlanOpenToFullHeight = usePapelizAssistantConversationStore(
@@ -300,7 +311,8 @@ export function PapelizAssistantPanel({ onAssistantPanelClose }: PapelizAssistan
             onSlidingChoiceSelect={setAssistantMode}
             slidingChoices={papelizAssistantModeChoices.map(({ assistantMode: modeValue, assistantModeLabel, AssistantModeIcon }) => ({
               slidingChoiceValue: modeValue,
-              slidingChoiceTitle: assistantModeLabel,
+              slidingChoiceTitle: isAssistantOnSingleFile && modeValue !== 'ask' ? papelizAssistantSingleFileWaitingModeTitle : assistantModeLabel,
+              isSlidingChoiceDisabled: isAssistantOnSingleFile && modeValue !== 'ask',
               slidingChoiceContent: (
                 <>
                   <AssistantModeIcon className="hidden size-3.5 @max-[17.5rem]:block @min-[26rem]:block" aria-hidden="true" />
@@ -309,7 +321,9 @@ export function PapelizAssistantPanel({ onAssistantPanelClose }: PapelizAssistan
               ),
             }))}
           />
-          <p className="mt-1.5 px-1 text-[12px] leading-snug text-papeliz-ink-muted">{describeAssistantModeHint(assistantMode, isBypassPermissionOn)}</p>
+          <p className="mt-1.5 px-1 text-[12px] leading-snug text-papeliz-ink-muted">
+            {isAssistantOnSingleFile ? papelizAssistantSingleFileHintText : describeAssistantModeHint(assistantMode, isBypassPermissionOn)}
+          </p>
         </div>
       )}
       {!isAssistantPanelPageTabOpen && (

@@ -1,6 +1,7 @@
 import { CloudUpload, KeyRound, Lock, ShieldCheck, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
+import { isPapelizVaultKeptBeyondThisTab } from '../vault/papeliz-vault-adapter'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { usePapelizBrowserStorageStore } from '../workspace/papeliz-browser-storage-store'
@@ -77,7 +78,7 @@ interface PapelizSyncSetUpDialogProps {
 export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, syncSetUpDialogRequest, isSyncDialogDrawnInPlace }: PapelizSyncSetUpDialogProps) {
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
   const askBrowserToKeepStorage = usePapelizBrowserStorageStore((browserStorageState) => browserStorageState.askBrowserToKeepStorage)
-  const isOpenVaultSyncable = openVault !== null && openVault.papelizVaultAdapter.papelizVaultKind !== 'sample-vault-in-memory'
+  const isOpenVaultSyncable = openVault !== null && isPapelizVaultKeptBeyondThisTab(openVault.papelizVaultAdapter.papelizVaultKind)
   const openVaultSyncReading =
     openVault === null ? undefined : syncEngineSnapshot.syncLocalVaults.find((syncLocalVault) => syncLocalVault.papelizVaultId === openVault.papelizVaultId)
   const [syncSetUpStep, setSyncSetUpStep] = useState<PapelizSyncSetUpStep>(() => {

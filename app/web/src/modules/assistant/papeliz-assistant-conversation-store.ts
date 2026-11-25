@@ -86,6 +86,7 @@ import {
 } from './papeliz-assistant-question-tool'
 import { redactPapelizAssistantProviderErrorText } from './papeliz-assistant-provider-error-redaction'
 import { usePapelizAssistantRunOptionsStore, type PapelizAssistantMode } from './papeliz-assistant-run-options-store'
+import { isPapelizAssistantOnSingleFile, readPapelizAssistantModeShown } from './papeliz-assistant-single-file'
 import { findPapelizAssistantVaultEntryTrashProblem } from './papeliz-assistant-vault-entry-trash'
 import {
   executePapelizAssistantVaultTool,
@@ -1005,6 +1006,8 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     chatSessionSaveQueue = chatSessionSaveQueue.then(async () => {
       const workspaceState = usePapelizWorkspaceStore.getState()
       if (workspaceState.openVault === null || workspaceState.openVault.papelizVaultId !== conversationState.chatVaultId) return
+      // A file opened on its own has no vault to keep the chat in.
+      if (isPapelizAssistantOnSingleFile()) return
       const { chatSessionMessages, chatSessionPlanState } = buildChatSessionMessages(conversationState.chatEntries, conversationState.assistantProposalsById)
       const firstUserMessage = chatSessionMessages.find((chatSessionMessage) => chatSessionMessage.chatSessionMessageRole === 'user')
       if (firstUserMessage === undefined) return
@@ -1550,7 +1553,9 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
       { role: 'user', content: buildPapelizAssistantUserMessageContent(trimmedUserMessageText, sentAttachments) },
     ]
     // The mode stays as it was when the message was sent, for the whole answer.
-    const runAssistantMode: PapelizAssistantMode = planStepRunTag === null ? usePapelizAssistantRunOptionsStore.getState().assistantMode : 'write'
+    // On a file opened on its own the Assistant asks only (papeliz-assistant-single-file.ts).
+    const runAssistantMode: PapelizAssistantMode =
+      planStepRunTag === null ? readPapelizAssistantModeShown(usePapelizAssistantRunOptionsStore.getState().assistantMode, isPapelizAssistantOnSingleFile()) : 'write'
     const isPlanStepRun = planStepRunTag !== null
     const runChatTools = listAssistantChatTools(runAssistantMode, isPlanStepRun)
     // Steering messages go in after the last step's results, before the next request.

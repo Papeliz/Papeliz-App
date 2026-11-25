@@ -26,6 +26,7 @@ import { requestPapelizSettingsGearSyncPage } from './papeliz-sync-settings-gear
 import { papelizSyncStatusIcons } from './papeliz-sync-status-icons'
 import { PapelizSyncNowButton } from './papeliz-sync-vault-sync-mode-and-sync-now'
 import { reportPapelizSyncVaultFileSaved, reportPapelizSyncVaultNoteLeft, sendWaitingPapelizSyncChangesNow } from './papeliz-sync-workspace-reports'
+import { isPapelizVaultKeptBeyondThisTab } from '../vault/papeliz-vault-adapter'
 
 // Sync in the workspace's status bar: the open vault's sync state beside the note's save state (A:
 // an icon and a word, the icon alone below 640 px) with Sync Now beside it, and the connection between
@@ -152,8 +153,8 @@ export function PapelizSyncWorkspaceConnection() {
   useEffect(() => {
     if (papelizSyncEngine === null || openVault === null) return
     const papelizVaultKind = openVault.papelizVaultAdapter.papelizVaultKind
-    // The sample vault never syncs.
-    if (papelizVaultKind === 'sample-vault-in-memory') return
+    // The sample vault never syncs, nor does a file opened on its own.
+    if (!isPapelizVaultKeptBeyondThisTab(papelizVaultKind)) return
     const reportNewVaultSyncTurnOn = () => {
       // Written as it starts; shown only if it fails.
       const syncTurnOnIssueLog = startPapelizWorkspaceIssueLog('sync')

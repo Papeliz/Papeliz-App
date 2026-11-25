@@ -82,6 +82,7 @@ import { usePapelizSyncSettingsGearRequestStore } from './papeliz-sync-settings-
 import { PapelizSyncVaultHistoryDialog } from './papeliz-sync-vault-history-dialog'
 import { PapelizSyncVaultHistoryFreeUpSpaceDialog } from './papeliz-sync-vault-history-free-up-space-dialog'
 import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-sync-vault-sync-mode-and-sync-now'
+import { isPapelizVaultKeptBeyondThisTab } from '../vault/papeliz-vault-adapter'
 
 // The gear's Sync page, in two tabs. Plans: Free and the paid plans, with Sign In, Choose or Current
 // Plan. Settings: signed out, Sign In; signed in on Free or a plan, the open vault's box. A vault that doesn't sync yet
@@ -298,7 +299,7 @@ function PapelizSyncOnState({
   // Change Encryption… while the open vault isn't up to date here: the dialog that says it must sync first.
   const [isChangeEncryptionWaitsDialogOpen, setIsChangeEncryptionWaitsDialogOpen] = useState(false)
   const currentTime = usePapelizSyncClockTime()
-  const isOpenVaultSyncable = openVault !== null && openVault.papelizVaultAdapter.papelizVaultKind !== 'sample-vault-in-memory'
+  const isOpenVaultSyncable = openVault !== null && isPapelizVaultKeptBeyondThisTab(openVault.papelizVaultAdapter.papelizVaultKind)
   // A vault encrypted on disk is never attached to the engine (papeliz-sync-vault-on-disk-encryption.ts):
   // its switch stays off, with a line saying why.
   const openVaultEncryptedOnDiskLine = openVault === null ? null : readPapelizSyncOpenVaultEncryptedOnDiskLine(openVault, syncEngineSnapshot.syncLinkedLocalVaults)

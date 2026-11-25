@@ -89,6 +89,8 @@ export function describePapelizFailureCode(failureCode: string, failureCodeConte
       return 'No note in this vault has that name. Check the link.'
     case 'Into Itself':
       return 'A folder can’t go inside itself. Pick a folder outside it.'
+    case 'Read Only File':
+      return 'This file is open on its own, read only. Add it to a vault to change it.'
     case 'Hidden Folder':
       return 'It’s in a hidden folder, which Papeliz only reads. Move it out of the hidden folder to change it.'
     case 'All Notes Locked':

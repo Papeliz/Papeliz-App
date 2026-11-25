@@ -35,6 +35,7 @@ import {
   papelizExplorerPanelWidthLimits,
   usePapelizWorkspacePanelWidthsStore,
 } from './papeliz-workspace-panel-widths-store'
+import { PapelizSingleFileAddToVaultDialog } from './papeliz-single-file-add-to-vault-dialog'
 import { PapelizWorkspaceTopbar } from './papeliz-workspace-topbar'
 import { usePapelizWorkspaceStore, type PapelizWorkspaceSidePanel } from './papeliz-workspace-store'
 
@@ -177,19 +178,24 @@ export function PapelizWorkspace() {
     usePapelizWorkspaceStore.getState().fitWorkspaceSidePanelsToWindow(resizedWorkspaceSidePanel)
   }
 
-  const isExplorerShown = !isFocusModeOn && isExplorerPanelOpen
+  // A file opened on its own is the only note there is, so it has no file list.
+  const isExplorerShown = !isFocusModeOn && isExplorerPanelOpen && openVault?.papelizVaultAdapter.papelizVaultKind !== 'single-file-read-only'
   const isAssistantShown = !isFocusModeOn && isAssistantPanelOpen
 
   // What every layout shows over itself: the workspace's notices and the Close Vault dialog.
   const workspaceOverlays = (
     <>
       <PapelizWorkspaceNotice dockedAssistantPanelWidth={isAssistantShown && isWideScreen ? assistantPanelWidth : null} />
+      {/* A file opened on its own: Add to a Vault…, asked for by its strip, its tab's lock, the File chip or its notice. */}
+      <PapelizSingleFileAddToVaultDialog />
       {isVaultCloseConfirmationShown && openVault !== null && (
         <PapelizConfirmDialog
           confirmDialogTitle={`Close “${openVault.papelizVaultDisplayName}”?`}
           confirmDialogBody={
             openVault.papelizVaultAdapter.papelizVaultKind === 'folder-on-disk' ? (
               <p>Your notes are saved and stay in the folder. You go back to the {papelizCloseVaultStartPlaceName}, where you can open it again.</p>
+            ) : openVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only' ? (
+              <p>The file stays as it is. You go back to the {papelizCloseVaultStartPlaceName}, where Recent Files opens it again.</p>
             ) : openVault.papelizVaultAdapter.papelizVaultKind === 'browser-vault-in-opfs' ? (
               <>
                 <p>Your notes are saved and stay in this browser. You go back to the {papelizCloseVaultStartPlaceName}, where you can open it again.</p>

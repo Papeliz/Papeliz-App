@@ -2,6 +2,7 @@ import { CopyX, Eye, ListX, Lock, LockOpen, Plus, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizPopoverMenu, type PapelizPopoverMenuItem, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
+import { isPapelizSingleFileReadOnlyVaultAdapter } from '../vault/papeliz-single-file-read-only-vault-adapter'
 import { getVaultEntryName, getVaultEntryParentFolderRelativePath, getVaultNoteTitle, isVaultNoteFileName } from '../vault/papeliz-vault-relative-paths'
 import { usePapelizNoteTabsLayoutStore } from './papeliz-note-tabs-layout-store'
 import { describePapelizNoteSaveFailure } from './papeliz-note-save-failure-words'
@@ -13,6 +14,7 @@ import {
   describePapelizHiddenFolderNoteReadOnlyNotice,
   describePapelizNoteUnlockedNotice,
 } from './papeliz-workspace-notice-catalogue'
+import { requestPapelizSingleFileAddToVault } from './papeliz-single-file-add-to-vault-request-store'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 // How far the pointer travels before a pressed tab lifts and follows it.
@@ -56,6 +58,9 @@ interface PapelizNoteTabPress {
 // The tab lock's words: what a click does, given what keeps the note from being edited.
 function describeNoteTabLock(vaultNoteEditingLock: PapelizVaultNoteEditingLock | null, vaultNoteRelativePath: string, vaultNoteTabTitle: string) {
   if (vaultNoteEditingLock === null) return { noteTabLockLabel: `Lock ${vaultNoteTabTitle}`, noteTabLockTitle: 'Lock This Note' }
+  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'single-file-read-only') {
+    return { noteTabLockLabel: `${vaultNoteTabTitle} is read only. Add it to a vault`, noteTabLockTitle: 'Read only. To edit this file, add it to a vault.' }
+  }
   if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'hidden-folder') {
     return { noteTabLockLabel: `${vaultNoteTabTitle} is read-only`, noteTabLockTitle: 'Notes in hidden folders open read-only.' }
   }
@@ -109,6 +114,12 @@ export function PapelizNoteTabsBar() {
   const loadedVaultNotesByRelativePath = usePapelizWorkspaceStore((workspaceState) => workspaceState.loadedVaultNotesByRelativePath)
   const lockedVaultEntryRelativePaths = usePapelizWorkspaceStore((workspaceState) => workspaceState.lockedVaultEntryRelativePaths)
   const isWholeVaultEditingLocked = usePapelizWorkspaceStore((workspaceState) => workspaceState.isWholeVaultEditingLocked)
+  // A file opened on its own: read only, and its tab carries the file's whole name.
+  const openSingleFileName = usePapelizWorkspaceStore((workspaceState) => {
+    const openVaultAdapter = workspaceState.openVault?.papelizVaultAdapter
+    return openVaultAdapter !== undefined && isPapelizSingleFileReadOnlyVaultAdapter(openVaultAdapter) ? openVaultAdapter.singleFileSource.singleFileName : null
+  })
+  const isOpenVaultSingleFileReadOnly = openSingleFileName !== null
   const noteTabsLayout = usePapelizNoteTabsLayoutStore((noteTabsLayoutState) => noteTabsLayoutState.noteTabsLayout)
   const isNoteTabsStacked = noteTabsLayout === 'stack'
   const setVaultEntryEditingLocked = usePapelizWorkspaceStore((workspaceState) => workspaceState.setVaultEntryEditingLocked)
@@ -118,9 +129,14 @@ export function PapelizNoteTabsBar() {
   // folder, or the whole vault) is locked. A click locks the note, or unlocks whatever locks it;
   // the whole vault's lock is lifted with Lock All Notes in the Settings gear.
   const toggleVaultNoteTabLock = (vaultNoteRelativePath: string) => {
-    const vaultNoteEditingLock = findVaultNoteEditingLock(isWholeVaultEditingLocked, lockedVaultEntryRelativePaths, vaultNoteRelativePath)
+    const vaultNoteEditingLock = findVaultNoteEditingLock(isWholeVaultEditingLocked, lockedVaultEntryRelativePaths, vaultNoteRelativePath, isOpenVaultSingleFileReadOnly)
     if (vaultNoteEditingLock === null) {
       setVaultEntryEditingLocked(vaultNoteRelativePath, true)
+      return
+    }
+    // A file opened on its own: its lock opens Add to a Vault…, which makes it editable.
+    if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'single-file-read-only') {
+      requestPapelizSingleFileAddToVault()
       return
     }
     const tabLockIssueLog = startPapelizWorkspaceIssueLog('locks')
@@ -150,7 +166,7 @@ export function PapelizNoteTabsBar() {
   const moveVaultNoteTab = usePapelizWorkspaceStore((workspaceState) => workspaceState.moveVaultNoteTab)
   const createVaultNoteInFolder = usePapelizWorkspaceStore((workspaceState) => workspaceState.createVaultNoteInFolder)
 
-  const vaultNoteTabTitles = openNoteTabRelativePaths.map(getVaultNoteTitle)
+  const vaultNoteTabTitles = openSingleFileName === null ? openNoteTabRelativePaths.map(getVaultNoteTitle) : openNoteTabRelativePaths.map(() => openSingleFileName)
   const noteTabsNavRef = useRef<HTMLElement>(null)
   // The tabs are one stop for Tab: the open note's tab (or the first) takes focus, the arrow keys move
   // between tabs, Delete closes one and L locks or unlocks it. Each tab's lock and close are for the
@@ -450,7 +466,7 @@ export function PapelizNoteTabsBar() {
             const isActiveTab = vaultNoteRelativePath === activeVaultNoteRelativePath && assistantProposalPreview === null
             const isDraggedTab = noteTabDrag?.draggedVaultNoteRelativePath === vaultNoteRelativePath
             const vaultNoteTabTitle = vaultNoteTabTitles[vaultNoteTabIndex] ?? vaultNoteRelativePath
-            const vaultNoteEditingLock = findVaultNoteEditingLock(isWholeVaultEditingLocked, lockedVaultEntryRelativePaths, vaultNoteRelativePath)
+            const vaultNoteEditingLock = findVaultNoteEditingLock(isWholeVaultEditingLocked, lockedVaultEntryRelativePaths, vaultNoteRelativePath, isOpenVaultSingleFileReadOnly)
             const { noteTabLockLabel, noteTabLockTitle } = describeNoteTabLock(vaultNoteEditingLock, vaultNoteRelativePath, vaultNoteTabTitle)
             const stackedDropIndicatorSide =
               noteTabDrag?.stackedDropIndicator?.indicatedVaultNoteRelativePath === vaultNoteRelativePath ? noteTabDrag.stackedDropIndicator.indicatedSide : null

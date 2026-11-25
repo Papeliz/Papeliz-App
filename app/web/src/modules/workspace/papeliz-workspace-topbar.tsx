@@ -1,4 +1,4 @@
-import { Bell, Code, Eye, Minimize2, Settings, Share, SquareMenu, WandSparkles } from 'lucide-react'
+import { Bell, ChevronDown, Code, Eye, FilePlus2, Minimize2, Settings, Share, SquareMenu, WandSparkles, X } from 'lucide-react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { PapelizDesktopAppUpdateGearDot } from '../desktop/papeliz-desktop-app-update-parts'
@@ -15,6 +15,7 @@ import { PapelizTopbarFrostedSquareButton } from './papeliz-topbar-frosted-squar
 import { describePapelizTopbarWaitingCount, PapelizTopbarNotificationsBellButton, PapelizTopbarWaitingCountBadge } from './papeliz-topbar-notifications-bell'
 import { papelizTopbarBellAttributeName, papelizTopbarMoreButtonAttributeName } from './papeliz-topbar-panel-anchor'
 import { selectWorkspaceWaitingCount, usePapelizWorkspaceWaitingItemsStore } from './papeliz-workspace-waiting-items-store'
+import { requestPapelizSingleFileAddToVault } from './papeliz-single-file-add-to-vault-request-store'
 import { selectIsVaultTextFileTabInFront, selectShownNoteViewMode, usePapelizWorkspaceStore, type PapelizNoteViewMode } from './papeliz-workspace-store'
 
 const papelizNoteViewChoices = [
@@ -202,6 +203,10 @@ export function PapelizWorkspaceTopbar() {
   const isAssistantPanelOpen = usePapelizWorkspaceStore((workspaceState) => workspaceState.isAssistantPanelOpen)
   const isFocusModeOn = usePapelizWorkspaceStore((workspaceState) => workspaceState.isFocusModeOn)
   const setExplorerPanelOpen = usePapelizWorkspaceStore((workspaceState) => workspaceState.setExplorerPanelOpen)
+  const setVaultCloseConfirmationShown = usePapelizWorkspaceStore((workspaceState) => workspaceState.setVaultCloseConfirmationShown)
+  // A file opened on its own: no file list, and the File chip beside its name.
+  const isOpenVaultSingleFileReadOnly = openVault?.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only'
+  const [singleFileMenuPosition, setSingleFileMenuPosition] = useState<PapelizPopoverMenuPosition | null>(null)
   const setAssistantPanelOpen = usePapelizWorkspaceStore((workspaceState) => workspaceState.setAssistantPanelOpen)
   const setFocusModeOn = usePapelizWorkspaceStore((workspaceState) => workspaceState.setFocusModeOn)
   const desktopWindowBarDragHandlers = usePapelizDesktopWindowBarDragHandlers()
@@ -250,7 +255,7 @@ export function PapelizWorkspaceTopbar() {
         data-papeliz-topbar-side=""
         className="flex min-w-0 items-center gap-1.5 group-data-[papeliz-topbar-gaps-tight]/papeliz-topbar:gap-1"
       >
-        {!isFocusModeOn && (
+        {!isFocusModeOn && !isOpenVaultSingleFileReadOnly && (
           <PapelizIconButton
             iconButtonLabel={isExplorerPanelOpen ? 'Hide the File List' : 'Show the File List'}
             iconButtonTone="topbar"
@@ -277,6 +282,34 @@ export function PapelizWorkspaceTopbar() {
             </span>
             {openVault.papelizVaultDisplayName}
           </span>
+        )}
+        {/* The File chip: a file opened on its own, read only. Its menu adds it to a vault or closes it. */}
+        {isOpenVaultSingleFileReadOnly && (
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={singleFileMenuPosition !== null}
+            title="This file is open on its own, read only"
+            onClick={(clickEvent) => {
+              const singleFileChipRect = clickEvent.currentTarget.getBoundingClientRect()
+              setSingleFileMenuPosition({ menuAnchorLeft: singleFileChipRect.left, menuAnchorTop: singleFileChipRect.bottom + 6 })
+            }}
+            className="flex h-7 flex-none items-center gap-1 rounded-full bg-white/20 pr-2 pl-2.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-white/30 focus-visible:outline-2 focus-visible:outline-white aria-expanded:bg-white/30"
+          >
+            File
+            <ChevronDown className="size-3.5" aria-hidden="true" />
+          </button>
+        )}
+        {singleFileMenuPosition !== null && (
+          <PapelizPopoverMenu
+            menuLabel="File"
+            menuPosition={singleFileMenuPosition}
+            onMenuClose={() => setSingleFileMenuPosition(null)}
+            menuItems={[
+              { menuItemKey: 'add-to-a-vault', menuItemLabel: 'Add to a Vault…', MenuItemIcon: FilePlus2, onMenuItemSelect: requestPapelizSingleFileAddToVault },
+              { menuItemKey: 'close-file', menuItemLabel: 'Close File', MenuItemIcon: X, onMenuItemSelect: () => setVaultCloseConfirmationShown(true) },
+            ]}
+          />
         )}
       </div>
 

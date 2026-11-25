@@ -724,6 +724,23 @@ Section Install
     {{/each}}
   {{/each}}
 
+  ; Open with: Papeliz is offered for .md, .markdown and .txt files, each opening on its own, read only first.
+  ; It never becomes their default app: each type's own default stays as it was, and Windows asks which app
+  ; to use, as it does for any new one. Its file type, Papeliz.TextFile, carries Papeliz's icon and command.
+  WriteRegStr SHCTX "Software\Classes\Papeliz.TextFile" "" "Text File"
+  WriteRegStr SHCTX "Software\Classes\Papeliz.TextFile\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
+  WriteRegStr SHCTX "Software\Classes\Papeliz.TextFile\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
+  WriteRegStr SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe" "FriendlyAppName" "${PRODUCTNAME}"
+  WriteRegStr SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
+  WriteRegStr SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe\SupportedTypes" ".md" ""
+  WriteRegStr SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe\SupportedTypes" ".markdown" ""
+  WriteRegStr SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe\SupportedTypes" ".txt" ""
+  WriteRegStr SHCTX "Software\Classes\.md\OpenWithProgids" "Papeliz.TextFile" ""
+  WriteRegStr SHCTX "Software\Classes\.markdown\OpenWithProgids" "Papeliz.TextFile" ""
+  WriteRegStr SHCTX "Software\Classes\.txt\OpenWithProgids" "Papeliz.TextFile" ""
+  ; Explorer reads the new Open with entries at once.
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+
   ; Register deep links
   {{#each deep_link_protocols as |protocol| ~}}
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}" "URL Protocol" ""
@@ -855,6 +872,14 @@ Section Uninstall
       !insertmacro APP_UNASSOCIATE "{{ext}}" "{{or association.name ext}}"
     {{/each}}
   {{/each}}
+
+  ; Delete the Open with entries; each type's own default was never changed.
+  DeleteRegValue SHCTX "Software\Classes\.md\OpenWithProgids" "Papeliz.TextFile"
+  DeleteRegValue SHCTX "Software\Classes\.markdown\OpenWithProgids" "Papeliz.TextFile"
+  DeleteRegValue SHCTX "Software\Classes\.txt\OpenWithProgids" "Papeliz.TextFile"
+  DeleteRegKey SHCTX "Software\Classes\Papeliz.TextFile"
+  DeleteRegKey SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 
   ; Delete deep links
   {{#each deep_link_protocols as |protocol| ~}}

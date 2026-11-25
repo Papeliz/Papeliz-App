@@ -10,6 +10,7 @@ mod papeliz_desktop_power_safe_saves;
 mod papeliz_desktop_registry_text_store;
 mod papeliz_desktop_running_mark;
 mod papeliz_desktop_save_files;
+mod papeliz_desktop_single_files;
 mod papeliz_desktop_snap_layouts;
 // The assistant through the person's own AI program (Codex, Muse Code): the shared contract, the runner
 // and its process side, one driver per program, and Papeliz's note tool server over MCP.
@@ -78,9 +79,16 @@ pub(crate) enum PapelizDesktopWindowPlacement {
 pub fn run_papeliz_desktop_app() {
     let mut papeliz_desktop_app_builder = tauri::Builder::default()
         // First, so a second launch (Start, the taskbar, a shortcut) opens another window of this copy
-        // on the start screen instead of starting another copy.
-        .plugin(tauri_plugin_single_instance::init(|app_handle, _arguments, _working_directory| {
-            let _ = papeliz_desktop_windows::open_papeliz_desktop_new_window(app_handle);
+        // on the start screen instead of starting another copy. A launch with .md, .markdown or .txt files
+        // (Open with) opens each in a window of its own, or brings forward the window already showing it.
+        .plugin(tauri_plugin_single_instance::init(|app_handle, start_arguments, start_working_folder| {
+            let single_file_paths =
+                papeliz_desktop_single_files::find_papeliz_desktop_single_file_arguments(&start_arguments, std::path::Path::new(&start_working_folder));
+            if single_file_paths.is_empty() {
+                let _ = papeliz_desktop_windows::open_papeliz_desktop_new_window(app_handle);
+                return;
+            }
+            papeliz_desktop_single_files::open_papeliz_desktop_single_files_from_windows(app_handle, single_file_paths, None);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -98,6 +106,7 @@ pub fn run_papeliz_desktop_app() {
         .plugin(papeliz_desktop_running_mark::build_papeliz_desktop_running_mark_plugin())
         .manage(papeliz_desktop_vault_folders::PapelizDesktopPickedVaultFolders::default())
         .manage(papeliz_desktop_windows::PapelizDesktopWindowVaults::default())
+        .manage(papeliz_desktop_single_files::PapelizDesktopWindowOpenedSingleFiles::default())
         // Closing a window closes only it, after its page saved every note; the last one quits.
         .on_window_event(|window, window_event| {
             if let WindowEvent::Destroyed = window_event {
@@ -117,6 +126,8 @@ pub fn run_papeliz_desktop_app() {
             papeliz_desktop_vault_folders::forget_papeliz_desktop_vault_folder,
             papeliz_desktop_vault_folders::read_papeliz_desktop_new_vault_default_parent_folder_path,
             papeliz_desktop_vault_folders::read_papeliz_desktop_vault_folder_states,
+            papeliz_desktop_single_files::pick_papeliz_desktop_single_file,
+            papeliz_desktop_single_files::take_papeliz_desktop_window_opened_single_file,
             papeliz_desktop_save_files::pick_papeliz_desktop_save_file_path,
             papeliz_desktop_snap_layouts::set_papeliz_desktop_maximize_button_bounds,
             papeliz_desktop_vault_encryption_key_store::remember_papeliz_desktop_vault_encryption_key,
@@ -146,6 +157,12 @@ pub fn run_papeliz_desktop_app() {
             ));
             // The next start opens one window on the start screen, as the first start does.
             create_papeliz_desktop_window(app.handle(), PAPELIZ_DESKTOP_MAIN_WINDOW_LABEL, PapelizDesktopWindowPlacement::Centered)?;
+            // Started with files (Open with, or a double-click): the first window takes the first one, and each
+            // other file gets a window of its own.
+            let start_arguments: Vec<String> = std::env::args().collect();
+            let start_working_folder = std::env::current_dir().unwrap_or_default();
+            let single_file_paths = papeliz_desktop_single_files::find_papeliz_desktop_single_file_arguments(&start_arguments, &start_working_folder);
+            papeliz_desktop_single_files::open_papeliz_desktop_single_files_from_windows(app.handle(), single_file_paths, Some(PAPELIZ_DESKTOP_MAIN_WINDOW_LABEL));
             Ok(())
         })
         .run(tauri::generate_context!())

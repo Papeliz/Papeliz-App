@@ -3,7 +3,7 @@
 // Origin Private File System; only its row in the list of browser vaults is here.)
 
 const papelizBrowserDatabaseName = 'papeliz-browser-database'
-const papelizBrowserDatabaseVersion = 6
+const papelizBrowserDatabaseVersion = 7
 
 // The folders the user opened (papeliz-remembered-vault-folders.ts). A row holds a folder handle, or
 // in Papeliz for Windows the folder's path, under the same key: rows saved before paths were kept
@@ -17,6 +17,8 @@ export const papelizNoteRecoveryDraftsStoreName = 'papelizNoteRecoveryDrafts'
 export const papelizBrowserVaultsStoreName = 'papelizBrowserVaults'
 // Each vault's open tabs on this device (papeliz-remembered-note-tabs.ts).
 export const papelizWorkspaceLayoutStoreName = 'papelizWorkspaceLayout'
+// Recent Files: the .md, .markdown and .txt files opened on their own, by a file handle or a path.
+export const papelizRecentSingleFilesStoreName = 'papelizRecentSingleFiles'
 
 let papelizBrowserDatabasePromise: Promise<IDBDatabase> | null = null
 
@@ -33,6 +35,7 @@ function openPapelizBrowserDatabase(): Promise<IDBDatabase> {
       // Version 1: the folders the user opened. Version 2: the user's settings (the theme).
       // Version 3: each assistant provider's base URL, model and API key. Version 4: recovery copies
       // of unsaved typing. Version 5: the list of browser vaults. Version 6: each vault's open tabs.
+      // Version 7: the files opened on their own (Recent Files).
       if (!papelizBrowserDatabase.objectStoreNames.contains(papelizVaultFolderHandlesStoreName)) {
         papelizBrowserDatabase.createObjectStore(papelizVaultFolderHandlesStoreName, { keyPath: 'papelizVaultId' })
       }
@@ -50,6 +53,9 @@ function openPapelizBrowserDatabase(): Promise<IDBDatabase> {
       }
       if (!papelizBrowserDatabase.objectStoreNames.contains(papelizWorkspaceLayoutStoreName)) {
         papelizBrowserDatabase.createObjectStore(papelizWorkspaceLayoutStoreName, { keyPath: 'papelizVaultId' })
+      }
+      if (!papelizBrowserDatabase.objectStoreNames.contains(papelizRecentSingleFilesStoreName)) {
+        papelizBrowserDatabase.createObjectStore(papelizRecentSingleFilesStoreName, { keyPath: 'papelizSingleFileId' })
       }
     }
     databaseOpenRequest.onsuccess = () => {

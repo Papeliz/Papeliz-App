@@ -38,6 +38,7 @@ import {
   usePapelizAssistantProviderSettingsStore,
 } from './papeliz-assistant-provider-settings-store'
 import { usePapelizAssistantRunOptionsStore } from './papeliz-assistant-run-options-store'
+import { readPapelizAssistantModeShown, usePapelizAssistantOnSingleFile } from './papeliz-assistant-single-file'
 import { PapelizAssistantReplyProviderModelLabel, PapelizAssistantToolActivityRow } from './papeliz-assistant-tool-activity-row'
 
 // The Plan answers that aren't plans and end their answer (a question asked in Plan): Switch to Ask
@@ -362,7 +363,10 @@ export function PapelizAssistantChatView() {
   const isAssistantRunning = usePapelizAssistantConversationStore((conversationState) => conversationState.isAssistantRunning)
   const sendAssistantMessage = usePapelizAssistantConversationStore((conversationState) => conversationState.sendAssistantMessage)
   const acceptAllPendingAssistantProposals = usePapelizAssistantConversationStore((conversationState) => conversationState.acceptAllPendingAssistantProposals)
-  const assistantMode = usePapelizAssistantRunOptionsStore((runOptionsState) => runOptionsState.assistantMode)
+  const assistantMode = readPapelizAssistantModeShown(
+    usePapelizAssistantRunOptionsStore((runOptionsState) => runOptionsState.assistantMode),
+    usePapelizAssistantOnSingleFile(),
+  )
   usePapelizAssistantProviderSettingsStore((settingsState) => settingsState.providerSettingsByProviderId)
   usePapelizAssistantProviderSettingsStore((settingsState) => settingsState.activeAssistantProviderId)
   usePapelizDesktopPlatformStore((desktopPlatformState) => desktopPlatformState.papelizDesktopPlatform)

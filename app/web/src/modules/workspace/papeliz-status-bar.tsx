@@ -1,4 +1,4 @@
-import { AppWindow, FolderOpen, Lock, Minus, Plus } from 'lucide-react'
+import { AppWindow, FileText, FolderOpen, Lock, Minus, Plus } from 'lucide-react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { PapelizDesktopAppUpdateStatusBarLine } from '../desktop/papeliz-desktop-app-update-parts'
@@ -7,6 +7,7 @@ import { PapelizNoteChecksStatusBarCount } from '../note-checks/papeliz-note-che
 import { PapelizLoadingWords } from '../ui/papeliz-loading-dots'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { PapelizPopoverMenu, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
+import { isPapelizSingleFileReadOnlyVaultAdapter } from '../vault/papeliz-single-file-read-only-vault-adapter'
 import type { PapelizVaultKind } from '../vault/papeliz-vault-adapter'
 import { isPapelizEndToEndVaultAdapter } from '../vault/papeliz-vault-encryption'
 import { getVaultEntryName } from '../vault/papeliz-vault-relative-paths'
@@ -53,11 +54,14 @@ function describeNoteSaveState(noteSaveState: PapelizNoteSaveState, papelizVault
   // closed, or, in the desktop app, until the vault is closed. Its tooltip says which.
   if (papelizVaultKind === 'folder-on-disk') return 'Saved to disk'
   if (papelizVaultKind === 'browser-vault-in-opfs') return 'Saved in browser'
+  if (papelizVaultKind === 'single-file-read-only') return 'Read only'
   return 'Temporary'
 }
 
 function describeVaultNoteEditingLock(vaultNoteEditingLock: PapelizVaultNoteEditingLock | null, vaultNoteRelativePath: string | null): string {
   if (vaultNoteEditingLock === null) return ''
+  // A file opened on its own says Read only where the save state shows.
+  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'single-file-read-only') return ''
   if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'hidden-folder') return ' · Read-only (hidden folder)'
   if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'whole-vault') return ' · All notes locked'
   return vaultNoteEditingLock.lockingVaultEntryRelativePath === vaultNoteRelativePath
@@ -162,6 +166,7 @@ export function PapelizStatusBar() {
   if (openVault === null) return null
   const openVaultKind = openVault.papelizVaultAdapter.papelizVaultKind
   const isSampleVaultInMemory = openVaultKind === 'sample-vault-in-memory'
+  const openSingleFileWholePath = isPapelizSingleFileReadOnlyVaultAdapter(openVault.papelizVaultAdapter) ? openVault.papelizVaultAdapter.singleFileSource.singleFileWholePath : null
   const isOpenVaultEndToEnd = isPapelizEndToEndVaultAdapter(openVault.papelizVaultAdapter)
   const isNoteReady = activeLoadedVaultNote !== undefined && activeLoadedVaultNote.noteLoadState === 'loaded'
 
@@ -183,10 +188,13 @@ export function PapelizStatusBar() {
       >
         {openVaultKind === 'browser-vault-in-opfs' ? (
           <AppWindow className="size-[13px] flex-none opacity-80" aria-hidden="true" />
+        ) : openVaultKind === 'single-file-read-only' ? (
+          <FileText className="size-[13px] flex-none opacity-80" aria-hidden="true" />
         ) : (
           <FolderOpen className="size-[13px] flex-none opacity-80" aria-hidden="true" />
         )}
-        <span className="truncate font-medium text-white">{openVault.papelizVaultDisplayName}</span>
+        {/* A file opened on its own: its whole path in Papeliz for Windows, its name in a browser. */}
+        <span className="truncate font-medium text-white">{openSingleFileWholePath ?? openVault.papelizVaultDisplayName}</span>
         {/* An End-to-end vault, unlocked: the lock, and its kind (the lock alone on a phone). */}
         {isOpenVaultEndToEnd && (
           <span
@@ -197,7 +205,7 @@ export function PapelizStatusBar() {
             <span className="max-sm:sr-only">{papelizEndToEndVaultLockPillWords}</span>
           </span>
         )}
-        {activeVaultNoteRelativePath !== null && (
+        {activeVaultNoteRelativePath !== null && openVaultKind !== 'single-file-read-only' && (
           <span className="truncate text-white/95 max-sm:hidden">
             <span className="text-white/60" aria-hidden="true">
               /

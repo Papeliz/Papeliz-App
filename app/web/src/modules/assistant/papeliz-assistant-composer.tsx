@@ -68,6 +68,7 @@ import {
   usePapelizAssistantProviderSettingsStore,
 } from './papeliz-assistant-provider-settings-store'
 import { usePapelizAssistantRunOptionsStore, type PapelizAssistantMode, type PapelizAssistantReasoningEffort } from './papeliz-assistant-run-options-store'
+import { readPapelizAssistantModeShown, usePapelizAssistantOnSingleFile } from './papeliz-assistant-single-file'
 
 const papelizAssistantReasoningEffortChoices: ReadonlyArray<{
   assistantReasoningEffort: PapelizAssistantReasoningEffort
@@ -195,7 +196,12 @@ export function PapelizAssistantComposer({ composerPlacement }: PapelizAssistant
   const isAssistantQuestionOpen = usePapelizAssistantConversationStore((conversationState) =>
     conversationState.chatEntries.some((chatEntry) => chatEntry.chatEntryKind === 'question' && chatEntry.questionAnswerText === null),
   )
-  const assistantMode = usePapelizAssistantRunOptionsStore((runOptionsState) => runOptionsState.assistantMode)
+  // On a file opened on its own the Assistant asks only (papeliz-assistant-single-file.ts).
+  const isAssistantOnSingleFile = usePapelizAssistantOnSingleFile()
+  const assistantMode = readPapelizAssistantModeShown(
+    usePapelizAssistantRunOptionsStore((runOptionsState) => runOptionsState.assistantMode),
+    isAssistantOnSingleFile,
+  )
   const setAssistantMode = usePapelizAssistantRunOptionsStore((runOptionsState) => runOptionsState.setAssistantMode)
   const isAssistantPlanBuilding = usePapelizAssistantConversationStore((conversationState) => selectPapelizAssistantBuildingPlanEntry(conversationState) !== null)
   const assistantPlanComposerPlaceholder = usePapelizAssistantConversationStore((conversationState) =>
@@ -385,6 +391,7 @@ export function PapelizAssistantComposer({ composerPlacement }: PapelizAssistant
           menuItemLabel: modeChoice.assistantModeLabel,
           MenuItemIcon: modeChoice.AssistantModeIcon,
           isMenuItemChecked: modeChoice.assistantMode === assistantMode,
+          isMenuItemDisabled: isAssistantOnSingleFile && modeChoice.assistantMode !== 'ask',
           ...(modeChoiceIndex === 0 ? { menuItemGroupHeading: 'Mode' } : {}),
           onMenuItemSelect: () => setAssistantMode(modeChoice.assistantMode),
         }))

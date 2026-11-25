@@ -23,6 +23,7 @@ import type {
   PapelizDesktopPlatform,
   PapelizDesktopPlatformLoadResult,
   PapelizDesktopPreviousRunStop,
+  PapelizDesktopSingleFilePickAnswer,
   PapelizDesktopVaultFolderState,
   PapelizDesktopVaultLeftoverSavingFiles,
   PapelizDesktopWindow,
@@ -49,6 +50,8 @@ const papelizDesktopRustCommandNames = {
   forgetVaultFolder: 'forget_papeliz_desktop_vault_folder',
   readNewVaultDefaultParentFolder: 'read_papeliz_desktop_new_vault_default_parent_folder_path',
   readVaultFolderStates: 'read_papeliz_desktop_vault_folder_states',
+  pickSingleFile: 'pick_papeliz_desktop_single_file',
+  takeWindowOpenedSingleFile: 'take_papeliz_desktop_window_opened_single_file',
   pickSaveFilePath: 'pick_papeliz_desktop_save_file_path',
   setMaximizeButtonBounds: 'set_papeliz_desktop_maximize_button_bounds',
   rememberVaultEncryptionKey: 'remember_papeliz_desktop_vault_encryption_key',
@@ -379,6 +382,11 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
     // One answer per path; the list of remembered folders stays in Rust.
     readDesktopVaultFolderStates: (desktopVaultFolderPaths) =>
       invoke<PapelizDesktopVaultFolderState[]>(papelizDesktopRustCommandNames.readVaultFolderStates, { vaultFolderPaths: [...desktopVaultFolderPaths] }),
+    // Rust opens the file window and lets the app read the file picked, alone, now and at later starts.
+    pickDesktopSingleFile: (desktopSingleFilePickerTitle) =>
+      invoke<PapelizDesktopSingleFilePickAnswer>(papelizDesktopRustCommandNames.pickSingleFile, { filePickerTitle: desktopSingleFilePickerTitle }),
+    // The file Windows opened this window for, once.
+    takeDesktopWindowOpenedSingleFilePath: () => invoke<string | null>(papelizDesktopRustCommandNames.takeWindowOpenedSingleFile),
     // Refused as a forbidden path, so a no-permission failure, unless the folder is at or inside one
     // picked in this session, or already remembered.
     rememberDesktopVaultFolderPath: withPapelizDesktopFileSystemFailures((desktopVaultFolderPath: string) =>

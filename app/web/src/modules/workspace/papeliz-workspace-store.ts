@@ -169,9 +169,10 @@ export function usePapelizActiveVaultNoteEditingLock(): PapelizVaultNoteEditingL
   const isWholeVaultEditingLocked = usePapelizWorkspaceStore((workspaceState) => workspaceState.isWholeVaultEditingLocked)
   const lockedVaultEntryRelativePaths = usePapelizWorkspaceStore((workspaceState) => workspaceState.lockedVaultEntryRelativePaths)
   const activeVaultNoteRelativePath = usePapelizWorkspaceStore((workspaceState) => workspaceState.activeVaultNoteRelativePath)
+  const isOpenVaultSingleFileReadOnly = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault?.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only')
   return useMemo(
-    () => findVaultNoteEditingLock(isWholeVaultEditingLocked, lockedVaultEntryRelativePaths, activeVaultNoteRelativePath),
-    [isWholeVaultEditingLocked, lockedVaultEntryRelativePaths, activeVaultNoteRelativePath],
+    () => findVaultNoteEditingLock(isWholeVaultEditingLocked, lockedVaultEntryRelativePaths, activeVaultNoteRelativePath, isOpenVaultSingleFileReadOnly),
+    [isWholeVaultEditingLocked, lockedVaultEntryRelativePaths, activeVaultNoteRelativePath, isOpenVaultSingleFileReadOnly],
   )
 }
 
@@ -803,7 +804,9 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         ? ', from a folder on this computer'
         : openVault.papelizVaultAdapter.papelizVaultKind === 'browser-vault-in-opfs'
           ? ', kept in this browser'
-          : ', the sample vault'
+          : openVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only'
+            ? ', a file opened on its own, read only'
+            : ', the sample vault'
     return [
       {
         issueLogLineAt: issueShownAt,

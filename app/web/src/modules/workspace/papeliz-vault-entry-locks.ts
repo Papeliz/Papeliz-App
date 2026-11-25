@@ -19,9 +19,11 @@ export function findLockingVaultEntry(lockedVaultEntryRelativePaths: readonly st
   return lockingFolders.sort((firstFolder, secondFolder) => secondFolder.length - firstFolder.length)[0] ?? null
 }
 
-// What keeps a note from being edited: it sits in a hidden folder Papeliz never writes to, the
-// whole vault is locked, or the note or a folder it is in is locked.
+// What keeps a note from being edited: it is a file opened on its own, read only until it's added to a
+// vault; it sits in a hidden folder Papeliz never writes to; the whole vault is locked; or the note or a
+// folder it is in is locked.
 export type PapelizVaultNoteEditingLock =
+  | { vaultNoteEditingLockKind: 'single-file-read-only' }
   | { vaultNoteEditingLockKind: 'hidden-folder' }
   | { vaultNoteEditingLockKind: 'whole-vault' }
   | { vaultNoteEditingLockKind: 'vault-entry'; lockingVaultEntryRelativePath: string }
@@ -30,8 +32,10 @@ export function findVaultNoteEditingLock(
   isWholeVaultEditingLocked: boolean,
   lockedVaultEntryRelativePaths: readonly string[],
   vaultNoteRelativePath: string | null,
+  isOpenVaultSingleFileReadOnly = false,
 ): PapelizVaultNoteEditingLock | null {
   if (vaultNoteRelativePath === null) return null
+  if (isOpenVaultSingleFileReadOnly) return { vaultNoteEditingLockKind: 'single-file-read-only' }
   if (!isVaultRelativePathWritableByPapeliz(vaultNoteRelativePath)) return { vaultNoteEditingLockKind: 'hidden-folder' }
   if (isWholeVaultEditingLocked) return { vaultNoteEditingLockKind: 'whole-vault' }
   const lockingVaultEntryRelativePath = findLockingVaultEntry(lockedVaultEntryRelativePaths, vaultNoteRelativePath)

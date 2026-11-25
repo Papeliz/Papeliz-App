@@ -5,6 +5,7 @@ import type {
   PapelizDesktopNewerLeftoverSavingFile,
   PapelizDesktopOtherLeftoverSavingFile,
   PapelizDesktopPlatformLoadResult,
+  PapelizDesktopSingleFilePickAnswer,
   PapelizDesktopVaultFolderState,
 } from '../src/modules/desktop/papeliz-desktop-platform-contract'
 import type {
@@ -51,6 +52,10 @@ interface PapelizBrowserTestDesktopFolders {
   desktopFolderPickRequests?: { desktopFolderPickerTitle: string; desktopFolderPickerStartingFolderPath: string | null }[]
   // Each recent vault folder's state, by path; a folder left out is remembered.
   desktopVaultFolderStatesByPath?: Record<string, PapelizDesktopVaultFolderState>
+  // The file window's answers for Open File, used up in order; once none are left it cancels.
+  desktopSingleFilePickAnswers?: PapelizDesktopSingleFilePickAnswer[]
+  // The file Windows opened this window for (Open with), taken once by the page.
+  desktopWindowOpenedSingleFilePath?: string | null
 }
 
 declare global {
@@ -292,6 +297,12 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
       },
       readDesktopVaultFolderStates: async (desktopVaultFolderPaths) =>
         desktopVaultFolderPaths.map((desktopVaultFolderPath) => browserTestDesktopFolders?.desktopVaultFolderStatesByPath?.[desktopVaultFolderPath] ?? 'remembered'),
+      pickDesktopSingleFile: async () => browserTestDesktopFolders?.desktopSingleFilePickAnswers?.shift() ?? { desktopSingleFilePickAnswer: 'cancelled' },
+      takeDesktopWindowOpenedSingleFilePath: async () => {
+        const windowOpenedSingleFilePath = browserTestDesktopFolders?.desktopWindowOpenedSingleFilePath ?? null
+        if (browserTestDesktopFolders !== undefined) browserTestDesktopFolders.desktopWindowOpenedSingleFilePath = null
+        return windowOpenedSingleFilePath
+      },
       readDesktopNewVaultDefaultParentFolderPath: async () => null,
       rememberDesktopVaultFolderPath: async () => undefined,
       forgetDesktopVaultFolderPath: async () => undefined,

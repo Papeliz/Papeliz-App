@@ -1,3 +1,4 @@
+import { isPapelizSingleFileReadOnlyVaultAdapter } from '../vault/papeliz-single-file-read-only-vault-adapter'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import { isPapelizDesktopNewWindowShortcut } from './papeliz-desktop-new-window-shortcut'
 import type { PapelizDesktopPlatform } from './papeliz-desktop-platform-contract'
@@ -21,7 +22,17 @@ export function startPapelizDesktopWindowVaultClaims(
     windowVaultClaimQueue = windowVaultClaimQueue
       .then(async () => {
         const shownOpenVault = usePapelizWorkspaceStore.getState().openVault
-        const shownFolderVaultId = shownOpenVault?.papelizVaultAdapter.papelizVaultKind === 'folder-on-disk' ? shownOpenVault.papelizVaultId : null
+        const shownOpenVaultAdapter = shownOpenVault?.papelizVaultAdapter
+        // A folder vault by its id; a file opened on its own by its path, as the native side names it when Windows
+        // opens the file again (papeliz_desktop_single_files.rs), so that window comes forward.
+        const shownSingleFileWholePath =
+          shownOpenVaultAdapter !== undefined && isPapelizSingleFileReadOnlyVaultAdapter(shownOpenVaultAdapter) ? shownOpenVaultAdapter.singleFileSource.singleFileWholePath : null
+        const shownFolderVaultId =
+          shownOpenVaultAdapter?.papelizVaultKind === 'folder-on-disk' && shownOpenVault !== null
+            ? shownOpenVault.papelizVaultId
+            : shownSingleFileWholePath !== null
+              ? `single-file:${shownSingleFileWholePath.replaceAll('/', '\\').toLowerCase()}`
+              : null
         if (shownFolderVaultId === claimedFolderVaultId) return
         if (shownFolderVaultId === null) {
           claimedFolderVaultId = null

@@ -19,8 +19,8 @@ import {
 } from './papeliz-workspace-notice-catalogue'
 
 describe('the notice catalogue', () => {
-  it('titles all 68 notices in Title Case, with numbers filled in', () => {
-    expect(Object.keys(papelizWorkspaceNoticeWindowTitles)).toHaveLength(68)
+  it('titles all 70 notices in Title Case, with numbers filled in', () => {
+    expect(Object.keys(papelizWorkspaceNoticeWindowTitles)).toHaveLength(70)
     expect(fillPapelizWorkspaceNoticeWindowTitle('N06')).toBe('Couldn’t Save Your Note')
     expect(fillPapelizWorkspaceNoticeWindowTitle('F09', { count: 2 })).toBe('2 Vaults Were Deleted')
     expect(fillPapelizWorkspaceNoticeWindowTitle('F10', { failed: 1, count: 3 })).toBe('Couldn’t Delete 1 of 3 Vaults')

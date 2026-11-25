@@ -1,4 +1,4 @@
-import { AppWindow, Ban, BookOpen, CloudCheck, CloudDownload, Code, Download, Ellipsis, Eye, EyeOff, FolderLock, FolderOpen, FolderPlus, HardDrive, History, KeyRound, LayoutTemplate, Lock, Pencil, RefreshCw, RotateCcw, Search, Trash2, type LucideIcon } from 'lucide-react'
+import { AppWindow, Ban, BookOpen, CloudCheck, CloudDownload, Code, Download, Ellipsis, Eye, EyeOff, FileText, FolderLock, FolderOpen, FolderPlus, HardDrive, History, KeyRound, LayoutTemplate, Lock, Pencil, RefreshCw, RotateCcw, Search, Trash2, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { PapelizDesktopWindowControls, usePapelizDesktopWindowBarDragHandlers } from '../desktop/papeliz-desktop-window-controls'
@@ -68,6 +68,16 @@ import {
   type PapelizStartScreenRecentVault,
 } from '../vault/papeliz-recent-vaults'
 import { isVaultFolderDeleteSupported } from '../vault/papeliz-remembered-vault-folders'
+import {
+  findPapelizRecentVaultHoldingSingleFile,
+  listPapelizRecentSingleFiles,
+  openPapelizSingleFileReadOnly,
+  pickPapelizSingleFile,
+  reopenPapelizRecentSingleFile,
+  takePapelizDesktopWindowOpenedSingleFile,
+  type PapelizRecentSingleFile,
+  type PapelizSingleFilePickResult,
+} from '../vault/papeliz-open-single-file'
 import { describePapelizFailureMessage } from '../vault/papeliz-failure-code-words'
 import { papelizSampleVaultFirstNoteRelativePath, papelizSampleVaultNotes } from '../vault/papeliz-sample-vault-notes'
 import { usePapelizBrowserStorageStore } from './papeliz-browser-storage-store'
@@ -102,6 +112,7 @@ import {
   describePapelizVaultOpenedAsItIsNotice,
   describePapelizVaultOpenFailedNotice,
   describePapelizVaultRenameFailedNotice,
+  describePapelizSingleFileOpenFailedNotice,
   describePapelizVaultsDeletedNotice,
   describePapelizVaultsDeleteFailedNotice,
   readPapelizWorkspaceNoticeFailureReason,
@@ -630,6 +641,23 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   // The Hidden list's eye: once there is a vault, hidden or not, and always in the Hidden list, the way back.
   const isHiddenVaultToggleShown = recentVaults.length > 0 || isHiddenVaultListShown
 
+  // Recent Files: the .md and .txt files opened on their own, newest first, read when the screen shows.
+  const [recentSingleFiles, setRecentSingleFiles] = useState<PapelizRecentSingleFile[]>([])
+  useEffect(() => {
+    if (startScreenEyePreview !== null) return
+    let isRecentSingleFileReadingWanted = true
+    void listPapelizRecentSingleFiles().then((listedRecentSingleFiles) => {
+      if (isRecentSingleFileReadingWanted) setRecentSingleFiles(listedRecentSingleFiles)
+    })
+    return () => {
+      isRecentSingleFileReadingWanted = false
+    }
+  }, [startScreenEyePreview])
+  const shownRecentSingleFiles = useMemo(() => {
+    const lowerCaseSearchText = recentVaultSearchText.trim().toLowerCase()
+    return recentSingleFiles.filter((recentSingleFile) => recentSingleFile.singleFileName.toLowerCase().includes(lowerCaseSearchText))
+  }, [recentVaultSearchText, recentSingleFiles])
+
   const shownRecentVaults = useMemo(() => {
     const lowerCaseSearchText = recentVaultSearchText.trim().toLowerCase()
     if (lowerCaseSearchText.length === 0) return listedRecentVaults
@@ -1099,6 +1127,79 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     }
   }
 
+  // A file picked in Open File or reopened from Recent Files. One inside a vault you have opens in that vault,
+  // ready to edit; otherwise, or when its vault doesn't open now, it opens on its own, read only. Closing the
+  // file window says nothing.
+  const openPickedSingleFile = async (singleFilePickResult: PapelizSingleFilePickResult) => {
+    if (!('singleFilePickOutcome' in singleFilePickResult)) {
+      if (singleFilePickResult.openVaultOutcome === 'cancelled') return
+      const singleFileOpenIssueLog = startPapelizWorkspaceIssueLog('vaults')
+      singleFileOpenIssueLog.addIssueStep('Opening a file')
+      singleFileOpenIssueLog.addIssueStep('It didn’t open', 'error')
+      showWorkspaceIssueNotice(
+        describePapelizSingleFileOpenFailedNotice(
+          singleFilePickResult.openVaultOutcome === 'failed' ? singleFilePickResult.openVaultFailureMessage : 'The file window couldn’t open. Try again.',
+        ),
+        singleFileOpenIssueLog,
+      )
+      return
+    }
+    const { pickedSingleFile } = singleFilePickResult
+    setRecentSingleFiles(await listPapelizRecentSingleFiles())
+    const recentVaultHoldingSingleFile = await findPapelizRecentVaultHoldingSingleFile(pickedSingleFile)
+    if (recentVaultHoldingSingleFile !== null) {
+      const holdingVaultOpenResult = await reopenPapelizRecentVault(recentVaultHoldingSingleFile.recentVault)
+      if (holdingVaultOpenResult.openVaultOutcome === 'opened') {
+        await openVaultInWorkspace(holdingVaultOpenResult.papelizOpenVault, {
+          firstVaultNoteRelativePathToOpen: recentVaultHoldingSingleFile.vaultEntryRelativePath,
+          firstNoteViewMode: 'md-view',
+          expandAllTopLevelFolders: false,
+        })
+        return
+      }
+      if (holdingVaultOpenResult.openVaultOutcome === 'needs-unlock') {
+        await finishOpeningVault(holdingVaultOpenResult, false)
+        return
+      }
+    }
+    const { papelizOpenVault, singleFileVaultNoteRelativePath } = openPapelizSingleFileReadOnly(pickedSingleFile)
+    await openVaultInWorkspace(papelizOpenVault, { firstVaultNoteRelativePathToOpen: singleFileVaultNoteRelativePath, firstNoteViewMode: 'md-view', expandAllTopLevelFolders: false })
+  }
+
+  // Papeliz for Windows: a window opened for a file (Open with) opens it as it appears, as Open File would.
+  useEffect(() => {
+    if (startScreenEyePreview !== null) return
+    void takePapelizDesktopWindowOpenedSingleFile().then((windowOpenedSingleFilePickResult) => {
+      if (windowOpenedSingleFilePickResult !== null) void openPickedSingleFile(windowOpenedSingleFilePickResult)
+    })
+    // Once, as the window's start screen appears.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Open File: one .md, .markdown or .txt file. Must run from a click.
+  const openSingleFile = async () => {
+    if (startScreenEyePreview !== null) {
+      showStartScreenPreviewOnlyNotice()
+      return
+    }
+    setIsOpeningVault(true)
+    try {
+      await openPickedSingleFile(await pickPapelizSingleFile())
+    } finally {
+      setIsOpeningVault(false)
+    }
+  }
+
+  // A Recent Files row. A browser may ask to read the file again, so it runs from the click.
+  const reopenRecentSingleFile = async (recentSingleFile: PapelizRecentSingleFile) => {
+    setIsOpeningVault(true)
+    try {
+      await openPickedSingleFile(await reopenPapelizRecentSingleFile(recentSingleFile))
+    } finally {
+      setIsOpeningVault(false)
+    }
+  }
+
   const reopenRecentVault = async (recentVault: PapelizStartScreenRecentVault) => {
     if (startScreenEyePreview !== null) {
       showStartScreenPreviewOnlyNotice()
@@ -1338,6 +1439,13 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                   onWelcomeActionSelect={() => void openFolderVault(false)}
                 />
               )}
+              <PapelizWelcomeAction
+                WelcomeActionIcon={FileText}
+                welcomeActionTitle="Open File"
+                welcomeActionDescription="One .md or .txt file."
+                isWelcomeActionDisabled={isOpeningVault}
+                onWelcomeActionSelect={() => void openSingleFile()}
+              />
             </div>
 
             {/* The panel's foot, pinned to its bottom on wide screens: Templates and Synced Vaults above
@@ -1577,7 +1685,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                       <p className="-mt-1.5 max-w-[300px] text-[12.5px] text-papeliz-ink-muted">If you can’t see it, it may be behind this window.</p>
                     </div>
                   )}
-                  {listedRecentVaults.length === 0 ? (
+                  {listedRecentVaults.length === 0 && (isHiddenVaultListShown || recentSingleFiles.length === 0) ? (
                     isHiddenVaultListShown ? (
                       <div className="flex flex-1 flex-col items-center justify-center px-4 py-8 text-center">
                         <span className="grid size-11 place-items-center rounded-xl bg-papeliz-blue-soft text-papeliz-blue">
@@ -1615,7 +1723,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                     )
                   ) : (
                     <ul className="mt-1.5 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 pb-1">
-                      {shownRecentVaults.length === 0 && (
+                      {shownRecentVaults.length === 0 && (listedRecentVaults.length > 0 || shownRecentSingleFiles.length === 0) && (
                         <li className="px-1 py-6 text-center text-[12.5px] text-papeliz-ink-muted">
                           {isHiddenVaultListShown ? 'No hidden vault matches' : 'No recent vault matches'} “{recentVaultSearchText.trim()}”.
                         </li>
@@ -1797,6 +1905,41 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                               </li>
                             )
                           })}
+                      {/* Recent Files, under the vaults: each opens on its own, read only, or in a vault that holds it. */}
+                      {!isHiddenVaultListShown && shownRecentSingleFiles.length > 0 && (
+                        <>
+                          <li role="presentation" className="px-1 pt-2.5 text-[12.5px] font-semibold text-papeliz-ink-muted">
+                            Recent Files
+                          </li>
+                          {shownRecentSingleFiles.map((recentSingleFile) => (
+                            <li
+                              key={recentSingleFile.papelizSingleFileId}
+                              className="group flex items-center rounded-xl border border-papeliz-line bg-papeliz-surface transition-[border-color,background-color,box-shadow] duration-150 hover:border-papeliz-blue-line hover:bg-papeliz-blue-soft/40 hover:shadow-papeliz-card"
+                            >
+                              <button
+                                type="button"
+                                disabled={isOpeningVault}
+                                onClick={() => void reopenRecentSingleFile(recentSingleFile)}
+                                className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2.5 py-2 text-left disabled:cursor-default"
+                              >
+                                <span aria-hidden="true" className="grid size-9 flex-none place-items-center rounded-lg bg-papeliz-blue-soft text-papeliz-blue">
+                                  <FileText className="size-4" />
+                                </span>
+                                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                  <span className="truncate text-[13.5px] font-semibold">{recentSingleFile.singleFileName}</span>
+                                  <span className="flex items-center gap-1 text-[11.5px] text-papeliz-ink-subtle">
+                                    <AppWindow className="size-3 flex-none" aria-hidden="true" />
+                                    File · Read Only
+                                  </span>
+                                </span>
+                                <span className="flex-none pr-1 text-[11.5px] whitespace-nowrap text-papeliz-ink-subtle max-sm:hidden">
+                                  {describeTimeSince(recentSingleFile.singleFileLastOpenedAt)}
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </>
+                      )}
                     </ul>
                   )}
                 </div>

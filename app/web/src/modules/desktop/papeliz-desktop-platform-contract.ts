@@ -115,6 +115,13 @@ export type PapelizDesktopFolderPickAnswer =
   | { desktopFolderPickAnswer: 'inside-papeliz-app-folders'; refusedDesktopFolderPath: string }
   | { desktopFolderPickAnswer: 'cancelled' }
 
+// What the file picker gave back (pickDesktopSingleFile): one .md, .markdown or .txt file, a file refused
+// because it is inside the folders where Papeliz keeps its own settings and data, or nothing.
+export type PapelizDesktopSingleFilePickAnswer =
+  | { desktopSingleFilePickAnswer: 'picked'; pickedDesktopSingleFilePath: string }
+  | { desktopSingleFilePickAnswer: 'inside-papeliz-app-folders'; refusedDesktopSingleFilePath: string }
+  | { desktopSingleFilePickAnswer: 'cancelled' }
+
 // Whether a recent vault's folder opens with one click (readDesktopVaultFolderStates).
 export type PapelizDesktopVaultFolderState = 'remembered' | 'not-remembered' | 'inside-papeliz-app-folders'
 
@@ -141,6 +148,12 @@ export interface PapelizDesktopPlatform {
   // in this session), not remembered (it needs picking again once), or inside Papeliz's own folders (it
   // can never be a vault). The native side keeps the list itself.
   readDesktopVaultFolderStates(desktopVaultFolderPaths: readonly string[]): Promise<PapelizDesktopVaultFolderState[]>
+  // Open File: the file picker, for one .md, .markdown or .txt file to read on its own. The app may then read
+  // that file alone, never its folder, and Recent Files may read it again at every later start.
+  pickDesktopSingleFile(desktopSingleFilePickerTitle: string): Promise<PapelizDesktopSingleFilePickAnswer>
+  // The file Windows opened this window for (Open with, or a double-click once Papeliz is the app for it), given
+  // once, as the window's page loads; null when it was opened for none. The app may read that file alone.
+  takeDesktopWindowOpenedSingleFilePath(): Promise<string | null>
   // Where New Vault makes a vault until another place is picked: the absolute `<Documents>\Papeliz`
   // path, which the app may then reach, and what is inside it, for this session, as a folder picked.
   // Nothing is made here; the vault's folder is made inside it with `makeDesktopFolder`. Null when the

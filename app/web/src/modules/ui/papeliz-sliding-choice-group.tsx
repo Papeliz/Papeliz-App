@@ -6,6 +6,8 @@ export interface PapelizSlidingChoice<SlidingChoiceValue extends string> {
   slidingChoiceContent: ReactNode
   slidingChoiceTitle?: string
   slidingChoiceClassName?: string
+  // Greyed and not pressable, its title saying why.
+  isSlidingChoiceDisabled?: boolean
 }
 
 interface PapelizSlidingChoiceGroupProps<SlidingChoiceValue extends string> {
@@ -87,9 +89,10 @@ export function PapelizSlidingChoiceGroup<SlidingChoiceValue extends string>({
             aria-checked={slidingChoiceGroupRole === 'radiogroup' ? isSlidingChoiceChosen : undefined}
             aria-selected={slidingChoiceGroupRole === 'tablist' ? isSlidingChoiceChosen : undefined}
             title={slidingChoice.slidingChoiceTitle}
+            disabled={slidingChoice.isSlidingChoiceDisabled === true}
             data-papeliz-sliding-choice-chosen={isSlidingChoiceChosen}
             onClick={() => onSlidingChoiceSelect(slidingChoice.slidingChoiceValue)}
-            className={joinPapelizClassNames('papeliz-sliding-choice', slidingChoice.slidingChoiceClassName)}
+            className={joinPapelizClassNames('papeliz-sliding-choice disabled:cursor-not-allowed disabled:opacity-45', slidingChoice.slidingChoiceClassName)}
           >
             {slidingChoice.slidingChoiceContent}
           </button>
