@@ -99,7 +99,7 @@ import { pickPapelizRememberedNoteTabsStillInVault, readPapelizRememberedNoteTab
 import { carryPapelizOwnNoteSavesAfterRename, notePapelizOwnNoteSave, readPapelizOwnNoteSavesBeforeRename } from '../device-log/papeliz-own-note-saves'
 import { startPapelizDeviceLogWorkspaceWatch } from '../device-log/papeliz-device-log-workspace-watch'
 import { startPapelizNoteChecksWorkspaceWatch } from '../note-checks/papeliz-note-checks-workspace-watch'
-import { notePapelizNoteCheckSaveTookInOutsideChange } from '../note-checks/papeliz-note-checks-store'
+import { isPapelizNoteHeldAsZeroBytes, notePapelizNoteCheckSaveTookInOutsideChange, usePapelizNoteChecksStore } from '../note-checks/papeliz-note-checks-store'
 import {
   announcePapelizVaultChange,
   createPapelizVaultChangeReloadScheduler,
@@ -899,6 +899,12 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       throw new PapelizVaultOperationError('Hidden Folder')
     }
     if (assistantVaultNoteWritePurpose === 'saved-chat-session') return
+    // A note Sync holds as zero bytes, not brought back yet, takes no change: its zero bytes would go up with it to
+    // every device. The editor shows it read-only for the same reason (note-checks/).
+    const openVaultOfNote = workspaceState.openVault
+    if (openVaultOfNote !== null && isPapelizNoteHeldAsZeroBytes(usePapelizNoteChecksStore.getState(), openVaultOfNote.papelizVaultId, vaultNoteRelativePath)) {
+      throw new PapelizVaultOperationError('Note Damaged')
+    }
     if (vaultNoteEditingLock?.vaultNoteEditingLockKind === 'whole-vault') {
       throw new PapelizVaultOperationError('All Notes Locked')
     }

@@ -7,11 +7,19 @@ import type {
   PapelizDesktopPlatform,
   PapelizDesktopVaultLeftoverSavingFiles,
 } from '../desktop/papeliz-desktop-platform-contract'
+import type { PapelizSyncEngine } from '../sync/papeliz-sync-engine-contract'
+import { usePapelizSyncEngineStore } from '../sync/papeliz-sync-engine-store'
 import { createPapelizSyncLocalVaultFiles } from '../sync/papeliz-sync-local-vault-files'
 import { createPapelizDesktopFolderVaultAdapter } from '../vault/papeliz-desktop-folder-vault-adapter'
 import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
-import { findPapelizNoteCheck, listPapelizNotesWaitingForChoice, papelizNoteChecksFirstState, usePapelizNoteChecksStore } from './papeliz-note-checks-store'
+import {
+  findPapelizNoteCheck,
+  listPapelizNotesWaitingForChoice,
+  papelizNoteChecksFirstState,
+  setPapelizNoteChecksSyncHeldFiles,
+  usePapelizNoteChecksStore,
+} from './papeliz-note-checks-store'
 import {
   applyPapelizNewerChanges,
   computePapelizDesktopSavingFileNameHash,
@@ -127,6 +135,9 @@ interface DesktopLeftoverTestVault {
   wordsOfWritesWaitingAtGate: Set<string>
   afterWriteActionsByWords: Map<string, () => Promise<void>>
   afterCopyActionsByFileName: Map<string, () => Promise<void>>
+  // Runs something right after the given read of a file's bytes, counted from the vault's opening (once).
+  afterBytesReadActions: { readFileName: string; readNumberToActAfter: number; afterReadAction: () => Promise<void> }[]
+  bytesReadCountsByFileName: Map<string, number>
 }
 
 // The desktop's file calls over the disk in memory, as the native side makes them: a whole-file write replaces the
@@ -174,7 +185,17 @@ function createDesktopLeftoverTestFileSystem(desktopLeftoverTestVault: Omit<Desk
         : null
     },
     readDesktopFileText: async (desktopFilePath) => textDecoder.decode(readFileOrFail(desktopFilePath)),
-    readDesktopFileBytes: async (desktopFilePath) => readFileOrFail(desktopFilePath),
+    readDesktopFileBytes: async (desktopFilePath) => {
+      const readFileBytes = readFileOrFail(desktopFilePath)
+      const readFileName = readTestDiskEntryName(desktopFilePath)
+      const readNumber = (desktopLeftoverTestVault.bytesReadCountsByFileName.get(readFileName) ?? 0) + 1
+      desktopLeftoverTestVault.bytesReadCountsByFileName.set(readFileName, readNumber)
+      const afterBytesReadAction = desktopLeftoverTestVault.afterBytesReadActions.find(
+        (bytesReadAction) => bytesReadAction.readFileName === readFileName && bytesReadAction.readNumberToActAfter === readNumber,
+      )
+      if (afterBytesReadAction !== undefined) await afterBytesReadAction.afterReadAction()
+      return readFileBytes
+    },
     writeDesktopFileText: (desktopFilePath, desktopFileText) => writeWhole(desktopFilePath, textEncoder.encode(desktopFileText)),
     writeDesktopFileBytes: writeWhole,
     makeDesktopFolder: async (desktopFolderPath) => {
@@ -271,6 +292,8 @@ async function openDesktopVaultWithLeftover(
     wordsOfWritesWaitingAtGate: new Set(),
     afterWriteActionsByWords: new Map(),
     afterCopyActionsByFileName: new Map(),
+    afterBytesReadActions: [],
+    bytesReadCountsByFileName: new Map(),
   }
   const desktopFileSystem = createDesktopLeftoverTestFileSystem(desktopLeftoverTestVaultWithoutAdapter)
   const desktopLeftoverTestVault: DesktopLeftoverTestVault = {
@@ -553,6 +576,30 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe('- From the phone, landed in between\n')
     expect(desktopLeftoverTestVault.wholeFileWrites.map(({ desktopFileText }) => desktopFileText)).toEqual([`${seedsNoteText}- Typed before the press\n`])
     await expectSeedsCheckEndedWithSavingFileInTrash(desktopLeftoverTestVault, /: the note changed outside Papeliz after a save that never finished was found, so /)
+  })
+
+  // The read after the copy is compared with the note as the judge accepted it, so a Sync write at
+  // any moment from the judge to the copy is caught.
+  it('a Sync write while the saving file is being read ends the check, and nothing is written', async () => {
+    const desktopLeftoverTestVault = await openDesktopVaultWithLeftover()
+    await vi.waitFor(() => expect(readNoteCheckKind(desktopLeftoverTestVault, 'Seeds.md')).toBe('newer-changes'))
+    // The saving file's first read is the judge's own comparison of bytes; its second is the read of the newer typing.
+    desktopLeftoverTestVault.afterBytesReadActions.push({
+      readFileName: seedsLeftoverFileName,
+      readNumberToActAfter: 2,
+      afterReadAction: () => createPapelizSyncLocalVaultFiles(desktopLeftoverTestVault.desktopVaultAdapter).writeVaultFileBytes('Seeds.md', textEncoder.encode('- From the phone, while the saving file was read\n')),
+    })
+    await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
+    expect(desktopLeftoverTestVault.bytesReadCountsByFileName.get(seedsLeftoverFileName)).toBeGreaterThanOrEqual(2)
+    expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe('- From the phone, while the saving file was read\n')
+    expect(desktopLeftoverTestVault.wholeFileWrites.map(({ desktopFileText }) => desktopFileText)).toEqual(['- From the phone, while the saving file was read\n'])
+    await vi.waitFor(() => expect(readNoteCheckKind(desktopLeftoverTestVault, 'Seeds.md')).toBeNull())
+    await vi.waitFor(() => expect(readVaultText(desktopLeftoverTestVault, '.trash', 'Seeds 2.md')).toBe(seedsNewerTypingText))
+    expect(listSavingFilesLeftInVaultFolder(desktopLeftoverTestVault)).toEqual([])
+    await vi.waitFor(() => expect(desktopLeftoverTestVault.deviceLogLines).toHaveLength(1))
+    expect(desktopLeftoverTestVault.deviceLogLines[0]).toMatch(
+      /^leftover-save-moved-to-trash Vault “Garden \d+”, Seeds\.md: the note changed outside Papeliz after a save that never finished was found, so it went to the vault's trash as “Seeds 2\.md”\.$/,
+    )
   })
 
   // The note is read again after the copy, right before the write.
@@ -846,6 +893,45 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
       `leftover-save-left-in-place ${vaultWords}, Locked.md: a save that never finished couldn’t be read with its note, so it stays where it is until the vault opens again.`,
     ]) {
       expect(desktopLeftoverTestVault.deviceLogLines).toContain(expectedLine)
+    }
+  })
+})
+
+// A note Sync holds as zero bytes takes no change from the Assistant either, as the editor shows it
+// read-only; its zero bytes would go up with the change. The vault's disk and workspace are the ones above.
+describe('a note Sync holds as zero bytes, in a desktop folder vault in the workspace', () => {
+  it('refuses an Assistant change to it, open or not: nothing is saved, and Sync is told of no save', async () => {
+    const desktopLeftoverTestVault = await openDesktopVaultWithLeftover({ nativeFinderAnswer: () => ({ newerLeftoverSavingFiles: [], otherLeftoverSavingFiles: [] }) })
+    const seedsZeroBytes = new Uint8Array(seedsNoteText.length)
+    writeVaultFile(desktopLeftoverTestVault, 'Seeds.md', seedsZeroBytes)
+    setPapelizNoteChecksSyncHeldFiles({
+      [desktopLeftoverTestVault.papelizVaultId]: [{ vaultFileRelativePath: 'Seeds.md', syncHeldFileDamageKind: 'zero-filled', syncFileHeldAt: Date.now() }],
+    })
+    const syncSaveReports: string[] = []
+    usePapelizSyncEngineStore.setState({
+      papelizSyncEngine: {
+        reportSyncVaultFileSaved: (_papelizVaultId: string, vaultFileRelativePath: string) => {
+          syncSaveReports.push(vaultFileRelativePath)
+        },
+      } as unknown as PapelizSyncEngine,
+    })
+    try {
+      // The note's zero bytes, with the Assistant's line after them, as an accepted change would write it.
+      const assistantChangeText = `${String.fromCharCode(0).repeat(seedsZeroBytes.length)}- Order seed potatoes\n`
+      await expect(usePapelizWorkspaceStore.getState().writeVaultNoteTextFromAssistant('Seeds.md', assistantChangeText)).rejects.toThrow('Note Damaged')
+      await usePapelizWorkspaceStore.getState().openVaultNote('Seeds.md')
+      await expect(usePapelizWorkspaceStore.getState().writeVaultNoteTextFromAssistant('Seeds.md', assistantChangeText)).rejects.toThrow('Note Damaged')
+      expect(readLoadedSeedsNote()?.draftVaultNoteText).toBe(String.fromCharCode(0).repeat(seedsZeroBytes.length))
+      expect(readVaultBytes(desktopLeftoverTestVault, 'Seeds.md')).toEqual(seedsZeroBytes)
+      expect(desktopLeftoverTestVault.wholeFileWrites).toEqual([])
+      expect(syncSaveReports).toEqual([])
+      // Any other note still takes the Assistant's change.
+      await usePapelizWorkspaceStore.getState().writeVaultNoteTextFromAssistant('Ideas.md', `${ideasNoteText}- A pond by the bench\n`)
+      expect(readVaultText(desktopLeftoverTestVault, 'Ideas.md')).toBe(`${ideasNoteText}- A pond by the bench\n`)
+      expect(syncSaveReports).toEqual(['Ideas.md'])
+    } finally {
+      usePapelizSyncEngineStore.setState({ papelizSyncEngine: null })
+      setPapelizNoteChecksSyncHeldFiles({})
     }
   })
 })

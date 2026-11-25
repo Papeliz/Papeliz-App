@@ -378,23 +378,34 @@ type PapelizNewerLeftoverEnding = 'saving-file-gone' | 'note-gone' | 'different-
 // Does the saving file still hold newer typing for the note at this path, as the question expects the note? Null
 // when it does, or why the question ends. A file call that fails throws, and the question stays.
 async function judgePapelizNewerLeftover(desktopFileSystem: PapelizDesktopFileSystem, newerLeftover: PapelizNoteCheckNewerLeftover): Promise<PapelizNewerLeftoverEnding | null> {
+  return (await judgePapelizNewerLeftoverWithItsNote(desktopFileSystem, newerLeftover)).newerLeftoverEnding
+}
+
+// The same judging, giving back the note's entry as it was accepted (its length and last change), for a choice to
+// compare the note with right before it writes.
+async function judgePapelizNewerLeftoverWithItsNote(
+  desktopFileSystem: PapelizDesktopFileSystem,
+  newerLeftover: PapelizNoteCheckNewerLeftover,
+): Promise<{ newerLeftoverEnding: PapelizNewerLeftoverEnding; acceptedVaultNoteEntry: null } | { newerLeftoverEnding: null; acceptedVaultNoteEntry: PapelizDesktopFileSystemEntry }> {
+  const endedAs = (newerLeftoverEnding: PapelizNewerLeftoverEnding) => ({ newerLeftoverEnding, acceptedVaultNoteEntry: null })
   const vaultNoteDesktopPath = desktopFileSystem.joinDesktopPath(newerLeftover.desktopVaultFolderPath, ...newerLeftover.vaultFileRelativePath.split('/'))
   const [vaultNoteEntry, leftoverEntry] = await Promise.all([desktopFileSystem.readDesktopEntry(vaultNoteDesktopPath), desktopFileSystem.readDesktopEntry(newerLeftover.leftoverSavingFilePath)])
-  if (leftoverEntry === null || leftoverEntry.isDesktopEntryFolder) return 'saving-file-gone'
-  if (vaultNoteEntry === null || vaultNoteEntry.isDesktopEntryFolder) return 'note-gone'
+  if (leftoverEntry === null || leftoverEntry.isDesktopEntryFolder) return endedAs('saving-file-gone')
+  if (vaultNoteEntry === null || vaultNoteEntry.isDesktopEntryFolder) return endedAs('note-gone')
   // At the path it was found for, the note must still be the one the saving file names; a rename seen since moved it.
   if (
     newerLeftover.vaultFileRelativePath === newerLeftover.vaultFileRelativePathAtFind &&
     computePapelizDesktopSavingFileNameHash(getVaultEntryName(newerLeftover.vaultFileRelativePath)) !== readPapelizSavingFileNameHash(newerLeftover.leftoverSavingFilePath)
   ) {
-    return 'different-note-at-path'
+    return endedAs('different-note-at-path')
   }
-  if (newerLeftover.hasSaveTakenInOutsideChange || !isPapelizNoteAsItsCheckExpects(newerLeftover, vaultNoteEntry)) return 'note-changed-outside-papeliz'
+  if (newerLeftover.hasSaveTakenInOutsideChange || !isPapelizNoteAsItsCheckExpects(newerLeftover, vaultNoteEntry)) return endedAs('note-changed-outside-papeliz')
   const [vaultNoteBytes, leftoverBytes] = await Promise.all([
     desktopFileSystem.readDesktopFileBytes(vaultNoteDesktopPath),
     desktopFileSystem.readDesktopFileBytes(newerLeftover.leftoverSavingFilePath),
   ])
-  return areBytesTheSame(vaultNoteBytes, leftoverBytes) ? 'same-as-its-file' : null
+  if (areBytesTheSame(vaultNoteBytes, leftoverBytes)) return endedAs('same-as-its-file')
+  return { newerLeftoverEnding: null, acceptedVaultNoteEntry: vaultNoteEntry }
 }
 
 // The question ends: it goes, and, unless its saving file is gone already, every saving file of the note goes to the
@@ -489,8 +500,8 @@ export function applyPapelizNewerChanges(papelizVaultId: string, vaultFileRelati
       await workspaceStore.getState().replaceVaultNoteWithStoppedSaveTyping(vaultFileRelativePath, async () => {
         const newerLeftover = readPapelizNewerLeftover(papelizVaultId, vaultFileRelativePath) ?? null
         if (newerLeftover === null) throw new PapelizNewerLeftoverEndedError(null, 'saving-file-gone')
-        const newerLeftoverEnding = await judgePapelizNewerLeftover(desktopFileSystem, newerLeftover)
-        if (newerLeftoverEnding !== null) throw new PapelizNewerLeftoverEndedError(newerLeftover, newerLeftoverEnding)
+        const newerLeftoverJudging = await judgePapelizNewerLeftoverWithItsNote(desktopFileSystem, newerLeftover)
+        if (newerLeftoverJudging.newerLeftoverEnding !== null) throw new PapelizNewerLeftoverEndedError(newerLeftover, newerLeftoverJudging.newerLeftoverEnding)
         const newerTypingBytes = await desktopFileSystem.readDesktopFileBytes(newerLeftover.leftoverSavingFilePath)
         let newerTypingText: string
         try {
@@ -499,12 +510,12 @@ export function applyPapelizNewerChanges(papelizVaultId: string, vaultFileRelati
           throw new PapelizNewerLeftoverEndedError(newerLeftover, 'not-text')
         }
         const vaultNoteDesktopPath = desktopFileSystem.joinDesktopPath(newerLeftover.desktopVaultFolderPath, ...newerLeftover.vaultFileRelativePath.split('/'))
-        const vaultNoteEntryBeforeCopy = await desktopFileSystem.readDesktopEntry(vaultNoteDesktopPath)
         replacedNoteTrashEntryName = await copyPapelizNoteReplacedByNewerChangesToVaultTrash(desktopFileSystem, newerLeftover)
-        // Read again right before the write: a change that landed during the copy (a Sync download, say) isn't written
+        // Read again right before the write, and compared with the note as the judging accepted it: a change that
+        // landed at any moment since (a Sync download while the newer typing was read, or during the copy) isn't written
         // over; the question ends, and the copy already in the trash stays.
         const vaultNoteEntryAfterCopy = await desktopFileSystem.readDesktopEntry(vaultNoteDesktopPath)
-        if (!isPapelizDesktopFileEntryUnchanged(vaultNoteEntryBeforeCopy, vaultNoteEntryAfterCopy)) {
+        if (!isPapelizDesktopFileEntryUnchanged(newerLeftoverJudging.acceptedVaultNoteEntry, vaultNoteEntryAfterCopy)) {
           throw new PapelizNewerLeftoverEndedError(newerLeftover, 'note-changed-outside-papeliz')
         }
         newerLeftoverUsed = newerLeftover
