@@ -54,6 +54,7 @@ import { listVaultFolderEntryNamesInOrder, sortVaultFolderEntries, type PapelizV
 import { PapelizWorkspaceEyePreviewerSlot } from './papeliz-workspace-eye-previewer-slot'
 import { PapelizVaultEntryLookPanel } from './papeliz-vault-entry-look-panel'
 import { PapelizVaultImportButton } from './papeliz-vault-import-button'
+import { PapelizVaultSwitcher } from './papeliz-vault-switcher'
 import { describePapelizVaultEntryLookColor, papelizVaultEntryLookIcons } from './papeliz-vault-entry-looks'
 import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-store'
 import {
@@ -131,12 +132,13 @@ interface PapelizFileExplorerMenuState {
 }
 
 interface PapelizFileExplorerProps {
-  // Shown between the notes and the count: This note (papeliz-file-list-this-note-section.tsx).
+  // Shown between the notes and the vault switcher: Outline and Backlinks (papeliz-file-list-this-note-section.tsx).
   fileListFootSection?: ReactNode
 }
 
-// The file list on the left: the vault's name with New note, New folder and Hide; then folders
-// and notes, with create, rename and move-to-trash.
+// The file list on the left: Notes with its count, Show Hidden, New and Import; then folders and notes,
+// with create, rename and move-to-trash; at the foot the open note's Outline and Backlinks, and the
+// vault switcher with the vault's name (papeliz-vault-switcher.tsx).
 export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorerProps) {
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
   // A synced vault's notes have Version History in their menu.
@@ -574,11 +576,24 @@ export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorer
     <aside aria-label="Files" className="flex h-full min-h-0 flex-col bg-papeliz-surface-soft">
       {/* The same 40 px band as the open-notes tabs and the Assistant's header, its content on the tabs' center line. */}
       <div className="flex h-10 flex-none items-center gap-1 bg-papeliz-tab-strip pt-1.5 pr-1.5 pl-4 shadow-[inset_0_-1px_0_var(--color-papeliz-line)]">
-        <h2 className="min-w-0 truncate text-[14px] font-semibold" title={openVault.papelizVaultDisplayName}>
-          {openVault.papelizVaultDisplayName}
+        <h2 className="flex min-w-0 items-baseline gap-1.5 text-[14px] font-semibold">
+          Notes <span className="text-[12.5px] font-medium text-papeliz-ink-subtle tabular-nums">{vaultNoteCount}</span>
         </h2>
         <span className="ml-auto" />
         <PapelizWorkspaceEyePreviewerSlot />
+        {/* Show Hidden: hidden folders and notes, such as the Assistant's saved chats in `.csessions`, the
+            trash and other apps' folders. Notes in a hidden folder open read-only, except Papeliz's own
+            saved chats. */}
+        <button
+          type="button"
+          aria-label="Show Hidden"
+          aria-pressed={areHiddenVaultEntriesShown}
+          title={areHiddenVaultEntriesShown ? 'Hide hidden folders and notes again' : 'Show hidden folders and notes, such as saved chats and the trash'}
+          onClick={() => setHiddenVaultEntriesShown(!areHiddenVaultEntriesShown)}
+          className="grid size-7 flex-none place-items-center rounded-md text-papeliz-ink-muted transition-[background-color,color,transform] duration-150 hover:bg-papeliz-hover hover:text-papeliz-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-papeliz-blue active:scale-[0.94] aria-pressed:bg-papeliz-blue-soft aria-pressed:text-papeliz-blue"
+        >
+          {areHiddenVaultEntriesShown ? <Eye className="size-4" aria-hidden="true" /> : <EyeOff className="size-4" aria-hidden="true" />}
+        </button>
         <PapelizFileListHeaderSolidButton
           ref={fileListNewButtonRef}
           fileListHeaderSolidButtonLabel="New"
@@ -731,24 +746,8 @@ export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorer
       {/* This note's outline and links are a note's alone, not a text file's. */}
       {(activeVaultNoteRelativePath === null || isVaultNoteFileName(getVaultEntryName(activeVaultNoteRelativePath))) && fileListFootSection}
 
-      {/* The note count, and Show Hidden: hidden folders and notes, such as the Assistant's saved
-          chats in `.csessions`, the trash and other apps' folders. Notes in a hidden folder open
-          read-only, except Papeliz's own saved chats. */}
-      <div className="mt-auto flex items-center justify-between gap-2 px-2.5 pt-2.5 pb-0.5 text-[12.5px] text-papeliz-ink-subtle">
-        <span>
-          {vaultNoteCount} {vaultNoteCount === 1 ? 'note' : 'notes'}
-        </span>
-        <button
-          type="button"
-          aria-pressed={areHiddenVaultEntriesShown}
-          title={areHiddenVaultEntriesShown ? 'Hide hidden folders and notes again' : 'Show hidden folders and notes, such as saved chats and the trash'}
-          onClick={() => setHiddenVaultEntriesShown(!areHiddenVaultEntriesShown)}
-          className="flex items-center gap-1.5 rounded-full px-2 py-0.5 font-medium transition-colors hover:bg-papeliz-hover hover:text-papeliz-ink aria-pressed:bg-papeliz-blue-soft aria-pressed:text-papeliz-blue"
-        >
-          {areHiddenVaultEntriesShown ? <Eye className="size-3.5" aria-hidden="true" /> : <EyeOff className="size-3.5" aria-hidden="true" />}
-          Show Hidden
-        </button>
-      </div>
+      {/* The vault switcher: the vault's name, and a menu of the other vaults. */}
+      <PapelizVaultSwitcher />
 
       </div>
 

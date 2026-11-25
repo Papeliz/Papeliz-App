@@ -1088,6 +1088,396 @@ label:has(> input[type='search']:focus-visible) {
   transform: scale(0.88);
 }
 
+/* ---- One sliding highlight (papeliz-sliding-chosen-highlight.ts): behind the gear panel's chosen page
+   row and the chosen Outline | Backlinks tab. It slides to the next chosen one with its leading edge
+   first (260 ms, the trailing edge 380 ms after 30 ms), as the sliding switches do; pressing another
+   one leans it 4 px toward it, and pressing the chosen one sinks it with the row. ---- */
+
+.papeliz-sliding-highlight-list {
+  --papeliz-sliding-highlight-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --papeliz-sliding-highlight-start: 0px;
+  --papeliz-sliding-highlight-end: 0px;
+  --papeliz-sliding-highlight-lean-start: 0px;
+  --papeliz-sliding-highlight-lean-end: 0px;
+  position: relative;
+  isolation: isolate;
+}
+
+.papeliz-sliding-highlight {
+  position: absolute;
+  z-index: 0;
+  border-radius: 999px;
+  background: var(--color-papeliz-chosen-row-ground);
+  pointer-events: none;
+}
+
+.papeliz-sliding-highlight-list[data-papeliz-sliding-highlight-shown='false'] > .papeliz-sliding-highlight {
+  opacity: 0;
+}
+
+.papeliz-sliding-highlight-list[data-papeliz-sliding-highlight-axis='vertical'] > .papeliz-sliding-highlight {
+  left: 0;
+  right: 0;
+  top: calc(var(--papeliz-sliding-highlight-start) - var(--papeliz-sliding-highlight-lean-start));
+  bottom: calc(var(--papeliz-sliding-highlight-end) - var(--papeliz-sliding-highlight-lean-end));
+}
+
+.papeliz-sliding-highlight-list[data-papeliz-sliding-highlight-axis='horizontal'] > .papeliz-sliding-highlight {
+  top: var(--papeliz-sliding-highlight-cross-start, 0px);
+  height: var(--papeliz-sliding-highlight-cross-size, 100%);
+  left: calc(var(--papeliz-sliding-highlight-start) - var(--papeliz-sliding-highlight-lean-start));
+  right: calc(var(--papeliz-sliding-highlight-end) - var(--papeliz-sliding-highlight-lean-end));
+}
+
+/* Toward an earlier item: its start edge leads. Placed for the first time, it doesn't slide. */
+.papeliz-sliding-highlight-list[data-papeliz-sliding-highlight-ready][data-papeliz-sliding-highlight-axis='vertical'] > .papeliz-sliding-highlight {
+  transition:
+    top 260ms var(--papeliz-sliding-highlight-ease),
+    bottom 380ms var(--papeliz-sliding-highlight-ease) 30ms,
+    transform 240ms var(--papeliz-sliding-highlight-ease),
+    opacity 120ms ease;
+}
+
+.papeliz-sliding-highlight-list[data-papeliz-sliding-highlight-ready][data-papeliz-sliding-highlight-axis='horizontal'] > .papeliz-sliding-highlight {
+  transition:
+    left 260ms var(--papeliz-sliding-highlight-ease),
+    right 380ms var(--papeliz-sliding-highlight-ease) 30ms,
+    transform 240ms var(--papeliz-sliding-highlight-ease),
+    opacity 120ms ease;
+}
+
+/* Toward a later item: its end edge leads. */
+.papeliz-sliding-highlight-list[data-papeliz-sliding-highlight-ready][data-papeliz-sliding-highlight-move='forward'][data-papeliz-sliding-highlight-axis='vertical']
+  > .papeliz-sliding-highlight {
+  transition:
+    bottom 260ms var(--papeliz-sliding-highlight-ease),
+    top 380ms var(--papeliz-sliding-highlight-ease) 30ms,
+    transform 240ms var(--papeliz-sliding-highlight-ease),
+    opacity 120ms ease;
+}
+
+.papeliz-sliding-highlight-list[data-papeliz-sliding-highlight-ready][data-papeliz-sliding-highlight-move='forward'][data-papeliz-sliding-highlight-axis='horizontal']
+  > .papeliz-sliding-highlight {
+  transition:
+    right 260ms var(--papeliz-sliding-highlight-ease),
+    left 380ms var(--papeliz-sliding-highlight-ease) 30ms,
+    transform 240ms var(--papeliz-sliding-highlight-ease),
+    opacity 120ms ease;
+}
+
+/* Leaning toward a pressed item, and back on release: quicker than a slide. */
+.papeliz-sliding-highlight-list[data-papeliz-sliding-highlight-ready][data-papeliz-sliding-highlight-leaning] > .papeliz-sliding-highlight {
+  transition:
+    top 160ms var(--papeliz-sliding-highlight-ease),
+    bottom 160ms var(--papeliz-sliding-highlight-ease),
+    left 160ms var(--papeliz-sliding-highlight-ease),
+    right 160ms var(--papeliz-sliding-highlight-ease),
+    transform 80ms var(--papeliz-sliding-highlight-ease);
+}
+
+.papeliz-sliding-highlight-list[data-papeliz-sliding-highlight-pressing-chosen] > .papeliz-sliding-highlight {
+  transform: scale(0.97);
+  transition-duration: 80ms;
+}
+
+/* ---- The gear panel's list (papeliz-settings-gear-button.tsx). A row's grey fades in on hover (0.1 s)
+   and out (0.2 s) and its icon turns blue; a press sinks it to 97% in the press grey and springs back;
+   the open page's row sits on the sliding highlight, its words semibold in the chosen blue. The
+   keyboard's ring shows only while keys are in use: the panel's data-papeliz-settings-gear-input says
+   so, and the pointer moving over the panel puts it away, so a ring and a hover grey never sit side by
+   side. ---- */
+
+.papeliz-settings-gear-row {
+  position: relative;
+  z-index: 1;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* The grey ground is its own layer under the words, so it can fade in and out on its own timing. */
+.papeliz-settings-gear-row::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--color-papeliz-hover);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 200ms ease,
+    background-color 120ms ease;
+}
+
+.papeliz-settings-gear-row-icon {
+  color: var(--color-papeliz-ink-muted);
+  transition: color 150ms ease;
+}
+
+.papeliz-settings-gear-row-label {
+  transition: color 160ms ease;
+}
+
+.papeliz-settings-gear-row-chevron {
+  color: var(--color-papeliz-ink-subtle);
+  transition:
+    color 150ms ease,
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Hover: not on the chosen row, whose highlight is already there. */
+@media (hover: hover) {
+  .papeliz-settings-gear-row:not([aria-current='page']):hover::before {
+    opacity: 1;
+    transition-duration: 100ms;
+  }
+
+  .papeliz-settings-gear-row:not([aria-current='page']):hover .papeliz-settings-gear-row-icon {
+    color: var(--color-papeliz-blue);
+  }
+
+  .papeliz-settings-gear-row:hover .papeliz-settings-gear-row-chevron {
+    color: var(--color-papeliz-blue);
+    transform: translateX(2px);
+  }
+}
+
+/* Pressed, by the pointer or by Enter or Space: the row sinks and its grey deepens, then springs back. */
+.papeliz-settings-gear-row:active,
+.papeliz-settings-gear-row[data-papeliz-settings-gear-row-key-press] {
+  transform: scale(0.97);
+  transition-duration: 80ms;
+}
+
+.papeliz-settings-gear-row:not([aria-current='page']):active::before,
+.papeliz-settings-gear-row:not([aria-current='page'])[data-papeliz-settings-gear-row-key-press]::before {
+  opacity: 1;
+  background: var(--color-papeliz-press);
+  transition-duration: 60ms;
+}
+
+.papeliz-settings-gear-row:not([aria-current='page']):active .papeliz-settings-gear-row-icon,
+.papeliz-settings-gear-row:not([aria-current='page'])[data-papeliz-settings-gear-row-key-press] .papeliz-settings-gear-row-icon {
+  color: var(--color-papeliz-blue);
+}
+
+.papeliz-settings-gear-row:active .papeliz-settings-gear-row-chevron,
+.papeliz-settings-gear-row[data-papeliz-settings-gear-row-key-press] .papeliz-settings-gear-row-chevron {
+  color: var(--color-papeliz-blue);
+  transform: translateX(2px);
+}
+
+/* Chosen: the words semibold in the chosen blue, with the icon, arriving as the highlight lands. */
+.papeliz-settings-gear-row[aria-current='page'] {
+  cursor: default;
+}
+
+.papeliz-settings-gear-row[aria-current='page'] .papeliz-settings-gear-row-label {
+  color: var(--color-papeliz-chosen-row-ink);
+  font-weight: 600;
+  transition:
+    color 160ms ease 90ms,
+    font-weight 0s linear 90ms;
+}
+
+.papeliz-settings-gear-row[aria-current='page'] .papeliz-settings-gear-row-icon {
+  color: var(--color-papeliz-chosen-row-ink);
+  transition-delay: 90ms;
+}
+
+/* The 2 px ring inside the row (inside the highlight's edge on the chosen row), from the keyboard only. */
+[data-papeliz-settings-gear-input='keyboard'] .papeliz-settings-gear-row:focus-visible {
+  outline: 2px solid var(--color-papeliz-blue);
+  outline-offset: -2px;
+}
+
+/* The chosen page fades in, rising 4 px. */
+.papeliz-settings-gear-page-arriving {
+  animation: papeliz-settings-gear-page-in 180ms ease-out;
+}
+
+@keyframes papeliz-settings-gear-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* A phone: a page slides in over the list from the right, and Back slides the list back with the row
+   you came from lit in the chosen blue, fading out over 0.7 s. */
+.papeliz-settings-gear-phone-page-arriving {
+  animation: papeliz-settings-gear-push-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.papeliz-settings-gear-phone-list-returning {
+  animation: papeliz-settings-gear-push-back 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes papeliz-settings-gear-push-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
+@keyframes papeliz-settings-gear-push-back {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+}
+
+.papeliz-settings-gear-row[data-papeliz-settings-gear-row-returning]::before {
+  opacity: 0;
+  background: var(--color-papeliz-chosen-row-ground);
+  animation: papeliz-settings-gear-row-returning 700ms ease-out;
+}
+
+@keyframes papeliz-settings-gear-row-returning {
+  from {
+    opacity: 1;
+  }
+}
+
+/* ---- Outline and Backlinks (papeliz-file-list-this-note-section.tsx): two quiet tabs as the section's
+   own header row, the chosen one on the sliding highlight with its words semibold in the chosen blue,
+   the other grey with the hover grey, and the fold at the row's right end. ---- */
+
+.papeliz-outline-backlinks-tab {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  height: 28px;
+  min-width: 0;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--color-papeliz-ink-muted);
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    color 160ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.papeliz-outline-backlinks-tab::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--color-papeliz-hover);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 200ms ease,
+    background-color 120ms ease;
+}
+
+@media (hover: hover) {
+  .papeliz-outline-backlinks-tab:not([aria-selected='true']):hover::before {
+    opacity: 1;
+    transition-duration: 100ms;
+  }
+}
+
+.papeliz-outline-backlinks-tab:active {
+  transform: scale(0.97);
+  transition-duration: 80ms;
+}
+
+.papeliz-outline-backlinks-tab:not([aria-selected='true']):active::before {
+  opacity: 1;
+  background: var(--color-papeliz-press);
+  transition-duration: 60ms;
+}
+
+.papeliz-outline-backlinks-tab[aria-selected='true'] {
+  color: var(--color-papeliz-chosen-row-ink);
+  font-weight: 600;
+  transition:
+    color 160ms ease 90ms,
+    font-weight 0s linear 90ms,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.papeliz-outline-backlinks-tab:focus-visible,
+.papeliz-outline-backlinks-fold:focus-visible {
+  outline: 2px solid var(--color-papeliz-blue);
+  outline-offset: -2px;
+}
+
+.papeliz-outline-backlinks-fold {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  margin-left: auto;
+  border-radius: 999px;
+  color: var(--color-papeliz-ink-subtle);
+  outline: none;
+  transition: background-color 120ms ease;
+}
+
+@media (hover: hover) {
+  .papeliz-outline-backlinks-fold:hover {
+    background: var(--color-papeliz-hover);
+  }
+}
+
+.papeliz-outline-backlinks-fold:active {
+  background: var(--color-papeliz-press);
+}
+
+.papeliz-outline-backlinks-fold svg {
+  transition: transform 200ms var(--ease-papeliz-out);
+}
+
+.papeliz-outline-backlinks-fold[aria-expanded='false'] svg {
+  transform: rotate(180deg);
+}
+
+@media (pointer: coarse) {
+  .papeliz-outline-backlinks-tab {
+    height: 34px;
+  }
+
+  .papeliz-outline-backlinks-fold {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+/* With Reduce Motion on, nothing slides, sinks or leans: the highlight jumps and only colours change. */
+@media (prefers-reduced-motion: reduce) {
+  .papeliz-settings-gear-row:active,
+  .papeliz-settings-gear-row[data-papeliz-settings-gear-row-key-press],
+  .papeliz-outline-backlinks-tab:active,
+  .papeliz-sliding-highlight-list[data-papeliz-sliding-highlight-pressing-chosen] > .papeliz-sliding-highlight {
+    transform: none;
+  }
+
+  .papeliz-settings-gear-row:hover .papeliz-settings-gear-row-chevron,
+  .papeliz-settings-gear-row:active .papeliz-settings-gear-row-chevron,
+  .papeliz-settings-gear-row[data-papeliz-settings-gear-row-key-press] .papeliz-settings-gear-row-chevron {
+    transform: none;
+  }
+
+  .papeliz-settings-gear-page-arriving,
+  .papeliz-settings-gear-phone-page-arriving,
+  .papeliz-settings-gear-phone-list-returning {
+    animation: none;
+  }
+}
+
 /* ---- The assistant ---- */
 
 .papeliz-assistant-suggestion-chip {

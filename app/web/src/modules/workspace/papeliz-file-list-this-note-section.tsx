@@ -1,10 +1,10 @@
 import { EditorView } from '@codemirror/view'
-import { ChevronRight, FileText, Link2, List } from 'lucide-react'
-import { useMemo, useSyncExternalStore } from 'react'
+import { ChevronDown, FileText, Link2, List } from 'lucide-react'
+import { useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { findPapelizVaultNoteBacklinks } from '../links/papeliz-vault-note-index'
 import type { PapelizNoteEditorSessionCache } from '../note-editor/papeliz-note-editor'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
-import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
+import { usePapelizSlidingChosenHighlight } from '../ui/papeliz-sliding-chosen-highlight'
 import { getVaultEntryParentFolderRelativePath, getVaultNoteTitle } from '../vault/papeliz-vault-relative-paths'
 import { usePapelizFileListThisNoteStore, type PapelizFileListThisNoteView } from './papeliz-file-list-this-note-store'
 import { usePapelizVaultKnowledgeStore } from './papeliz-vault-knowledge-store'
@@ -125,8 +125,11 @@ function PapelizThisNoteBacklinksList({ vaultNoteBacklinks }: { vaultNoteBacklin
   )
 }
 
-// This note, at the foot of the file list: the open note's Outline and its Backlinks, which are
-// about the note rather than the AI. It folds down to its heading, and the fold is remembered.
+// Outline and Backlinks, at the foot of the file list: the open note's headings and the notes that link
+// to it, which are about the note rather than the AI. Its two tabs are the section's own header, the
+// chosen one on a sliding highlight (papeliz-webapp.css), with the fold at the row's right end. Folded,
+// the row stays with both tabs plain, so one press on a tab opens straight to it. The fold and the tab
+// are remembered.
 export function PapelizFileListThisNoteSection({ noteEditorSessionCache }: PapelizFileListThisNoteSectionProps) {
   const activeVaultNoteRelativePath = usePapelizWorkspaceStore((workspaceState) => workspaceState.activeVaultNoteRelativePath)
   const vaultNoteIndexEntriesByRelativePath = usePapelizVaultKnowledgeStore((knowledgeState) => knowledgeState.vaultNoteIndexEntriesByRelativePath)
@@ -139,59 +142,82 @@ export function PapelizFileListThisNoteSection({ noteEditorSessionCache }: Papel
       activeVaultNoteRelativePath === null ? [] : findPapelizVaultNoteBacklinks(Object.values(vaultNoteIndexEntriesByRelativePath), activeVaultNoteRelativePath),
     [activeVaultNoteRelativePath, vaultNoteIndexEntriesByRelativePath],
   )
+  const outlineBacklinksTabListRef = useRef<HTMLDivElement>(null)
+  // Folded, no tab is chosen, so the highlight goes.
+  const chosenOutlineBacklinksTab: PapelizFileListThisNoteView | null = isThisNoteSectionFolded ? null : thisNoteSectionView
+  usePapelizSlidingChosenHighlight(outlineBacklinksTabListRef, 'horizontal', chosenOutlineBacklinksTab, activeVaultNoteRelativePath !== null)
 
   if (activeVaultNoteRelativePath === null) return null
-  const backlinksLabel = vaultNoteBacklinks.length > 0 ? `Backlinks ${vaultNoteBacklinks.length}` : 'Backlinks'
+  const vaultNoteBacklinkCount = vaultNoteBacklinks.length
+  // A tab shows its list, opening the section first when it is folded.
+  const showOutlineBacklinksTab = (outlineBacklinksTab: PapelizFileListThisNoteView) => {
+    setThisNoteSectionView(outlineBacklinksTab)
+    if (isThisNoteSectionFolded) setThisNoteSectionFolded(false)
+  }
+  const outlineBacklinksTabs: ReadonlyArray<{ outlineBacklinksTab: PapelizFileListThisNoteView; outlineBacklinksTabContent: ReactNode }> = [
+    {
+      outlineBacklinksTab: 'outline',
+      outlineBacklinksTabContent: (
+        <>
+          <List className="size-3.5 flex-none" aria-hidden="true" />
+          Outline
+        </>
+      ),
+    },
+    {
+      outlineBacklinksTab: 'backlinks',
+      outlineBacklinksTabContent: (
+        <>
+          <Link2 className="size-3.5 flex-none" aria-hidden="true" />
+          Backlinks
+          {vaultNoteBacklinkCount > 0 && <span className="tabular-nums">{vaultNoteBacklinkCount}</span>}
+        </>
+      ),
+    },
+  ]
   return (
-    <section aria-label="This Note" className="-mx-2.5 flex-none border-t border-papeliz-line px-2.5 pt-1.5">
-      <button
-        type="button"
-        aria-expanded={!isThisNoteSectionFolded}
-        onClick={() => setThisNoteSectionFolded(!isThisNoteSectionFolded)}
-        className="flex h-8 w-full items-center gap-1.5 rounded-full px-2 text-left text-[13px] font-semibold text-papeliz-ink transition-colors hover:bg-papeliz-hover"
-      >
-        <ChevronRight
-          className={joinPapelizClassNames(
-            'size-[15px] flex-none text-papeliz-ink-subtle transition-transform duration-200 ease-[var(--ease-papeliz-out)]',
-            !isThisNoteSectionFolded && 'rotate-90',
-          )}
-          aria-hidden="true"
-        />
-        This Note
-        {isThisNoteSectionFolded && <span className="ml-auto truncate text-[12px] font-normal text-papeliz-ink-subtle">Outline · {backlinksLabel}</span>}
-      </button>
+    <section aria-label="Outline and Backlinks" className="-mx-2.5 flex-none border-t border-papeliz-line px-2.5 pt-1.5 pb-0.5">
+      <div className="flex h-9 items-center gap-0.5 pointer-coarse:h-[42px]">
+        <div
+          ref={outlineBacklinksTabListRef}
+          role="tablist"
+          aria-label="Outline and Backlinks"
+          data-papeliz-sliding-highlight-axis="horizontal"
+          className="papeliz-sliding-highlight-list flex min-w-0 items-center gap-0.5"
+        >
+          <span aria-hidden="true" className="papeliz-sliding-highlight" />
+          {outlineBacklinksTabs.map(({ outlineBacklinksTab, outlineBacklinksTabContent }) => {
+            const isOutlineBacklinksTabChosen = outlineBacklinksTab === chosenOutlineBacklinksTab
+            return (
+              <button
+                key={outlineBacklinksTab}
+                type="button"
+                role="tab"
+                aria-selected={isOutlineBacklinksTabChosen}
+                data-papeliz-sliding-highlight-item=""
+                data-papeliz-sliding-highlight-chosen={String(isOutlineBacklinksTabChosen)}
+                onClick={() => showOutlineBacklinksTab(outlineBacklinksTab)}
+                className="papeliz-outline-backlinks-tab"
+              >
+                {outlineBacklinksTabContent}
+              </button>
+            )
+          })}
+        </div>
+        <button
+          type="button"
+          aria-expanded={!isThisNoteSectionFolded}
+          aria-label={isThisNoteSectionFolded ? 'Open Outline and Backlinks' : 'Fold Outline and Backlinks'}
+          title={isThisNoteSectionFolded ? 'Open Outline and Backlinks' : 'Fold Outline and Backlinks'}
+          onClick={() => setThisNoteSectionFolded(!isThisNoteSectionFolded)}
+          className="papeliz-outline-backlinks-fold"
+        >
+          <ChevronDown className="size-4" aria-hidden="true" />
+        </button>
+      </div>
       <div className="papeliz-file-list-this-note-body" data-papeliz-this-note-folded={isThisNoteSectionFolded} inert={isThisNoteSectionFolded}>
         <div>
-          <div className="pt-1.5 pb-1.5">
-            <PapelizSlidingChoiceGroup<PapelizFileListThisNoteView>
-              slidingChoiceGroupLabel="This Note"
-              slidingChoiceGroupRole="tablist"
-              slidingChoiceGroupTone="solid-blue"
-              chosenSlidingChoiceValue={thisNoteSectionView}
-              onSlidingChoiceSelect={setThisNoteSectionView}
-              slidingChoices={[
-                {
-                  slidingChoiceValue: 'outline',
-                  slidingChoiceContent: (
-                    <>
-                      <List className="size-3.5" aria-hidden="true" />
-                      <span className="truncate">Outline</span>
-                    </>
-                  ),
-                },
-                {
-                  slidingChoiceValue: 'backlinks',
-                  slidingChoiceContent: (
-                    <>
-                      <Link2 className="size-3.5" aria-hidden="true" />
-                      <span className="truncate">{backlinksLabel}</span>
-                    </>
-                  ),
-                },
-              ]}
-            />
-          </div>
-          <div className="max-h-[min(240px,30vh)] overflow-y-auto pb-1">
+          <div className="max-h-[min(240px,30vh)] overflow-y-auto pt-0.5 pb-1.5">
             {thisNoteSectionView === 'outline' ? (
               <PapelizThisNoteOutlineList noteEditorSessionCache={noteEditorSessionCache} />
             ) : (

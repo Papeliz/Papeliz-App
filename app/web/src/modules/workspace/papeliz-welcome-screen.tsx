@@ -1,4 +1,4 @@
-import { AppWindow, Ban, BookOpen, CloudCheck, CloudDownload, Code, Download, Ellipsis, Eye, EyeOff, FolderOpen, FolderPlus, HardDrive, History, KeyRound, LayoutTemplate, Lock, Pencil, RefreshCw, RotateCcw, Search, Trash2, type LucideIcon } from 'lucide-react'
+import { AppWindow, Ban, BookOpen, CloudCheck, CloudDownload, Code, Download, Ellipsis, Eye, EyeOff, FolderLock, FolderOpen, FolderPlus, HardDrive, History, KeyRound, LayoutTemplate, Lock, Pencil, RefreshCw, RotateCcw, Search, Trash2, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { PapelizDesktopWindowControls, usePapelizDesktopWindowBarDragHandlers } from '../desktop/papeliz-desktop-window-controls'
@@ -42,7 +42,9 @@ import {
   renamePapelizBrowserVault,
   type PapelizBrowserVaultRecord,
 } from '../vault/papeliz-browser-vaults'
+import type { PapelizDesktopVaultFolderState } from '../desktop/papeliz-desktop-platform-contract'
 import {
+  chooseRecentDesktopVaultFolderAgain,
   makeAndOpenNewPapelizFolderVault,
   openPapelizExistingFolderVaultInNewVaultPlace,
   openPapelizSampleVault,
@@ -59,6 +61,7 @@ import {
   isPapelizRecentDesktopFolderVault,
   isPapelizRecentVaultHidden,
   listPapelizRecentVaults,
+  readPapelizRecentDesktopVaultFolderStates,
   reopenPapelizRecentVault,
   setPapelizRecentVaultHidden,
   type PapelizRecentVault,
@@ -70,6 +73,7 @@ import { papelizSampleVaultFirstNoteRelativePath, papelizSampleVaultNotes } from
 import { usePapelizBrowserStorageStore } from './papeliz-browser-storage-store'
 import { downloadPapelizBrowserVaultBackupFromClick } from './papeliz-browser-vault-backup-reminder-store'
 import { PapelizBrowserVaultNameDialog } from './papeliz-browser-vault-name-dialog'
+import { usePapelizDesktopVaultFolderQuestions } from './papeliz-desktop-vault-folder-questions'
 import { PapelizNewVaultForm, type PapelizNewVaultConfirmDetails, type PapelizNewVaultPlace } from './papeliz-new-vault-form'
 import { PapelizEndToEndVaultUnlockPanel, type PapelizEndToEndVaultUnlockReason } from './papeliz-end-to-end-vault-unlock-panel'
 import { readPapelizRecentVaultSyncBadgeKind, readPapelizRecentVaultSyncBadges, type PapelizRecentVaultSyncBadgeKind } from './papeliz-recent-vault-sync-badges'
@@ -81,6 +85,7 @@ import {
 } from './papeliz-vault-encryption-parts'
 import { papelizEndToEndVaultBadgeWords, papelizRememberedEndToEndVaultChipTooltipText, papelizRememberedEndToEndVaultChipWords } from './papeliz-vault-encryption-screen-words'
 import { PapelizSettingsGearButton } from './papeliz-settings-gear-button'
+import { clearPapelizStartScreenArrivalRequest, readPapelizStartScreenArrivalRequest } from './papeliz-start-screen-arrival-request'
 import { usePapelizStartScreenEyePreviewStore, type PapelizStartScreenEyePreview } from './papeliz-start-screen-eye-preview-store'
 import { PapelizWorkspaceNotice } from './papeliz-workspace-notice'
 import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-store'
@@ -154,11 +159,12 @@ const papelizVaultRowEndButtonsClassName =
 // for an End-to-end vault its badge and whether this device remembers its key. Each has a tooltip; a
 // vault row's button says them all to screen readers and shows them on keyboard focus. A Standard
 // vault has no encryption badge: its files aren't encrypted.
-type PapelizVaultRowWordKind = 'browser-storage' | 'folder-storage' | PapelizRecentVaultSyncBadgeKind | 'end-to-end-encryption' | 'remembered'
+type PapelizVaultRowWordKind = 'browser-storage' | 'folder-storage' | 'choose-again' | PapelizRecentVaultSyncBadgeKind | 'end-to-end-encryption' | 'remembered'
 
 const papelizVaultRowWordTooltips: Record<PapelizVaultRowWordKind, { vaultRowWordTitle: string; vaultRowWordTooltipText: string }> = {
   'browser-storage': { vaultRowWordTitle: 'Browser Storage', vaultRowWordTooltipText: 'Kept inside this browser. Download backups, since a browser can clear it.' },
   'folder-storage': { vaultRowWordTitle: 'Folder Storage', vaultRowWordTooltipText: 'Kept in a folder on this device.' },
+  'choose-again': { vaultRowWordTitle: 'Choose Again', vaultRowWordTooltipText: 'Pick this folder once more to open it. After that it opens with one click.' },
   sync: { vaultRowWordTitle: 'Sync', vaultRowWordTooltipText: 'Kept in sync with your other devices through Papeliz Sync.' },
   'sync-closed': {
     vaultRowWordTitle: papelizSyncAccountBannedWords.statusBarWord,
@@ -172,11 +178,16 @@ const papelizVaultRowWordTooltips: Record<PapelizVaultRowWordKind, { vaultRowWor
   local: { vaultRowWordTitle: 'Local', vaultRowWordTooltipText: 'Only on this device. It doesn’t sync.' },
 }
 
-// A vault row's words, in order: where it's kept, then (where Sync is in the build) Sync, Sync closed or
-// Local, then an End-to-end vault's badge and Remembered. `recentVaultSyncBadgeKind` is undefined where
-// there are no sync badges.
-function listVaultRowWordKinds(recentVault: PapelizStartScreenRecentVault, recentVaultSyncBadgeKind: PapelizRecentVaultSyncBadgeKind | undefined): PapelizVaultRowWordKind[] {
+// A vault row's words, in order: where it's kept, Choose Again for a folder Papeliz for Windows no longer
+// remembers, then (where Sync is in the build) Sync, Sync closed or Local, then an End-to-end vault's badge
+// and Remembered. `recentVaultSyncBadgeKind` is undefined where there are no sync badges.
+function listVaultRowWordKinds(
+  recentVault: PapelizStartScreenRecentVault,
+  recentVaultSyncBadgeKind: PapelizRecentVaultSyncBadgeKind | undefined,
+  isRecentVaultChosenAgain: boolean,
+): PapelizVaultRowWordKind[] {
   const vaultRowWordKinds: PapelizVaultRowWordKind[] = [recentVault.papelizRecentVaultKind === 'browser-vault-in-opfs' ? 'browser-storage' : 'folder-storage']
+  if (isRecentVaultChosenAgain) vaultRowWordKinds.push('choose-again')
   if (recentVaultSyncBadgeKind !== undefined) vaultRowWordKinds.push(recentVaultSyncBadgeKind)
   if (isPapelizRecentVaultEndToEnd(recentVault)) {
     vaultRowWordKinds.push('end-to-end-encryption')
@@ -318,6 +329,17 @@ function PapelizWelcomeAction({
   )
 }
 
+// Choose Again, in amber beside Folder Storage: Papeliz for Windows no longer remembers this vault's
+// folder, so its click opens the folder window there, once.
+function PapelizRecentVaultChooseAgainBadge() {
+  return (
+    <PapelizVaultRowWord vaultRowWordKind="choose-again" className={joinPapelizClassNames(papelizVaultRowBadgeClassName, 'bg-papeliz-callout-yellow-ground text-papeliz-callout-yellow-ink')}>
+      <FolderLock className="size-3" aria-hidden="true" />
+      {papelizVaultRowWordTooltips['choose-again'].vaultRowWordTitle}
+    </PapelizVaultRowWord>
+  )
+}
+
 // A recent vault's sync badge after where it's kept: "Sync" (green), "Sync closed" (red, with the
 // closed sign) for a vault that synced with an account that was closed, or "Local" (orange) for a vault
 // that doesn't sync (a copy that won't sync among them).
@@ -421,6 +443,10 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     () => startScreenEyePreview?.previewRememberedVaultFolders ?? [],
   )
   const [recentVaultSearchText, setRecentVaultSearchText] = useState(startScreenEyePreview?.previewRecentVaultSearchText ?? '')
+  // Papeliz for Windows: whether each recent folder still opens with one click, by vault ID (Choose Again).
+  const [recentDesktopVaultFolderStates, setRecentDesktopVaultFolderStates] = useState<ReadonlyMap<string, PapelizDesktopVaultFolderState>>(() => new Map())
+  // Its questions while a folder is picked: a folder inside Papeliz's own folders, or a different folder.
+  const { desktopVaultFolderQuestions, desktopVaultFolderQuestionDialog } = usePapelizDesktopVaultFolderQuestions()
   const [isHiddenVaultListShown, setHiddenVaultListShown] = useState(startScreenEyePreview?.isPreviewHiddenVaultListShown ?? false)
   const [isRecentVaultListReloading, setRecentVaultListReloading] = useState(startScreenEyePreview?.isPreviewRecentVaultListReloading ?? false)
   const [recentVaultDeleteRequest, setRecentVaultDeleteRequest] = useState<PapelizRecentVaultDeleteRequest | null>(() => {
@@ -432,8 +458,14 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     const firstPreviewHiddenRecentVault = previewHiddenRecentVaults[0]
     return firstPreviewHiddenRecentVault === undefined ? null : { recentVaultDeleteScope: 'one-vault', recentVault: firstPreviewHiddenRecentVault }
   })
+  // Come from the vault switcher's menu in the file list (papeliz-vault-switcher.tsx): New Vault's form,
+  // or Unlock for the End-to-end vault picked there. Read once, as the screen appears.
+  const [startScreenArrivalRequest] = useState(() => (startScreenEyePreview === null ? readPapelizStartScreenArrivalRequest() : null))
+  const isArrivalUnlockStartedRef = useRef(false)
   // New Vault's form, shown in the start card in place of Recent Vaults, with the name it suggests.
-  const [newVaultFormRequest, setNewVaultFormRequest] = useState<{ suggestedNewVaultName: string; initialNewVaultPlace?: PapelizNewVaultPlace } | null>(null)
+  const [newVaultFormRequest, setNewVaultFormRequest] = useState<{ suggestedNewVaultName: string; initialNewVaultPlace?: PapelizNewVaultPlace } | null>(() =>
+    startScreenArrivalRequest?.startScreenArrivalKind === 'new-vault-form' ? { suggestedNewVaultName: pickFreePapelizBrowserVaultName('Notes', []) } : null,
+  )
   // Why New Vault's last Create Vault (or Browse…) didn't work, shown in the form under Location.
   const [newVaultCreateFailureMessage, setNewVaultCreateFailureMessage] = useState<string | null>(null)
   // Unlock, shown there instead for an End-to-end vault opened from a row or Open Vault, or locked.
@@ -545,6 +577,16 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   }, [startScreenEyePreview, isBrowserVaultOn])
 
   useEffect(reloadRecentVaults, [reloadRecentVaults])
+  // Each time the list is read: which folders Papeliz for Windows no longer remembers.
+  useEffect(() => {
+    let isFolderStateReadingWanted = true
+    void readPapelizRecentDesktopVaultFolderStates(recentVaults).then((readRecentDesktopVaultFolderStates) => {
+      if (isFolderStateReadingWanted) setRecentDesktopVaultFolderStates(readRecentDesktopVaultFolderStates)
+    })
+    return () => {
+      isFolderStateReadingWanted = false
+    }
+  }, [recentVaults])
   // Another tab made, renamed, hid or deleted a browser vault.
   useEffect(() => subscribeToPapelizBrowserVaultListChanges(reloadRecentVaults), [reloadRecentVaults])
 
@@ -877,6 +919,20 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     newVaultActionButtonRef.current?.focus()
   }
 
+  // The switcher's request, done: New Vault's form already shows; Unlock starts here, once.
+  useEffect(() => {
+    clearPapelizStartScreenArrivalRequest()
+    if (startScreenArrivalRequest?.startScreenArrivalKind !== 'end-to-end-vault-unlock' || isArrivalUnlockStartedRef.current) return
+    isArrivalUnlockStartedRef.current = true
+    void startEndToEndVaultUnlock(
+      startScreenArrivalRequest.papelizLockedEndToEndVault,
+      startScreenArrivalRequest.endToEndVaultUnlockReason,
+      startScreenArrivalRequest.lockedRecentVault,
+    )
+    // Once, as the start screen appears.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // New Vault's Browse…: the folder window picks where the vault's folder is made. Must run from a
   // click. Null when nothing was picked; a folder window that can't open, or a folder the browser won't
   // share, says so as Open Vault does.
@@ -888,7 +944,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     setVaultFolderWindowOpen(true)
     let newVaultParentFolderPickResult: Awaited<ReturnType<typeof pickPapelizNewVaultParentFolder>>
     try {
-      newVaultParentFolderPickResult = await pickPapelizNewVaultParentFolder()
+      newVaultParentFolderPickResult = await pickPapelizNewVaultParentFolder(desktopVaultFolderQuestions)
     } finally {
       setVaultFolderWindowOpen(false)
     }
@@ -1031,7 +1087,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     try {
       let pickedVaultFolderOpenResult: PapelizExistingVaultOpenResult
       try {
-        pickedVaultFolderOpenResult = await pickAndOpenPapelizVaultFolder()
+        pickedVaultFolderOpenResult = await pickAndOpenPapelizVaultFolder(desktopVaultFolderQuestions)
       } finally {
         setVaultFolderWindowOpen(false)
       }
@@ -1047,8 +1103,28 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       return
     }
     if (recentVault.papelizRecentVaultKind === 'browser-vault-in-opfs') askBrowserToKeepStorage()
+    const recentDesktopVaultFolderState = recentDesktopVaultFolderStates.get(recentVault.papelizVaultId)
+    // Papeliz for Windows: a folder inside Papeliz's own folders can never open, so the question shows at
+    // once, and Choose Another Folder opens the folder window as Open Vault does.
+    if (recentDesktopVaultFolderState === 'inside-papeliz-app-folders' && isPapelizRecentDesktopFolderVault(recentVault)) {
+      if (await desktopVaultFolderQuestions.askAboutRefusedAppFolder(recentVault.desktopVaultFolderPath)) await pickAndOpenFolderVault(false)
+      return
+    }
     setIsOpeningVault(true)
     try {
+      // A folder it no longer remembers: Choose Again, its folder window opened there. Closing it says nothing.
+      if (recentDesktopVaultFolderState === 'not-remembered' && isPapelizRecentDesktopFolderVault(recentVault)) {
+        setVaultFolderWindowOpen(true)
+        let chooseAgainResult: Awaited<ReturnType<typeof chooseRecentDesktopVaultFolderAgain>>
+        try {
+          chooseAgainResult = await chooseRecentDesktopVaultFolderAgain(recentVault, desktopVaultFolderQuestions)
+        } finally {
+          setVaultFolderWindowOpen(false)
+        }
+        if (chooseAgainResult !== null) await finishOpeningVault(chooseAgainResult, false)
+        reloadRecentVaults()
+        return
+      }
       await finishOpeningVault(await reopenPapelizRecentVault(recentVault), false)
     } finally {
       setIsOpeningVault(false)
@@ -1620,7 +1696,8 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                             const isSyncDownloadStopped = syncStartScreenDownload?.syncStartScreenDownloadStage === 'stopped'
                             const syncDownloadPercent = syncStartScreenDownload === undefined ? null : readPapelizSyncStartScreenDownloadPercent(syncStartScreenDownload)
                             const recentVaultSyncBadgeKind = recentVaultSyncBadges === null ? undefined : readPapelizRecentVaultSyncBadgeKind(recentVaultSyncBadges, recentVault.papelizVaultId)
-                            const vaultRowWordKinds = listVaultRowWordKinds(recentVault, recentVaultSyncBadgeKind)
+                            const isRecentVaultChosenAgain = recentDesktopVaultFolderStates.get(recentVault.papelizVaultId) === 'not-remembered'
+                            const vaultRowWordKinds = listVaultRowWordKinds(recentVault, recentVaultSyncBadgeKind, isRecentVaultChosenAgain)
                             const vaultRowWordsDescriptionId = `papeliz-recent-vault-row-words-${recentVault.papelizVaultId}`
                             return (
                               <li
@@ -1666,6 +1743,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                                     {syncStartScreenDownload === undefined ? (
                                       <span data-papeliz-vault-row-words className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-papeliz-ink-subtle">
                                         <PapelizRecentVaultPlace recentVault={recentVault} />
+                                        {isRecentVaultChosenAgain && <PapelizRecentVaultChooseAgainBadge />}
                                         {recentVaultSyncBadgeKind !== undefined && <PapelizRecentVaultSyncBadge recentVaultSyncBadgeKind={recentVaultSyncBadgeKind} />}
                                         <PapelizRecentVaultEncryptionBadges recentVault={recentVault} />
                                         {/* On a phone the time sits on its own line here, so the name keeps the width. */}
@@ -1814,6 +1892,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
 
             {/* One confirmation for Delete and for Delete All: the same dialog, asking for the vault's name or,
                 for Delete All, the number of vaults. */}
+            {desktopVaultFolderQuestionDialog}
             {recentVaultDeleteRequest !== null && (
               <PapelizConfirmDialog
                 confirmDialogTitle={

@@ -139,7 +139,8 @@ test('the open browser vault renames from Settings, unless another page has it o
   await expect(vaultTabPanel.getByRole('button', { name: 'Rename' })).toBeDisabled()
   await vaultNameField.fill('Garden Notes')
   await vaultTabPanel.getByRole('button', { name: 'Rename' }).click()
-  await expect(page.getByRole('complementary', { name: 'Files' }).getByRole('heading', { name: 'Garden Notes' })).toBeVisible()
+  // The vault switcher, at the file list's bottom left, carries the vault's name.
+  await expect(page.getByRole('complementary', { name: 'Files' }).getByRole('button', { name: 'Garden Notes', exact: true })).toBeVisible()
   await expect(page.locator('footer')).toContainText('Garden Notes')
   // With a second page on the vault, Rename says why it can't.
   const secondPage = await context.newPage()
