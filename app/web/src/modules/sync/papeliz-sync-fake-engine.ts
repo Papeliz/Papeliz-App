@@ -67,6 +67,8 @@ export type PapelizSyncFakeEngineScenario =
   // subscription, and no vault here links to Sync any more.
   | 'synced-copy-deleted'
   | 'to-settle'
+  // The same with three notes in conflict: "Welcome", "Launch Plan" and "Reading List".
+  | 'to-settle-three'
   // The open vault syncs only when Sync Now is pressed, and has 3 changes waiting for it.
   | 'only-when-pressed'
   // The open vault waits past a hidden limit for a minute and a half, as if the plan's syncs were used
@@ -100,6 +102,7 @@ export const papelizSyncFakeEngineScenarios: readonly PapelizSyncFakeEngineScena
   'subscription-held',
   'synced-copy-deleted',
   'to-settle',
+  'to-settle-three',
   'only-when-pressed',
   'syncing-soon',
   'files-missing',
@@ -141,6 +144,7 @@ const papelizSyncFakeEngineScenariosSyncingEveryOpenVault: ReadonlySet<PapelizSy
   'subscription-ended',
   'subscription-held',
   'to-settle',
+  'to-settle-three',
   'only-when-pressed',
   'syncing-soon',
   'files-missing',
@@ -847,12 +851,15 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     })
   }
 
+  // Every clash the fake has made, so each gets an id of its own even after others are settled.
+  private fakeSyncNoteClashCount = 0
+
   // A note changed on three devices in the same lines, as the conflict screens draw it: the Phone's
   // version 5 minutes ago (the newest), this device's 20 minutes ago and the Work Laptop's an hour ago.
   addFakeSyncNoteClash(papelizVaultId: string, vaultNoteRelativePath: string): PapelizSyncNoteClashSummary {
     const currentTime = this.fakeCurrentTime()
     const syncNoteClash: PapelizSyncNoteClashSummary = {
-      papelizSyncClashId: `pzclash-fake-${this.fakeEngineSnapshot.syncNoteClashesToSettle.length + 1}`,
+      papelizSyncClashId: `pzclash-fake-${++this.fakeSyncNoteClashCount}`,
       papelizVaultId,
       vaultNoteRelativePath,
       otherSyncDeviceName: 'Phone',
@@ -1237,6 +1244,9 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
         setTimeout(() => this.refreshFakeLocalVaultStatuses(), Math.max(0, this.fakeSyncingSoonUntil - this.fakeCurrentTime()) + 50)
       }
       if (this.fakeEngineScenario === 'to-settle' && this.fakeEngineSnapshot.syncNoteClashesToSettle.length === 0) this.addFakeSyncNoteClash(papelizVaultId, 'Welcome.md')
+      if (this.fakeEngineScenario === 'to-settle-three' && this.fakeEngineSnapshot.syncNoteClashesToSettle.length === 0) {
+        for (const clashingNoteRelativePath of ['Welcome.md', 'Launch Plan.md', 'Reading List.md']) this.addFakeSyncNoteClash(papelizVaultId, clashingNoteRelativePath)
+      }
     }
     // A download that stopped (offline, or locked or signed out and unlocked since) goes on when its
     // vault is attached again, as the real engine's does.
@@ -1753,6 +1763,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
           papelizSyncVaultVersionId: vaultHistoryVersion.papelizSyncVaultVersionId,
           syncNoteVersionSavedAt: vaultHistoryVersion.syncVaultVersionSavedAt,
           syncNoteVersionDeviceName: vaultHistoryVersion.syncVaultVersionDeviceName,
+          isSyncNoteVersionFromThisDevice: vaultHistoryVersion.isSyncVaultVersionFromThisDevice,
           syncNoteVersionStoredByteLength: papelizSyncFakeEngineNoteVersionByteLengths[noteVersionIndex] ?? 1024,
           isSyncNoteDeletedInVersion: false,
         },
@@ -1799,6 +1810,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
         papelizSyncVaultVersionId: restoreVaultVersion.papelizSyncVaultVersionId,
         syncNoteVersionSavedAt: restoreVaultVersion.syncVaultVersionSavedAt,
         syncNoteVersionDeviceName: restoreVaultVersion.syncVaultVersionDeviceName,
+        isSyncNoteVersionFromThisDevice: restoreVaultVersion.isSyncVaultVersionFromThisDevice,
         syncNoteVersionStoredByteLength: restoredNoteVersion.syncNoteVersionStoredByteLength,
         isSyncNoteDeletedInVersion: false,
       },

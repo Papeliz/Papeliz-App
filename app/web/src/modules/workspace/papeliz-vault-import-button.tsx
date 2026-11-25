@@ -2,7 +2,6 @@ import { FileArchive, Files, Folder, Import, LayoutTemplate } from 'lucide-react
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ChangeEvent } from 'react'
 import { PapelizImportZipError, papelizImportZipMostTotalByteCount } from '../export-zip/papeliz-import-zip-file-reader'
 import { PapelizPopoverMenu, type PapelizPopoverMenuItem, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
-import { describePapelizFailureMessage } from '../vault/papeliz-failure-code-words'
 import {
   papelizImportedFilesVaultFolderName,
   planPapelizVaultFolderImportFromFiles,
@@ -10,6 +9,16 @@ import {
   type PapelizVaultFolderImportPlan,
 } from '../vault/papeliz-vault-folder-import'
 import { PapelizFileListHeaderSolidButton } from './papeliz-file-list-header-solid-button'
+import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-store'
+import {
+  addPapelizWorkspaceNoticeFailureToIssueLog,
+  describePapelizFilesImportedNotice,
+  describePapelizImportFailedNotice,
+  describePapelizImportStoppedNotice,
+  describePapelizNoFilesToImportNotice,
+  describePapelizTemplateImportedNotice,
+  readPapelizWorkspaceNoticeFailureReason,
+} from './papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 // The template gallery loads only when Import from Template is chosen, as on the start screen.
@@ -27,7 +36,7 @@ const PapelizTemplateGalleryPage = lazy(() =>
 export function PapelizVaultImportButton() {
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
   const importIntoNewVaultFolder = usePapelizWorkspaceStore((workspaceState) => workspaceState.importIntoNewVaultFolder)
-  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   const vaultImportButtonRef = useRef<HTMLButtonElement>(null)
   const pickedFilesInputRef = useRef<HTMLInputElement>(null)
   const pickedFolderInputRef = useRef<HTMLInputElement>(null)
@@ -46,29 +55,34 @@ export function PapelizVaultImportButton() {
   // Plans the import, writes it into its new folder, and says what came in.
   const importIntoNewFolder = async (importSourceName: string, planVaultFolderImport: () => Promise<PapelizVaultFolderImportPlan>) => {
     setVaultImportRunning(true)
+    const importIssueLog = startPapelizWorkspaceIssueLog('backup')
+    importIssueLog.addIssueStep(`Reading “${importSourceName}”`)
     try {
       let vaultFolderImportPlan: PapelizVaultFolderImportPlan
       try {
         vaultFolderImportPlan = await planVaultFolderImport()
       } catch (vaultFolderImportPlanError) {
-        showWorkspaceNotice('error', describePapelizFailureMessage(`Couldn’t import “${importSourceName}”`, vaultFolderImportPlanError))
+        const importFailureReason = readPapelizWorkspaceNoticeFailureReason(vaultFolderImportPlanError)
+        addPapelizWorkspaceNoticeFailureToIssueLog(importIssueLog, 'read', importFailureReason)
+        showWorkspaceIssueNotice(describePapelizImportFailedNotice(importSourceName, importFailureReason), importIssueLog)
         return
       }
       if (vaultFolderImportPlan.importFileCount === 0) {
-        showWorkspaceNotice('info', `“${importSourceName}” has no files Papeliz imports.`)
+        importIssueLog.addIssueStep('Found no notes or attachments', 'warn')
+        showWorkspaceIssueNotice(describePapelizNoFilesToImportNotice(importSourceName), importIssueLog)
         return
       }
+      importIssueLog.addIssueStep(`Importing ${vaultFolderImportPlan.importFileCount.toLocaleString('en-US')} ${vaultFolderImportPlan.importFileCount === 1 ? 'file' : 'files'}`)
+      if (vaultFolderImportPlan.skippedImportFileCount > 0) importIssueLog.addIssueStep(`Left out ${vaultFolderImportPlan.skippedImportFileCount.toLocaleString('en-US')}`)
       const vaultFolderImportResult = await importIntoNewVaultFolder(vaultFolderImportPlan)
       if (vaultFolderImportResult.vaultFolderImportOutcome === 'failed') {
-        showWorkspaceNotice('error', vaultFolderImportResult.vaultFolderImportFailureMessage)
+        importIssueLog.addIssueStep('The import stopped', 'error')
+        showWorkspaceIssueNotice(describePapelizImportStoppedNotice(vaultFolderImportResult.vaultFolderImportFailureMessage), importIssueLog)
         return
       }
       const { importedFileCount, importedVaultFolderRelativePath } = vaultFolderImportResult
-      const leftOutSentence =
-        vaultFolderImportPlan.skippedImportFileCount === 0
-          ? ''
-          : ` ${vaultFolderImportPlan.skippedImportFileCount} left out: Git’s folder, system leftovers, or another vault’s own Papeliz folders.`
-      showWorkspaceNotice('info', `Imported ${importedFileCount === 1 ? '1 file' : `${importedFileCount.toLocaleString('en-US')} files`} into “${importedVaultFolderRelativePath}”.${leftOutSentence}`)
+      importIssueLog.addIssueStep(`Imported ${importedFileCount.toLocaleString('en-US')} ${importedFileCount === 1 ? 'file' : 'files'} into “${importedVaultFolderRelativePath}”`)
+      showWorkspaceIssueNotice(describePapelizFilesImportedNotice(importedFileCount, importedVaultFolderRelativePath, vaultFolderImportPlan.skippedImportFileCount), importIssueLog)
     } finally {
       setVaultImportRunning(false)
     }
@@ -183,7 +197,7 @@ function PapelizVaultTemplateImportDialog({ importingVaultDisplayName, onTemplat
   const templateImportDialogHeadingId = useId()
   const importIntoNewVaultFolder = usePapelizWorkspaceStore((workspaceState) => workspaceState.importIntoNewVaultFolder)
   const openVaultNote = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVaultNote)
-  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
 
   useEffect(() => {
     const templateImportDialogElement = templateImportDialogRef.current
@@ -216,7 +230,9 @@ function PapelizVaultTemplateImportDialog({ importingVaultDisplayName, onTemplat
             importIntoNewVaultFolder,
             onTemplateImportedIntoVault: (importedVaultFolderRelativePath, templateFirstNotePath) => {
               onTemplateImportDialogClose()
-              showWorkspaceNotice('info', `Imported the template into “${importedVaultFolderRelativePath}”.`)
+              const templateImportIssueLog = startPapelizWorkspaceIssueLog('backup')
+              templateImportIssueLog.addIssueStep(`Imported the template into “${importedVaultFolderRelativePath}”`)
+              showWorkspaceIssueNotice(describePapelizTemplateImportedNotice(importedVaultFolderRelativePath), templateImportIssueLog)
               if (templateFirstNotePath !== null) void openVaultNote(templateFirstNotePath)
             },
           }}

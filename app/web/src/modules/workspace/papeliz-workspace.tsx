@@ -13,14 +13,16 @@ import { createPapelizNoteEditorSessionCache } from '../note-editor/papeliz-note
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { usePapelizMediaQuery } from '../ui/papeliz-media-query'
 import { PapelizPanelResizeHandle } from '../ui/papeliz-panel-resize-handle'
-import { getVaultNoteTitle } from '../vault/papeliz-vault-relative-paths'
+import { getVaultEntryName, getVaultNoteTitle } from '../vault/papeliz-vault-relative-paths'
 import { PapelizBrowserVaultChangesSinceBackupLine } from './papeliz-browser-vault-backup-status'
 import { PapelizFileExplorer } from './papeliz-file-explorer'
 import { PapelizFileListThisNoteSection } from './papeliz-file-list-this-note-section'
 import { usePapelizFileListThisNoteStore } from './papeliz-file-list-this-note-store'
 import { isPapelizKeyBindingPressed, usePapelizKeyBindingsStore } from './papeliz-key-bindings-store'
 import { PapelizNoteArea } from './papeliz-note-area'
-import { describePapelizNoteSaveFailureMessage } from './papeliz-note-save-failure-words'
+import { describePapelizNoteSaveFailure } from './papeliz-note-save-failure-words'
+import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-store'
+import { addPapelizWorkspaceNoticeFailureToIssueLog, describePapelizNoteSaveFailedNotice, readPapelizWorkspaceNoticeFailureReason } from './papeliz-workspace-notice-catalogue'
 import { PapelizNoteTabsBar } from './papeliz-note-tabs-bar'
 import { PapelizSlidingSidePanel } from './papeliz-sliding-side-panel'
 import { PapelizStatusBar } from './papeliz-status-bar'
@@ -144,7 +146,17 @@ export function PapelizWorkspace() {
         const noteSaveErrorCode = loadedVaultNote.noteSaveErrorMessage
         if (noteSaveErrorCodesShownByRelativePath.has(vaultNoteRelativePath) && noteSaveErrorCodesShownByRelativePath.get(vaultNoteRelativePath) === noteSaveErrorCode) continue
         noteSaveErrorCodesShownByRelativePath.set(vaultNoteRelativePath, noteSaveErrorCode)
-        workspaceState.showWorkspaceNotice('error', describePapelizNoteSaveFailureMessage(getVaultNoteTitle(vaultNoteRelativePath), noteSaveErrorCode), {
+        const noteSaveIssueLog = startPapelizWorkspaceIssueLog('notes')
+        const noteSaveFailureReason = {
+          ...readPapelizWorkspaceNoticeFailureReason(noteSaveErrorCode ?? 'Unknown Error'),
+          noticeFailureSentence: describePapelizNoteSaveFailure(noteSaveErrorCode).noteSaveFailureAdvice,
+        }
+        noteSaveIssueLog.addIssueStep(`Saving “${getVaultNoteTitle(vaultNoteRelativePath)}”`)
+        noteSaveIssueLog.addIssueStep(`Writing “${getVaultEntryName(vaultNoteRelativePath)}”`)
+        noteSaveIssueLog.addIssueDetail(vaultNoteRelativePath, 'files')
+        addPapelizWorkspaceNoticeFailureToIssueLog(noteSaveIssueLog, 'write', noteSaveFailureReason)
+        noteSaveIssueLog.addIssueStep('Kept your changes in the editor')
+        workspaceState.showWorkspaceIssueNotice(describePapelizNoteSaveFailedNotice(getVaultEntryName(vaultNoteRelativePath), noteSaveFailureReason), noteSaveIssueLog, {
           workspaceNoticeActionLabel: 'Try Again',
           onWorkspaceNoticeAction: () => void usePapelizWorkspaceStore.getState().saveVaultNoteNow(vaultNoteRelativePath),
         })

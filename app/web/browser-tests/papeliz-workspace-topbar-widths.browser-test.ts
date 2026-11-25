@@ -3,10 +3,10 @@ import { expect, test, type Page } from '@playwright/test'
 // The workspace's top bar at the widths a window, a tablet and a phone give it, on the web (`msedge`) and as
 // Papeliz for Windows builds it (`msedge-desktop`, with Windows' three buttons at the bar's right edge): no two of
 // its items overlap or leave the bar, the word Papeliz shows at every width, and the page never scrolls sideways.
-// The bar gives way in its order (the vault's name, the switch's labels, the switch's place in the centre, Export
-// and Settings into More, then the Assistant into More), each part going at one width and staying gone below it.
-// The Assistant, Export and the gear stay their own buttons while they fit; More, drawn as the phone app's square
-// menu, shows only when it stands for two of them or more.
+// The bar gives way in its order (the vault's name, the switch's labels, the switch's place in the centre, Export,
+// Notifications and Settings into More, then the Assistant into More), each part going at one width and staying gone
+// below it. The Assistant, Export, the bell and the gear stay their own buttons while they fit; More, drawn as the phone
+// app's square menu, shows only when it stands for two of them or more.
 
 interface PapelizTopbarItemBox {
   topbarItemName: string
@@ -200,7 +200,7 @@ test('from 680 down to 600 px, one pixel at a time, each part of the bar goes on
   }
 })
 
-test('More holds Export and Settings, then the Assistant too, each opening from More', async ({ page }, testInfo) => {
+test('More holds Export, Notifications and Settings, then the Assistant too, each opening from More', async ({ page }, testInfo) => {
   // Papeliz for Windows' window goes no narrower than 400 px.
   const narrowestTopbarWindowWidth = testInfo.project.name === 'msedge-desktop' ? 400 : 260
   await openSampleVaultWithPanelsAway(page)
@@ -216,19 +216,26 @@ test('More holds Export and Settings, then the Assistant too, each opening from 
     throw new Error('The bar never read as wanted')
   }
 
-  // Export and Settings folded in, the Assistant still its own button: Export…, then Settings, each panel
-  // hanging from More.
+  // Export, the bell and Settings folded in, the Assistant still its own button: Export…, Notifications, then Settings,
+  // each panel hanging from More.
   await narrowTopbarUntil((topbarReading) => topbarReading.isMoreShown && topbarReading.isAssistantShown)
   await expect(moreButton.locator('svg.lucide-square-menu')).toBeVisible()
   const moreButtonBox = (await moreButton.boundingBox())!
   await moreButton.click()
-  await expect(moreMenu.getByRole('menuitem')).toHaveText(['Export…', 'Settings'])
+  await expect(moreMenu.getByRole('menuitem')).toHaveText(['Export…', 'Notifications', 'Settings'])
   await moreMenu.getByRole('menuitem', { name: 'Export…' }).click()
   const exportPanel = page.getByRole('dialog', { name: 'Export' })
   await expect(exportPanel).toBeVisible()
   expect((await exportPanel.boundingBox())!.y).toBeGreaterThanOrEqual(moreButtonBox.y + moreButtonBox.height)
   await page.keyboard.press('Escape')
   await expect(exportPanel).toHaveCount(0)
+  await moreButton.click()
+  await moreMenu.getByRole('menuitem', { name: 'Notifications' }).click()
+  const notificationsPanel = page.getByRole('dialog', { name: 'Notifications' })
+  await expect(notificationsPanel).toBeVisible()
+  expect((await notificationsPanel.boundingBox())!.y).toBeGreaterThanOrEqual(moreButtonBox.y + moreButtonBox.height)
+  await page.keyboard.press('Escape')
+  await expect(notificationsPanel).toHaveCount(0)
   await moreButton.click()
   await moreMenu.getByRole('menuitem', { name: 'Settings' }).click()
   const settingsPanel = page.getByRole('dialog', { name: 'Settings' })
@@ -243,7 +250,7 @@ test('More holds Export and Settings, then the Assistant too, each opening from 
   // The Assistant folded in too: More alone on the right, and its first item opens the Assistant.
   await narrowTopbarUntil((topbarReading) => !topbarReading.isAssistantShown)
   await moreButton.click()
-  await expect(moreMenu.getByRole('menuitem')).toHaveText(['AI Assistant', 'Export…', 'Settings'])
+  await expect(moreMenu.getByRole('menuitem')).toHaveText(['AI Assistant', 'Export…', 'Notifications', 'Settings'])
   await moreMenu.getByRole('menuitem', { name: 'AI Assistant' }).click()
   await expect(page.locator('header [data-papeliz-topbar-folded-buttons] button[aria-label="AI Assistant"]')).toHaveAttribute('aria-pressed', 'true')
 })

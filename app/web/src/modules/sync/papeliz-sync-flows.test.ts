@@ -20,11 +20,12 @@ import {
   dismissPapelizSyncSignInFailure,
   followPapelizSyncSnapshotInFlows,
   putOffPapelizSyncMissingFiles,
-  putOffPapelizSyncNoteClash,
+  openPapelizSyncNoteConflictFlow,
   readPapelizSyncSetUpDialogRequestAfterSubscribing,
   resetPapelizSyncFlowsForTests,
   showPapelizSyncMissingFiles,
-  showPapelizSyncNoteClash,
+  showPapelizSyncNoteConflictFlowStep,
+  closePapelizSyncNoteConflictFlow,
   startPapelizSyncSignInFromClick,
   startPapelizSyncSignInFromClickBeforeEngineLoads,
   usePapelizSyncFlowStore,
@@ -400,26 +401,23 @@ describe('the fake engine, as Turn on Sync and the Sync page drive it', () => {
 })
 
 describe('clashes', () => {
-  it('put off with Later until Settle on the Sync page', () => {
-    showPapelizSyncNoteClash('pzclash-1')
-    expect(usePapelizSyncFlowStore.getState().shownSyncNoteClashId).toBe('pzclash-1')
-    putOffPapelizSyncNoteClash('pzclash-1')
-    expect(usePapelizSyncFlowStore.getState()).toMatchObject({ shownSyncNoteClashId: null, laterSyncNoteClashIds: ['pzclash-1'] })
-    showPapelizSyncNoteClash('pzclash-1')
-    expect(usePapelizSyncFlowStore.getState()).toMatchObject({ shownSyncNoteClashId: 'pzclash-1', laterSyncNoteClashIds: [] })
+  it('open the conflict flow on its list, move between its screens, and close', () => {
+    openPapelizSyncNoteConflictFlow('vault-a', ['pzclash-1', 'pzclash-2'])
+    expect(usePapelizSyncFlowStore.getState().syncNoteConflictFlow).toMatchObject({ conflictFlowStep: { conflictFlowStepKind: 'list' }, resolvedSyncNoteConflicts: [] })
+    showPapelizSyncNoteConflictFlowStep({ conflictFlowStepKind: 'note', papelizSyncClashId: 'pzclash-2' })
+    expect(usePapelizSyncFlowStore.getState().syncNoteConflictFlow?.conflictFlowStep).toEqual({ conflictFlowStepKind: 'note', papelizSyncClashId: 'pzclash-2' })
+    closePapelizSyncNoteConflictFlow()
+    expect(usePapelizSyncFlowStore.getState().syncNoteConflictFlow).toBeNull()
   })
 
-  it('close once the engine has settled them', () => {
+  it('count notes that go into conflict while the flow is open', () => {
     const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'on' })
-    const syncNoteClash = papelizSyncFakeEngine.addFakeSyncNoteClash('vault-a', 'Plan.md')
-    showPapelizSyncNoteClash(syncNoteClash.papelizSyncClashId)
+    const planClash = papelizSyncFakeEngine.addFakeSyncNoteClash('vault-a', 'Plan.md')
+    openPapelizSyncNoteConflictFlow('vault-a', [planClash.papelizSyncClashId])
+    const ideasClash = papelizSyncFakeEngine.addFakeSyncNoteClash('vault-a', 'Ideas.md')
+    papelizSyncFakeEngine.addFakeSyncNoteClash('vault-b', 'Elsewhere.md')
     followPapelizSyncSnapshotInFlows(papelizSyncFakeEngine.getSyncEngineSnapshot())
-    expect(usePapelizSyncFlowStore.getState().shownSyncNoteClashId).toBe(syncNoteClash.papelizSyncClashId)
-    void papelizSyncFakeEngine.settleSyncNoteClash(syncNoteClash.papelizSyncClashId, 'settled')
-    return settleFakeCalls().then(() => {
-      followPapelizSyncSnapshotInFlows(papelizSyncFakeEngine.getSyncEngineSnapshot())
-      expect(usePapelizSyncFlowStore.getState().shownSyncNoteClashId).toBeNull()
-    })
+    expect(usePapelizSyncFlowStore.getState().syncNoteConflictFlow?.conflictFlowSyncClashIds).toEqual([planClash.papelizSyncClashId, ideasClash.papelizSyncClashId])
   })
 
   it('merge by themselves when the devices changed different lines', () => {

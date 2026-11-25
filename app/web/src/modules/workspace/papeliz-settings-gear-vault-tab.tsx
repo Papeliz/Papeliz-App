@@ -25,6 +25,8 @@ import {
   papelizVaultEncryptionKindDisplayNames,
   papelizVaultEncryptionKindLines,
 } from './papeliz-vault-encryption-screen-words'
+import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-store'
+import { describePapelizVaultRenamedNotice } from './papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 // Settings › Vault: the open vault's name, then its Encryption. A browser vault renames here, unless
@@ -118,7 +120,7 @@ function PapelizSettingsGearVaultRenameRow({
 // title and Recent Vaults show it at once.
 function PapelizSettingsGearFolderVaultRename({ openVaultDisplayName }: { openVaultDisplayName: string }) {
   const setOpenVaultDisplayName = usePapelizWorkspaceStore((workspaceState) => workspaceState.setOpenVaultDisplayName)
-  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   const [typedFolderVaultName, setTypedFolderVaultName] = useState(openVaultDisplayName)
   const [isFolderVaultRenameRunning, setFolderVaultRenameRunning] = useState(false)
   const [folderVaultRenameFailureMessage, setFolderVaultRenameFailureMessage] = useState<string | null>(null)
@@ -133,10 +135,13 @@ function PapelizSettingsGearFolderVaultRename({ openVaultDisplayName }: { openVa
     setFolderVaultRenameRunning(true)
     setFolderVaultRenameFailureMessage(null)
     try {
+      const vaultRenameIssueLog = startPapelizWorkspaceIssueLog('vaults')
+      vaultRenameIssueLog.addIssueStep(`Asked to rename “${openVaultDisplayName}” to “${typedFolderVaultName.trim()}”`)
       const renamedFolderVaultName = await renameOpenPapelizFolderVault(renamedOpenVault, typedFolderVaultName)
+      vaultRenameIssueLog.addIssueStep(`Saved the vault’s name as “${renamedFolderVaultName}”`)
       setOpenVaultDisplayName(renamedFolderVaultName)
       setTypedFolderVaultName(renamedFolderVaultName)
-      showWorkspaceNotice('info', `Renamed to “${renamedFolderVaultName}”.`)
+      showWorkspaceIssueNotice(describePapelizVaultRenamedNotice(openVaultDisplayName, renamedFolderVaultName), vaultRenameIssueLog)
     } catch (folderVaultRenameError) {
       setFolderVaultRenameFailureMessage(
         describePapelizFailureMessage(`Couldn’t rename “${openVaultDisplayName}”`, folderVaultRenameError, { failedEntryName: typedFolderVaultName, failedEntryKind: 'vault' }),
@@ -164,7 +169,7 @@ function PapelizSettingsGearFolderVaultRename({ openVaultDisplayName }: { openVa
 
 function PapelizSettingsGearBrowserVaultRename({ papelizVaultId, openVaultDisplayName }: { papelizVaultId: string; openVaultDisplayName: string }) {
   const setOpenVaultDisplayName = usePapelizWorkspaceStore((workspaceState) => workspaceState.setOpenVaultDisplayName)
-  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   const [typedBrowserVaultName, setTypedBrowserVaultName] = useState(openVaultDisplayName)
   const [otherBrowserVaultRecords, setOtherBrowserVaultRecords] = useState<readonly PapelizBrowserVaultRecord[]>([])
   const [isBrowserVaultRenameRunning, setBrowserVaultRenameRunning] = useState(false)
@@ -192,11 +197,14 @@ function PapelizSettingsGearBrowserVaultRename({ papelizVaultId, openVaultDispla
     setBrowserVaultRenameRunning(true)
     setBrowserVaultRenameFailureMessage(null)
     try {
+      const vaultRenameIssueLog = startPapelizWorkspaceIssueLog('vaults')
+      vaultRenameIssueLog.addIssueStep(`Asked to rename “${openVaultDisplayName}” to “${typedBrowserVaultName.trim()}”`)
       const renamedBrowserVaultRecord = await renameOpenPapelizBrowserVault(papelizVaultId, typedBrowserVaultName)
+      vaultRenameIssueLog.addIssueStep(`Renamed it to “${renamedBrowserVaultRecord.papelizVaultDisplayName}” in this browser`)
       setOpenVaultDisplayName(renamedBrowserVaultRecord.papelizVaultDisplayName)
       setTypedBrowserVaultName(renamedBrowserVaultRecord.papelizVaultDisplayName)
       void usePapelizBrowserVaultBackupReminderStore.getState().refreshOpenBrowserVaultRecord(papelizVaultId)
-      showWorkspaceNotice('info', `Renamed to “${renamedBrowserVaultRecord.papelizVaultDisplayName}”.`)
+      showWorkspaceIssueNotice(describePapelizVaultRenamedNotice(openVaultDisplayName, renamedBrowserVaultRecord.papelizVaultDisplayName), vaultRenameIssueLog)
     } catch (browserVaultRenameError) {
       setBrowserVaultRenameFailureMessage(
         describePapelizFailureMessage(`Couldn’t rename “${openVaultDisplayName}”`, browserVaultRenameError, { failedEntryName: typedBrowserVaultName, failedEntryKind: 'vault' }),

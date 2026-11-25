@@ -67,7 +67,10 @@ test('Import from Zip brings a zip into a new folder named after it, and the vau
   await chooseImportMenuItem(page, 'Import from Zip')
   await (await zipFileChooserShown).setFiles({ name: 'Field Notes.zip', mimeType: 'application/zip', buffer: Buffer.from(await fieldNotesZipBlob.arrayBuffer()) })
 
-  await expect(page.getByText('Imported 2 files into “Field Notes”. 1 left out', { exact: false })).toBeVisible()
+  // The folder's name in its highlight, its quotes dropped.
+  const importNotice = page.locator('.papeliz-workspace-notice-card').filter({ hasText: 'Imported 2 files into Field Notes, but 1 was skipped.' })
+  await expect(importNotice).toBeVisible()
+  await expect(importNotice.locator('.papeliz-name-highlight')).toHaveText('Field Notes')
   const notesList = page.getByRole('navigation', { name: 'Notes' })
   await expect(notesList.getByText('Field Notes', { exact: true })).toBeVisible()
   await expect(notesList.getByText('Start', { exact: true })).toBeVisible()

@@ -4,7 +4,7 @@ import { PapelizFolderOnDiskVaultAdapter } from '../vault/papeliz-folder-on-disk
 import { PapelizInMemoryVaultAdapter } from '../vault/papeliz-in-memory-vault-adapter'
 import type { PapelizOpenVault } from '../vault/papeliz-open-vault'
 import type { PapelizRecentVault } from '../vault/papeliz-recent-vaults'
-import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
+import { selectNewestWorkspaceNotice, usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import { usePapelizSyncEngineStore } from './papeliz-sync-engine-store'
 import { createPapelizSyncFakeEngine, papelizSyncFakeEngineVaultPassphrase, type PapelizSyncFakeEngine } from './papeliz-sync-fake-engine'
 import { listPapelizSyncFetchedCopies, listPapelizSyncVaultIdsCopiedHere, rememberPapelizSyncFetchedCopy } from './papeliz-sync-fetched-copies'
@@ -61,7 +61,7 @@ function readStartScreenDownload(papelizVaultId: string) {
 
 beforeEach(() => {
   resetPapelizSyncStartScreenDownloadsForTests()
-  usePapelizWorkspaceStore.setState({ workspaceNotice: null })
+  usePapelizWorkspaceStore.setState({ workspaceNotices: [] })
 })
 
 afterEach(() => {
@@ -85,8 +85,8 @@ describe('a download from the start screen', () => {
     expect(downloadedVaultFolderContents['Reading list.md']).toContain('# Reading list')
     expect(downloadedVaultFolderContents['Sources/Interviews.md']).toContain('# Interviews')
     expect(papelizSyncFakeEngine.fakeEngineCallNames).not.toContain('turnSyncOffForVault')
-    const workspaceNotice = usePapelizWorkspaceStore.getState().workspaceNotice
-    expect(workspaceNotice?.workspaceNoticeMessage).toBe('“Research notes” is on this device.')
+    const workspaceNotice = selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())
+    expect(workspaceNotice?.workspaceNoticeMessage).toBe('Downloaded “Research notes” to this device.')
     expect(workspaceNotice?.workspaceNoticeAction?.workspaceNoticeActionLabel).toBe('Open')
     // The account now lists it as on this device, so the Synced Vaults page won't offer it again.
     const accountVaultsOutcome = await papelizSyncFakeEngine.listSyncedVaultsOnAccount()
@@ -104,9 +104,9 @@ describe('a download from the start screen', () => {
       papelizSyncVaultId: researchNotesSyncVaultId,
       isSyncDownloadCopyOnly: true,
     })
-    await vi.waitFor(() => expect(usePapelizWorkspaceStore.getState().workspaceNotice).not.toBeNull())
+    await vi.waitFor(() => expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())).not.toBeNull())
     expect(papelizSyncFakeEngine.fakeEngineCallNames).toContain('turnSyncOffForVault')
-    expect(usePapelizWorkspaceStore.getState().workspaceNotice?.workspaceNoticeMessage).toBe('“Research notes” is on this device, as a copy that won’t sync.')
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeMessage).toBe('Downloaded “Research notes” to this device, as a copy that won’t sync.')
   })
 
   it('stops where the connection dropped, and picks up from there on Try again', async () => {
@@ -138,7 +138,7 @@ describe('a download from the start screen', () => {
     await vi.advanceTimersByTimeAsync(400 * 6)
     expect(readStartScreenDownload('stopped-vault')).toBeUndefined()
     expect(Object.keys(await readPapelizFakeVaultFolder(fakeVaultRootHandle))).toContain('Sources/Interviews.md')
-    expect(usePapelizWorkspaceStore.getState().workspaceNotice?.workspaceNoticeMessage).toBe('“Research notes” is on this device.')
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeMessage).toBe('Downloaded “Research notes” to this device.')
   })
 
   it('says where to unlock a download that stops locked', async () => {
@@ -276,7 +276,7 @@ describe('a download that closing the tab left unfinished', () => {
     await vi.waitFor(() => expect(readStartScreenDownload('closed-tab-vault')).toBeUndefined())
     expect(Object.keys(await readPapelizFakeVaultFolder(fakeVaultRootHandle))).toContain('Sources/Interviews.md')
     expect(nextPageFakeEngine.fakeEngineCallNames).toContain('turnSyncOffForVault')
-    expect(usePapelizWorkspaceStore.getState().workspaceNotice?.workspaceNoticeMessage).toBe('“Research notes” is on this device, as a copy that won’t sync.')
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeMessage).toBe('Downloaded “Research notes” to this device, as a copy that won’t sync.')
     // Not linked, yet not offered again: the Synced Vaults page calls it a copy on this device.
     expect(nextPageFakeEngine.getSyncEngineSnapshot().syncLinkedLocalVaults).toEqual([])
     expect(listPapelizSyncVaultIdsCopiedHere(new Set(['closed-tab-vault']))).toEqual(new Set([researchNotesSyncVaultId]))
@@ -295,7 +295,7 @@ describe('a download that closing the tab left unfinished', () => {
     await vi.advanceTimersByTimeAsync(400 * 9)
     await vi.waitFor(() => expect(readStartScreenDownload('closed-tab-vault')).toBeUndefined())
     expect(nextPageFakeEngine.fakeEngineCallNames).not.toContain('turnSyncOffForVault')
-    expect(usePapelizWorkspaceStore.getState().workspaceNotice?.workspaceNoticeMessage).toBe('“Research notes” is on this device.')
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeMessage).toBe('Downloaded “Research notes” to this device.')
   })
 
   it('leaves alone a vault that is open in the workspace, or gone from Recent Vaults', async () => {

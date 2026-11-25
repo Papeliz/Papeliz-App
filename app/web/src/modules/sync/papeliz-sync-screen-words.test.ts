@@ -13,6 +13,7 @@ import {
   describePapelizSyncFileCount,
   describePapelizSyncMissingFilesNotice,
   describePapelizSyncNoteConflictsNotice,
+  describePapelizSyncNoteConflictsNoticeTitle,
   describePapelizSyncNoteOldVersionDeleteConfirm,
   describePapelizSyncNoteOldVersionDeletion,
   describePapelizSyncNoteVersionDetail,
@@ -349,13 +350,13 @@ describe('the status bar', () => {
     expect(describeStatus({ syncStatusKind: 'offline', syncWaitingFileCount: 2 }).syncStatusWord).toBe('Offline · 2 waiting')
     expect(describeStatus({ syncStatusKind: 'offline', syncWaitingFileCount: 0 }).syncStatusWord).toBe('Offline')
     expect(describeStatus({ syncStatusKind: 'to-settle', syncClashToSettleCount: 1 })).toMatchObject({
-      syncStatusWord: 'Sync: 1 to resolve',
-      syncStatusTitle: '1 note has changes from more than one device that overlap. Open Sync to resolve it.',
+      syncStatusWord: 'Sync: 1 to Review',
+      syncStatusTitle: '1 note has changes to the same lines on different devices. Open Sync to review it.',
       isSyncStatusAttention: true,
     })
     expect(describeStatus({ syncStatusKind: 'to-settle', syncClashToSettleCount: 3 })).toMatchObject({
-      syncStatusWord: 'Sync: 3 to resolve',
-      syncStatusTitle: '3 notes have changes from more than one device that overlap. Open Sync to resolve them.',
+      syncStatusWord: 'Sync: 3 to Review',
+      syncStatusTitle: '3 notes have changes to the same lines on different devices. Open Sync to review them.',
     })
     expect(describeStatus({ syncStatusKind: 'paused-on-this-device', syncWaitingFileCount: 4 })).toMatchObject({
       syncStatusWord: 'Sync Paused',
@@ -492,11 +493,12 @@ describe('a closed (banned) account', () => {
 })
 
 describe('the note conflicts notice', () => {
-  it('says how many notes overlap, as a title, a count and Review', () => {
-    expect(papelizSyncNoteConflictsNoticeWords.noteConflictsNoticeTitle).toBe('Note Conflicts Detected')
+  it('says how many notes changed in the same lines, as a title, a count and Review', () => {
+    expect(describePapelizSyncNoteConflictsNoticeTitle(1)).toBe('Conflict Found')
+    expect(describePapelizSyncNoteConflictsNoticeTitle(3)).toBe('Conflicts Found')
     expect(papelizSyncNoteConflictsNoticeWords.reviewButtonLabel).toBe('Review')
-    expect(describePapelizSyncNoteConflictsNotice(1)).toBe('1 note has changes from more than one device that overlap. Review it to choose which version to keep.')
-    expect(describePapelizSyncNoteConflictsNotice(3)).toBe('3 notes have changes from more than one device that overlap. Review them to choose which version to keep.')
+    expect(describePapelizSyncNoteConflictsNotice(1)).toBe('1 note has changes to the same lines on different devices, so you need to review it and choose which version to keep.')
+    expect(describePapelizSyncNoteConflictsNotice(3)).toBe('3 notes have changes to the same lines on different devices, so you need to review them and choose which version to keep.')
     expect(describePapelizSyncNoteConflictsNotice(1200)).toMatch(/^1,200 notes have /)
   })
 })
@@ -662,14 +664,15 @@ describe('Vault version history', () => {
 
 describe('A note’s old versions', () => {
   it('titles its window Version History, as the vault’s, with Current on the newest version', () => {
-    expect(titlePapelizSyncNoteOldVersionsDialog('Untitled')).toBe('Version History of “Untitled”')
+    expect(titlePapelizSyncNoteOldVersionsDialog()).toBe('Version History')
     expect(papelizSyncNoteOldVersionsWords.currentVersionBadge).toBe('Current')
   })
 
   it('says where each version came from and its size', () => {
-    expect(describePapelizSyncNoteVersionDetail('Phone', false, 2048)).toBe('On Phone · 2 KB')
-    expect(describePapelizSyncNoteVersionDetail(null, false, 1024)).toBe('On a device · 1 KB')
-    expect(describePapelizSyncNoteVersionDetail('Phone', true, 0)).toBe('Deleted · 0 B')
+    expect(describePapelizSyncNoteVersionDetail('Phone', false, false, 2048)).toBe('On Phone · 2 KB')
+    expect(describePapelizSyncNoteVersionDetail('Home Laptop', true, false, 2048)).toBe('On This Device · 2 KB')
+    expect(describePapelizSyncNoteVersionDetail(null, false, false, 1024)).toBe('On a device · 1 KB')
+    expect(describePapelizSyncNoteVersionDetail('Phone', false, true, 0)).toBe('Deleted · 0 B')
   })
 
   it('confirms deleting one version or all of them, keeping the newest', () => {

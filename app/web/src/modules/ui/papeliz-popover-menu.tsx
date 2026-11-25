@@ -125,8 +125,9 @@ export function PapelizPopoverMenuItemButton({ menuItem, setMenuItemButtonElemen
       )}
     >
       {menuItem.MenuItemIcon !== undefined && <menuItem.MenuItemIcon className="size-4 flex-none opacity-80" aria-hidden="true" />}
+      {/* A label keeps to one row: the menu grows to fit it, then keeps inside the window. */}
       {menuItem.menuItemDetailText === undefined ? (
-        menuItem.menuItemLabel
+        <span className="whitespace-nowrap">{menuItem.menuItemLabel}</span>
       ) : (
         <span className="flex min-w-0 flex-col leading-tight">
           <span className="truncate">{menuItem.menuItemLabel}</span>
@@ -221,7 +222,7 @@ export function PapelizPopoverMenu({ menuLabel, menuPosition, menuItems, onMenuC
       onKeyDown={moveMenuFocus}
       // The browser's own menu never opens over this one.
       onContextMenu={(contextMenuEvent) => contextMenuEvent.preventDefault()}
-      className="papeliz-pop-enter fixed z-50 max-h-[calc(100dvh-16px)] min-w-48 overflow-y-auto rounded-2xl border border-papeliz-line bg-papeliz-surface p-1 shadow-papeliz-pop"
+      className="papeliz-pop-enter fixed z-50 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] min-w-48 overflow-y-auto rounded-2xl border border-papeliz-line bg-papeliz-surface p-1 shadow-papeliz-pop"
       style={{ left: clampedMenuPosition.menuAnchorLeft, top: clampedMenuPosition.menuAnchorTop }}
     >
       {menuItems.map((menuItem, menuItemIndex) => (

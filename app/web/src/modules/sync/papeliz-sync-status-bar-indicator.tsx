@@ -1,6 +1,17 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
-import { getVaultEntryName } from '../vault/papeliz-vault-relative-paths'
+import { getVaultEntryName, isVaultNoteFileName } from '../vault/papeliz-vault-relative-paths'
+import { startPapelizWorkspaceIssueLog, type PapelizWorkspaceIssueLogRecorder } from '../workspace/papeliz-workspace-issue-log-store'
+import {
+  addPapelizWorkspaceNoticeFailureToIssueLog,
+  describePapelizSyncBothVersionsKeptNotice,
+  describePapelizSyncEditKeptOverDeleteNotice,
+  describePapelizSyncFileTooLargeNotice,
+  describePapelizSyncMovedToTrashElsewhereNotice,
+  describePapelizSyncTurnOnFailedNotice,
+  readPapelizSyncNoticeFailureReason,
+  type PapelizWorkspaceNoticeContent,
+} from '../workspace/papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import { usePapelizSyncClockTime } from './papeliz-sync-clock'
 import { isPapelizSyncUsedOnThisDevice, readPapelizSyncDevFakeEngineScenarioText, usePapelizSyncEngineSnapshot, usePapelizSyncEngineStore } from './papeliz-sync-engine-store'
@@ -8,6 +19,7 @@ import type { PapelizSyncEngineEvent } from './papeliz-sync-engine-contract'
 import { showPapelizSyncMissingFiles } from './papeliz-sync-flow-store'
 import { createPapelizSyncLocalVaultFiles } from './papeliz-sync-local-vault-files'
 import { turnPapelizSyncOnForNewVaultWhenWaiting } from './papeliz-sync-new-vault-turn-on'
+import { followPapelizSyncNoteConflictsWaitingOnYou } from './papeliz-sync-note-conflicts-waiting-item'
 import { canPapelizSyncCarryVaultAdapter } from './papeliz-sync-vault-on-disk-encryption'
 import { describePapelizSyncActionFailureNow, describePapelizSyncStatusForStatusBar } from './papeliz-sync-screen-words'
 import { requestPapelizSettingsGearSyncPage } from './papeliz-sync-settings-gear-request-store'
@@ -83,18 +95,44 @@ export function PapelizSyncStatusBarIndicator({ papelizVaultId }: { papelizVault
   )
 }
 
-function describeSyncEngineEventForNotice(syncEngineEvent: PapelizSyncEngineEvent): string | null {
+// A note or another file, as the notice names it.
+function readSyncEventNoticeEntryKind(vaultFileRelativePath: string): 'note' | 'file' {
+  return isVaultNoteFileName(getVaultEntryName(vaultFileRelativePath)) ? 'note' : 'file'
+}
+
+// The notice for one engine event, with its log written as the event arrives.
+function describeSyncEngineEventForNotice(syncEngineEvent: PapelizSyncEngineEvent): { syncEventNoticeContent: PapelizWorkspaceNoticeContent; syncEventIssueLog: PapelizWorkspaceIssueLogRecorder } | null {
+  if (syncEngineEvent.syncEngineEventKind === 'signed-in') return null
+  const syncEventIssueLog = startPapelizWorkspaceIssueLog('sync')
+  const syncEventFileName = getVaultEntryName(syncEngineEvent.vaultFileRelativePath)
+  const syncEventEntryKind = readSyncEventNoticeEntryKind(syncEngineEvent.vaultFileRelativePath)
   switch (syncEngineEvent.syncEngineEventKind) {
     case 'attachment-kept-both':
-      return `“${getVaultEntryName(syncEngineEvent.vaultFileRelativePath)}” changed on two devices, so both are kept: the other one is “${getVaultEntryName(syncEngineEvent.keptOtherCopyRelativePath)}”.`
+      syncEventIssueLog.addIssueStep(`Got changes to “${syncEventFileName}” from another device`)
+      syncEventIssueLog.addIssueDetail(`${syncEngineEvent.vaultFileRelativePath}, ${syncEngineEvent.keptOtherCopyRelativePath}`, 'files')
+      syncEventIssueLog.addIssueStep('This device changed it too')
+      syncEventIssueLog.addIssueStep(`Saved the other version as “${getVaultEntryName(syncEngineEvent.keptOtherCopyRelativePath)}”`, 'warn')
+      return {
+        syncEventNoticeContent: describePapelizSyncBothVersionsKeptNotice(syncEventFileName, getVaultEntryName(syncEngineEvent.keptOtherCopyRelativePath), syncEventEntryKind),
+        syncEventIssueLog,
+      }
     case 'edit-kept-over-delete':
-      return `“${getVaultEntryName(syncEngineEvent.vaultFileRelativePath)}” was deleted on another device, but you had changed it, so it stays.`
+      syncEventIssueLog.addIssueStep(`Another device deleted “${syncEventFileName}”`)
+      syncEventIssueLog.addIssueDetail(syncEngineEvent.vaultFileRelativePath, 'files')
+      syncEventIssueLog.addIssueStep('This device had changed it since')
+      syncEventIssueLog.addIssueStep(`Kept “${syncEventFileName}”`, 'warn')
+      return { syncEventNoticeContent: describePapelizSyncEditKeptOverDeleteNotice(syncEventFileName, syncEventEntryKind), syncEventIssueLog }
     case 'moved-to-trash-by-other-device':
-      return `“${getVaultEntryName(syncEngineEvent.vaultFileRelativePath)}” was moved to the trash on another device, so it’s in this vault’s trash too.`
+      syncEventIssueLog.addIssueStep('Got a change from another device')
+      syncEventIssueLog.addIssueDetail(`${syncEngineEvent.vaultFileRelativePath} → ${syncEngineEvent.vaultTrashRelativePath}`, 'files')
+      syncEventIssueLog.addIssueStep(`Moved “${syncEventFileName}” to this vault’s trash`, 'warn')
+      return { syncEventNoticeContent: describePapelizSyncMovedToTrashElsewhereNotice(syncEventFileName, syncEventEntryKind), syncEventIssueLog }
     case 'file-too-large-to-sync':
-      return `“${getVaultEntryName(syncEngineEvent.vaultFileRelativePath)}” is larger than your plan allows, so it stays on this device only.`
-    case 'signed-in':
-      return null
+      syncEventIssueLog.addIssueStep(`Syncing “${syncEventFileName}”`)
+      syncEventIssueLog.addIssueDetail(syncEngineEvent.vaultFileRelativePath, 'files')
+      syncEventIssueLog.addIssueStep('It’s larger than your plan allows')
+      syncEventIssueLog.addIssueStep('Kept it on this device only', 'warn')
+      return { syncEventNoticeContent: describePapelizSyncFileTooLargeNotice(syncEventFileName), syncEventIssueLog }
   }
 }
 
@@ -105,7 +143,7 @@ export function PapelizSyncWorkspaceConnection() {
   const papelizSyncEngine = usePapelizSyncEngineStore((syncEngineState) => syncEngineState.papelizSyncEngine)
   const loadPapelizSyncEngine = usePapelizSyncEngineStore((syncEngineState) => syncEngineState.loadPapelizSyncEngine)
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
-  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
 
   useEffect(() => {
     if (isPapelizSyncUsedOnThisDevice() || readPapelizSyncDevFakeEngineScenarioText() !== null) void loadPapelizSyncEngine()
@@ -116,12 +154,22 @@ export function PapelizSyncWorkspaceConnection() {
     const papelizVaultKind = openVault.papelizVaultAdapter.papelizVaultKind
     // The sample vault never syncs.
     if (papelizVaultKind === 'sample-vault-in-memory') return
-    const reportNewVaultSyncTurnOn = () =>
+    const reportNewVaultSyncTurnOn = () => {
+      // Written as it starts; shown only if it fails.
+      const syncTurnOnIssueLog = startPapelizWorkspaceIssueLog('sync')
+      syncTurnOnIssueLog.addIssueStep(`Asked to enable Sync for “${openVault.papelizVaultDisplayName}”`)
+      syncTurnOnIssueLog.addIssueStep('Sending the vault to Sync')
       void turnPapelizSyncOnForNewVaultWhenWaiting(papelizSyncEngine, openVault)?.then((newVaultSyncTurnOnOutcome) => {
         if (newVaultSyncTurnOnOutcome.syncActionOutcome === 'failed') {
-          showWorkspaceNotice('error', `Couldn’t turn on Sync for “${openVault.papelizVaultDisplayName}”. ${describePapelizSyncActionFailureNow(newVaultSyncTurnOnOutcome)}`)
+          const syncTurnOnFailureReason = readPapelizSyncNoticeFailureReason(newVaultSyncTurnOnOutcome.syncActionFailureKind, newVaultSyncTurnOnOutcome.syncActionFailureMessage)
+          addPapelizWorkspaceNoticeFailureToIssueLog(syncTurnOnIssueLog, 'request', syncTurnOnFailureReason)
+          showWorkspaceIssueNotice(
+            describePapelizSyncTurnOnFailedNotice(openVault.papelizVaultDisplayName, syncTurnOnFailureReason, describePapelizSyncActionFailureNow(newVaultSyncTurnOnOutcome)),
+            syncTurnOnIssueLog,
+          )
         }
       })
+    }
     // Nor does a vault encrypted on disk: the engine would read its files decrypted. One that synced before
     // it was encrypted stops syncing here, and its synced copy stays as it was.
     if (!canPapelizSyncCarryVaultAdapter(openVault.papelizVaultAdapter)) {
@@ -137,7 +185,7 @@ export function PapelizSyncWorkspaceConnection() {
     // A vault New Vault just made with "Sync This Vault" on starts syncing now that it is attached.
     reportNewVaultSyncTurnOn()
     return detachSyncFromOpenVault
-  }, [papelizSyncEngine, openVault, showWorkspaceNotice])
+  }, [papelizSyncEngine, openVault, showWorkspaceIssueNotice])
 
   // A note saved from its tab (it went from saving to saved), and a note left for another one.
   // Renames, moves, the trash, copies, new notes, Papeliz's own files and the Assistant's writes to
@@ -190,9 +238,15 @@ export function PapelizSyncWorkspaceConnection() {
     return papelizSyncEngine.subscribeToSyncEngineEvents((syncEngineEvent) => {
       if ('papelizVaultId' in syncEngineEvent && syncEngineEvent.papelizVaultId !== openVaultId) return
       const syncEngineEventNotice = describeSyncEngineEventForNotice(syncEngineEvent)
-      if (syncEngineEventNotice !== null) showWorkspaceNotice('info', syncEngineEventNotice)
+      if (syncEngineEventNotice !== null) showWorkspaceIssueNotice(syncEngineEventNotice.syncEventNoticeContent, syncEngineEventNotice.syncEventIssueLog)
     })
-  }, [papelizSyncEngine, openVaultId, showWorkspaceNotice])
+  }, [papelizSyncEngine, openVaultId, showWorkspaceIssueNotice])
+
+  // The open vault's notes in conflict wait on the person: a notice that stays, and a row under the bell.
+  useEffect(() => {
+    if (papelizSyncEngine === null || openVaultId === null) return
+    return followPapelizSyncNoteConflictsWaitingOnYou(papelizSyncEngine, openVaultId)
+  }, [papelizSyncEngine, openVaultId])
 
   if (papelizSyncEngine === null) return null
   return (

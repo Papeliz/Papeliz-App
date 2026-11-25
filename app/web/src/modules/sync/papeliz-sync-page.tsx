@@ -24,7 +24,7 @@ import {
   canPapelizSyncAccountSync,
   openPapelizSyncSetUpDialog,
   showPapelizSyncMissingFiles,
-  showPapelizSyncNoteClash,
+  openPapelizSyncNoteConflictFlow,
   startPapelizSyncSignInFromClick,
   usePapelizSyncFlowStore,
 } from './papeliz-sync-flow-store'
@@ -53,6 +53,7 @@ import {
   describePapelizSyncEndedPlanNoticeDetail,
   describePapelizSyncMissingFilesNotice,
   describePapelizSyncNoteConflictsNotice,
+  describePapelizSyncNoteConflictsNoticeTitle,
   describePapelizSyncStatusForStatusBar,
   papelizSyncDeletedCopyLineTitle,
   papelizSyncEndedPlanNoticeTitle,
@@ -407,7 +408,7 @@ function PapelizSyncOnState({
   const isPaymentFailedNoticeShown = syncAccount.syncSubscriptionState === 'payment-past-due'
   const isLockedNoticeShown = isOpenVaultLockedHere && openVaultSyncReading !== undefined && openVault !== null
   const isFilesMissingNoticeShown = openVaultStatusKind === 'files-missing' && openVault !== null
-  // The notice's Review opens the first note in conflict.
+  // The notice's Review opens the conflict flow on its list of the vault's notes in conflict.
   const firstOpenVaultClash = openVaultClashes.at(0)
   const isNoteConflictsNoticeShown = firstOpenVaultClash !== undefined
   const isStatusLineSteppedAside =
@@ -521,11 +522,11 @@ function PapelizSyncOnState({
       {firstOpenVaultClash !== undefined && (
         <PapelizSyncPageNotice
           syncPageNoticeTone="alert"
-          syncPageNoticeTitle={papelizSyncNoteConflictsNoticeWords.noteConflictsNoticeTitle}
+          syncPageNoticeTitle={describePapelizSyncNoteConflictsNoticeTitle(openVaultClashes.length)}
           SyncPageNoticeTitleIcon={GitMerge}
           isSyncPageNoticeTitleRuled
           syncPageNoticeAction={
-            <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" className="w-full" onClick={() => showPapelizSyncNoteClash(firstOpenVaultClash.papelizSyncClashId)}>
+            <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" className="w-full" onClick={() => openPapelizSyncNoteConflictFlow(firstOpenVaultClash.papelizVaultId, openVaultClashes.map((syncNoteClash) => syncNoteClash.papelizSyncClashId))}>
               {papelizSyncNoteConflictsNoticeWords.reviewButtonLabel}
             </PapelizPillButton>
           }

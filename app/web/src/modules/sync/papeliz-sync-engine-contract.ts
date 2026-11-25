@@ -534,6 +534,9 @@ export interface PapelizSyncNoteVersionReading {
   syncNoteVersionSavedAt: number
   // "Phone"; null when that device has no name.
   syncNoteVersionDeviceName: string | null
+  // Synced from this device, which the screens call "This Device" whatever its name. An engine that doesn't tell
+  // leaves it out, and the screens use the device's name.
+  isSyncNoteVersionFromThisDevice?: boolean
   syncNoteVersionStoredByteLength: number
   isSyncNoteDeletedInVersion: boolean
 }

@@ -38,6 +38,8 @@ export const papelizExportPaperSizeSettingName = 'papelizExportPaperSize'
 export const papelizHtmlExportSettingsSettingName = 'papelizHtmlExportSettings'
 // Export › Template's settings, by vault id (papeliz-settings-gear-export-page.tsx).
 export const papelizTemplateExportSettingsSettingName = 'papelizTemplateExportSettings'
+// Every notice's issue log of the last 30 days, for Settings › Logs (papeliz-workspace-issue-log-store.ts).
+export const papelizWorkspaceIssueLogSettingName = 'papelizWorkspaceIssueLog'
 
 const papelizUserSettingReadTimeoutMilliseconds = 400
 

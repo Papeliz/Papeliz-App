@@ -4,6 +4,7 @@ import type {
   PapelizSyncBillingPeriod,
   PapelizSyncEngine,
   PapelizSyncEngineSnapshot,
+  PapelizSyncNoteClashVersionReading,
   PapelizSyncPaidPlanName,
   PapelizSyncSignInAttempt,
   PapelizSyncSignInOutcome,
@@ -16,7 +17,7 @@ import { describePapelizSyncActionFailure, describePapelizSyncSignInFailure } fr
 
 // Where Papeliz Sync's flows stand, outside any one screen, so closing the Settings gear midway
 // loses nothing: the subscribe flow (Upgrade on a plan → sign in → checkout), a sign-in
-// whose tab the browser blocked, the set-up dialog and the note clash dialog. Requests for the gear on Sync are in
+// whose tab the browser blocked, the set-up dialog and the conflict flow. Requests for the gear on Sync are in
 // papeliz-sync-settings-gear-request-store.ts.
 
 export interface PapelizSyncChosenPlan {
@@ -73,9 +74,9 @@ interface PapelizSyncFlowState {
   // as on a tab that opened. Null while no sign-in is blocked.
   blockedSyncSignInPageUrl: string | null
   syncSetUpDialogRequest: PapelizSyncSetUpDialogRequest | null
-  // The clash the dialog shows, and the ones put off with Later (until Settle on the Sync page).
-  shownSyncNoteClashId: string | null
-  laterSyncNoteClashIds: readonly string[]
+  // The conflict flow, while it is open. It opens only when asked: Review in the workspace's conflict notice, its
+  // More Info window, the bell, or the Sync page.
+  syncNoteConflictFlow: PapelizSyncNoteConflictFlow | null
   // The note whose Version History window is open, in its vault: any note, from its menu in the file
   // explorer.
   shownSyncOldVersionsVaultNote: PapelizSyncOldVersionsVaultNote | null
@@ -83,6 +84,29 @@ interface PapelizSyncFlowState {
   // status bar or the Sync page opens it again).
   shownMissingSyncFilesVaultId: string | null
   laterMissingSyncFilesVaultIds: readonly string[]
+}
+
+// The conflict flow's screens: the open vault's notes in conflict (the list), one note's versions, and the notes
+// resolved in this run of the flow.
+export type PapelizSyncNoteConflictFlowStep =
+  | { conflictFlowStepKind: 'list' }
+  | { conflictFlowStepKind: 'note'; papelizSyncClashId: string }
+  | { conflictFlowStepKind: 'resolved' }
+
+// A note this run resolved, with the version kept.
+export interface PapelizSyncResolvedNoteConflict {
+  papelizSyncClashId: string
+  vaultNoteRelativePath: string
+  keptSyncNoteClashVersion: PapelizSyncNoteClashVersionReading
+}
+
+export interface PapelizSyncNoteConflictFlow {
+  papelizVaultId: string
+  conflictFlowStep: PapelizSyncNoteConflictFlowStep
+  // The notes the flow counts through ("2 of 3"), in the list's order as it opened; notes that go into conflict while
+  // it is open join the end.
+  conflictFlowSyncClashIds: readonly string[]
+  resolvedSyncNoteConflicts: readonly PapelizSyncResolvedNoteConflict[]
 }
 
 export interface PapelizSyncOldVersionsVaultNote {
@@ -96,8 +120,7 @@ export const usePapelizSyncFlowStore = create<PapelizSyncFlowState>()(() => ({
   syncSignInFailure: null,
   blockedSyncSignInPageUrl: null,
   syncSetUpDialogRequest: null,
-  shownSyncNoteClashId: null,
-  laterSyncNoteClashIds: [],
+  syncNoteConflictFlow: null,
   shownSyncOldVersionsVaultNote: null,
   shownMissingSyncFilesVaultId: null,
   laterMissingSyncFilesVaultIds: [],
@@ -291,16 +314,19 @@ function finishPapelizSyncSubscribeFlow(syncEngineSnapshot: PapelizSyncEngineSna
 }
 
 // Each new snapshot moves the flow on: checkout done (the subscription is current) closes the
-// subscribe dialog and opens set-up.
+// subscribe dialog and opens set-up. The conflict flow counts notes that go into conflict while it is open.
 export function followPapelizSyncSnapshotInFlows(syncEngineSnapshot: PapelizSyncEngineSnapshot): void {
   const syncSubscribeStep = getSyncFlowState().syncSubscribeStep
   if (syncSubscribeStep?.syncSubscribeStepKind === 'checking-out' && isPapelizSyncSubscriptionCurrent(syncEngineSnapshot.syncAccount?.syncSubscriptionState)) {
     finishPapelizSyncSubscribeFlow(syncEngineSnapshot)
   }
-  const shownSyncNoteClashId = getSyncFlowState().shownSyncNoteClashId
-  if (shownSyncNoteClashId !== null && !syncEngineSnapshot.syncNoteClashesToSettle.some((syncNoteClash) => syncNoteClash.papelizSyncClashId === shownSyncNoteClashId)) {
-    setSyncFlowState({ shownSyncNoteClashId: null })
-  }
+  const syncNoteConflictFlow = getSyncFlowState().syncNoteConflictFlow
+  if (syncNoteConflictFlow === null) return
+  const arrivedSyncClashIds = syncEngineSnapshot.syncNoteClashesToSettle
+    .filter((syncNoteClash) => syncNoteClash.papelizVaultId === syncNoteConflictFlow.papelizVaultId && !syncNoteConflictFlow.conflictFlowSyncClashIds.includes(syncNoteClash.papelizSyncClashId))
+    .map((syncNoteClash) => syncNoteClash.papelizSyncClashId)
+  if (arrivedSyncClashIds.length === 0) return
+  setSyncFlowState({ syncNoteConflictFlow: { ...syncNoteConflictFlow, conflictFlowSyncClashIds: [...syncNoteConflictFlow.conflictFlowSyncClashIds, ...arrivedSyncClashIds] } })
 }
 
 export function openPapelizSyncSetUpDialog(syncSetUpDialogRequest: PapelizSyncSetUpDialogRequest): void {
@@ -311,19 +337,28 @@ export function closePapelizSyncSetUpDialog(): void {
   setSyncFlowState({ syncSetUpDialogRequest: null })
 }
 
-// Clashes: the dialog opens by itself for each new one; Later puts it off until Settle.
-export function showPapelizSyncNoteClash(papelizSyncClashId: string): void {
-  setSyncFlowState((syncFlowState) => ({
-    shownSyncNoteClashId: papelizSyncClashId,
-    laterSyncNoteClashIds: syncFlowState.laterSyncNoteClashIds.filter((laterSyncNoteClashId) => laterSyncNoteClashId !== papelizSyncClashId),
-  }))
+// The conflict flow opens on the list of the vault's notes in conflict, in the order given.
+export function openPapelizSyncNoteConflictFlow(papelizVaultId: string, conflictFlowSyncClashIds: readonly string[]): void {
+  setSyncFlowState({ syncNoteConflictFlow: { papelizVaultId, conflictFlowStep: { conflictFlowStepKind: 'list' }, conflictFlowSyncClashIds, resolvedSyncNoteConflicts: [] } })
 }
 
-export function putOffPapelizSyncNoteClash(papelizSyncClashId: string): void {
-  setSyncFlowState((syncFlowState) => ({
-    shownSyncNoteClashId: null,
-    laterSyncNoteClashIds: syncFlowState.laterSyncNoteClashIds.includes(papelizSyncClashId) ? syncFlowState.laterSyncNoteClashIds : [...syncFlowState.laterSyncNoteClashIds, papelizSyncClashId],
-  }))
+export function showPapelizSyncNoteConflictFlowStep(conflictFlowStep: PapelizSyncNoteConflictFlowStep): void {
+  const syncNoteConflictFlow = getSyncFlowState().syncNoteConflictFlow
+  if (syncNoteConflictFlow !== null) setSyncFlowState({ syncNoteConflictFlow: { ...syncNoteConflictFlow, conflictFlowStep } })
+}
+
+// Notes kept here: they join the resolved ones, and the flow shows the step given.
+export function recordPapelizSyncNoteConflictsResolved(resolvedSyncNoteConflicts: readonly PapelizSyncResolvedNoteConflict[], conflictFlowStep: PapelizSyncNoteConflictFlowStep): void {
+  const syncNoteConflictFlow = getSyncFlowState().syncNoteConflictFlow
+  if (syncNoteConflictFlow === null) return
+  setSyncFlowState({
+    syncNoteConflictFlow: { ...syncNoteConflictFlow, conflictFlowStep, resolvedSyncNoteConflicts: [...syncNoteConflictFlow.resolvedSyncNoteConflicts, ...resolvedSyncNoteConflicts] },
+  })
+}
+
+// Not Now, Done, Esc, or the vault closing: the flow closes. Notes already kept stay kept; the rest wait for Review.
+export function closePapelizSyncNoteConflictFlow(): void {
+  setSyncFlowState({ syncNoteConflictFlow: null })
 }
 
 export function showPapelizSyncOldVersions(papelizVaultId: string, vaultNoteRelativePath: string): void {
@@ -361,8 +396,7 @@ export function resetPapelizSyncFlowsForTests(): void {
     syncSignInFailure: null,
     blockedSyncSignInPageUrl: null,
     syncSetUpDialogRequest: null,
-    shownSyncNoteClashId: null,
-    laterSyncNoteClashIds: [],
+    syncNoteConflictFlow: null,
     shownSyncOldVersionsVaultNote: null,
     shownMissingSyncFilesVaultId: null,
     laterMissingSyncFilesVaultIds: [],

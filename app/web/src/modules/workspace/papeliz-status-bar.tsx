@@ -48,11 +48,11 @@ function describeNoteSaveState(noteSaveState: PapelizNoteSaveState, papelizVault
   if (noteSaveState === 'unsaved') return 'Unsaved changes'
   if (noteSaveState === 'save-failed') return 'Not saved'
   if (noteSaveState === 'save-conflict') return isVaultNoteDeletedElsewhere ? 'Moved or deleted elsewhere' : 'Changed elsewhere too'
-  // The sample vault lives in memory: its notes last until the tab is reloaded or closed, or, in the
-  // desktop app, until the vault is closed.
+  // The sample vault lives in memory, so its notes are Temporary: they last until the tab is reloaded or
+  // closed, or, in the desktop app, until the vault is closed. Its tooltip says which.
   if (papelizVaultKind === 'folder-on-disk') return 'Saved to disk'
   if (papelizVaultKind === 'browser-vault-in-opfs') return 'Saved in browser'
-  return isPapelizDesktopApp ? 'Kept until closed' : 'Kept until reload'
+  return 'Temporary'
 }
 
 function describeVaultNoteEditingLock(vaultNoteEditingLock: PapelizVaultNoteEditingLock | null, vaultNoteRelativePath: string | null): string {
@@ -125,10 +125,17 @@ function PapelizNoteZoomControl() {
   )
 }
 
+// What the sample vault's "Temporary" means, in its tooltip.
+const papelizSampleVaultTemporaryTooltipText = isPapelizDesktopApp
+  ? 'The sample vault lives in memory. Closing it starts it fresh; open a folder to keep your notes.'
+  : 'The sample vault lives only in this tab. Reloading or closing the tab starts it fresh; open a folder to keep your notes.'
+
 // The blue bar across the bottom of the workspace: the vault (with a lock pill when it's End-to-end)
 // and the open note's path on the left; an End-to-end vault's Lock Now, a browser vault's backup
 // state, whether the note is saved, the vault's Sync state, how many words it has, which view is
-// showing, and the zoom on the right.
+// showing, and the zoom on the right. The sample vault always says Temporary there, a note open or
+// not, so nobody mistakes it for storage that lasts; while a note is saving or unsaved, that state
+// takes its place.
 export function PapelizStatusBar() {
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
   const activeVaultNoteRelativePath = usePapelizWorkspaceStore((workspaceState) => workspaceState.activeVaultNoteRelativePath)
@@ -189,19 +196,6 @@ export function PapelizStatusBar() {
             <span className="max-sm:sr-only">{papelizEndToEndVaultLockPillWords}</span>
           </span>
         )}
-        {/* Always shown for the sample vault, so nobody mistakes it for storage that lasts. */}
-        {isSampleVaultInMemory && (
-          <span
-            className="flex-none rounded-full bg-white/20 px-1.5 text-[11px] leading-[17px] font-semibold text-white"
-            title={
-              isPapelizDesktopApp
-                ? 'The sample vault lives in memory. Closing it starts it fresh; open a folder to keep your notes.'
-                : 'The sample vault lives only in this tab. Reloading or closing the tab starts it fresh; open a folder to keep your notes.'
-            }
-          >
-            Temporary
-          </span>
-        )}
         {activeVaultNoteRelativePath !== null && (
           <span className="truncate text-white/95 max-sm:hidden">
             <span className="text-white/60" aria-hidden="true">
@@ -227,7 +221,10 @@ export function PapelizStatusBar() {
         {openVaultKind === 'browser-vault-in-opfs' && <PapelizBrowserVaultBackupStatus papelizVaultId={openVault.papelizVaultId} />}
         {isNoteReady && activeVaultNoteRelativePath !== null && (
           <>
-            <span className="flex items-center gap-1.5">
+            <span
+              className="flex items-center gap-1.5"
+              title={isSampleVaultInMemory && activeLoadedVaultNote.noteSaveState === 'saved' ? papelizSampleVaultTemporaryTooltipText : undefined}
+            >
               {/* Saving shows the small ring; every other state its dot. */}
               {activeLoadedVaultNote.noteSaveState === 'saving' ? (
                 <PapelizLoadingRing loadingRingTone="on-blue" className="papeliz-loading-ring-small" />
@@ -295,6 +292,12 @@ export function PapelizStatusBar() {
               </span>
             )}
           </>
+        )}
+        {isSampleVaultInMemory && !(isNoteReady && activeVaultNoteRelativePath !== null) && (
+          <span className="flex items-center gap-1.5" title={papelizSampleVaultTemporaryTooltipText}>
+            <span aria-hidden="true" className="size-[7px] rounded-full bg-white/85" />
+            Temporary
+          </span>
         )}
         {!(isNoteReady && activeVaultNoteRelativePath !== null) && <PapelizSyncStatusBarIndicator papelizVaultId={openVault.papelizVaultId} />}
         <span className="max-sm:hidden">

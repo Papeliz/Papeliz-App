@@ -83,6 +83,24 @@ import { papelizEndToEndVaultBadgeWords, papelizRememberedEndToEndVaultChipToolt
 import { PapelizSettingsGearButton } from './papeliz-settings-gear-button'
 import { usePapelizStartScreenEyePreviewStore, type PapelizStartScreenEyePreview } from './papeliz-start-screen-eye-preview-store'
 import { PapelizWorkspaceNotice } from './papeliz-workspace-notice'
+import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-store'
+import {
+  addPapelizWorkspaceNoticeFailureToIssueLog,
+  describePapelizBackupFailedNotice,
+  describePapelizBackupSavedNotice,
+  describePapelizBrowserStorageOffNotice,
+  describePapelizFolderOpenFailedNotice,
+  describePapelizNoFolderOpenedNotice,
+  describePapelizPreviewOnlyNotice,
+  describePapelizUncataloguedWorkspaceNotice,
+  describePapelizVaultDeletedNotice,
+  describePapelizVaultOpenedAsItIsNotice,
+  describePapelizVaultOpenFailedNotice,
+  describePapelizVaultRenameFailedNotice,
+  describePapelizVaultsDeletedNotice,
+  describePapelizVaultsDeleteFailedNotice,
+  readPapelizWorkspaceNoticeFailureReason,
+} from './papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 // The Synced Vaults page loads with the rest of Sync's screens, only once it's pressed.
@@ -125,8 +143,9 @@ const papelizHiddenVaultActionButtonClassName =
 // focus is in it: the two share one grid cell, as wide as the wider, so nothing moves. On a touch screen,
 // or below 768px, the buttons always show, after the time.
 const papelizVaultRowEndClassName = 'flex flex-none items-center gap-2.5 md:pointer-fine:grid md:pointer-fine:justify-items-end'
+// The time never takes a click: faded out on hover, it shares its place with the row's buttons and could sit over them.
 const papelizVaultRowEndTimeClassName =
-  'text-[11.5px] whitespace-nowrap text-papeliz-ink-subtle transition-opacity duration-150 max-sm:hidden md:pointer-fine:col-start-1 md:pointer-fine:row-start-1 md:pointer-fine:group-focus-within:opacity-0 md:pointer-fine:group-hover:opacity-0'
+  'pointer-events-none text-[11.5px] whitespace-nowrap text-papeliz-ink-subtle transition-opacity duration-150 max-sm:hidden md:pointer-fine:col-start-1 md:pointer-fine:row-start-1 md:pointer-fine:group-focus-within:opacity-0 md:pointer-fine:group-hover:opacity-0'
 const papelizVaultRowEndButtonsClassName =
   'flex items-center transition-opacity duration-150 md:pointer-fine:col-start-1 md:pointer-fine:row-start-1 md:pointer-fine:opacity-0 md:pointer-fine:group-focus-within:opacity-100 md:pointer-fine:group-hover:opacity-100'
 
@@ -396,6 +415,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   const desktopWindowBarDragHandlers = usePapelizDesktopWindowBarDragHandlers()
   const openVaultInWorkspace = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVaultInWorkspace)
   const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   const askBrowserToKeepStorage = usePapelizBrowserStorageStore((browserStorageState) => browserStorageState.askBrowserToKeepStorage)
   const [recentVaults, setRecentVaults] = useState<PapelizStartScreenRecentVault[]>(
     () => startScreenEyePreview?.previewRememberedVaultFolders ?? [],
@@ -543,8 +563,12 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   }, [startScreenEyePreview, showWorkspaceNotice])
 
   // In a preview, anything that would touch a folder or the remembered list says so instead.
-  const showStartScreenPreviewOnlyNotice = () =>
-    showWorkspaceNotice('info', 'Nothing changed: this is only a preview.')
+  const showStartScreenPreviewOnlyNotice = () => {
+    const previewOnlyIssueLog = startPapelizWorkspaceIssueLog('templates')
+    previewOnlyIssueLog.addIssueStep('Asked for a change in a preview')
+    previewOnlyIssueLog.addIssueStep('Changes are off in a preview', 'warn')
+    showWorkspaceIssueNotice(describePapelizPreviewOnlyNotice(), previewOnlyIssueLog)
+  }
 
   const recentListVaults = useMemo(
     () => recentVaults.filter((recentVault) => !isPapelizRecentVaultHidden(recentVault)),
@@ -573,9 +597,12 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   // click (in a preview it only turns it back on). New Vault's form is back, for Pick Folder again.
   const showFolderAccessOffNotice = (offReason: PapelizFolderAccessOffReason, isNewVault: boolean) => {
     const isOffReasonRetryable = offReason === 'chooser-unavailable' && detectedFolderAccessOffReason === null
-    showWorkspaceNotice(
-      'error',
-      describePapelizFolderAccessOffReason(offReason),
+    const folderAccessOffIssueLog = startPapelizWorkspaceIssueLog('vaults')
+    folderAccessOffIssueLog.addIssueStep(isNewVault ? 'Asked to pick a folder for a new vault' : 'Asked to open a folder')
+    folderAccessOffIssueLog.addIssueStep(offReason === 'chooser-unavailable' ? 'The folder window couldn’t open' : 'This browser can’t open folders', 'error')
+    showWorkspaceIssueNotice(
+      describePapelizFolderOpenFailedNotice(describePapelizFolderAccessOffReason(offReason)),
+      folderAccessOffIssueLog,
       isOffReasonRetryable
         ? {
             workspaceNoticeActionLabel: 'Try Again',
@@ -599,7 +626,10 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     // Closing the folder window and a browser refusing to let Papeliz edit the picked folder (the user
     // turned its question down, or it doesn't ask at all) look the same.
     if (openVaultResult.openVaultOutcome === 'cancelled') {
-      showWorkspaceNotice('info', 'No folder opened.')
+      const noFolderIssueLog = startPapelizWorkspaceIssueLog('vaults')
+      noFolderIssueLog.addIssueStep('Asked to open a folder')
+      noFolderIssueLog.addIssueStep('No folder was picked', 'warn')
+      showWorkspaceIssueNotice(describePapelizNoFolderOpenedNotice(), noFolderIssueLog)
       return
     }
     if (openVaultResult.openVaultOutcome === 'chooser-unavailable') {
@@ -608,7 +638,10 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       return
     }
     if (openVaultResult.openVaultOutcome === 'failed') {
-      showWorkspaceNotice('error', openVaultResult.openVaultFailureMessage)
+      const vaultOpenIssueLog = startPapelizWorkspaceIssueLog('vaults')
+      vaultOpenIssueLog.addIssueStep('Opening the vault')
+      vaultOpenIssueLog.addIssueStep('It didn’t open', 'error')
+      showWorkspaceIssueNotice(describePapelizVaultOpenFailedNotice(openVaultResult.openVaultFailureMessage), vaultOpenIssueLog)
       return
     }
     if (openVaultResult.openVaultOutcome === 'needs-unlock') {
@@ -623,7 +656,12 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     if (!isNewVault) return
     const workspaceState = usePapelizWorkspaceStore.getState()
     if (workspaceState.vaultTreeEntries.some((vaultTreeEntry) => vaultTreeEntry.vaultEntryKind === 'note')) {
-      workspaceState.showWorkspaceNotice('info', `Opened “${openVaultResult.papelizOpenVault.papelizVaultDisplayName}” as it is.`)
+      const openedAsItIsIssueLog = startPapelizWorkspaceIssueLog('vaults')
+      const foundNoteCount = workspaceState.vaultTreeEntries.filter((vaultTreeEntry) => vaultTreeEntry.vaultEntryKind === 'note').length
+      openedAsItIsIssueLog.addIssueStep(`Opening “${openVaultResult.papelizOpenVault.papelizVaultDisplayName}”`)
+      openedAsItIsIssueLog.addIssueStep(`Found ${foundNoteCount.toLocaleString('en-US')} ${foundNoteCount === 1 ? 'note' : 'notes'}`)
+      openedAsItIsIssueLog.addIssueStep('Opened without changing any file')
+      workspaceState.showWorkspaceIssueNotice(describePapelizVaultOpenedAsItIsNotice(openVaultResult.papelizOpenVault.papelizVaultDisplayName), openedAsItIsIssueLog)
     } else {
       await workspaceState.createVaultNoteInFolder('')
     }
@@ -817,7 +855,12 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     closeTemplateGalleryPage()
     if (!isBrowserVaultOn && folderAccessOffReason === 'unsupported') {
       // Neither kind works here: the browser vault's reason says what to do.
-      if (browserVaultOffReasonText !== null) showWorkspaceNotice('error', browserVaultOffReasonText)
+      if (browserVaultOffReasonText !== null) {
+        const browserStorageOffIssueLog = startPapelizWorkspaceIssueLog('vaults')
+        browserStorageOffIssueLog.addIssueStep('Asked to make a new vault')
+        browserStorageOffIssueLog.addIssueStep('Browser storage isn’t available here', 'error')
+        showWorkspaceIssueNotice(describePapelizBrowserStorageOffNotice(browserVaultOffReasonText), browserStorageOffIssueLog)
+      }
       return
     }
     scrollStartPagePanelIntoViewOnPhone()
@@ -957,11 +1000,15 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       showStartScreenPreviewOnlyNotice()
       return
     }
+    const backupIssueLog = startPapelizWorkspaceIssueLog('backup')
+    backupIssueLog.addIssueStep(`Packing “${browserVaultRecord.papelizVaultDisplayName}”`)
     const browserVaultBackupDownloadResult = await downloadPapelizBrowserVaultBackupFromClick(browserVaultRecord)
     if (browserVaultBackupDownloadResult.browserVaultBackupDownloadOutcome === 'downloaded') {
-      showWorkspaceNotice('info', `Backed up as “${browserVaultBackupDownloadResult.browserVaultBackupFileName}”.`)
+      backupIssueLog.addIssueStep(`Saved “${browserVaultBackupDownloadResult.browserVaultBackupFileName}”`)
+      showWorkspaceIssueNotice(describePapelizBackupSavedNotice(browserVaultBackupDownloadResult.browserVaultBackupFileName, browserVaultRecord.papelizVaultDisplayName), backupIssueLog)
     } else if (browserVaultBackupDownloadResult.browserVaultBackupDownloadOutcome === 'failed') {
-      showWorkspaceNotice('error', browserVaultBackupDownloadResult.browserVaultBackupFailureMessage)
+      backupIssueLog.addIssueStep('The backup failed', 'error')
+      showWorkspaceIssueNotice(describePapelizBackupFailedNotice(browserVaultBackupDownloadResult.browserVaultBackupFailureMessage), backupIssueLog)
     }
   }
 
@@ -1050,28 +1097,32 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     setDeletingPapelizVaultIds(new Set(recentVaultsToDelete.map((recentVault) => recentVault.papelizVaultId)))
     try {
       const recentVaultDeleteFailureMessages: string[] = []
+      const deletedVaultNames: string[] = []
+      const vaultDeleteIssueLog = startPapelizWorkspaceIssueLog('vaults')
+      vaultDeleteIssueLog.addIssueStep(recentVaultsToDelete.length === 1 ? `Asked to delete “${recentVaultsToDelete[0]?.papelizVaultDisplayName ?? ''}”` : `Asked to delete ${recentVaultsToDelete.length} vaults`)
       for (const recentVault of recentVaultsToDelete) {
         const recentVaultDeleteResult = await deletePapelizRecentVault(recentVault)
-        if (recentVaultDeleteResult.recentVaultDeleteOutcome === 'failed') recentVaultDeleteFailureMessages.push(recentVaultDeleteResult.recentVaultDeleteFailureMessage)
-        else forgetPapelizSyncLinksOfDeletedVault(recentVault.papelizVaultId)
+        if (recentVaultDeleteResult.recentVaultDeleteOutcome === 'failed') {
+          recentVaultDeleteFailureMessages.push(recentVaultDeleteResult.recentVaultDeleteFailureMessage)
+          vaultDeleteIssueLog.addIssueStep(`Deleting “${recentVault.papelizVaultDisplayName}” failed`, 'error')
+          vaultDeleteIssueLog.addIssueFailure('other', recentVaultDeleteResult.recentVaultDeleteFailureMessage)
+        } else {
+          forgetPapelizSyncLinksOfDeletedVault(recentVault.papelizVaultId)
+          deletedVaultNames.push(recentVault.papelizVaultDisplayName)
+          vaultDeleteIssueLog.addIssueStep(`Deleted “${recentVault.papelizVaultDisplayName}”`)
+        }
       }
-      const deletedVaultCount = recentVaultsToDelete.length - recentVaultDeleteFailureMessages.length
       const keptVaultCount = recentVaultDeleteFailureMessages.length
-      if (confirmedRecentVaultDeleteRequest.recentVaultDeleteScope === 'one-vault') {
-        showWorkspaceNotice(
-          keptVaultCount === 0 ? 'info' : 'error',
-          recentVaultDeleteFailureMessages[0] ?? `Deleted “${confirmedRecentVaultDeleteRequest.recentVault.papelizVaultDisplayName}”.`,
+      if (keptVaultCount === 0) {
+        showWorkspaceIssueNotice(
+          deletedVaultNames.length === 1 ? describePapelizVaultDeletedNotice(deletedVaultNames[0] ?? '') : describePapelizVaultsDeletedNotice(deletedVaultNames),
+          vaultDeleteIssueLog,
         )
-      } else if (keptVaultCount === 0) {
-        showWorkspaceNotice('info', `Deleted ${deletedVaultCount} ${deletedVaultCount === 1 ? 'vault' : 'vaults'}.`)
+      } else if (recentVaultsToDelete.length === 1) {
+        showWorkspaceIssueNotice(describePapelizUncataloguedWorkspaceNotice('error', recentVaultDeleteFailureMessages[0] ?? ''), vaultDeleteIssueLog)
       } else {
         // A vault that couldn't be deleted stays in the Hidden list.
-        showWorkspaceNotice(
-          'error',
-          recentVaultsToDelete.length === 1
-            ? (recentVaultDeleteFailureMessages[0] ?? '')
-            : `Couldn’t delete ${keptVaultCount} of ${recentVaultsToDelete.length} vaults. They stay in Hidden Vaults, so you can try again.`,
-        )
+        showWorkspaceIssueNotice(describePapelizVaultsDeleteFailedNotice(keptVaultCount, recentVaultsToDelete.length, recentVaultDeleteFailureMessages[0] ?? ''), vaultDeleteIssueLog)
       }
     } finally {
       setDeletingPapelizVaultIds(null)
@@ -1105,13 +1156,11 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     try {
       await renamePapelizBrowserVault(renamedBrowserVaultRecord.papelizVaultId, typedBrowserVaultName)
     } catch (browserVaultRenameError) {
-      showWorkspaceNotice(
-        'error',
-        describePapelizFailureMessage(`Couldn’t rename “${renamedBrowserVaultRecord.papelizVaultDisplayName}”`, browserVaultRenameError, {
-          failedEntryName: typedBrowserVaultName,
-          failedEntryKind: 'vault',
-        }),
-      )
+      const vaultRenameIssueLog = startPapelizWorkspaceIssueLog('vaults')
+      const vaultRenameFailureReason = readPapelizWorkspaceNoticeFailureReason(browserVaultRenameError, { failedEntryName: typedBrowserVaultName, failedEntryKind: 'vault' })
+      vaultRenameIssueLog.addIssueStep(`Asked to rename “${renamedBrowserVaultRecord.papelizVaultDisplayName}” to “${typedBrowserVaultName.trim()}”`)
+      addPapelizWorkspaceNoticeFailureToIssueLog(vaultRenameIssueLog, 'rename', vaultRenameFailureReason)
+      showWorkspaceIssueNotice(describePapelizVaultRenameFailedNotice(renamedBrowserVaultRecord.papelizVaultDisplayName, typedBrowserVaultName.trim(), vaultRenameFailureReason), vaultRenameIssueLog)
     } finally {
       reloadRecentVaults()
     }
@@ -1641,20 +1690,11 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                                   </button>
                                 ) : (
                                   syncStartScreenDownload === undefined && (
-                                    // The time, then Hide and the row's menu (the right-click one), for a mouse, a keyboard or
-                                    // a finger. On a touch screen the two grow to 40px side by side, so their hit areas never
-                                    // overlap.
+                                    // The time, then the row's menu (the right-click one, which holds Hide), for a mouse, a
+                                    // keyboard or a finger. On a touch screen ··· grows to 40px.
                                     <span className={joinPapelizClassNames(papelizVaultRowEndClassName, 'mr-2.5 pointer-coarse:mr-1')}>
                                       <span className={papelizVaultRowEndTimeClassName}>{describeTimeSince(recentVault.papelizVaultLastOpenedAt)}</span>
                                       <span className={papelizVaultRowEndButtonsClassName}>
-                                        <PapelizIconButton
-                                          iconButtonLabel={`Hide ${recentVault.papelizVaultDisplayName}`}
-                                          iconButtonSize="small"
-                                          className="pointer-coarse:size-10"
-                                          onClick={() => setRecentVaultHidden(recentVault, true)}
-                                        >
-                                          <EyeOff className="size-[15px]" aria-hidden="true" />
-                                        </PapelizIconButton>
                                         <PapelizIconButton
                                           iconButtonLabel={`More for ${recentVault.papelizVaultDisplayName}`}
                                           iconButtonSize="small"

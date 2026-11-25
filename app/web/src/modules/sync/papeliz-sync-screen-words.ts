@@ -575,7 +575,7 @@ export function describePapelizSyncSignInFailure(syncSignInFailureMessage: strin
 // Remove from Sync's own line, in the ⓘ of its Confirm It's You box after its confirmation closed: which vault, and
 // that signing in again confirms it.
 export function describePapelizSyncVaultRemovalFreshSignInLine(syncVaultName: string): string {
-  return `To remove “${syncVaultName}”, confirm it’s you by signing in again. The sign-in page opens in a new tab.`
+  return `To remove “${syncVaultName}” from Sync, confirm it’s you by signing in again. The sign-in page opens in a new tab.`
 }
 
 // Settings › Sync for an open vault encrypted on disk (papeliz-sync-vault-on-disk-encryption.ts): New
@@ -758,19 +758,23 @@ export function describePapelizSyncMissingFilesNotice(syncMissingFileCount: numb
     : `${countWithNoun(syncMissingFileCount, 'synced file', 'synced files')} from this vault are missing on this device but remain safely stored in Sync.`
 }
 
-// The open vault's notes in conflict: a red notice at the top of the Sync page, with a title line, a thin line, then
-// the count. Review opens them. The status bar's title starts with the same sentence.
+// The open vault's notes in conflict: a red notice at the top of the Sync page, titled "Conflicts Found" ("Conflict
+// Found" for one note), with a thin line, then how many and what to do. Review opens them. The status bar's title
+// starts with the same words.
 export const papelizSyncNoteConflictsNoticeWords = {
-  noteConflictsNoticeTitle: 'Note Conflicts Detected',
   reviewButtonLabel: 'Review',
 } as const
 
-function describePapelizSyncNoteConflictsOverlap(syncNoteConflictCount: number): string {
-  return `${countWithNoun(syncNoteConflictCount, 'note has', 'notes have')} changes from more than one device that overlap.`
+export function describePapelizSyncNoteConflictsNoticeTitle(syncNoteConflictCount: number): string {
+  return syncNoteConflictCount === 1 ? 'Conflict Found' : 'Conflicts Found'
+}
+
+function describePapelizSyncNoteConflictsSameLines(syncNoteConflictCount: number): string {
+  return `${countWithNoun(syncNoteConflictCount, 'note has', 'notes have')} changes to the same lines on different devices`
 }
 
 export function describePapelizSyncNoteConflictsNotice(syncNoteConflictCount: number): string {
-  return `${describePapelizSyncNoteConflictsOverlap(syncNoteConflictCount)} Review ${syncNoteConflictCount === 1 ? 'it' : 'them'} to choose which version to keep.`
+  return `${describePapelizSyncNoteConflictsSameLines(syncNoteConflictCount)}, so you need to review ${syncNoteConflictCount === 1 ? 'it' : 'them'} and choose which version to keep.`
 }
 
 export function titlePapelizSyncMissingFilesDeleteConfirm(syncMissingFileCount: number): string {
@@ -855,8 +859,8 @@ export function describePapelizSyncStatusForStatusBar(
     case 'to-settle':
       return {
         syncStatusIconKind: 'attention',
-        syncStatusWord: `Sync: ${syncVaultStatus.syncClashToSettleCount.toLocaleString('en-US')} to resolve`,
-        syncStatusTitle: `${describePapelizSyncNoteConflictsOverlap(syncVaultStatus.syncClashToSettleCount)} Open Sync to resolve ${syncVaultStatus.syncClashToSettleCount === 1 ? 'it' : 'them'}.`,
+        syncStatusWord: `Sync: ${syncVaultStatus.syncClashToSettleCount.toLocaleString('en-US')} to Review`,
+        syncStatusTitle: `${describePapelizSyncNoteConflictsSameLines(syncVaultStatus.syncClashToSettleCount)}. Open Sync to review ${syncVaultStatus.syncClashToSettleCount === 1 ? 'it' : 'them'}.`,
         isSyncStatusAttention: true,
       }
     case 'files-missing':
@@ -1131,13 +1135,26 @@ export const papelizSyncNoteOldVersionsWords = {
 // A note's menu in the file explorer (right-click, or its ⋯ button) opens its Version History under this name.
 export const papelizSyncNoteVersionHistoryMenuItemLabel = 'Version History'
 
-export function titlePapelizSyncNoteOldVersionsDialog(vaultNoteTitle: string): string {
-  return `Version History of “${vaultNoteTitle}”`
+// A note's Version History is titled alone, as the conflict flow's screens are; the note is the one its row was opened
+// from.
+export function titlePapelizSyncNoteOldVersionsDialog(): string {
+  return 'Version History'
 }
 
-// "On Phone · 2 KB", "Deleted · 0 B".
-export function describePapelizSyncNoteVersionDetail(syncNoteVersionDeviceName: string | null, isSyncNoteDeletedInVersion: boolean, syncNoteVersionStoredByteLength: number): string {
-  const noteVersionPlace = isSyncNoteDeletedInVersion ? papelizSyncNoteOldVersionsWords.deletedVersionLine : syncNoteVersionDeviceName === null ? 'On a device' : `On ${syncNoteVersionDeviceName}`
+// "On Phone · 2 KB", "On This Device · 2 KB" for a version this device synced, "Deleted · 0 B".
+export function describePapelizSyncNoteVersionDetail(
+  syncNoteVersionDeviceName: string | null,
+  isSyncNoteVersionFromThisDevice: boolean,
+  isSyncNoteDeletedInVersion: boolean,
+  syncNoteVersionStoredByteLength: number,
+): string {
+  const noteVersionPlace = isSyncNoteDeletedInVersion
+    ? papelizSyncNoteOldVersionsWords.deletedVersionLine
+    : isSyncNoteVersionFromThisDevice
+      ? 'On This Device'
+      : syncNoteVersionDeviceName === null
+        ? 'On a device'
+        : `On ${syncNoteVersionDeviceName}`
   return `${noteVersionPlace} · ${formatPapelizSyncByteSize(syncNoteVersionStoredByteLength)}`
 }
 

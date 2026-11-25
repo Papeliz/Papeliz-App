@@ -16,7 +16,6 @@ import {
 import {
   describePapelizErrorSentence,
   describePapelizFailureCode,
-  describePapelizFailureCodeMessage,
   describePapelizFailureMessage,
 } from '../vault/papeliz-failure-code-words'
 import {
@@ -105,6 +104,38 @@ import {
   papelizVaultChangePollMilliseconds,
   subscribeToPapelizVaultChanges,
 } from './papeliz-vault-change-channel'
+import {
+  startPapelizWorkspaceIssueLog,
+  usePapelizWorkspaceIssueLogStore,
+  type PapelizWorkspaceIssueLogLine,
+  type PapelizWorkspaceIssueLogRecorder,
+  type PapelizWorkspaceNoticeTone,
+} from './papeliz-workspace-issue-log-store'
+import {
+  addPapelizWorkspaceNoticeFailureToIssueLog,
+  describePapelizNoteCloseFailedNotice,
+  describePapelizNoteCopiedNotice,
+  describePapelizNoteCopyFailedNotice,
+  describePapelizNoteCreatedNotice,
+  describePapelizNoteCreateFailedNotice,
+  describePapelizNoteDuplicatedNotice,
+  describePapelizNoteMovedNotice,
+  describePapelizNoteMoveFailedNotice,
+  describePapelizNotePastedNotice,
+  describePapelizNotePasteFailedNotice,
+  describePapelizNoteRecoveryFoundNotice,
+  describePapelizNoteRestoredNotice,
+  describePapelizNoteRestoreFailedNotice,
+  describePapelizNotesLoadFailedNotice,
+  describePapelizNotesTrashedNotice,
+  describePapelizNoteTabClosedElsewhereNotice,
+  describePapelizNoteTrashedNotice,
+  describePapelizNoteTrashFailedNotice,
+  describePapelizUncataloguedWorkspaceNotice,
+  describePapelizVaultSettingsSaveFailedNotice,
+  readPapelizWorkspaceNoticeFailureReason,
+  type PapelizWorkspaceNoticeContent,
+} from './papeliz-workspace-notice-catalogue'
 
 export type { PapelizNoteViewMode }
 export type { PapelizVaultEntryPlacement }
@@ -186,11 +217,17 @@ export interface PapelizWorkspaceNoticeAction {
 
 export interface PapelizWorkspaceNotice {
   workspaceNoticeId: number
-  workspaceNoticeKind: 'info' | 'error'
+  // Green for something done, amber for a warning, red for a failure.
+  workspaceNoticeKind: PapelizWorkspaceNoticeTone
   workspaceNoticeMessage: string
-  // A button in the toast, such as Try again.
+  // The action its More Info window offers, such as Try Again or Undo.
   workspaceNoticeAction: PapelizWorkspaceNoticeAction | null
+  // Its issue in the log (papeliz-workspace-issue-log-store.ts), which More Info opens.
+  workspaceIssueLogEntryId: string
 }
+
+// A notice the catalogue doesn't word yet takes "info" as green, as before.
+export type PapelizWorkspaceNoticeKindAsked = PapelizWorkspaceNoticeTone | 'info'
 
 // An AI Assistant proposal shown whole, read-only, in a tab of its own in place of the open note,
 // until it is accepted, rejected or closed. It is held in memory: nothing is written for it.
@@ -202,11 +239,12 @@ export interface PapelizAssistantProposalPreview {
 
 export type PapelizVaultEntryRenameResult =
   | { vaultEntryRenameOutcome: 'renamed' | 'unchanged'; renamedVaultEntryRelativePath: string }
-  | { vaultEntryRenameOutcome: 'refused'; vaultEntryRenameProblem: string }
+  // The failure behind the problem: its code ("Name Taken"), the caught error, or null when only its sentence is known.
+  | { vaultEntryRenameOutcome: 'refused'; vaultEntryRenameProblem: string; vaultEntryRenameFailure: unknown }
 
 export type PapelizNewVaultFolderNamingResult =
   | { newVaultFolderNamingOutcome: 'created'; newVaultFolderRelativePath: string }
-  | { newVaultFolderNamingOutcome: 'refused'; newVaultFolderNameProblem: string }
+  | { newVaultFolderNamingOutcome: 'refused'; newVaultFolderNameProblem: string; newVaultFolderNameFailure: unknown }
 
 interface PapelizWorkspaceState {
   openVault: PapelizOpenVault | null
@@ -253,7 +291,9 @@ interface PapelizWorkspaceState {
   isOpenVaultEncryptionChanging: boolean
   // The file list's chosen order in the open vault (see papeliz-vault-entry-order.ts).
   vaultEntryOrder: PapelizVaultEntryOrder
-  workspaceNotice: PapelizWorkspaceNotice | null
+  // The notices showing, oldest first, each counting down on its own. They stack, newest on top, at most three at once:
+  // a fourth lets the oldest go.
+  workspaceNotices: PapelizWorkspaceNotice[]
   assistantProposalPreview: PapelizAssistantProposalPreview | null
   // Saves waiting on the user to settle a clash with a version saved elsewhere, by loaded note.
   vaultNoteSaveConflictsByLoadedNoteSessionId: Record<number, PapelizVaultNoteSaveConflict>
@@ -383,12 +423,21 @@ interface PapelizWorkspaceState {
   ) => Promise<void>
   // Swaps an entry with the one above or below it in its folder (Move up / Move down).
   moveVaultEntryUpOrDown: (vaultEntryRelativePath: string, vaultEntryMoveDirection: 'up' | 'down') => void
-  showWorkspaceNotice: (
-    workspaceNoticeKind: PapelizWorkspaceNotice['workspaceNoticeKind'],
-    workspaceNoticeMessage: string,
+  showWorkspaceNotice: (workspaceNoticeKind: PapelizWorkspaceNoticeKindAsked, workspaceNoticeMessage: string, workspaceNoticeAction?: PapelizWorkspaceNoticeAction) => void
+  // A notice in the catalogue's words, with the log its work recorded as it ran.
+  showWorkspaceIssueNotice: (
+    workspaceNoticeContent: PapelizWorkspaceNoticeContent,
+    issueLogRecorder: PapelizWorkspaceIssueLogRecorder,
     workspaceNoticeAction?: PapelizWorkspaceNoticeAction,
   ) => void
-  dismissWorkspaceNotice: () => void
+  // An issue in the log with no notice that counts down, for something that waits on the person (notes in conflict),
+  // which shows its own notice until it is dealt with. Gives back the issue's id in the log.
+  recordWorkspaceWaitingIssue: (
+    workspaceNoticeContent: PapelizWorkspaceNoticeContent,
+    issueLogRecorder: PapelizWorkspaceIssueLogRecorder,
+    workspaceNoticeAction?: PapelizWorkspaceNoticeAction,
+  ) => string
+  dismissWorkspaceNotice: (workspaceNoticeId: number) => void
   showAssistantProposalPreview: (assistantProposalPreview: PapelizAssistantProposalPreview) => void
   // Writes the note with each clash settled (Keep both, Keep saved or Keep mine).
   resolveVaultNoteSaveConflict: (
@@ -426,6 +475,13 @@ export const papelizNoteAreaMinimumWidth = 480
 
 let nextLoadedNoteSessionId = 1
 let nextWorkspaceNoticeId = 1
+// At most this many notices show at once, the notice that waits on the person among them.
+export const papelizWorkspaceShownNoticeLimit = 3
+
+// The newest notice showing, or null.
+export function selectNewestWorkspaceNotice(workspaceState: { workspaceNotices: readonly PapelizWorkspaceNotice[] }): PapelizWorkspaceNotice | null {
+  return workspaceState.workspaceNotices.at(-1) ?? null
+}
 const autosaveTimersByLoadedNoteSessionId = new Map<number, ReturnType<typeof setTimeout>>()
 
 // Saves, creates, renames and moves run one at a time, in order. A rename therefore never races an
@@ -586,7 +642,11 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       void deletePapelizNoteRecoveryDraft(openVault.papelizVaultId, vaultNoteRelativePath).catch(() => undefined)
       return
     }
-    showWorkspaceNotice('info', `Unsaved changes to “${getVaultNoteTitle(vaultNoteRelativePath)}” were kept from before.`, {
+    const recoveryIssueLog = startPapelizWorkspaceIssueLog('notes')
+    recoveryIssueLog.addIssueStep(`Opened “${getVaultNoteTitle(vaultNoteRelativePath)}”`)
+    recoveryIssueLog.addIssueDetail(vaultNoteRelativePath, 'files')
+    recoveryIssueLog.addIssueStep(`Found unsaved changes from ${describeIssueLogMoment(noteRecoveryDraft.recoveryDraftWrittenAt)}`, 'warn')
+    showWorkspaceIssueNotice(describePapelizNoteRecoveryFoundNotice(getVaultEntryName(vaultNoteRelativePath)), recoveryIssueLog, {
       workspaceNoticeActionLabel: 'Restore',
       onWorkspaceNoticeAction: () => {
         updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => ({
@@ -717,19 +777,104 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     )
   }
 
-  const showWorkspaceNotice = (
-    workspaceNoticeKind: PapelizWorkspaceNotice['workspaceNoticeKind'],
-    workspaceNoticeMessage: string,
+  // A moment a log line names ("Nov 21, 6:40 PM"), from a stored time.
+  const describeIssueLogMoment = (storedMoment: string) =>
+    new Date(storedMoment).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+
+  // Where the issue ran, for the start of its full log: the vault open in this tab, if any.
+  const describeIssueLogVaultLines = (issueShownAt: number): PapelizWorkspaceIssueLogLine[] => {
+    const openVault = getWorkspaceState().openVault
+    if (openVault === null) return []
+    const vaultKindWords =
+      openVault.papelizVaultAdapter.papelizVaultKind === 'folder-on-disk'
+        ? ', from a folder on this computer'
+        : openVault.papelizVaultAdapter.papelizVaultKind === 'browser-vault-in-opfs'
+          ? ', kept in this browser'
+          : ', the sample vault'
+    return [
+      {
+        issueLogLineAt: issueShownAt,
+        issueLogLineLevel: 'info',
+        issueLogLineSource: 'vaults',
+        issueLogLineWords: `Vault “${openVault.papelizVaultDisplayName}” is open in this tab${vaultKindWords}`,
+        issueLogLineKind: 'event',
+        isIssueLogLineInShortLog: false,
+      },
+    ]
+  }
+
+  // Writes the issue to the log, with where it ran first and how it was offered last; gives back its id.
+  const recordWorkspaceIssue = (
+    workspaceNoticeContent: PapelizWorkspaceNoticeContent,
+    issueLogRecorder: PapelizWorkspaceIssueLogRecorder,
+    workspaceNoticeAction: PapelizWorkspaceNoticeAction | undefined,
+    workspaceNoticeId: number,
+  ): string => {
+    const issueShownAt = Date.now()
+    const workspaceIssueLogEntryId = `${issueShownAt.toString(36)}-${workspaceNoticeId}`
+    const recordedIssueLogLines = issueLogRecorder.recordedIssueLogLines
+    const firstRecordedAt = recordedIssueLogLines[0]?.issueLogLineAt ?? issueShownAt
+    const closingIssueLogLine = (issueLogLineWords: string): PapelizWorkspaceIssueLogLine => ({
+      issueLogLineAt: issueShownAt,
+      issueLogLineLevel: 'info',
+      issueLogLineSource: 'notices',
+      issueLogLineWords,
+      issueLogLineKind: 'event',
+      isIssueLogLineInShortLog: false,
+    })
+    usePapelizWorkspaceIssueLogStore.getState().addWorkspaceIssueLogEntry(
+      {
+        workspaceIssueLogEntryId,
+        workspaceNoticeTone: workspaceNoticeContent.workspaceNoticeTone,
+        workspaceNoticeWords: workspaceNoticeContent.workspaceNoticeWords,
+        issueWindowTitle: workspaceNoticeContent.issueWindowTitle,
+        issueWindowLine: workspaceNoticeContent.issueWindowLine,
+        issueFixSteps: workspaceNoticeContent.issueFixSteps,
+        ...(workspaceNoticeContent.issueFixStepsHeading === undefined ? {} : { issueFixStepsHeading: workspaceNoticeContent.issueFixStepsHeading }),
+        issueFailure: issueLogRecorder.recordedIssueFailure,
+        issueActionLabel: workspaceNoticeAction?.workspaceNoticeActionLabel ?? null,
+        issueLogLines: [
+          ...describeIssueLogVaultLines(firstRecordedAt),
+          ...recordedIssueLogLines,
+          closingIssueLogLine(`Showed the notice: ${workspaceNoticeContent.workspaceNoticeWords}`),
+          closingIssueLogLine(workspaceNoticeAction === undefined ? 'Nothing else is waiting on this issue' : `Offered ${workspaceNoticeAction.workspaceNoticeActionLabel} in the window`),
+        ],
+        issueShownAt,
+      },
+      workspaceNoticeAction?.onWorkspaceNoticeAction ?? null,
+    )
+    return workspaceIssueLogEntryId
+  }
+
+  const showWorkspaceIssueNotice = (
+    workspaceNoticeContent: PapelizWorkspaceNoticeContent,
+    issueLogRecorder: PapelizWorkspaceIssueLogRecorder,
     workspaceNoticeAction?: PapelizWorkspaceNoticeAction,
   ) => {
-    setWorkspaceState({
-      workspaceNotice: {
-        workspaceNoticeId: nextWorkspaceNoticeId++,
-        workspaceNoticeKind,
-        workspaceNoticeMessage,
-        workspaceNoticeAction: workspaceNoticeAction ?? null,
-      },
-    })
+    const workspaceNoticeId = nextWorkspaceNoticeId++
+    const workspaceIssueLogEntryId = recordWorkspaceIssue(workspaceNoticeContent, issueLogRecorder, workspaceNoticeAction, workspaceNoticeId)
+    const shownWorkspaceNotice: PapelizWorkspaceNotice = {
+      workspaceNoticeId,
+      workspaceNoticeKind: workspaceNoticeContent.workspaceNoticeTone,
+      workspaceNoticeMessage: workspaceNoticeContent.workspaceNoticeWords,
+      workspaceNoticeAction: workspaceNoticeAction ?? null,
+      workspaceIssueLogEntryId,
+    }
+    setWorkspaceState((workspaceState) => ({ workspaceNotices: [...workspaceState.workspaceNotices, shownWorkspaceNotice].slice(-papelizWorkspaceShownNoticeLimit) }))
+  }
+
+  const recordWorkspaceWaitingIssue = (
+    workspaceNoticeContent: PapelizWorkspaceNoticeContent,
+    issueLogRecorder: PapelizWorkspaceIssueLogRecorder,
+    workspaceNoticeAction?: PapelizWorkspaceNoticeAction,
+  ) => recordWorkspaceIssue(workspaceNoticeContent, issueLogRecorder, workspaceNoticeAction, nextWorkspaceNoticeId++)
+
+  // A notice from its words alone, for a place the catalogue doesn't word yet: its log is the notice's own line.
+  const showWorkspaceNotice = (workspaceNoticeKind: PapelizWorkspaceNoticeKindAsked, workspaceNoticeMessage: string, workspaceNoticeAction?: PapelizWorkspaceNoticeAction) => {
+    const workspaceNoticeTone: PapelizWorkspaceNoticeTone = workspaceNoticeKind === 'info' ? 'success' : workspaceNoticeKind
+    const uncataloguedIssueLog = startPapelizWorkspaceIssueLog('notices')
+    uncataloguedIssueLog.addIssueStep(workspaceNoticeMessage, workspaceNoticeTone === 'error' ? 'error' : workspaceNoticeTone === 'warning' ? 'warn' : 'info')
+    showWorkspaceIssueNotice(describePapelizUncataloguedWorkspaceNotice(workspaceNoticeTone, workspaceNoticeMessage), uncataloguedIssueLog, workspaceNoticeAction)
   }
 
   // A lock keeps the Assistant's accepted changes out too, and nothing it writes goes into a hidden
@@ -785,8 +930,16 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         void loadVaultTreeEntries()
       }
       if (hasNothingUnsaved) {
+        const closedElsewhereIssueLog = startPapelizWorkspaceIssueLog('notes')
+        closedElsewhereIssueLog.addIssueStep(`“${getVaultEntryName(vaultNoteRelativePath)}” changed outside this tab`)
+        closedElsewhereIssueLog.addIssueDetail(vaultNoteRelativePath, 'files')
+        closedElsewhereIssueLog.addIssueStep('The file is no longer there')
         closeTabsInside(vaultNoteRelativePath)
-        showWorkspaceNotice('info', `“${getVaultNoteTitle(vaultNoteRelativePath)}” was moved or deleted elsewhere, so its tab closed.`)
+        closedElsewhereIssueLog.addIssueStep('Closed its tab', 'warn')
+        showWorkspaceIssueNotice(
+          describePapelizNoteTabClosedElsewhereNotice(getVaultEntryName(vaultNoteRelativePath), getVaultEntryName(vaultNoteRelativePath)),
+          closedElsewhereIssueLog,
+        )
       }
       return
     }
@@ -876,7 +1029,11 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     } catch (vaultTreeError) {
       if (getWorkspaceState().openVault !== openVault) return
       setWorkspaceState({ vaultTreeLoadState: 'load-failed' })
-      showWorkspaceNotice('error', describePapelizFailureMessage('Couldn’t list your notes', vaultTreeError))
+      const notesLoadIssueLog = startPapelizWorkspaceIssueLog('notes')
+      const notesLoadFailureReason = readPapelizWorkspaceNoticeFailureReason(vaultTreeError)
+      notesLoadIssueLog.addIssueStep('Reading the vault’s folder')
+      addPapelizWorkspaceNoticeFailureToIssueLog(notesLoadIssueLog, 'read', notesLoadFailureReason)
+      showWorkspaceIssueNotice(describePapelizNotesLoadFailedNotice(notesLoadFailureReason), notesLoadIssueLog)
     }
   }
 
@@ -958,7 +1115,12 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       })
       .catch((vaultSettingsWriteError: unknown) => {
         if (getWorkspaceState().openVault === openVault) {
-          showWorkspaceNotice('error', describePapelizFailureMessage(`Couldn’t save ${savedThingDescription}`, vaultSettingsWriteError))
+          const vaultSettingsIssueLog = startPapelizWorkspaceIssueLog('vaults')
+          const vaultSettingsFailureReason = readPapelizWorkspaceNoticeFailureReason(vaultSettingsWriteError)
+          vaultSettingsIssueLog.addIssueStep(`Saving ${savedThingDescription}`)
+          vaultSettingsIssueLog.addIssueDetail(`${papelizVaultSettingsFolderName}/${papelizVaultSettingsFileName}`, 'files')
+          addPapelizWorkspaceNoticeFailureToIssueLog(vaultSettingsIssueLog, 'write', vaultSettingsFailureReason)
+          showWorkspaceIssueNotice(describePapelizVaultSettingsSaveFailedNotice(savedThingDescription, vaultSettingsFailureReason), vaultSettingsIssueLog)
         }
       })
   }
@@ -987,10 +1149,8 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     saveVaultEntryOrder()
   }
 
-  const describeVaultEntryForNotice = (vaultEntryRelativePath: string) => {
-    const vaultEntryName = getVaultEntryName(vaultEntryRelativePath)
-    return isVaultNoteFileName(vaultEntryName) ? getVaultNoteTitle(vaultEntryRelativePath) : vaultEntryName
-  }
+  // A note or file is named with its extension in a notice (“Welcome.md”), a folder by its name.
+  const describeVaultEntryForNotice = (vaultEntryRelativePath: string) => getVaultEntryName(vaultEntryRelativePath)
 
   // What a failure calls the entry: a note, a text file or a folder.
   const describeVaultEntryKindForFailure = (vaultEntryRelativePath: string): 'note' | 'file' | 'folder' => {
@@ -1011,8 +1171,18 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     const openVault = getWorkspaceState().openVault
     if (openVault === null) return
     const sourceVaultEntryRelativePath = sourceVaultEntry.vaultEntryRelativePath
+    const copyIssueLog = startPapelizWorkspaceIssueLog('notes')
+    const copyNoticeEntryKind = describeVaultEntryKindForFailure(sourceVaultEntryRelativePath)
+    const targetFolderNameForNotice = targetVaultFolderRelativePath === papelizVaultRootFolderRelativePath ? null : getVaultEntryName(targetVaultFolderRelativePath)
+    copyIssueLog.addIssueStep(
+      copyNaming === 'always-add-copy'
+        ? `Asked to duplicate “${describeVaultEntryForNotice(sourceVaultEntryRelativePath)}”`
+        : `Asked to paste “${describeVaultEntryForNotice(sourceVaultEntryRelativePath)}” into ${targetFolderNameForNotice === null ? 'the top of the vault' : `“${targetFolderNameForNotice}”`}`,
+    )
     if (sourceVaultEntry.vaultEntryKind === 'folder' && isVaultRelativePathInsideFolder(targetVaultFolderRelativePath, sourceVaultEntryRelativePath)) {
-      showWorkspaceNotice('error', describePapelizFailureCodeMessage(`Couldn’t paste “${getVaultEntryName(sourceVaultEntryRelativePath)}”`, 'Into Itself'))
+      const intoItselfFailureReason = readPapelizWorkspaceNoticeFailureReason('Into Itself')
+      addPapelizWorkspaceNoticeFailureToIssueLog(copyIssueLog, 'paste', intoItselfFailureReason)
+      showWorkspaceIssueNotice(describePapelizNotePasteFailedNotice(getVaultEntryName(sourceVaultEntryRelativePath), intoItselfFailureReason, copyNoticeEntryKind), copyIssueLog)
       return
     }
     const sourceVaultEntryName = getVaultEntryName(sourceVaultEntryRelativePath)
@@ -1027,16 +1197,25 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         ? sourceVaultEntryName
         : pickFreeVaultEntryName(`${sourceBaseName} copy`, sourceExtension, isNameTaken)
     const copyVaultEntryRelativePath = joinVaultRelativePath(targetVaultFolderRelativePath, copyVaultEntryName)
+    copyIssueLog.addIssueDetail(`${sourceVaultEntryRelativePath} → ${copyVaultEntryRelativePath}`, 'files')
     await saveVaultNotesInside(sourceVaultEntryRelativePath)
     try {
       await runVaultOperationInOrder(() => openVault.papelizVaultAdapter.copyVaultEntry(sourceVaultEntryRelativePath, copyVaultEntryRelativePath))
       if (isSourceFile) reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, copyVaultEntryRelativePath)
       else reportPapelizSyncVaultFolderCopied(openVault.papelizVaultId, openVault.papelizVaultAdapter, copyVaultEntryRelativePath)
     } catch (vaultCopyError) {
-      showWorkspaceNotice('error', describePapelizFailureMessage(`Couldn’t copy “${describeVaultEntryForNotice(sourceVaultEntryRelativePath)}”`, vaultCopyError))
+      const copyFailureReason = readPapelizWorkspaceNoticeFailureReason(vaultCopyError)
+      addPapelizWorkspaceNoticeFailureToIssueLog(copyIssueLog, 'copy', copyFailureReason)
+      showWorkspaceIssueNotice(
+        copyNaming === 'always-add-copy'
+          ? describePapelizNoteCopyFailedNotice(describeVaultEntryForNotice(sourceVaultEntryRelativePath), copyFailureReason, copyNoticeEntryKind)
+          : describePapelizNotePasteFailedNotice(describeVaultEntryForNotice(sourceVaultEntryRelativePath), copyFailureReason, copyNoticeEntryKind),
+        copyIssueLog,
+      )
       await loadVaultTreeEntriesAfterChange()
       return
     }
+    copyIssueLog.addIssueStep(`Created “${copyVaultEntryRelativePath}”`)
     await loadVaultTreeEntriesAfterChange()
     expandParentFoldersOf(copyVaultEntryRelativePath)
     const { vaultTreeEntries, vaultEntryOrder } = getWorkspaceState()
@@ -1051,11 +1230,11 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         ),
       )
     }
-    showWorkspaceNotice(
-      'info',
+    showWorkspaceIssueNotice(
       copyNaming === 'always-add-copy'
-        ? `Duplicated “${describeVaultEntryForNotice(sourceVaultEntryRelativePath)}”.`
-        : `Pasted “${describeVaultEntryForNotice(copyVaultEntryRelativePath)}”.`,
+        ? describePapelizNoteDuplicatedNotice(describeVaultEntryForNotice(sourceVaultEntryRelativePath), describeVaultEntryForNotice(copyVaultEntryRelativePath), copyNoticeEntryKind)
+        : describePapelizNotePastedNotice(describeVaultEntryForNotice(copyVaultEntryRelativePath), copyVaultEntryName, targetFolderNameForNotice, copyNoticeEntryKind),
+      copyIssueLog,
     )
   }
 
@@ -1224,7 +1403,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       newVaultNoteBeingNamedRelativePath: null,
       newVaultFolderParentRelativePath: null,
       ...createInitialWorkspaceLayout(),
-      workspaceNotice: null,
+      workspaceNotices: [],
       assistantProposalPreview: null,
       vaultNoteSaveConflictsByLoadedNoteSessionId: {},
       vaultEntryOrder: {},
@@ -1287,7 +1466,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     newVaultNoteBeingNamedRelativePath: null,
     newVaultFolderParentRelativePath: null,
     ...createInitialWorkspaceLayout(),
-    workspaceNotice: null,
+    workspaceNotices: [],
     assistantProposalPreview: null,
     vaultNoteSaveConflictsByLoadedNoteSessionId: {},
     lockedEndToEndVaultForUnlock: null,
@@ -1318,7 +1497,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         vaultEntryBeingRenamedRelativePath: null,
         newVaultNoteBeingNamedRelativePath: null,
         newVaultFolderParentRelativePath: null,
-        workspaceNotice: null,
+        workspaceNotices: [],
         assistantProposalPreview: null,
         vaultNoteSaveConflictsByLoadedNoteSessionId: {},
         isVaultCloseConfirmationShown: false,
@@ -1439,14 +1618,26 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       const openVault = getWorkspaceState().openVault
       if (openVault === null) return
       const newVaultNoteRelativePath = getVaultNoteRelativePathForNewWikilinkTarget(wikilinkTargetNoteName)
+      const newVaultNoteFolderRelativePath = getVaultEntryParentFolderRelativePath(newVaultNoteRelativePath)
+      const newVaultNoteFolderName = newVaultNoteFolderRelativePath === papelizVaultRootFolderRelativePath ? null : getVaultEntryName(newVaultNoteFolderRelativePath)
+      const createIssueLog = startPapelizWorkspaceIssueLog('notes')
+      createIssueLog.addIssueStep(`Asked to create “${getVaultNoteTitle(newVaultNoteRelativePath)}” from a link`)
+      createIssueLog.addIssueDetail(newVaultNoteRelativePath, 'files')
       try {
         await createVaultNoteWithItsFolders(openVault, newVaultNoteRelativePath, '')
       } catch (vaultCreateError) {
-        showWorkspaceNotice('error', describePapelizFailureMessage('Couldn’t create the note', vaultCreateError))
+        const createFailureReason = readPapelizWorkspaceNoticeFailureReason(vaultCreateError)
+        addPapelizWorkspaceNoticeFailureToIssueLog(createIssueLog, 'write', createFailureReason)
+        showWorkspaceIssueNotice(describePapelizNoteCreateFailedNotice(createFailureReason), createIssueLog)
         return
       }
-      showWorkspaceNotice('info', `Created “${getVaultNoteTitle(newVaultNoteRelativePath)}”.`)
+      createIssueLog.addIssueStep(`Created “${getVaultEntryName(newVaultNoteRelativePath)}”`)
       await getWorkspaceState().openVaultNote(newVaultNoteRelativePath)
+      createIssueLog.addIssueStep('Opened it in a new tab')
+      showWorkspaceIssueNotice(
+        describePapelizNoteCreatedNotice(getVaultEntryName(newVaultNoteRelativePath), getVaultEntryName(newVaultNoteRelativePath), newVaultNoteFolderName),
+        createIssueLog,
+      )
     },
 
     moveVaultNoteTab: (vaultNoteRelativePath, targetNoteTabIndex) => {
@@ -1470,7 +1661,14 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
           : (findVaultNoteRelativePathForSession(getWorkspaceState().loadedVaultNotesByRelativePath, loadedVaultNote.loadedNoteSessionId) ??
             vaultNoteRelativePath)
       if (getWorkspaceState().loadedVaultNotesByRelativePath[currentVaultNoteRelativePath]?.noteSaveState === 'save-failed') {
-        showWorkspaceNotice('error', describePapelizFailureCodeMessage(`Couldn’t close “${getVaultNoteTitle(currentVaultNoteRelativePath)}”`, 'Not Saved'))
+        const closeIssueLog = startPapelizWorkspaceIssueLog('notes')
+        const closeFailureReason = readPapelizWorkspaceNoticeFailureReason('Not Saved')
+        closeIssueLog.addIssueStep(`Closing “${getVaultNoteTitle(currentVaultNoteRelativePath)}”`)
+        closeIssueLog.addIssueStep('Saving its changes first')
+        closeIssueLog.addIssueDetail(currentVaultNoteRelativePath, 'files')
+        addPapelizWorkspaceNoticeFailureToIssueLog(closeIssueLog, 'save', closeFailureReason)
+        closeIssueLog.addIssueStep('Kept the tab open')
+        showWorkspaceIssueNotice(describePapelizNoteCloseFailedNotice(getVaultEntryName(currentVaultNoteRelativePath), closeFailureReason), closeIssueLog)
         return
       }
       closeTabsInside(currentVaultNoteRelativePath)
@@ -1525,7 +1723,15 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         await runVaultOperationInOrder(() => openVault.papelizVaultAdapter.createVaultNote(newVaultNoteRelativePath, ''))
         reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, newVaultNoteRelativePath)
       } catch (vaultCreateError) {
-        showWorkspaceNotice('error', describePapelizFailureMessage('Couldn’t create the note', vaultCreateError))
+        const createIssueLog = startPapelizWorkspaceIssueLog('notes')
+        const createFailureReason = readPapelizWorkspaceNoticeFailureReason(vaultCreateError)
+        createIssueLog.addIssueStep(
+          `Asked to create a note in ${vaultFolderRelativePath === papelizVaultRootFolderRelativePath ? 'the top of the vault' : `“${getVaultEntryName(vaultFolderRelativePath)}”`}`,
+        )
+        createIssueLog.addIssueStep(`Writing “${newVaultNoteName}”`)
+        createIssueLog.addIssueDetail(newVaultNoteRelativePath, 'files')
+        addPapelizWorkspaceNoticeFailureToIssueLog(createIssueLog, 'write', createFailureReason)
+        showWorkspaceIssueNotice(describePapelizNoteCreateFailedNotice(createFailureReason), createIssueLog)
         return
       }
       await loadVaultTreeEntriesAfterChange()
@@ -1547,22 +1753,29 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       const openVault = getWorkspaceState().openVault
       const newVaultFolderParentRelativePath = getWorkspaceState().newVaultFolderParentRelativePath
       if (openVault === null || newVaultFolderParentRelativePath === null) {
-        return { newVaultFolderNamingOutcome: 'refused', newVaultFolderNameProblem: describePapelizFailureCode('No Vault Open') }
+        return { newVaultFolderNamingOutcome: 'refused', newVaultFolderNameProblem: describePapelizFailureCode('No Vault Open'), newVaultFolderNameFailure: 'No Vault Open' }
       }
       const vaultFolderNameProblem = describeVaultEntryNameProblem(typedVaultFolderName)
-      if (vaultFolderNameProblem !== null) return { newVaultFolderNamingOutcome: 'refused', newVaultFolderNameProblem: describePapelizFailureCode(vaultFolderNameProblem) }
+      if (vaultFolderNameProblem !== null) {
+        return { newVaultFolderNamingOutcome: 'refused', newVaultFolderNameProblem: describePapelizFailureCode(vaultFolderNameProblem), newVaultFolderNameFailure: vaultFolderNameProblem }
+      }
       const newVaultFolderName = typedVaultFolderName.trim()
       if (isVaultEntryNameTakenInFolder(getWorkspaceState().vaultTreeEntries, newVaultFolderParentRelativePath, newVaultFolderName)) {
         return {
           newVaultFolderNamingOutcome: 'refused',
           newVaultFolderNameProblem: describePapelizFailureCode('Name Taken', { failedEntryName: newVaultFolderName }),
+          newVaultFolderNameFailure: 'Name Taken',
         }
       }
       const newVaultFolderRelativePath = joinVaultRelativePath(newVaultFolderParentRelativePath, newVaultFolderName)
       try {
         await runVaultOperationInOrder(() => openVault.papelizVaultAdapter.createVaultFolder(newVaultFolderRelativePath))
       } catch (vaultCreateError) {
-        return { newVaultFolderNamingOutcome: 'refused', newVaultFolderNameProblem: describePapelizErrorSentence(vaultCreateError, { failedEntryName: newVaultFolderName }) }
+        return {
+          newVaultFolderNamingOutcome: 'refused',
+          newVaultFolderNameProblem: describePapelizErrorSentence(vaultCreateError, { failedEntryName: newVaultFolderName }),
+          newVaultFolderNameFailure: vaultCreateError,
+        }
       }
       setWorkspaceState({ newVaultFolderParentRelativePath: null })
       await loadVaultTreeEntriesAfterChange()
@@ -1576,7 +1789,9 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       const openVault = getWorkspaceState().openVault
       if (openVault === null) return { vaultEntryRenameOutcome: 'unchanged', renamedVaultEntryRelativePath: vaultEntryRelativePath }
       const vaultEntryNameProblem = describeVaultEntryNameProblem(typedVaultEntryName)
-      if (vaultEntryNameProblem !== null) return { vaultEntryRenameOutcome: 'refused', vaultEntryRenameProblem: describePapelizFailureCode(vaultEntryNameProblem) }
+      if (vaultEntryNameProblem !== null) {
+        return { vaultEntryRenameOutcome: 'refused', vaultEntryRenameProblem: describePapelizFailureCode(vaultEntryNameProblem), vaultEntryRenameFailure: vaultEntryNameProblem }
+      }
 
       const isRenamingNote = isVaultNoteFileName(getVaultEntryName(vaultEntryRelativePath))
       const trimmedVaultEntryName = typedVaultEntryName.trim()
@@ -1595,11 +1810,12 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
             failedEntryName: isRenamingNote ? getVaultNoteTitle(newVaultEntryRelativePath) : newVaultEntryName,
             failedEntryKind: describeVaultEntryKindForFailure(vaultEntryRelativePath),
           }),
+          vaultEntryRenameFailure: 'Name Taken',
         }
       }
 
       const vaultEntryMoveProblem = await moveVaultEntryWithItsNotes(openVault, vaultEntryRelativePath, newVaultEntryRelativePath)
-      if (vaultEntryMoveProblem !== null) return { vaultEntryRenameOutcome: 'refused', vaultEntryRenameProblem: vaultEntryMoveProblem }
+      if (vaultEntryMoveProblem !== null) return { vaultEntryRenameOutcome: 'refused', vaultEntryRenameProblem: vaultEntryMoveProblem, vaultEntryRenameFailure: null }
       return { vaultEntryRenameOutcome: 'renamed', renamedVaultEntryRelativePath: newVaultEntryRelativePath }
     },
 
@@ -1626,38 +1842,53 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         }
         return
       }
-      if (targetVaultFolderRelativePath === vaultEntryRelativePath || targetVaultFolderRelativePath.startsWith(`${vaultEntryRelativePath}/`)) {
-        showWorkspaceNotice('error', describePapelizFailureCodeMessage(`Couldn’t move “${vaultEntryName}”`, 'Into Itself'))
-        return
+      const moveNoticeEntryKind = describeVaultEntryKindForFailure(vaultEntryRelativePath)
+      const moveTargetFolderName = targetVaultFolderRelativePath === papelizVaultRootFolderRelativePath ? null : getVaultEntryName(targetVaultFolderRelativePath)
+      const moveIssueLog = startPapelizWorkspaceIssueLog('notes')
+      moveIssueLog.addIssueStep(`Asked to move “${getVaultNoteTitle(vaultEntryRelativePath)}” to ${moveTargetFolderName === null ? 'the top' : `“${moveTargetFolderName}”`}`)
+      const showMoveFailedNotice = (moveFailure: unknown, failedStepWords: string) => {
+        const moveFailureReason = readPapelizWorkspaceNoticeFailureReason(moveFailure, {
+          failedEntryName: getVaultNoteTitle(vaultEntryRelativePath),
+          failedEntryKind: moveNoticeEntryKind,
+          failedEntryAction: 'move',
+        })
+        moveIssueLog.addIssueStep(failedStepWords, 'error')
+        moveIssueLog.addIssueFailure(moveFailureReason.issueFailureCode, moveFailureReason.issueFailureMessage)
+        moveIssueLog.addIssueStep('Stopped without moving anything')
+        showWorkspaceIssueNotice(describePapelizNoteMoveFailedNotice(getVaultEntryName(vaultEntryRelativePath), moveTargetFolderName, moveFailureReason, moveNoticeEntryKind), moveIssueLog)
       }
-      if (isVaultEntryNameTakenInFolder(getWorkspaceState().vaultTreeEntries, targetVaultFolderRelativePath, vaultEntryName, vaultEntryRelativePath)) {
-        showWorkspaceNotice(
-          'error',
-          describePapelizFailureCodeMessage(`Couldn’t move “${getVaultNoteTitle(vaultEntryRelativePath)}”`, 'Name Taken', {
-            failedEntryName: getVaultNoteTitle(vaultEntryRelativePath),
-            failedEntryKind: describeVaultEntryKindForFailure(vaultEntryRelativePath),
-            failedEntryAction: 'move',
-          }),
-        )
+      if (targetVaultFolderRelativePath === vaultEntryRelativePath || targetVaultFolderRelativePath.startsWith(`${vaultEntryRelativePath}/`)) {
+        showMoveFailedNotice('Into Itself', 'A folder can’t go inside itself')
         return
       }
       const movedVaultEntryRelativePath = joinVaultRelativePath(targetVaultFolderRelativePath, vaultEntryName)
-      const vaultEntryMoveProblem = await moveVaultEntryWithItsNotes(openVault, vaultEntryRelativePath, movedVaultEntryRelativePath)
-      if (vaultEntryMoveProblem !== null) {
-        showWorkspaceNotice('error', `Couldn’t move “${getVaultNoteTitle(vaultEntryRelativePath)}”. ${vaultEntryMoveProblem}`)
+      moveIssueLog.addIssueDetail(`${vaultEntryRelativePath} → ${movedVaultEntryRelativePath}`, 'files')
+      if (isVaultEntryNameTakenInFolder(getWorkspaceState().vaultTreeEntries, targetVaultFolderRelativePath, vaultEntryName, vaultEntryRelativePath)) {
+        showMoveFailedNotice('Name Taken', `“${movedVaultEntryRelativePath}” already exists`)
         return
       }
+      const vaultEntryMoveProblem = await moveVaultEntryWithItsNotes(openVault, vaultEntryRelativePath, movedVaultEntryRelativePath)
+      if (vaultEntryMoveProblem !== null) {
+        moveIssueLog.addIssueStep('The move failed', 'error')
+        moveIssueLog.addIssueFailure('other', vaultEntryMoveProblem)
+        moveIssueLog.addIssueStep('Stopped without moving anything')
+        showWorkspaceIssueNotice(
+          {
+            ...describePapelizNoteMoveFailedNotice(getVaultEntryName(vaultEntryRelativePath), moveTargetFolderName, readPapelizWorkspaceNoticeFailureReason('Unknown Error'), moveNoticeEntryKind),
+            workspaceNoticeWords: `Couldn’t move “${getVaultNoteTitle(vaultEntryRelativePath)}”. ${vaultEntryMoveProblem}`,
+            issueFixSteps: [],
+          },
+          moveIssueLog,
+        )
+        return
+      }
+      moveIssueLog.addIssueStep(`Moved “${vaultEntryName}” to ${moveTargetFolderName === null ? 'the top' : `“${moveTargetFolderName}”`}`)
       // The moved entry stays in sight: its new folder (and that folder's folders) open.
       expandParentFoldersOf(movedVaultEntryRelativePath)
       if (vaultEntryPlacement.vaultEntryPlacementKind !== 'last' || getWorkspaceState().vaultEntryOrder[targetVaultFolderRelativePath] !== undefined) {
         placeNameInTargetFolder()
       }
-      showWorkspaceNotice(
-        'info',
-        targetVaultFolderRelativePath === papelizVaultRootFolderRelativePath
-          ? `Moved “${getVaultNoteTitle(movedVaultEntryRelativePath)}” to the top.`
-          : `Moved “${getVaultNoteTitle(movedVaultEntryRelativePath)}” into “${getVaultEntryName(targetVaultFolderRelativePath)}”.`,
-      )
+      showWorkspaceIssueNotice(describePapelizNoteMovedNotice(getVaultEntryName(movedVaultEntryRelativePath), moveTargetFolderName, moveNoticeEntryKind, vaultEntryName), moveIssueLog)
     },
 
     moveVaultEntryToTrash: async (vaultEntryRelativePath) => {
@@ -1668,16 +1899,24 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         (isVaultNoteFileName(getVaultEntryName(vaultEntryRelativePath)) ? 'note' : 'folder')
       // Undo opens the note again when it was open.
       const wasTrashedNoteOpenInTab = getWorkspaceState().openNoteTabRelativePaths.includes(vaultEntryRelativePath)
+      const trashNoticeEntryKind = describeVaultEntryKindForFailure(vaultEntryRelativePath)
+      const trashIssueLog = startPapelizWorkspaceIssueLog('notes')
+      trashIssueLog.addIssueStep(`Asked to move “${getVaultNoteTitle(vaultEntryRelativePath)}” to the trash`)
       let vaultTrashRelativePath: string
       try {
         vaultTrashRelativePath = await trashVaultEntryAndTidyUp(openVault, vaultEntryRelativePath)
       } catch (vaultTrashError) {
-        showWorkspaceNotice('error', describePapelizFailureMessage(`Couldn’t move “${getVaultNoteTitle(vaultEntryRelativePath)}” to the trash`, vaultTrashError))
+        const trashFailureReason = readPapelizWorkspaceNoticeFailureReason(vaultTrashError)
+        trashIssueLog.addIssueDetail(vaultEntryRelativePath, 'files')
+        addPapelizWorkspaceNoticeFailureToIssueLog(trashIssueLog, 'move', trashFailureReason)
+        showWorkspaceIssueNotice(describePapelizNoteTrashFailedNotice(getVaultEntryName(vaultEntryRelativePath), trashFailureReason, trashNoticeEntryKind), trashIssueLog)
         await loadVaultTreeEntriesAfterChange()
         return
       }
+      trashIssueLog.addIssueDetail(`${vaultEntryRelativePath} → ${vaultTrashRelativePath}`, 'files')
+      trashIssueLog.addIssueStep(`Moved “${getVaultEntryName(vaultEntryRelativePath)}” to this vault’s trash`)
       await loadVaultTreeEntriesAfterChange()
-      showWorkspaceNotice('info', `Moved “${getVaultNoteTitle(vaultEntryRelativePath)}” to the trash.`, {
+      showWorkspaceIssueNotice(describePapelizNoteTrashedNotice(getVaultEntryName(vaultEntryRelativePath), trashNoticeEntryKind), trashIssueLog, {
         workspaceNoticeActionLabel: 'Undo',
         onWorkspaceNoticeAction: () => {
           if (getWorkspaceState().openVault !== openVault) return
@@ -1696,7 +1935,10 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       const openVault = getWorkspaceState().openVault
       if (openVault === null) return null
       const vaultTrashEntryName = getVaultEntryName(vaultTrashEntryRelativePath)
-      const vaultTrashEntryTitle = vaultTrashEntryKind === 'note' ? getVaultNoteTitle(vaultTrashEntryRelativePath) : vaultTrashEntryName
+      const vaultTrashEntryTitle = vaultTrashEntryName
+      const restoreNoticeEntryKind = vaultTrashEntryKind === 'note' ? 'note' : vaultTrashEntryKind === 'folder' ? 'folder' : 'file'
+      const restoreIssueLog = startPapelizWorkspaceIssueLog('notes')
+      restoreIssueLog.addIssueStep(`Asked to restore “${vaultTrashEntryTitle}”`)
       let restoredVaultEntryRelativePath: string
       let vaultTrashRecordBeforeRestore: PapelizVaultTrashRecord
       try {
@@ -1719,10 +1961,15 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
           else reportPapelizSyncVaultFolderCopied(openVault.papelizVaultId, openVault.papelizVaultAdapter, restoredVaultEntryRelativePath)
         })
       } catch (vaultRestoreError) {
-        showWorkspaceNotice('error', describePapelizFailureMessage(`Couldn’t restore “${vaultTrashEntryTitle}”`, vaultRestoreError))
+        const restoreFailureReason = readPapelizWorkspaceNoticeFailureReason(vaultRestoreError)
+        restoreIssueLog.addIssueDetail(vaultTrashEntryRelativePath, 'files')
+        addPapelizWorkspaceNoticeFailureToIssueLog(restoreIssueLog, 'restore', restoreFailureReason)
+        restoreIssueLog.addIssueStep('Stopped without restoring anything')
+        showWorkspaceIssueNotice(describePapelizNoteRestoreFailedNotice(vaultTrashEntryTitle, restoreFailureReason, restoreNoticeEntryKind), restoreIssueLog)
         await loadVaultTreeEntriesAfterChange()
         return null
       }
+      restoreIssueLog.addIssueDetail(`${vaultTrashEntryRelativePath} → ${restoredVaultEntryRelativePath}`, 'files')
       // Its locks and looks come back with it, at the path it came back to.
       const { restoredVaultEntryLocks, restoredVaultEntryLooks } = takeVaultEntryRestoredFromTrash(
         vaultTrashRecordBeforeRestore,
@@ -1752,11 +1999,11 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       expandParentFoldersOf(restoredVaultEntryRelativePath)
       const restoredIntoFolderRelativePath = getVaultEntryParentFolderRelativePath(restoredVaultEntryRelativePath)
       const restoredVaultEntryTitle = describeVaultEntryForNotice(restoredVaultEntryRelativePath)
-      showWorkspaceNotice(
-        'info',
-        restoredIntoFolderRelativePath === papelizVaultRootFolderRelativePath
-          ? `Restored “${restoredVaultEntryTitle}” to the top.`
-          : `Restored “${restoredVaultEntryTitle}” into “${getVaultEntryName(restoredIntoFolderRelativePath)}”.`,
+      const restoredIntoFolderName = restoredIntoFolderRelativePath === papelizVaultRootFolderRelativePath ? null : getVaultEntryName(restoredIntoFolderRelativePath)
+      restoreIssueLog.addIssueStep(`Moved “${getVaultEntryName(restoredVaultEntryRelativePath)}” from the trash to ${restoredIntoFolderName === null ? 'the top' : `“${restoredIntoFolderName}”`}`)
+      showWorkspaceIssueNotice(
+        describePapelizNoteRestoredNotice(restoredVaultEntryTitle, getVaultEntryName(restoredVaultEntryRelativePath), restoredIntoFolderName, restoreNoticeEntryKind),
+        restoreIssueLog,
       )
       return restoredVaultEntryRelativePath
     },
@@ -1862,19 +2109,29 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     moveVaultEntriesToTrashFromAssistant: async (vaultEntryRelativePaths) => {
       const openVault = getWorkspaceState().openVault
       if (openVault === null) throw new PapelizVaultOperationError('No Vault Open')
+      const assistantTrashIssueLog = startPapelizWorkspaceIssueLog('assistant')
+      assistantTrashIssueLog.addIssueStep(`The Assistant asked to move ${vaultEntryRelativePaths.length === 1 ? 'a note' : `${vaultEntryRelativePaths.length} notes and folders`} to the trash`)
       try {
-        for (const vaultEntryRelativePath of vaultEntryRelativePaths) await trashVaultEntryAndTidyUp(openVault, vaultEntryRelativePath)
+        for (const vaultEntryRelativePath of vaultEntryRelativePaths) {
+          const assistantTrashRelativePath = await trashVaultEntryAndTidyUp(openVault, vaultEntryRelativePath)
+          assistantTrashIssueLog.addIssueDetail(`${vaultEntryRelativePath} → ${assistantTrashRelativePath}`, 'files')
+        }
       } finally {
         await loadVaultTreeEntriesAfterChange()
       }
+      assistantTrashIssueLog.addIssueStep('Moved them to this vault’s trash')
       const trashedNoteCount = vaultEntryRelativePaths.filter(isVaultNoteFileName).length
       const trashedFolderCount = vaultEntryRelativePaths.length - trashedNoteCount
       const describeTrashedCount = (trashedCount: number, singularWord: string) => `${trashedCount} ${singularWord}${trashedCount === 1 ? '' : 's'}`
-      showWorkspaceNotice(
-        'info',
+      showWorkspaceIssueNotice(
         vaultEntryRelativePaths.length === 1
-          ? `Moved “${getVaultNoteTitle(vaultEntryRelativePaths[0] ?? '')}” to the trash.`
-          : `Moved ${[trashedNoteCount > 0 ? describeTrashedCount(trashedNoteCount, 'note') : '', trashedFolderCount > 0 ? describeTrashedCount(trashedFolderCount, 'folder') : ''].filter((countWords) => countWords.length > 0).join(' and ')} to the trash.`,
+          ? describePapelizNoteTrashedNotice(getVaultEntryName(vaultEntryRelativePaths[0] ?? ''), describeVaultEntryKindForFailure(vaultEntryRelativePaths[0] ?? ''))
+          : describePapelizNotesTrashedNotice(
+              [trashedNoteCount > 0 ? describeTrashedCount(trashedNoteCount, 'note') : '', trashedFolderCount > 0 ? describeTrashedCount(trashedFolderCount, 'folder') : '']
+                .filter((countWords) => countWords.length > 0)
+                .join(' and '),
+            ),
+        assistantTrashIssueLog,
       )
     },
 
@@ -1963,7 +2220,14 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
 
     copyVaultEntryForPaste: (copiedVaultEntry) => {
       setWorkspaceState({ copiedVaultEntry })
-      showWorkspaceNotice('info', `Copied “${describeVaultEntryForNotice(copiedVaultEntry.vaultEntryRelativePath)}”.`)
+      const copiedIssueLog = startPapelizWorkspaceIssueLog('notes')
+      copiedIssueLog.addIssueStep(`Asked to copy “${describeVaultEntryForNotice(copiedVaultEntry.vaultEntryRelativePath)}”`)
+      copiedIssueLog.addIssueDetail(copiedVaultEntry.vaultEntryRelativePath, 'files')
+      copiedIssueLog.addIssueStep('Ready to paste')
+      showWorkspaceIssueNotice(
+        describePapelizNoteCopiedNotice(describeVaultEntryForNotice(copiedVaultEntry.vaultEntryRelativePath), describeVaultEntryKindForFailure(copiedVaultEntry.vaultEntryRelativePath)),
+        copiedIssueLog,
+      )
     },
 
     pasteCopiedVaultEntry: async (targetVaultFolderRelativePath) => {
@@ -1971,7 +2235,16 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       if (copiedVaultEntry === null) return
       if (!vaultTreeEntries.some((vaultTreeEntry) => vaultTreeEntry.vaultEntryRelativePath === copiedVaultEntry.vaultEntryRelativePath)) {
         setWorkspaceState({ copiedVaultEntry: null })
-        showWorkspaceNotice('error', describePapelizFailureCodeMessage(`Couldn’t paste “${describeVaultEntryForNotice(copiedVaultEntry.vaultEntryRelativePath)}”`, 'File Not Found'))
+        const pasteIssueLog = startPapelizWorkspaceIssueLog('notes')
+        const pasteFailureReason = readPapelizWorkspaceNoticeFailureReason('File Not Found')
+        pasteIssueLog.addIssueStep(`Asked to paste “${describeVaultEntryForNotice(copiedVaultEntry.vaultEntryRelativePath)}”`)
+        pasteIssueLog.addIssueDetail(copiedVaultEntry.vaultEntryRelativePath, 'files')
+        pasteIssueLog.addIssueStep('The copied file is no longer there', 'error')
+        pasteIssueLog.addIssueFailure(pasteFailureReason.issueFailureCode, pasteFailureReason.issueFailureMessage)
+        showWorkspaceIssueNotice(
+          describePapelizNotePasteFailedNotice(describeVaultEntryForNotice(copiedVaultEntry.vaultEntryRelativePath), pasteFailureReason, describeVaultEntryKindForFailure(copiedVaultEntry.vaultEntryRelativePath)),
+          pasteIssueLog,
+        )
         return
       }
       await copyVaultEntryIntoFolder(copiedVaultEntry, targetVaultFolderRelativePath, 'add-copy-when-taken')
@@ -2090,7 +2363,10 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       setVaultFolderEntryOrder(vaultFolderRelativePath, reorderedVaultEntryNames)
     },
     showWorkspaceNotice,
-    dismissWorkspaceNotice: () => setWorkspaceState({ workspaceNotice: null }),
+    showWorkspaceIssueNotice,
+    recordWorkspaceWaitingIssue,
+    dismissWorkspaceNotice: (workspaceNoticeId) =>
+      setWorkspaceState((workspaceState) => ({ workspaceNotices: workspaceState.workspaceNotices.filter((shownNotice) => shownNotice.workspaceNoticeId !== workspaceNoticeId) })),
     showAssistantProposalPreview: (assistantProposalPreview) => setWorkspaceState({ assistantProposalPreview }),
     closeAssistantProposalPreview: () => setWorkspaceState({ assistantProposalPreview: null }),
 

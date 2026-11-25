@@ -1,6 +1,6 @@
 import { ChevronRight, FilePlus, Lock, RotateCw, X } from 'lucide-react'
 import type { EditorView } from '@codemirror/view'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPapelizWikilinkTargetResolver } from '../links/papeliz-wikilink-targets'
 import { usePapelizAssistantConversationStore } from '../assistant/papeliz-assistant-conversation-store'
 import { canOfferPapelizInlineEdit, openPapelizInlineEditForSelection } from '../assistant/papeliz-assistant-inline-edit-extension'
@@ -20,7 +20,6 @@ import {
 } from '../note-editor/papeliz-note-editor'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { PapelizLoadingCoverCard } from '../ui/papeliz-loading-cover-card'
-import { describePapelizFailureCodeMessage } from '../vault/papeliz-failure-code-words'
 import {
   getVaultEntryName,
   getVaultEntryParentFolderRelativePath,
@@ -34,6 +33,17 @@ import { PapelizVaultTextFileEditor } from '../text-file-view/papeliz-vault-text
 import { isVaultJsonFileName } from '../vault/papeliz-vault-text-files'
 import { usePapelizNoteTypographyStore } from './papeliz-note-typography-store'
 import type { PapelizVaultNoteEditingLock } from './papeliz-vault-entry-locks'
+import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-store'
+import {
+  describePapelizAllNotesLockedNotice,
+  describePapelizHiddenFileReadOnlyNotice,
+  describePapelizHiddenFolderNoteReadOnlyNotice,
+  describePapelizNoteFolderLockedNotice,
+  describePapelizNoteLockedNotice,
+  describePapelizNoteOpenFailedNotice,
+  readPapelizWorkspaceNoticeFailureReason,
+  type PapelizWorkspaceNoticeContent,
+} from './papeliz-workspace-notice-catalogue'
 import { selectIsVaultTextFileTabInFront, selectShownNoteViewMode, usePapelizActiveVaultNoteEditingLock, usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 // After a breadcrumb opens the file list, scrolls the matching row into view and puts focus on it.
@@ -77,14 +87,22 @@ function isNoteTypingKey(keyboardEvent: KeyboardEvent): boolean {
 }
 
 // What typing into a note that can't be changed says, and how to change it.
-function describeLockedNoteTyping(vaultNoteEditingLock: PapelizVaultNoteEditingLock, vaultNoteRelativePath: string): string {
+function describeLockedNoteTyping(vaultNoteEditingLock: PapelizVaultNoteEditingLock, vaultNoteRelativePath: string): PapelizWorkspaceNoticeContent {
   if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'hidden-folder') {
-    return isVaultNoteFileName(getVaultEntryName(vaultNoteRelativePath)) ? 'Notes in hidden folders open read-only.' : 'Hidden files open read-only.'
+    return isVaultNoteFileName(getVaultEntryName(vaultNoteRelativePath)) ? describePapelizHiddenFolderNoteReadOnlyNotice() : describePapelizHiddenFileReadOnlyNotice()
   }
-  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'whole-vault') return 'All notes are locked. Turn off Lock All Notes in the Settings gear.'
-  const vaultNoteTitle = getVaultNoteTitle(vaultNoteRelativePath)
-  if (vaultNoteEditingLock.lockingVaultEntryRelativePath === vaultNoteRelativePath) return `“${vaultNoteTitle}” is locked. Press the lock on its tab to edit it.`
-  return `“${vaultNoteTitle}” is locked with the folder “${getVaultEntryName(vaultNoteEditingLock.lockingVaultEntryRelativePath)}”. Press the lock on its tab to unlock the folder.`
+  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'whole-vault') return describePapelizAllNotesLockedNotice()
+  const vaultNoteFileName = getVaultEntryName(vaultNoteRelativePath)
+  if (vaultNoteEditingLock.lockingVaultEntryRelativePath === vaultNoteRelativePath) return describePapelizNoteLockedNotice(vaultNoteFileName)
+  return describePapelizNoteFolderLockedNotice(vaultNoteFileName, getVaultEntryName(vaultNoteEditingLock.lockingVaultEntryRelativePath))
+}
+
+// Why the note can't be typed into, as its log says it.
+function describeLockedNoteTypingLogLine(vaultNoteEditingLock: PapelizVaultNoteEditingLock, vaultNoteRelativePath: string): string {
+  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'hidden-folder') return isVaultNoteFileName(getVaultEntryName(vaultNoteRelativePath)) ? 'It’s in a hidden folder' : 'It’s a hidden file'
+  if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'whole-vault') return 'Lock All Notes is on'
+  if (vaultNoteEditingLock.lockingVaultEntryRelativePath === vaultNoteRelativePath) return 'The note is locked'
+  return `Its folder “${getVaultEntryName(vaultNoteEditingLock.lockingVaultEntryRelativePath)}” is locked`
 }
 
 // The short words on the path line of a locked note in MD Code, as in the status bar.
@@ -130,6 +148,7 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
   const closeVaultNoteTab = usePapelizWorkspaceStore((workspaceState) => workspaceState.closeVaultNoteTab)
   const vaultTreeLoadState = usePapelizWorkspaceStore((workspaceState) => workspaceState.vaultTreeLoadState)
   const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   // The open context menu, tied to the note and view it opened on, so it is gone after a switch.
   const [noteContextMenuRequest, setNoteContextMenuRequest] = useState<{
     noteEditorView: EditorView
@@ -244,12 +263,17 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
                 vaultNoteRelativePath.toLowerCase() === `${linkedVaultEntryRelativePath.toLowerCase()}.md`,
             )
       if (linkedVaultNoteRelativePath === undefined) {
-        showWorkspaceNotice('error', describePapelizFailureCodeMessage(`Couldn’t open “${linkHref.replace(/\.md$/i, '')}”`, 'Note Not Found'))
+        const linkOpenIssueLog = startPapelizWorkspaceIssueLog('notes')
+        const linkOpenFailureReason = readPapelizWorkspaceNoticeFailureReason('Note Not Found')
+        linkOpenIssueLog.addIssueStep(`Asked to open “${linkHref.replace(/\.md$/i, '')}” from a link`)
+        linkOpenIssueLog.addIssueStep('No note in this vault has that name', 'error')
+        linkOpenIssueLog.addIssueFailure('not-found', linkOpenFailureReason.issueFailureMessage)
+        showWorkspaceIssueNotice(describePapelizNoteOpenFailedNotice(linkHref.replace(/\.md$/i, ''), linkOpenFailureReason), linkOpenIssueLog)
         return
       }
       void openVaultNote(linkedVaultNoteRelativePath)
     },
-    [activeVaultNoteRelativePath, openVaultNote, showWorkspaceNotice, vaultNoteRelativePaths],
+    [activeVaultNoteRelativePath, openVaultNote, showWorkspaceIssueNotice, vaultNoteRelativePaths],
   )
 
   // Ctrl+scroll over the note zooms it, as in a document editor, instead of zooming the whole page
@@ -272,8 +296,15 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
 
   // A text file (anything open that isn't a `.md` note) has only MD Code, in an editor of its own.
   const isActiveVaultTabTextFile = usePapelizWorkspaceStore(selectIsVaultTextFileTabInFront)
-  const readOnlyNoteTypingMessage =
+  const readOnlyNoteTypingNotice =
     activeVaultNoteRelativePath === null || activeVaultNoteEditingLock === null ? null : describeLockedNoteTyping(activeVaultNoteEditingLock, activeVaultNoteRelativePath)
+  const readOnlyNoteTypingMessage = readOnlyNoteTypingNotice?.workspaceNoticeWords ?? null
+  const readOnlyNoteTypingLogLine =
+    activeVaultNoteRelativePath === null || activeVaultNoteEditingLock === null ? null : describeLockedNoteTypingLogLine(activeVaultNoteEditingLock, activeVaultNoteRelativePath)
+  const readOnlyNoteTypingNoticeRef = useRef({ readOnlyNoteTypingNotice, readOnlyNoteTypingLogLine, activeVaultNoteRelativePath })
+  useEffect(() => {
+    readOnlyNoteTypingNoticeRef.current = { readOnlyNoteTypingNotice, readOnlyNoteTypingLogLine, activeVaultNoteRelativePath }
+  })
 
   // Typing into a note that can't be changed says why, at most every few seconds: in MD Code's
   // read-only editor, or after a click in MD View's locked page, which takes no focus.
@@ -292,7 +323,12 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
       if (!isTypingIntoNote && !(keyTarget === document.body && wasLastPointerDownInNote)) return
       if (performance.now() - lockedNoteTypingNoticeShownAt < papelizLockedNoteTypingNoticeGapMilliseconds) return
       lockedNoteTypingNoticeShownAt = performance.now()
-      showWorkspaceNotice('info', readOnlyNoteTypingMessage)
+      const lockedTypingNotice = readOnlyNoteTypingNoticeRef.current
+      if (lockedTypingNotice.readOnlyNoteTypingNotice === null || lockedTypingNotice.activeVaultNoteRelativePath === null) return
+      const lockedTypingIssueLog = startPapelizWorkspaceIssueLog('locks')
+      lockedTypingIssueLog.addIssueStep(`Asked to edit “${getVaultNoteTitle(lockedTypingNotice.activeVaultNoteRelativePath)}”`)
+      lockedTypingIssueLog.addIssueStep(lockedTypingNotice.readOnlyNoteTypingLogLine ?? 'It can’t be changed', 'warn')
+      showWorkspaceIssueNotice(lockedTypingNotice.readOnlyNoteTypingNotice, lockedTypingIssueLog)
     }
     window.addEventListener('pointerdown', rememberPointerDownPlace, true)
     window.addEventListener('keydown', explainLockedNoteTyping, true)
@@ -300,7 +336,7 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
       window.removeEventListener('pointerdown', rememberPointerDownPlace, true)
       window.removeEventListener('keydown', explainLockedNoteTyping, true)
     }
-  }, [readOnlyNoteTypingMessage, showWorkspaceNotice])
+  }, [readOnlyNoteTypingMessage, showWorkspaceIssueNotice])
 
   if (openVault === null) return null
 
@@ -378,7 +414,7 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
         ))}
         {/* MD Code looks the same locked or not, so the path line says it is locked. */}
         {activeVaultNoteEditingLock !== null && noteViewMode === 'md-code' && (
-          <span className="ml-auto flex min-w-0 items-center gap-1 pl-3" title={describeLockedNoteTyping(activeVaultNoteEditingLock, activeVaultNoteRelativePath)}>
+          <span className="ml-auto flex min-w-0 items-center gap-1 pl-3" title={describeLockedNoteTyping(activeVaultNoteEditingLock, activeVaultNoteRelativePath).workspaceNoticeWords}>
             <Lock className="size-[13px] flex-none" aria-hidden="true" />
             <span className="truncate">{describeLockedNoteLabel(activeVaultNoteEditingLock, activeVaultNoteRelativePath)}</span>
           </span>

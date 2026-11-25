@@ -1,4 +1,4 @@
-import { Accessibility, AppWindow, ChevronLeft, ChevronRight, CircleArrowDown, FolderX, Lock, RefreshCw, Settings, User, WandSparkles, type LucideIcon } from 'lucide-react'
+import { Accessibility, AppWindow, ChevronLeft, ChevronRight, CircleArrowDown, FolderX, Lock, RefreshCw, ScrollText, Settings, User, WandSparkles, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import {
@@ -22,13 +22,15 @@ import {
   PapelizSettingsGearSettingsPage,
   PapelizSettingsGearTeaserPage,
 } from './papeliz-settings-gear-pages'
+import { PapelizSettingsGearLogsPage } from './papeliz-settings-gear-logs-page'
+import { usePapelizSettingsGearLogsPageRequestStore } from './papeliz-settings-gear-logs-page-request-store'
 import { PapelizTopbarFrostedSquareButton } from './papeliz-topbar-frosted-square-button'
 import { isPapelizEndToEndVaultAdapter } from '../vault/papeliz-vault-encryption'
 import { findPapelizTopbarPanelAnchorElement } from './papeliz-topbar-panel-anchor'
 import { papelizLockEndToEndVaultNowLabel, papelizLockEndToEndVaultNowTooltipText } from './papeliz-vault-encryption-screen-words'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
-type PapelizSettingsGearPage = 'account' | 'sync' | 'settings' | 'accessibility' | 'ai-assistant' | 'desktop-updates'
+type PapelizSettingsGearPage = 'account' | 'sync' | 'settings' | 'accessibility' | 'ai-assistant' | 'logs' | 'desktop-updates'
 
 // Settings › AI Provider, loaded when it is opened, so the start page's gear carries none of it.
 const PapelizAssistantProviderSettingsPage = lazy(() =>
@@ -43,18 +45,19 @@ const papelizSettingsGearPageChoices: Record<PapelizSettingsGearPage, { settings
   settings: { settingsGearPageLabel: 'Settings', SettingsGearPageIcon: Settings },
   accessibility: { settingsGearPageLabel: 'Accessibility', SettingsGearPageIcon: Accessibility },
   'ai-assistant': { settingsGearPageLabel: 'AI Provider', SettingsGearPageIcon: WandSparkles },
+  logs: { settingsGearPageLabel: 'Logs', SettingsGearPageIcon: ScrollText },
   'desktop-updates': { settingsGearPageLabel: 'Updates', SettingsGearPageIcon: CircleArrowDown },
 }
 
-// The list's groups, split by lines: Account | Sync, Settings | Accessibility, AI Provider (then, in
+// The list's groups, split by lines: Account | Sync, Settings | Accessibility, AI Provider, Logs (then, in
 // the workspace, Lock Now for an End-to-end vault and Close Vault, under Papeliz for Windows' New Window on both). Export has its own button on the top bar. The start page has no vault, so no
 // Settings or AI Provider, and its Accessibility has only the theme.
 const papelizSettingsGearWorkspacePageGroups: ReadonlyArray<ReadonlyArray<PapelizSettingsGearPage>> = [
   ['account'],
   ['sync', 'settings'],
-  ['accessibility', 'ai-assistant'],
+  ['accessibility', 'ai-assistant', 'logs'],
 ]
-const papelizSettingsGearStartPagePageGroups: ReadonlyArray<ReadonlyArray<PapelizSettingsGearPage>> = [['account'], ['sync'], ['accessibility']]
+const papelizSettingsGearStartPagePageGroups: ReadonlyArray<ReadonlyArray<PapelizSettingsGearPage>> = [['account'], ['sync'], ['accessibility', 'logs']]
 
 // A direct download of Papeliz for Windows also lists Updates, after the last group's rows.
 function addPapelizDesktopAppUpdatesPage(settingsGearPageGroups: ReadonlyArray<ReadonlyArray<PapelizSettingsGearPage>>): ReadonlyArray<ReadonlyArray<PapelizSettingsGearPage>> {
@@ -70,8 +73,11 @@ function PapelizSettingsGearListLine() {
   return <div role="separator" className="mx-1.5 my-1 h-px flex-none bg-papeliz-line" />
 }
 
-// The panel's one height, whichever page shows: it reaches down to the status bar (or the window's foot where there is
-// none, as on the start page), keeping this far from it, and a longer page (Sync, Export) scrolls inside it.
+// The panel's one height, whichever page shows, so nothing jumps between pages; a longer page (Sync, Logs, Export, AI
+// Provider) scrolls inside it. Side by side it is 520 px, the whole list in view, or less in a window too short for that;
+// as a phone's list or page it reaches down to the status bar. Either way it stops this far above the status bar (or the
+// window's foot where there is none, as on the start page).
+const papelizSettingsGearSideBySidePanelHeightPixels = 520
 const papelizSettingsGearPanelBottomGapPixels = 8
 
 interface PapelizSettingsGearPanelAnchor {
@@ -82,7 +88,7 @@ interface PapelizSettingsGearPanelAnchor {
 }
 
 // The panel hangs below the gear, its right edge in line with the gear's (or More's, when the top bar
-// has folded the gear into it), and reaches the status bar: the footer along the window's foot.
+// has folded the gear into it), and stops above the status bar: the footer along the window's foot.
 function measureSettingsGearPanelAnchor(settingsGearButtonElement: HTMLElement): PapelizSettingsGearPanelAnchor {
   const settingsGearButtonRect = findPapelizTopbarPanelAnchorElement(settingsGearButtonElement).getBoundingClientRect()
   const statusBarElement = [...document.querySelectorAll('footer')].find((footerElement) => {
@@ -162,6 +168,18 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
   }, [])
 
   useEffect(() => {
+    // Opens on Logs when the bell's See All in Logs asks, from its click.
+    return usePapelizSettingsGearLogsPageRequestStore.subscribe((requestState, previousRequestState) => {
+      if (requestState.settingsGearLogsPageRequestCount === previousRequestState.settingsGearLogsPageRequestCount) return
+      const settingsGearButtonElement = settingsGearButtonRef.current
+      if (settingsGearButtonElement === null) return
+      setChosenSettingsGearPage('logs')
+      setIsSettingsGearPageOpenOnPhone(true)
+      setSettingsGearPanelAnchor(measureSettingsGearPanelAnchor(settingsGearButtonElement))
+    })
+  }, [])
+
+  useEffect(() => {
     if (!isWorkspaceSettingsGear) return
     // Opens on AI Provider when the Assistant asks for its provider settings (Choose a Provider, the
     // model chip, an error's link), and takes the request back.
@@ -223,6 +241,7 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
     if (chosenSettingsGearPage === 'account' || chosenSettingsGearPage === 'sync') return <PapelizSettingsGearTeaserPage settingsGearTeaser={chosenSettingsGearPage} />
     if (chosenSettingsGearPage === 'settings') return <PapelizSettingsGearSettingsPage />
     if (chosenSettingsGearPage === 'desktop-updates') return <PapelizDesktopAppUpdatesPage />
+    if (chosenSettingsGearPage === 'logs') return <PapelizSettingsGearLogsPage />
     if (chosenSettingsGearPage === 'ai-assistant') {
       return (
         <Suspense fallback={null}>
@@ -330,8 +349,10 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
 
   const isPhonePageShown = !isSettingsGearSideBySide && isSettingsGearPageOpenOnPhone
   // AI Provider fits the panel as a flex column: in a shorter window its providers' box shrinks before
-  // the page scrolls.
-  const settingsGearPageLayoutClassName = chosenSettingsGearPage === 'ai-assistant' ? 'flex flex-col' : undefined
+  // the page scrolls. Accessibility, in the workspace, is 2.75 px taller than the 520 px panel with the usual
+  // 14 px under it, so it keeps 11 px there and fits without scrolling.
+  const settingsGearPageLayoutClassName =
+    chosenSettingsGearPage === 'ai-assistant' ? 'flex flex-col' : chosenSettingsGearPage === 'accessibility' ? 'pb-[11px]' : undefined
 
   return (
     <>
@@ -374,7 +395,9 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
               // panel off the left.
               right: `max(8px, min(${settingsGearPanelAnchor.anchorRight}px, calc(100vw - ${isSettingsGearSideBySide ? '474px' : 'min(360px, 100vw - 16px)'} - 8px)))`,
               top: settingsGearPanelAnchor.anchorTop,
-              height: `calc(100dvh - ${settingsGearPanelAnchor.anchorTop + settingsGearPanelAnchor.anchorBottomGap}px)`,
+              height: isSettingsGearSideBySide
+                ? `min(${papelizSettingsGearSideBySidePanelHeightPixels}px, calc(100dvh - ${settingsGearPanelAnchor.anchorTop + settingsGearPanelAnchor.anchorBottomGap}px))`
+                : `calc(100dvh - ${settingsGearPanelAnchor.anchorTop + settingsGearPanelAnchor.anchorBottomGap}px)`,
             }}
           >
             {isSettingsGearSideBySide ? (

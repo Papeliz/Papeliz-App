@@ -14,13 +14,13 @@ async function openSampleVaultSettingsGear(page: Page) {
   return page.locator('header').getByRole('button', { name: 'Settings' })
 }
 
-// Focus moves on, and the title is back; then a Tab onto the gear, from Export just before it (what comes
-// after the gear can still be loading in a development build), finds it there.
+// Focus moves on, and the title is back; then a Tab onto the gear, from the bell (Notifications) just before it (what
+// comes after the gear can still be loading in a development build), finds it there.
 async function tabAwayAndBackOntoSettingsGear(page: Page, settingsGearButton: Locator) {
   await page.keyboard.press('Tab')
   await expect(settingsGearButton).not.toBeFocused()
   await expect(settingsGearButton).toHaveAttribute('title', 'Settings')
-  await page.locator('header').getByRole('button', { name: 'Export' }).focus()
+  await page.locator('header').getByRole('button', { name: 'Notifications' }).focus()
   await page.keyboard.press('Tab')
   await expect(settingsGearButton).toBeFocused()
   await expect(settingsGearButton).toHaveAttribute('title', 'Settings')

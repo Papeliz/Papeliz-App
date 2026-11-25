@@ -5,6 +5,8 @@ import { listPapelizRecentVaults, reopenPapelizRecentVault, type PapelizRecentVa
 import { openPapelizVaultFolderHandle, pickPapelizVaultFolderHandle, type PapelizOpenVault } from '../vault/papeliz-open-vault'
 import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
 import { usePapelizBrowserStorageStore } from '../workspace/papeliz-browser-storage-store'
+import { startPapelizWorkspaceIssueLog } from '../workspace/papeliz-workspace-issue-log-store'
+import { describePapelizSyncVaultDownloadedNotice, describePapelizVaultNotFoundNotice, describePapelizVaultOpenFailedNotice } from '../workspace/papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import type { PapelizSyncEngine, PapelizSyncLocalVaultReading } from './papeliz-sync-engine-contract'
 import { usePapelizSyncEngineStore } from './papeliz-sync-engine-store'
@@ -123,15 +125,21 @@ function describeSyncStartScreenDownloadStop(syncLocalVault: PapelizSyncLocalVau
 // Opens a downloaded vault from the notice's Open, the way Recent Vaults does. Runs from its click, so
 // a folder can be asked for again.
 export async function openPapelizSyncDownloadedVaultFromClick(papelizVaultId: string): Promise<void> {
-  const { openVaultInWorkspace, showWorkspaceNotice } = usePapelizWorkspaceStore.getState()
+  const { openVaultInWorkspace, showWorkspaceIssueNotice } = usePapelizWorkspaceStore.getState()
+  const openDownloadedIssueLog = startPapelizWorkspaceIssueLog('vaults')
+  openDownloadedIssueLog.addIssueStep('Opening the downloaded vault')
   const downloadedRecentVault = (await listPapelizRecentVaults(true)).find((recentVault) => recentVault.papelizVaultId === papelizVaultId)
   if (downloadedRecentVault === undefined) {
-    showWorkspaceNotice('error', 'Couldn’t find that vault any more.')
+    openDownloadedIssueLog.addIssueStep('It’s no longer among the recent vaults', 'error')
+    showWorkspaceIssueNotice(describePapelizVaultNotFoundNotice(null), openDownloadedIssueLog)
     return
   }
   if (downloadedRecentVault.papelizRecentVaultKind === 'browser-vault-in-opfs') usePapelizBrowserStorageStore.getState().askBrowserToKeepStorage()
   const openVaultResult = await reopenPapelizRecentVault(downloadedRecentVault)
-  if (openVaultResult.openVaultOutcome === 'failed') showWorkspaceNotice('error', openVaultResult.openVaultFailureMessage)
+  if (openVaultResult.openVaultOutcome === 'failed') {
+    openDownloadedIssueLog.addIssueStep('It didn’t open', 'error')
+    showWorkspaceIssueNotice(describePapelizVaultOpenFailedNotice(openVaultResult.openVaultFailureMessage), openDownloadedIssueLog)
+  }
   if (openVaultResult.openVaultOutcome !== 'opened') return
   await openVaultInWorkspace(openVaultResult.papelizOpenVault, { firstVaultNoteRelativePathToOpen: null, firstNoteViewMode: 'md-view', expandAllTopLevelFolders: false })
 }
@@ -142,15 +150,16 @@ async function finishSyncStartScreenDownload(papelizVaultId: string): Promise<vo
   if (syncStartScreenDownload === undefined || syncStartScreenDownloadAttachment === undefined) return
   if (syncStartScreenDownload.isSyncDownloadCopyOnly) await syncStartScreenDownloadAttachment.papelizSyncEngine.turnSyncOffForVault(papelizVaultId)
   forgetSyncStartScreenDownload(papelizVaultId)
+  const downloadIssueLog = startPapelizWorkspaceIssueLog('sync')
+  downloadIssueLog.addIssueStep(`Downloaded “${syncStartScreenDownload.papelizVaultDisplayName}” from Sync`)
+  if (syncStartScreenDownload.isSyncDownloadCopyOnly) downloadIssueLog.addIssueStep('Turned Sync off for this copy')
+  downloadIssueLog.addIssueStep('Ready on this device')
   usePapelizWorkspaceStore
     .getState()
-    .showWorkspaceNotice(
-      'info',
-      syncStartScreenDownload.isSyncDownloadCopyOnly
-        ? `“${syncStartScreenDownload.papelizVaultDisplayName}” is on this device, as a copy that won’t sync.`
-        : `“${syncStartScreenDownload.papelizVaultDisplayName}” is on this device.`,
-      { workspaceNoticeActionLabel: 'Open', onWorkspaceNoticeAction: () => void openPapelizSyncDownloadedVaultFromClick(papelizVaultId) },
-    )
+    .showWorkspaceIssueNotice(describePapelizSyncVaultDownloadedNotice(syncStartScreenDownload.papelizVaultDisplayName, syncStartScreenDownload.isSyncDownloadCopyOnly), downloadIssueLog, {
+      workspaceNoticeActionLabel: 'Open',
+      onWorkspaceNoticeAction: () => void openPapelizSyncDownloadedVaultFromClick(papelizVaultId),
+    })
 }
 
 // Each new snapshot moves the downloads on: their progress, a stop, or the end.

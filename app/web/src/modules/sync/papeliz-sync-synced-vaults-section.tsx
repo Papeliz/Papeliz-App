@@ -5,6 +5,8 @@ import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizHoverTooltip } from '../ui/papeliz-hover-tooltip'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { PapelizPopoverMenu, type PapelizPopoverMenuItem, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
+import { startPapelizWorkspaceIssueLog } from '../workspace/papeliz-workspace-issue-log-store'
+import { describePapelizSyncVaultRemovedNotice, describePapelizSyncVaultUnlockedNotice } from '../workspace/papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import type { PapelizSyncAccountVaultReading, PapelizSyncActionOutcome, PapelizSyncEngine } from './papeliz-sync-engine-contract'
 import { openPapelizSyncSetUpDialog } from './papeliz-sync-flow-store'
@@ -53,17 +55,29 @@ export function isPapelizSyncVaultLockedHere(accountVault: PapelizSyncAccountVau
   return accountVault.syncVaultEncryptionKind === 'end-to-end' && accountVault.syncVaultLockState === 'locked' && accountVault.papelizVaultIdOnThisDevice !== null
 }
 
+// Remove from Global Sync's confirm: what it deletes and what stays, a red warning that it can't be undone, then the
+// vault's name typed to confirm.
+export const papelizSyncVaultRemoveConfirmWords = {
+  removeConfirmTitle: 'Remove Vault from Sync?',
+  removeConfirmLine:
+    'Removing this vault from Sync will permanently delete its synced copy and Version History while keeping the local copies on your devices without further syncing.',
+  removeConfirmWarning: 'This action cannot be undone, but you can enable Sync again to upload the vault as a new synced copy.',
+  removeConfirmTypedNameEnding: 'to confirm removal.',
+  removeConfirmButtonLabel: 'Remove from Sync',
+} as const
+
 // Which of a synced vault's dialogs is open; the page opens Unlock too, from its locked notice.
 export type PapelizSyncAccountVaultDialogRequest = { accountVaultDialogKind: 'unlock' | 'delete'; papelizSyncVaultId: string }
 
-// Each row's Manage menu, as on the account page: the row's own actions by name, and Remove from Sync last, in red.
+// Each row's Manage menu, as on the account page: the row's own actions by name, and Remove from Global Sync last, in
+// red. It deletes the vault's synced copy for every device, so its name says so.
 export const papelizSyncAccountVaultManageWords = {
   manageButtonLabel: 'Manage',
   unlockMenuItemLabel: 'Unlock on This Device',
   versionHistoryMenuItemLabel: 'Version History',
   changePassphraseMenuItemLabel: 'Change Passphrase',
   changeEncryptionMenuItemLabel: 'Change Encryption…',
-  removeMenuItemLabel: 'Remove from Sync',
+  removeMenuItemLabel: 'Remove from Global Sync',
 } as const
 
 // A row's state mark: the open vault, a vault locked on this device, or one that isn't on this device. A vault on this
@@ -152,7 +166,7 @@ export function PapelizSyncSyncedVaultsSection({
   onAccountVaultHistoryOpen,
   openVaultEncryptionChange = null,
 }: PapelizSyncSyncedVaultsSectionProps) {
-  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   const [typedSyncVaultName, setTypedSyncVaultName] = useState('')
   const [typedSyncVaultPassphrase, setTypedSyncVaultPassphrase] = useState('')
   const [syncVaultUnlockFailureWords, setSyncVaultUnlockFailureWords] = useState<string | null>(null)
@@ -185,6 +199,8 @@ export function PapelizSyncSyncedVaultsSection({
     setSyncVaultDeleteFailureWords(null)
     setFreshSignInAccountVault(null)
     setDeletingPapelizSyncVaultId(confirmedAccountVault.papelizSyncVaultId)
+    const syncVaultRemoveIssueLog = startPapelizWorkspaceIssueLog('sync')
+    syncVaultRemoveIssueLog.addIssueStep(`Asked to remove “${confirmedAccountVault.syncVaultName}” from Sync`)
     const syncVaultDeleteOutcome = await papelizSyncEngine.deleteSyncedVaultFromAccount(confirmedAccountVault.papelizSyncVaultId)
     setDeletingPapelizSyncVaultId(null)
     if (syncVaultDeleteOutcome.syncActionOutcome === 'failed' && syncVaultDeleteOutcome.syncActionFailureKind === 'fresh-sign-in-required') {
@@ -195,7 +211,9 @@ export function PapelizSyncSyncedVaultsSection({
       setSyncVaultDeleteFailureWords(`Couldn’t remove “${confirmedAccountVault.syncVaultName}” from Sync. ${describePapelizSyncActionFailureNow(syncVaultDeleteOutcome)}`)
       return
     }
-    showWorkspaceNotice('info', `Removed “${confirmedAccountVault.syncVaultName}” from Sync. Your devices keep its files.`)
+    syncVaultRemoveIssueLog.addIssueStep('Deleted the synced copy and its Version History')
+    syncVaultRemoveIssueLog.addIssueStep('Kept the copy on this device')
+    showWorkspaceIssueNotice(describePapelizSyncVaultRemovedNotice(confirmedAccountVault.syncVaultName), syncVaultRemoveIssueLog)
     onAccountVaultsReadAgain()
   }
 
@@ -203,6 +221,8 @@ export function PapelizSyncSyncedVaultsSection({
     if (typedSyncVaultPassphrase === '' || isSyncVaultUnlockRunning) return
     setSyncVaultUnlockFailureWords(null)
     setSyncVaultUnlockRunning(true)
+    const syncVaultUnlockIssueLog = startPapelizWorkspaceIssueLog('sync')
+    syncVaultUnlockIssueLog.addIssueStep(`Asked to unlock “${accountVaultToUnlock.syncVaultName}”`)
     const syncVaultUnlockOutcome = await papelizSyncEngine.unlockSyncedVaultWithPassphrase(accountVaultToUnlock.papelizSyncVaultId, typedSyncVaultPassphrase)
     setSyncVaultUnlockRunning(false)
     if (syncVaultUnlockOutcome.syncActionOutcome === 'failed') {
@@ -210,7 +230,8 @@ export function PapelizSyncSyncedVaultsSection({
       return
     }
     closeAccountVaultDialog()
-    showWorkspaceNotice('info', `Unlocked “${accountVaultToUnlock.syncVaultName}” on this device.`)
+    syncVaultUnlockIssueLog.addIssueStep('Unlocked it on this device')
+    showWorkspaceIssueNotice(describePapelizSyncVaultUnlockedNotice(accountVaultToUnlock.syncVaultName), syncVaultUnlockIssueLog)
     onAccountVaultsReadAgain()
   }
 
@@ -404,19 +425,16 @@ export function PapelizSyncSyncedVaultsSection({
       )}
       {accountVaultDialogRequest?.accountVaultDialogKind === 'delete' && accountVaultInDialog !== undefined && (
         <PapelizConfirmDialog
-          confirmDialogTitle={`Remove “${accountVaultInDialog.syncVaultName}” from Sync?`}
+          confirmDialogTitle={papelizSyncVaultRemoveConfirmWords.removeConfirmTitle}
           confirmDialogBody={
             <>
-              <p>
-                This deletes the synced copy of “{accountVaultInDialog.syncVaultName}” and all its old versions from your Sync account. The notes on your devices stay, but none
-                of them syncs this vault any more.
-              </p>
-              <p className="mt-3 flex items-start gap-2 rounded-xl bg-papeliz-warning px-3 py-2.5 text-[13px] leading-[1.45] text-papeliz-warning-ink">
+              <p>{papelizSyncVaultRemoveConfirmWords.removeConfirmLine}</p>
+              <p className="mt-3 flex items-start gap-2 rounded-xl bg-papeliz-diff-removed px-3 py-2.5 text-[13px] leading-[1.45] text-papeliz-diff-removed-ink">
                 <TriangleAlert className="mt-0.5 size-[15px] flex-none" aria-hidden="true" />
-                <span>It can’t be undone. Turning Sync on for it again uploads it as a new synced vault.</span>
+                <span>{papelizSyncVaultRemoveConfirmWords.removeConfirmWarning}</span>
               </p>
               <label className="mt-4 block text-[13px] font-medium text-papeliz-ink">
-                Type <span className="papeliz-selectable-text font-semibold">{accountVaultInDialog.syncVaultName}</span> to remove it
+                Type <span className="papeliz-selectable-text font-semibold">{accountVaultInDialog.syncVaultName}</span> {papelizSyncVaultRemoveConfirmWords.removeConfirmTypedNameEnding}
                 <input
                   value={typedSyncVaultName}
                   onChange={(changeEvent) => setTypedSyncVaultName(changeEvent.target.value)}
@@ -432,7 +450,7 @@ export function PapelizSyncSyncedVaultsSection({
               </label>
             </>
           }
-          confirmButtonLabel="Remove from Sync"
+          confirmButtonLabel={papelizSyncVaultRemoveConfirmWords.removeConfirmButtonLabel}
           isConfirmActionDangerous
           isConfirmButtonDisabled={!isPapelizSyncVaultDeleteConfirmationTyped(typedSyncVaultName, accountVaultInDialog)}
           onConfirm={() => void deleteAccountVaultFromSync(accountVaultInDialog)}

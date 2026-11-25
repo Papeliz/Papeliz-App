@@ -1,4 +1,4 @@
-import { Code, Eye, Minimize2, Settings, Share, SquareMenu, WandSparkles } from 'lucide-react'
+import { Bell, Code, Eye, Minimize2, Settings, Share, SquareMenu, WandSparkles } from 'lucide-react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { PapelizDesktopAppUpdateGearDot } from '../desktop/papeliz-desktop-app-update-parts'
@@ -12,7 +12,9 @@ import { usePapelizKeyBindingShortcutLabel } from './papeliz-key-bindings-store'
 import { PapelizSettingsGearButton } from './papeliz-settings-gear-button'
 import { PapelizTopbarExportButton } from './papeliz-topbar-export-button'
 import { PapelizTopbarFrostedSquareButton } from './papeliz-topbar-frosted-square-button'
-import { papelizTopbarMoreButtonAttributeName } from './papeliz-topbar-panel-anchor'
+import { describePapelizTopbarWaitingCount, PapelizTopbarNotificationsBellButton, PapelizTopbarWaitingCountBadge } from './papeliz-topbar-notifications-bell'
+import { papelizTopbarBellAttributeName, papelizTopbarMoreButtonAttributeName } from './papeliz-topbar-panel-anchor'
+import { selectWorkspaceWaitingCount, usePapelizWorkspaceWaitingItemsStore } from './papeliz-workspace-waiting-items-store'
 import { selectIsVaultTextFileTabInFront, selectShownNoteViewMode, usePapelizWorkspaceStore, type PapelizNoteViewMode } from './papeliz-workspace-store'
 
 const papelizNoteViewChoices = [
@@ -23,12 +25,14 @@ const papelizNoteViewChoices = [
 // What the bar gives up, in this order, when its parts don't fit the room it has. That room is the
 // bar's own width, less whatever else stands in it (Papeliz for Windows' window buttons), so the web
 // and the desktop give way at the same usable width: first the vault's name, then the view switch's
-// labels (and Exit Focus's), then the switch lets go of the centre and stands beside the buttons, so the
-// left side gets the room, then the gaps tighten, then Export and Settings fold into one More menu, and
+// choices narrow to the width they have below 640 px (so the bar gives way the same just above 640 px as just
+// below it), then the switch's labels (and Exit Focus's), then the switch lets go of the centre and stands beside the buttons, so the
+// left side gets the room, then the gaps tighten, then Export, Notifications and Settings fold into one More menu, and
 // last the Assistant (or Exit Focus) folds into it too. The word Papeliz is never a step: it shows at
 // every width. Each step is a data attribute on the bar, which its parts' classes read.
 export const papelizTopbarGiveWayAttributeNames = [
   'data-papeliz-topbar-vault-name-hidden',
+  'data-papeliz-topbar-switch-compact',
   'data-papeliz-topbar-switch-labels-hidden',
   'data-papeliz-topbar-switch-uncentered',
   'data-papeliz-topbar-gaps-tight',
@@ -68,21 +72,22 @@ interface PapelizTopbarMoreMenu {
 }
 
 // More, drawn as the phone app's More (the square menu), only where it stands for two buttons or more:
-// Export and Settings, for a bar with no room for both, and at the narrowest the Assistant (or Exit
-// Focus) too, first in its menu. Export and Settings press their own buttons, still in the bar but
-// without a box, so their panels open as they always do, hanging from More. Settings' update dot shows
-// on More while it stands in for the gear.
+// Export, Notifications and Settings, for a bar with no room for them, and at the narrowest the Assistant
+// (or Exit Focus) too, first in its menu. Each presses its own button, still in the bar but without a box,
+// so its panel opens as it always does, hanging from More. Settings' update dot, and the bell's count of what
+// waits on the person, show on More while it stands in for them.
 function PapelizTopbarMoreButton() {
   const isFocusModeOn = usePapelizWorkspaceStore((workspaceState) => workspaceState.isFocusModeOn)
   const isAssistantPanelOpen = usePapelizWorkspaceStore((workspaceState) => workspaceState.isAssistantPanelOpen)
   const setAssistantPanelOpen = usePapelizWorkspaceStore((workspaceState) => workspaceState.setAssistantPanelOpen)
   const setFocusModeOn = usePapelizWorkspaceStore((workspaceState) => workspaceState.setFocusModeOn)
+  const workspaceWaitingCount = usePapelizWorkspaceWaitingItemsStore(selectWorkspaceWaitingCount)
   const [topbarMoreMenu, setTopbarMoreMenu] = useState<PapelizTopbarMoreMenu | null>(null)
   const topbarMoreButtonRef = useRef<HTMLButtonElement>(null)
-  const pressFoldedTopbarButton = (foldedTopbarButtonLabel: 'Export' | 'Settings') =>
+  const pressFoldedTopbarButton = (foldedTopbarButtonSelector: string) =>
     topbarMoreButtonRef.current
       ?.closest('[data-papeliz-topbar-side]')
-      ?.querySelector<HTMLButtonElement>(`[data-papeliz-topbar-folded-buttons] button[aria-label="${foldedTopbarButtonLabel}"]`)
+      ?.querySelector<HTMLButtonElement>(`[data-papeliz-topbar-folded-buttons] ${foldedTopbarButtonSelector}`)
       ?.click()
   const foldedTopbarAssistantMenuItem: PapelizPopoverMenuItem = isFocusModeOn
     ? { menuItemKey: 'exit-focus', menuItemLabel: 'Exit Focus', MenuItemIcon: Minimize2, onMenuItemSelect: () => setFocusModeOn(false) }
@@ -92,6 +97,7 @@ function PapelizTopbarMoreButton() {
       <PapelizTopbarFrostedSquareButton
         ref={topbarMoreButtonRef}
         topbarFrostedSquareButtonLabel="More"
+        aria-label={describePapelizTopbarWaitingCount('More', workspaceWaitingCount)}
         {...{ [papelizTopbarMoreButtonAttributeName]: '' }}
         aria-haspopup="menu"
         aria-expanded={topbarMoreMenu !== null}
@@ -103,7 +109,7 @@ function PapelizTopbarMoreButton() {
             isTopbarAssistantFolded: topbarElement?.hasAttribute('data-papeliz-topbar-assistant-folded') ?? false,
           })
         }}
-        className="hidden group-data-[papeliz-topbar-export-and-settings-folded]/papeliz-topbar:grid"
+        className="relative hidden group-data-[papeliz-topbar-export-and-settings-folded]/papeliz-topbar:grid"
       >
         <span className="relative">
           <SquareMenu className="size-[17px]" aria-hidden="true" />
@@ -113,6 +119,7 @@ function PapelizTopbarMoreButton() {
             <PapelizDesktopAppUpdateGearDot />
           </span>
         </span>
+        <PapelizTopbarWaitingCountBadge waitingCount={workspaceWaitingCount} />
       </PapelizTopbarFrostedSquareButton>
       {topbarMoreMenu !== null && (
         <PapelizPopoverMenu
@@ -120,8 +127,15 @@ function PapelizTopbarMoreButton() {
           menuPosition={topbarMoreMenu.topbarMoreMenuPosition}
           menuItems={[
             ...(topbarMoreMenu.isTopbarAssistantFolded ? [foldedTopbarAssistantMenuItem] : []),
-            { menuItemKey: 'export', menuItemLabel: 'Export…', MenuItemIcon: Share, onMenuItemSelect: () => pressFoldedTopbarButton('Export') },
-            { menuItemKey: 'settings', menuItemLabel: 'Settings', MenuItemIcon: Settings, onMenuItemSelect: () => pressFoldedTopbarButton('Settings') },
+            { menuItemKey: 'export', menuItemLabel: 'Export…', MenuItemIcon: Share, onMenuItemSelect: () => pressFoldedTopbarButton('button[aria-label="Export"]') },
+            {
+              menuItemKey: 'notifications',
+              menuItemLabel: 'Notifications',
+              MenuItemIcon: Bell,
+              ...(workspaceWaitingCount > 0 ? { menuItemDetailText: `${workspaceWaitingCount.toLocaleString('en-US')} waiting on you` } : {}),
+              onMenuItemSelect: () => pressFoldedTopbarButton(`button[${papelizTopbarBellAttributeName}]`),
+            },
+            { menuItemKey: 'settings', menuItemLabel: 'Settings', MenuItemIcon: Settings, onMenuItemSelect: () => pressFoldedTopbarButton('button[aria-label="Settings"]') },
           ]}
           onMenuClose={() => setTopbarMoreMenu(null)}
         />
@@ -172,9 +186,9 @@ export function PapelizNoteViewSwitch() {
 }
 
 // The blue bar across the top of the workspace: the file list toggle, Papeliz and the vault's name
-// on the left, the view switch in the middle, and on the right the Assistant panel, Export and the
-// Settings gear (in focus mode Exit focus takes the Assistant's place; the gear stays at the edge), each
-// its own button while they fit; More takes Export and Settings when they don't, and the Assistant at
+// on the left, the view switch in the middle, and on the right the Assistant panel, Export, the bell
+// (Notifications) and the Settings gear (in focus mode Exit focus takes the Assistant's place; the gear stays at
+// the edge), each its own button while they fit; More takes Export, the bell and Settings when they don't, and the Assistant at
 // the narrowest. The mark and Papeliz are only a name: pressing them does nothing (the gear's Close
 // Vault closes the vault), and they show at every width. Its two sides share the leftover width
 // equally, so the switch stays centered in the window while there's room; when the right side needs
@@ -240,10 +254,11 @@ export function PapelizWorkspaceTopbar() {
           <PapelizIconButton
             iconButtonLabel={isExplorerPanelOpen ? 'Hide the File List' : 'Show the File List'}
             iconButtonTone="topbar"
-            className="flex-none"
+            // A 22 px icon, near the Papeliz mark's 26 px beside it, with 8 px of room on each side.
+            className="size-[38px] flex-none"
             onClick={() => setExplorerPanelOpen(!isExplorerPanelOpen)}
           >
-            <PapelizFileListToggleIcon isFileListOpen={isExplorerPanelOpen} className="size-[18px]" />
+            <PapelizFileListToggleIcon isFileListOpen={isExplorerPanelOpen} className="size-[22px]" />
           </PapelizIconButton>
         )}
         <div className="flex flex-none items-center gap-1.5 px-1 py-1 select-none group-data-[papeliz-topbar-gaps-tight]/papeliz-topbar:gap-1">
@@ -289,6 +304,7 @@ export function PapelizWorkspaceTopbar() {
         </span>
         <span data-papeliz-topbar-folded-buttons="" className="contents group-data-[papeliz-topbar-export-and-settings-folded]/papeliz-topbar:hidden">
           <PapelizTopbarExportButton />
+          <PapelizTopbarNotificationsBellButton />
           <PapelizSettingsGearButton settingsGearPlace="workspace" />
         </span>
         <PapelizTopbarMoreButton />

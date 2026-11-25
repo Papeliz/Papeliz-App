@@ -1,4 +1,3 @@
-import { History } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
@@ -16,6 +15,7 @@ import {
   papelizSyncNoteOldVersionsWords,
   titlePapelizSyncNoteOldVersionsDialog,
 } from './papeliz-sync-screen-words'
+import { describePapelizSyncNoteVersionRowTime } from './papeliz-sync-note-conflict-flow-words'
 import { PapelizSyncDialogFrame, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncPageSmallText } from './papeliz-sync-page-parts'
 
 // A note's old versions, newest first: each is the note as it was in one kept version of its vault.
@@ -157,12 +157,11 @@ export function PapelizSyncNoteOldVersionsDialog({
     <>
       <PapelizSyncDialogFrame
         syncDialogTitleId="papeliz-sync-note-old-versions-dialog-title"
-        SyncDialogIcon={History}
         isSyncDialogDrawnInPlace={isSyncDialogDrawnInPlace}
         onSyncDialogCancel={() => {
           if (noteOldVersionDeleteRequest === null) onNoteOldVersionsClose()
         }}
-        syncDialogTitle={titlePapelizSyncNoteOldVersionsDialog(vaultNoteTitle)}
+        syncDialogTitle={titlePapelizSyncNoteOldVersionsDialog()}
         syncDialogIntro={papelizSyncNoteOldVersionsWords.noteOldVersionsIntro}
         syncDialogWidthClassName="w-[min(600px,calc(100vw-32px))]"
         syncDialogFooter={
@@ -190,6 +189,7 @@ export function PapelizSyncNoteOldVersionsDialog({
           ) : (
             <ol className="divide-y divide-papeliz-line overflow-hidden rounded-2xl border border-papeliz-line">
               {listedNoteVersions.map((noteVersion, noteVersionIndex) => {
+                // Shown in the conflict flow's short words ("20 min ago"), with the exact time in its tooltip and the Delete's name.
                 const noteVersionClockTime = describePapelizSyncClockTime(noteVersion.syncNoteVersionSavedAt, syncClockTime)
                 return (
                   <li key={noteVersion.papelizSyncVaultVersionId} className="px-3 py-2.5">
@@ -197,11 +197,13 @@ export function PapelizSyncNoteOldVersionsDialog({
                     <div className="flex flex-wrap items-center justify-end gap-2">
                       <div className="min-w-[9rem] flex-1">
                         <p className="text-[13px] font-medium">
-                          {noteVersionClockTime}
+                          <time dateTime={new Date(noteVersion.syncNoteVersionSavedAt).toISOString()} title={noteVersionClockTime}>
+                            {describePapelizSyncNoteVersionRowTime(noteVersion.syncNoteVersionSavedAt, syncClockTime)}
+                          </time>
                           {noteVersionIndex === 0 && <span className="ml-1.5 text-[11.5px] font-semibold text-papeliz-blue">{papelizSyncNoteOldVersionsWords.currentVersionBadge}</span>}
                         </p>
                         <p className="text-[12px] text-papeliz-ink-subtle">
-                          {describePapelizSyncNoteVersionDetail(noteVersion.syncNoteVersionDeviceName, noteVersion.isSyncNoteDeletedInVersion, noteVersion.syncNoteVersionStoredByteLength)}
+                          {describePapelizSyncNoteVersionDetail(noteVersion.syncNoteVersionDeviceName, noteVersion.isSyncNoteVersionFromThisDevice === true, noteVersion.isSyncNoteDeletedInVersion, noteVersion.syncNoteVersionStoredByteLength)}
                         </p>
                       </div>
                       <div className="flex flex-none items-center gap-2">

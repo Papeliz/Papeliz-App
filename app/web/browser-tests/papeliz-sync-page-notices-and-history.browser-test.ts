@@ -4,7 +4,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 // - Storage has Free Up Space beside its numbers and says where the synced copy is stored; under it, one button that
 //   pauses Sync on this device in red and resumes it in green, each after a confirm whose Cancel and Esc change
 //   nothing; there is no button for a note's history, which opens from the note's ⋯ menu as "Version History";
-// - each synced vault's row has one quiet ⋯ Manage button, whose menu names the row's actions, Remove from Sync last,
+// - each synced vault's row has one quiet ⋯ Manage button, whose menu names the row's actions, Remove from Global Sync last,
 //   and for the open vault Change Encryption…, which, while the vault catches up, says it must sync first, with Sync
 //   Now;
 // - a synced vault's box starts with its status, "Up to Date" over when it last synced, with Sync Now as a round icon
@@ -13,19 +13,22 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 // - the open vault's row is tinted green with "Active Vault" over its name, and an outlined round mark says each row's
 //   state, with a tooltip: the open vault, a vault locked here, or one only in Sync;
 // - the Encryption row says only which encryption the vault uses;
-// - the settings panel reaches down to the status bar;
+// - on a computer the settings panel is 520 px tall on every page, above the status bar, with its list and Accessibility
+//   whole and a long page scrolling inside; in a window too short for that it stops 8 px above the status bar; on a phone
+//   it reaches down to the status bar;
 // - Free Up Space opened from a vault's Version History goes back there and says what it freed;
 // - Sync Now shows only where a press can sync: not while paused on this device;
 // - storage full is red, with a title and a thin line under it, See Plans over Free Up Space, and no status line above
 //   it; paused is red with a title and a thin line under it, no button and no status line above it, and the status
 //   bar reads Sync Paused; an ended or held plan, a vault locked here and files missing here each have a title with
 //   its icon and a thin line under it, then one sentence, and no status line above;
-// - notes in conflict are red, with a title and a thin line under it, how many, and a full-width Review that opens the
-//   first, with no To Settle box and no status line above, and the status bar reads "Sync: 1 to resolve";
-// - a clash and Version History put Not Now or Close at the left edge, outlined, and the action at the right;
+// - notes in conflict are red, titled "Conflict Found", with a thin line under it, how many, and a full-width Review that
+//   opens the first, with no To Settle box and no status line above, and the status bar reads "Sync: 1 to Review";
+// - the conflict flow's list and Version History put Not Now or Close at the left edge, outlined, and the action at the
+//   right;
 // - Unlock fills the locked notice's row in green.
 
-async function openSyncPageWithBrowserVault(page: Page, fakeEngineScenario: string) {
+async function openWorkspaceWithBrowserVault(page: Page, fakeEngineScenario: string) {
   await page.goto(`/?papeliz-sync-fake-engine=${fakeEngineScenario}`)
   await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ }).click()
   const newVaultForm = page.getByRole('region', { name: 'New Vault' })
@@ -37,6 +40,10 @@ async function openSyncPageWithBrowserVault(page: Page, fakeEngineScenario: stri
     const dismissButton = page.locator('dialog[open]').getByRole('button', { name: dismissName, exact: true })
     if (await dismissButton.isVisible().catch(() => false)) await dismissButton.click()
   }
+}
+
+async function openSyncPageWithBrowserVault(page: Page, fakeEngineScenario: string) {
+  await openWorkspaceWithBrowserVault(page, fakeEngineScenario)
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click()
   await page.getByRole('button', { name: 'Sync', exact: true }).click()
 }
@@ -81,7 +88,7 @@ test('a note’s Version History opens from its ⋯ menu in the file explorer, w
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: /^More for / }).first().click()
   await page.getByRole('menuitem', { name: 'Version History' }).click()
-  const noteHistoryDialog = page.getByRole('dialog', { name: /^Version History of “/ })
+  const noteHistoryDialog = page.getByRole('dialog', { name: 'Version History', exact: true })
   await expect(noteHistoryDialog).toBeVisible()
   await expect(noteHistoryDialog).toContainText('Current')
 })
@@ -203,36 +210,79 @@ test('each synced vault’s row has one Manage button, whose menu names its acti
   await expect(page.getByRole('button', { name: 'Remove “Travel journal” from Sync' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Manage “Travel journal”' }).click()
   const manageMenu = page.getByRole('menu', { name: 'Manage “Travel journal”' })
-  await expect(manageMenu.getByRole('menuitem')).toHaveText(['Version History', 'Change Passphrase', 'Remove from Sync'])
+  await expect(manageMenu.getByRole('menuitem')).toHaveText(['Version History', 'Change Passphrase', 'Remove from Global Sync'])
   await page.keyboard.press('Escape')
   await expect(manageMenu).toHaveCount(0)
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
   await page.getByRole('button', { name: 'Manage “Travel journal”' }).click()
-  await page.getByRole('menu', { name: 'Manage “Travel journal”' }).getByRole('menuitem', { name: 'Remove from Sync' }).click()
-  await expect(page.getByRole('dialog', { name: /Remove “Travel journal” from Sync/ })).toBeVisible()
+  await page.getByRole('menu', { name: 'Manage “Travel journal”' }).getByRole('menuitem', { name: 'Remove from Global Sync' }).click()
+  await expect(page.getByRole('dialog', { name: 'Remove Vault from Sync?' })).toBeVisible()
 })
 
-test('the settings panel reaches down to the status bar', async ({ page }) => {
+// The settings panel's height, how far it stops above the status bar, and whether its list (side by side) or its page
+// scrolls.
+function readSettingsPanelReading(page: Page) {
+  return page.getByRole('dialog', { name: 'Settings' }).evaluate((settingsPanelElement) => {
+    const settingsPanelRect = settingsPanelElement.getBoundingClientRect()
+    const statusBarTop = [...document.querySelectorAll('footer')].at(-1)!.getBoundingClientRect().top
+    const [settingsListColumn, settingsPageColumn] = [...settingsPanelElement.children] as HTMLElement[]
+    return {
+      settingsPanelHeight: Math.round(settingsPanelRect.height),
+      gapAboveStatusBar: Math.round(statusBarTop - settingsPanelRect.bottom),
+      isSettingsListScrolling: settingsListColumn.scrollHeight > settingsListColumn.clientHeight,
+      isSettingsPageScrolling: settingsPageColumn !== undefined && settingsPageColumn.scrollHeight > settingsPageColumn.clientHeight,
+    }
+  })
+}
+
+test('on a computer the settings panel is 520 px tall on Sync and Accessibility, above the status bar, and only Sync scrolls; Accessibility fits whole', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
   await openSyncPageWithBrowserVault(page, 'on')
-  const settingsPanelBox = await page.getByRole('dialog', { name: 'Settings' }).boundingBox()
-  const statusBarBox = await page.locator('footer').last().boundingBox()
-  expect(Math.round((statusBarBox?.y ?? 0) - ((settingsPanelBox?.y ?? 0) + (settingsPanelBox?.height ?? 0)))).toBe(8)
+  await expect.poll(() => readSettingsPanelReading(page)).toMatchObject({ settingsPanelHeight: 520, isSettingsListScrolling: false, isSettingsPageScrolling: true })
+  expect((await readSettingsPanelReading(page)).gapAboveStatusBar).toBeGreaterThan(8)
+  await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Accessibility', exact: true }).click()
+  await expect.poll(() => readSettingsPanelReading(page)).toMatchObject({ settingsPanelHeight: 520, isSettingsListScrolling: false, isSettingsPageScrolling: false })
 })
 
-test('a clash from another device has Not Now outlined at the left edge and Save at the right', async ({ page }) => {
+test('in a window too short for 520 px, the settings panel stops 8 px above the status bar', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 560 })
+  await openSyncPageWithBrowserVault(page, 'on')
+  await expect.poll(() => readSettingsPanelReading(page)).toMatchObject({ gapAboveStatusBar: 8 })
+  expect((await readSettingsPanelReading(page)).settingsPanelHeight).toBeLessThan(520)
+})
+
+test('on a phone the settings panel reaches down to the status bar', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await openWorkspaceWithBrowserVault(page, 'on')
+  // The file explorer opens over the workspace on a phone; shut, it leaves the status bar free.
+  await page.evaluate(async () => {
+    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+    usePapelizWorkspaceStore.getState().setExplorerPanelOpen(false)
+  })
+  await page.locator('footer').getByRole('button', { name: /Open Sync settings$/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Settings' }).getByText('Synced Vaults', { exact: true })).toBeVisible()
+  await expect.poll(() => readSettingsPanelReading(page)).toMatchObject({ gapAboveStatusBar: 8 })
+  expect((await readSettingsPanelReading(page)).settingsPanelHeight).toBeGreaterThan(520)
+})
+
+test('the conflict flow’s list has Not Now outlined at the left edge and Keep Newest for All at the right', async ({ page }) => {
   await page.goto('/?papeliz-sync-fake-engine=to-settle')
   await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ }).click()
   const newVaultForm = page.getByRole('region', { name: 'New Vault' })
   await newVaultForm.getByRole('radio', { name: /^Browser Storage/ }).check()
   await newVaultForm.getByLabel('Vault Name').fill('Field Notes')
   await newVaultForm.getByRole('button', { name: 'Create Vault' }).click()
-  const clashDialog = page.locator('dialog[open]').filter({ hasText: 'The lines both changed' })
-  await expect(clashDialog).toBeVisible({ timeout: 20_000 })
+  // The workspace's notice that stays opens it: More Info, then Review.
+  const stayingNotice = page.locator('[data-papeliz-staying-notice]')
+  await stayingNotice.getByRole('button', { name: 'More Info' }).click({ timeout: 20_000 })
+  await page.getByRole('dialog', { name: 'Note Needs Review' }).getByRole('button', { name: 'Review', exact: true }).click()
+  const clashDialog = page.getByRole('dialog', { name: 'Resolve Conflict' })
+  await expect(clashDialog).toBeVisible()
   await expect(clashDialog.getByRole('button', { name: 'Later' })).toHaveCount(0)
   const dialogBox = await clashDialog.boundingBox()
   const notNowBox = await clashDialog.getByRole('button', { name: 'Not Now' }).boundingBox()
-  const saveBox = await clashDialog.getByRole('button', { name: 'Save', exact: true }).boundingBox()
-  // Not Now nearer the dialog's left edge, Save nearer its right edge, with room between them.
+  const saveBox = await clashDialog.getByRole('button', { name: 'Keep Newest for All', exact: true }).boundingBox()
+  // Not Now nearer the dialog's left edge, Keep Newest for All nearer its right edge, with room between them.
   expect((notNowBox?.x ?? 0) - (dialogBox?.x ?? 0)).toBeLessThan(40)
   expect((dialogBox?.x ?? 0) + (dialogBox?.width ?? 0) - ((saveBox?.x ?? 0) + (saveBox?.width ?? 0))).toBeLessThan(40)
   await clashDialog.getByRole('button', { name: 'Not Now' }).click()
@@ -274,29 +324,29 @@ test('missing files say so as a title, then how many, and Review Missing Files�
   await expect(missingFilesNotice.getByRole('button', { name: 'Review Missing Files…' })).toBeVisible()
 })
 
-test('notes in conflict are a red titled notice whose Review opens the first, with no status line, and the status bar says how many to resolve', async ({ page }) => {
+test('notes in conflict are a red titled notice whose Review opens the first, with no status line, and the status bar says how many to review', async ({ page }) => {
   await page.goto('/?papeliz-sync-fake-engine=to-settle')
   await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ }).click()
   const newVaultForm = page.getByRole('region', { name: 'New Vault' })
   await newVaultForm.getByRole('radio', { name: /^Browser Storage/ }).check()
   await newVaultForm.getByLabel('Vault Name').fill('Field Notes')
   await newVaultForm.getByRole('button', { name: 'Create Vault' }).click()
-  const clashDialog = page.locator('dialog[open]').filter({ hasText: 'The lines both changed' })
-  await expect(clashDialog).toBeVisible({ timeout: 20_000 })
-  await clashDialog.getByRole('button', { name: 'Not Now' }).click()
+  // The conflict flow waits for Review: the workspace shows a notice that stays instead.
+  await expect(page.locator('[data-papeliz-staying-notice]')).toBeVisible({ timeout: 20_000 })
+  const clashDialog = page.getByRole('dialog', { name: 'Resolve Conflict' })
   await expect(clashDialog).toHaveCount(0)
 
-  const statusBarSyncStatus = page.locator('footer').getByRole('button', { name: 'Sync: 1 to resolve. Open Sync settings' })
-  await expect(statusBarSyncStatus).toHaveAttribute('title', '1 note has changes from more than one device that overlap. Open Sync to resolve it.')
+  const statusBarSyncStatus = page.locator('footer').getByRole('button', { name: 'Sync: 1 to Review. Open Sync settings' })
+  await expect(statusBarSyncStatus).toHaveAttribute('title', '1 note has changes to the same lines on different devices. Open Sync to review it.')
   await statusBarSyncStatus.click()
   const settingsPanel = page.getByRole('dialog', { name: 'Settings' })
-  const noteConflictsNotice = readSyncPageNotice(page, 'Note Conflicts Detected')
+  const noteConflictsNotice = readSyncPageNotice(page, 'Conflict Found')
   await expect(noteConflictsNotice).toHaveText(
-    'Note Conflicts Detected1 note has changes from more than one device that overlap. Review it to choose which version to keep.Review',
+    'Conflict Found1 note has changes to the same lines on different devices, so you need to review it and choose which version to keep.Review',
   )
   await expect(noteConflictsNotice).toHaveClass(/bg-papeliz-diff-removed/)
   await expectTitledNoticeWithNoStatusLine(page, noteConflictsNotice)
-  await expect(settingsPanel.getByText('Sync: 1 to resolve', { exact: true })).toHaveCount(0)
+  await expect(settingsPanel.getByText('Sync: 1 to Review', { exact: true })).toHaveCount(0)
   await expect(settingsPanel.getByRole('button', { name: 'Sync Now', exact: true })).toHaveCount(0)
   await expect(settingsPanel.getByText('To Settle', { exact: true })).toHaveCount(0)
   await expect(settingsPanel.getByRole('button', { name: 'Settle', exact: true })).toHaveCount(0)
@@ -358,7 +408,7 @@ test('the Encryption switch says which encryption it uses, and Change Encryption
   await expect(page.getByRole('button', { name: /^Switch to / })).toHaveCount(0)
   await page.getByRole('button', { name: 'Manage “Field Notes”' }).click()
   const manageMenu = page.getByRole('menu', { name: 'Manage “Field Notes”' })
-  await expect(manageMenu.getByRole('menuitem')).toHaveText(['Version History', 'Change Encryption…', 'Remove from Sync'])
+  await expect(manageMenu.getByRole('menuitem')).toHaveText(['Version History', 'Change Encryption…', 'Remove from Global Sync'])
   await manageMenu.getByRole('menuitem', { name: 'Change Encryption…' }).click()
   await expect(page.getByRole('dialog', { name: 'Change “Field Notes” to End-to-End?' })).toBeVisible()
 })

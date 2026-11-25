@@ -3,7 +3,7 @@ import { getVaultNoteTitle } from '../vault/papeliz-vault-relative-paths'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import { PapelizSyncChangeEncryptionDialog } from './papeliz-sync-change-encryption-dialog'
 import { usePapelizSyncEngineSnapshot } from './papeliz-sync-engine-store'
-import { closePapelizSyncOldVersions, followPapelizSyncSnapshotInFlows, usePapelizSyncFlowStore } from './papeliz-sync-flow-store'
+import { closePapelizSyncNoteConflictFlow, closePapelizSyncOldVersions, followPapelizSyncSnapshotInFlows, usePapelizSyncFlowStore } from './papeliz-sync-flow-store'
 import { PapelizSyncMissingFilesDialog } from './papeliz-sync-missing-files-dialog'
 import { PapelizSyncNoteClashDialog } from './papeliz-sync-note-clash-dialog'
 import { PapelizSyncNoteOldVersionsDialog } from './papeliz-sync-note-old-versions-dialog'
@@ -18,15 +18,14 @@ interface PapelizSyncDialogHostProps {
 
 // Sync's dialogs, wherever their flow stands (papeliz-sync-flow-store.ts): the subscribe dialog, the
 // set-up dialog (or Change Encryption, which shares its place in the flow), the missing-files dialog (it opens by itself once when the open vault's files went
-// missing here), the clash dialog (it opens by itself for each new clash in the open vault) and a note's
+// missing here), the conflict flow (Review opens it: the workspace's conflict notice, the bell, the Sync page) and a note's
 // Version History (from the note's menu in the file explorer: a right-click, or its ⋯ button).
 export function PapelizSyncDialogHost({ isSyncDialogDrawnInPlace }: PapelizSyncDialogHostProps) {
   const syncEngineReading = usePapelizSyncEngineSnapshot()
   const syncSubscribeStep = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.syncSubscribeStep)
   const syncSubscribeFailureWords = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.syncSubscribeFailureWords)
   const syncSetUpDialogRequest = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.syncSetUpDialogRequest)
-  const shownSyncNoteClashId = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.shownSyncNoteClashId)
-  const laterSyncNoteClashIds = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.laterSyncNoteClashIds)
+  const syncNoteConflictFlow = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.syncNoteConflictFlow)
   const shownSyncOldVersionsVaultNote = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.shownSyncOldVersionsVaultNote)
   const shownMissingSyncFilesVaultId = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.shownMissingSyncFilesVaultId)
   const laterMissingSyncFilesVaultIds = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.laterMissingSyncFilesVaultIds)
@@ -38,6 +37,12 @@ export function PapelizSyncDialogHost({ isSyncDialogDrawnInPlace }: PapelizSyncD
     if (syncEngineSnapshot !== null) followPapelizSyncSnapshotInFlows(syncEngineSnapshot)
   }, [syncEngineSnapshot])
 
+  // The conflict flow belongs to its vault: closing the vault closes it.
+  const conflictFlowVaultId = syncNoteConflictFlow?.papelizVaultId ?? null
+  useEffect(() => {
+    if (conflictFlowVaultId !== null && conflictFlowVaultId !== openVaultId) closePapelizSyncNoteConflictFlow()
+  }, [conflictFlowVaultId, openVaultId])
+
   // A note's Version History belongs to its vault: closing the vault closes the window, so it doesn't come
   // back when the vault opens again.
   useEffect(() => {
@@ -47,10 +52,6 @@ export function PapelizSyncDialogHost({ isSyncDialogDrawnInPlace }: PapelizSyncD
   if (syncEngineReading === null) return null
   const { papelizSyncEngine } = syncEngineReading
   const syncNoteClashesToSettle = syncEngineReading.syncEngineSnapshot.syncNoteClashesToSettle
-  const shownSyncNoteClash =
-    shownSyncNoteClashId !== null
-      ? syncNoteClashesToSettle.find((syncNoteClash) => syncNoteClash.papelizSyncClashId === shownSyncNoteClashId)
-      : syncNoteClashesToSettle.find((syncNoteClash) => syncNoteClash.papelizVaultId === openVaultId && !laterSyncNoteClashIds.includes(syncNoteClash.papelizSyncClashId))
   // Only while its status still says so: files that came back, or a choice made, close it.
   const missingFilesVaultId = shownMissingSyncFilesVaultId ?? (openVaultId !== null && !laterMissingSyncFilesVaultIds.includes(openVaultId) ? openVaultId : null)
   const missingFilesVaultStatus = syncEngineReading.syncEngineSnapshot.syncLocalVaults.find((syncLocalVault) => syncLocalVault.papelizVaultId === missingFilesVaultId)?.syncVaultStatus
@@ -98,8 +99,8 @@ export function PapelizSyncDialogHost({ isSyncDialogDrawnInPlace }: PapelizSyncD
           isSyncDialogDrawnInPlace={isSyncDialogDrawnInPlace}
         />
       )}
-      {shownSyncNoteClash !== undefined && !isMissingFilesDialogShown && syncSubscribeStep === null && syncSetUpDialogRequest === null && (
-        <PapelizSyncNoteClashDialog key={shownSyncNoteClash.papelizSyncClashId} papelizSyncEngine={papelizSyncEngine} syncNoteClash={shownSyncNoteClash} />
+      {syncNoteConflictFlow !== null && syncNoteConflictFlow.papelizVaultId === openVaultId && !isMissingFilesDialogShown && syncSubscribeStep === null && syncSetUpDialogRequest === null && (
+        <PapelizSyncNoteClashDialog papelizSyncEngine={papelizSyncEngine} syncNoteConflictFlow={syncNoteConflictFlow} syncNoteClashesToSettle={syncNoteClashesToSettle} />
       )}
       {shownSyncOldVersionsVaultNote !== null && shownSyncOldVersionsVaultNote.papelizVaultId === openVaultId && (
         <PapelizSyncNoteOldVersionsDialog

@@ -1,8 +1,16 @@
 import { useEffect, useState } from 'react'
 import { isPapelizBrowserStorageNearlyFull } from '../vault/papeliz-browser-vault-storage'
-import { describePapelizFailureCodeMessage } from '../vault/papeliz-failure-code-words'
 import { usePapelizBrowserStorageStore } from './papeliz-browser-storage-store'
 import { isPapelizBrowserVaultBackupOverdue, isPapelizBrowserVaultBackupReminderDue, usePapelizBrowserVaultBackupReminderStore } from './papeliz-browser-vault-backup-reminder-store'
+import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-store'
+import {
+  addPapelizWorkspaceNoticeFailureToIssueLog,
+  describePapelizBackupFailedNotice,
+  describePapelizBackupReminderNotice,
+  describePapelizBackupSavedNotice,
+  describePapelizBrowserStorageFullSaveNotice,
+  readPapelizWorkspaceNoticeFailureReason,
+} from './papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 // How often the open browser vault's row (the reminder, the last backup) is read again, and how often
@@ -32,6 +40,15 @@ export function describePapelizBackupTimeInSentence(backupTime: number, currentT
   return `${isSameLocalDay(backupTime, currentTime) ? 'today' : `on ${papelizBackupDayFormat.format(backupTime)}`} at ${papelizBackupTimeFormat.format(backupTime)}`
 }
 
+// How long ago the last backup was, in whole days: "today", "yesterday", "3 days ago"; null when there is none.
+function describePapelizBackupDaysAgo(lastBackupAt: number | null, currentTime: number): string | null {
+  if (lastBackupAt === null) return null
+  const startOfLocalDay = (dayMoment: number) => new Date(new Date(dayMoment).toDateString()).getTime()
+  const backupDaysAgo = Math.round((startOfLocalDay(currentTime) - startOfLocalDay(lastBackupAt)) / (24 * 60 * 60 * 1000))
+  if (backupDaysAgo <= 0) return 'today'
+  return backupDaysAgo === 1 ? 'yesterday' : `${backupDaysAgo} days ago`
+}
+
 // What a browser vault's reminder and Close Vault say about its last backup.
 export function describePapelizChangesSinceBackup(lastBackupAt: number | null, currentTime: number): string {
   return lastBackupAt === null ? 'It has no backup yet.' : `It has changes since its last backup, ${describePapelizBackupTimeInSentence(lastBackupAt, currentTime)}.`
@@ -57,16 +74,21 @@ export function PapelizBrowserVaultChangesSinceBackupLine() {
 
 // Download backup with its toasts: where it went, or why it couldn't. Run it from a click.
 export function useDownloadOpenBrowserVaultBackupWithNotice(): () => Promise<boolean> {
-  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   const downloadOpenBrowserVaultBackup = usePapelizBrowserVaultBackupReminderStore((reminderState) => reminderState.downloadOpenBrowserVaultBackup)
   return async () => {
+    const backedUpVaultName = usePapelizBrowserVaultBackupReminderStore.getState().openBrowserVaultRecord?.papelizVaultDisplayName ?? ''
+    const backupIssueLog = startPapelizWorkspaceIssueLog('backup')
+    backupIssueLog.addIssueStep(`Packing “${backedUpVaultName}”`)
     const browserVaultBackupDownloadResult = await downloadOpenBrowserVaultBackup()
     if (browserVaultBackupDownloadResult?.browserVaultBackupDownloadOutcome === 'downloaded') {
-      showWorkspaceNotice('info', `Backed up as “${browserVaultBackupDownloadResult.browserVaultBackupFileName}”.`)
+      backupIssueLog.addIssueStep(`Saved “${browserVaultBackupDownloadResult.browserVaultBackupFileName}”`)
+      showWorkspaceIssueNotice(describePapelizBackupSavedNotice(browserVaultBackupDownloadResult.browserVaultBackupFileName, backedUpVaultName), backupIssueLog)
       return true
     }
     if (browserVaultBackupDownloadResult?.browserVaultBackupDownloadOutcome === 'failed') {
-      showWorkspaceNotice('error', browserVaultBackupDownloadResult.browserVaultBackupFailureMessage)
+      backupIssueLog.addIssueStep('The backup failed', 'error')
+      showWorkspaceIssueNotice(describePapelizBackupFailedNotice(browserVaultBackupDownloadResult.browserVaultBackupFailureMessage), backupIssueLog)
     }
     return false
   }
@@ -79,7 +101,7 @@ export function PapelizBrowserVaultBackupStatus({ papelizVaultId }: { papelizVau
   const openBrowserVaultRecord = usePapelizBrowserVaultBackupReminderStore((reminderState) => reminderState.openBrowserVaultRecord)
   const isBrowserVaultBackupDownloading = usePapelizBrowserVaultBackupReminderStore((reminderState) => reminderState.isBrowserVaultBackupDownloading)
   const browserStorageEstimate = usePapelizBrowserStorageStore((browserStorageState) => browserStorageState.browserStorageEstimate)
-  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   const isBrowserStorageFullSaveFailure = usePapelizWorkspaceStore((workspaceState) =>
     Object.values(workspaceState.loadedVaultNotesByRelativePath).some(
       (loadedVaultNote) => loadedVaultNote.noteSaveState === 'save-failed' && loadedVaultNote.noteSaveErrorMessage === 'Browser Storage Full',
@@ -98,8 +120,13 @@ export function PapelizBrowserVaultBackupStatus({ papelizVaultId }: { papelizVau
       if (checkedBrowserVaultRecord === null || document.visibilityState !== 'visible') return
       if (!isPapelizBrowserVaultBackupReminderDue(checkedBrowserVaultRecord, currentTime)) return
       await noteBrowserVaultBackupReminderShown(currentTime)
-      const backupSinceText = describePapelizChangesSinceBackup(checkedBrowserVaultRecord.papelizBrowserVaultLastBackupAt, currentTime)
-      showWorkspaceNotice('info', `Back up “${checkedBrowserVaultRecord.papelizVaultDisplayName}”? ${backupSinceText}`, {
+      const lastBackupAt = checkedBrowserVaultRecord.papelizBrowserVaultLastBackupAt
+      const backupReminderIssueLog = startPapelizWorkspaceIssueLog('backup')
+      backupReminderIssueLog.addIssueStep(lastBackupAt === null ? 'No backup yet' : `Last backup ${describePapelizBackupTimeInSentence(lastBackupAt, currentTime)}`)
+      if (checkedBrowserVaultRecord.papelizBrowserVaultFirstChangeSinceBackupAt !== null) {
+        backupReminderIssueLog.addIssueStep(`Changed since ${describePapelizBackupTimeInSentence(checkedBrowserVaultRecord.papelizBrowserVaultFirstChangeSinceBackupAt, currentTime)}`, 'warn')
+      }
+      showWorkspaceIssueNotice(describePapelizBackupReminderNotice(checkedBrowserVaultRecord.papelizVaultDisplayName, describePapelizBackupDaysAgo(lastBackupAt, currentTime)), backupReminderIssueLog, {
         workspaceNoticeActionLabel: 'Download Backup',
         onWorkspaceNoticeAction: () => void downloadBackupWithNotice(),
       })
@@ -120,18 +147,23 @@ export function PapelizBrowserVaultBackupStatus({ papelizVaultId }: { papelizVau
     }
     // The toast's action only needs the latest download, which reads the store when clicked.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [papelizVaultId, showWorkspaceNotice])
+  }, [papelizVaultId, showWorkspaceIssueNotice])
 
   // A save that failed for want of storage says so, and offers a backup.
   useEffect(() => {
     if (!isBrowserStorageFullSaveFailure) return
     void usePapelizBrowserStorageStore.getState().refreshBrowserStorageState()
-    showWorkspaceNotice('error', describePapelizFailureCodeMessage('Couldn’t save', 'Browser Storage Full'), {
+    const storageFullIssueLog = startPapelizWorkspaceIssueLog('notes')
+    const storageFullFailureReason = readPapelizWorkspaceNoticeFailureReason('Browser Storage Full')
+    storageFullIssueLog.addIssueStep('Saving your changes')
+    addPapelizWorkspaceNoticeFailureToIssueLog(storageFullIssueLog, 'write', storageFullFailureReason)
+    storageFullIssueLog.addIssueStep('Kept your changes in the editor')
+    showWorkspaceIssueNotice(describePapelizBrowserStorageFullSaveNotice(), storageFullIssueLog, {
       workspaceNoticeActionLabel: 'Download Backup',
       onWorkspaceNoticeAction: () => void downloadBackupWithNotice(),
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isBrowserStorageFullSaveFailure, showWorkspaceNotice])
+  }, [isBrowserStorageFullSaveFailure, showWorkspaceIssueNotice])
 
   if (openBrowserVaultRecord === null || openBrowserVaultRecord.papelizVaultId !== papelizVaultId) return null
   const isBackupOverdue = isPapelizBrowserVaultBackupOverdue(openBrowserVaultRecord, backupClockTime)

@@ -9,6 +9,13 @@ import { pickFreePapelizBrowserVaultName, type PapelizBrowserVaultRecord } from 
 import { pickPapelizNewVaultParentFolder, type PapelizNewVaultParentFolder, type PapelizOpenVault } from '../vault/papeliz-open-vault'
 import { usePapelizBrowserStorageStore } from '../workspace/papeliz-browser-storage-store'
 import { PapelizNewVaultForm, type PapelizNewVaultPlace } from '../workspace/papeliz-new-vault-form'
+import { startPapelizWorkspaceIssueLog } from '../workspace/papeliz-workspace-issue-log-store'
+import {
+  describePapelizFolderOpenFailedNotice,
+  describePapelizNoFolderOpenedNotice,
+  describePapelizPreviewOnlyNotice,
+  describePapelizTemplateVaultCreateFailedNotice,
+} from '../workspace/papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import type { PapelizTemplateGalleryRow, PapelizTemplateGalleryTab, PapelizTemplateVaultFolderImporter } from './papeliz-template-gallery-contract'
 import {
@@ -112,7 +119,7 @@ export function PapelizTemplateGalleryPage({
   templateGalleryVaultImport,
   initialPapelizTemplateGalleryId,
 }: PapelizTemplateGalleryPageProps) {
-  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   const askBrowserToKeepStorage = usePapelizBrowserStorageStore((browserStorageState) => browserStorageState.askBrowserToKeepStorage)
   // A held preview (development builds only) stands in for the gallery store, on the start screen.
   const heldStartScreenTemplateGalleryPreview = usePapelizTemplateGalleryPagePreviewStore((templateGalleryPagePreviewState) => templateGalleryPagePreviewState.heldTemplateGalleryPagePreview)
@@ -224,13 +231,20 @@ export function PapelizTemplateGalleryPage({
   // starting place, and Browse… opens Windows' folder picker. A browser's form has no Location row, so
   // the folder window asks once Create Vault is pressed.
   const pickTemplateVaultParentFolder = async (): Promise<PapelizNewVaultParentFolder | null> => {
+    const templateFolderIssueLog = startPapelizWorkspaceIssueLog('templates')
     if (heldTemplateGalleryPagePreview !== null) {
-      showWorkspaceNotice('info', 'Nothing changed: this is only a preview.')
+      templateFolderIssueLog.addIssueStep('Asked for a folder in a preview')
+      templateFolderIssueLog.addIssueStep('Changes are off in a preview', 'warn')
+      showWorkspaceIssueNotice(describePapelizPreviewOnlyNotice(), templateFolderIssueLog)
       return null
     }
+    templateFolderIssueLog.addIssueStep('Asked to pick a folder for the new vault')
     const newVaultParentFolderPickResult = await pickPapelizNewVaultParentFolder()
     if ('newVaultParentFolderPickOutcome' in newVaultParentFolderPickResult) return newVaultParentFolderPickResult.pickedNewVaultParentFolder
-    if (newVaultParentFolderPickResult.openVaultOutcome === 'failed') showWorkspaceNotice('error', newVaultParentFolderPickResult.openVaultFailureMessage)
+    if (newVaultParentFolderPickResult.openVaultOutcome === 'failed') {
+      templateFolderIssueLog.addIssueStep('The folder couldn’t be picked', 'error')
+      showWorkspaceIssueNotice(describePapelizFolderOpenFailedNotice(newVaultParentFolderPickResult.openVaultFailureMessage), templateFolderIssueLog)
+    }
     return null
   }
 
@@ -261,9 +275,19 @@ export function PapelizTemplateGalleryPage({
       suggestedNewVaultName: typedNewVaultName,
       initialNewVaultPlace: chosenNewVaultPlace,
     })
-    if (templateVaultMakeResult.openVaultOutcome === 'cancelled') showWorkspaceNotice('info', 'No folder opened.')
-    else if (templateVaultMakeResult.openVaultOutcome === 'chooser-unavailable') onVaultFolderChooserUnavailable()
-    else showWorkspaceNotice(heldTemplateGalleryPagePreview === null ? 'error' : 'info', templateVaultMakeResult.openVaultFailureMessage)
+    const templateVaultIssueLog = startPapelizWorkspaceIssueLog('templates')
+    templateVaultIssueLog.addIssueStep(`Making the vault “${typedNewVaultName}” from “${templateGalleryRow.templateName}”`)
+    if (templateVaultMakeResult.openVaultOutcome === 'cancelled') {
+      templateVaultIssueLog.addIssueStep('No folder was picked', 'warn')
+      showWorkspaceIssueNotice(describePapelizNoFolderOpenedNotice(), templateVaultIssueLog)
+    } else if (templateVaultMakeResult.openVaultOutcome === 'chooser-unavailable') onVaultFolderChooserUnavailable()
+    else if (heldTemplateGalleryPagePreview !== null) {
+      templateVaultIssueLog.addIssueStep('Changes are off in a preview', 'warn')
+      showWorkspaceIssueNotice(describePapelizPreviewOnlyNotice(templateVaultMakeResult.openVaultFailureMessage), templateVaultIssueLog)
+    } else {
+      templateVaultIssueLog.addIssueStep('Stopped without creating anything', 'error')
+      showWorkspaceIssueNotice(describePapelizTemplateVaultCreateFailedNotice(templateVaultMakeResult.openVaultFailureMessage), templateVaultIssueLog)
+    }
   }
 
   if (shownTemplateGalleryScreen.templateGalleryScreenKind === 'submit') {

@@ -240,7 +240,9 @@ export function PapelizSyncTextButton({ children, onClick, disabled = false, cla
 
 interface PapelizSyncDialogFrameProps {
   syncDialogTitleId: string
-  SyncDialogIcon: LucideIcon
+  // The soft blue disc beside the title; left out, the title stands alone (Version History, as the conflict flow's
+  // screens have it).
+  SyncDialogIcon?: LucideIcon
   syncDialogTitle: ReactNode
   syncDialogIntro?: ReactNode
   // Above the title: the set-up dialog's steps.
@@ -322,9 +324,11 @@ export function PapelizSyncDialogFrame({
         <>
           {syncDialogCornerContent}
           <div className="flex items-center gap-2.5">
-            <span className="grid size-[34px] flex-none place-items-center rounded-full bg-papeliz-blue-soft text-papeliz-blue">
-              <SyncDialogIcon className="size-[17px]" aria-hidden="true" />
-            </span>
+            {SyncDialogIcon !== undefined && (
+              <span className="grid size-[34px] flex-none place-items-center rounded-full bg-papeliz-blue-soft text-papeliz-blue">
+                <SyncDialogIcon className="size-[17px]" aria-hidden="true" />
+              </span>
+            )}
             <h2 id={syncDialogTitleId} className="min-w-0 text-[17px] leading-[1.3] font-semibold">
               {syncDialogTitle}
             </h2>
@@ -342,9 +346,11 @@ export function PapelizSyncDialogFrame({
         </h2>
       ) : (
         <div className="flex items-start gap-3">
-          <span className="grid size-9 flex-none place-items-center rounded-full bg-papeliz-blue-soft text-papeliz-blue">
-            <SyncDialogIcon className="size-4" aria-hidden="true" />
-          </span>
+          {SyncDialogIcon !== undefined && (
+            <span className="grid size-9 flex-none place-items-center rounded-full bg-papeliz-blue-soft text-papeliz-blue">
+              <SyncDialogIcon className="size-4" aria-hidden="true" />
+            </span>
+          )}
           <div className="min-w-0 flex-1">
             {syncDialogSteps}
             <h2 id={syncDialogTitleId} className={joinPapelizClassNames('text-lg leading-snug font-semibold', syncDialogSteps !== undefined && 'mt-1.5')}>

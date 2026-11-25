@@ -5,6 +5,8 @@ import { PapelizSyncFailureLine, PapelizSyncLoadingLine } from '../sync/papeliz-
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { usePapelizFooterEqualButtonWidthRef } from '../ui/papeliz-footer-equal-button-width'
 import { newVaultFormFooterActionButtonColorClassName, newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName } from '../workspace/papeliz-new-vault-form'
+import { startPapelizWorkspaceIssueLog } from '../workspace/papeliz-workspace-issue-log-store'
+import { describePapelizTemplateAccountNeededNotice } from '../workspace/papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import type { PapelizTemplateFileListEntry, PapelizTemplateGalleryRow } from './papeliz-template-gallery-contract'
 import { PapelizTemplateGalleryNoteView } from './papeliz-template-gallery-note-view'
@@ -64,7 +66,7 @@ export function PapelizTemplateGalleryTemplatePage({
   onTemplatePreviewOpen,
   onTemplateUse,
 }: PapelizTemplateGalleryTemplatePageProps) {
-  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   const templatePageFooterRef = usePapelizFooterEqualButtonWidthRef(128)
   const templatePageHeadingRef = useRef<HTMLHeadingElement>(null)
   const [templateFilesRead, setTemplateFilesRead] = useState<PapelizTemplatePageRead<readonly PapelizTemplateFileListEntry[]>>({ templatePageReadState: 'reading' })
@@ -233,7 +235,12 @@ export function PapelizTemplateGalleryTemplatePage({
                 <button
                   type="button"
                   title={papelizTemplateGalleryReportingOffText}
-                  onClick={() => showWorkspaceNotice('info', papelizTemplateGalleryReportingOffText)}
+                  onClick={() => {
+                    const templateReportIssueLog = startPapelizWorkspaceIssueLog('templates')
+                    templateReportIssueLog.addIssueStep('Asked to report the template')
+                    templateReportIssueLog.addIssueStep('Reporting needs the Templates server and a free account', 'warn')
+                    showWorkspaceIssueNotice(describePapelizTemplateAccountNeededNotice(papelizTemplateGalleryReportingOffText), templateReportIssueLog)
+                  }}
                   className="inline-flex items-center gap-1.5 rounded text-papeliz-ink-muted underline-offset-2 hover:text-papeliz-ink hover:underline pointer-coarse:py-2"
                 >
                   <Flag className="size-3.5" aria-hidden="true" />

@@ -15,6 +15,8 @@ import { papelizSampleVaultNotes } from '../vault/papeliz-sample-vault-notes'
 import type { PapelizVaultAdapter, PapelizVaultTreeListingOptions } from '../vault/papeliz-vault-adapter'
 import type { PapelizVaultImportFile, PapelizVaultImportOptions } from '../vault/papeliz-vault-folder-import'
 import { usePapelizStartScreenEyePreviewStore, type PapelizStartScreenEyePreview } from './papeliz-start-screen-eye-preview-store'
+import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-store'
+import { describePapelizPreviewOnlyNotice } from './papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore, type PapelizLoadedVaultNote } from './papeliz-workspace-store'
 
 // The eye previewer, in development builds only (papeliz-workspace-eye-previewer-slot.tsx). It sits
@@ -177,7 +179,10 @@ let isSwitchingEyePreviewerState = false
 let stopWatchingEyePreviewerVault: (() => void) | null = null
 
 function showPreviewOnlyNotice(previewOnlyMessage: string): void {
-  usePapelizWorkspaceStore.getState().showWorkspaceNotice('info', previewOnlyMessage)
+  const previewOnlyIssueLog = startPapelizWorkspaceIssueLog('templates')
+  previewOnlyIssueLog.addIssueStep('Asked for a change in a preview')
+  previewOnlyIssueLog.addIssueStep('Changes are off in a preview', 'warn')
+  usePapelizWorkspaceStore.getState().showWorkspaceIssueNotice(describePapelizPreviewOnlyNotice(previewOnlyMessage), previewOnlyIssueLog)
 }
 
 // Keeps the previews to themselves: the provider settings and the assistant's send, stop and save

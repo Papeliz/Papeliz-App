@@ -6,11 +6,13 @@ import { PapelizFolderOnDiskVaultAdapter } from '../vault/papeliz-folder-on-disk
 import { PapelizInMemoryVaultAdapter, type PapelizInMemoryVaultNote } from '../vault/papeliz-in-memory-vault-adapter'
 import type { PapelizRememberedNoteTabs } from '../vault/papeliz-remembered-note-tabs'
 import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
+import { usePapelizWorkspaceIssueLogStore } from './papeliz-workspace-issue-log-store'
 import {
   selectActiveVaultMarkdownNoteRelativePath,
   selectActiveVaultNoteLockingEntry,
   selectIsVaultTextFileTabInFront,
   selectShownNoteViewMode,
+  selectNewestWorkspaceNotice,
   usePapelizWorkspaceStore,
 } from './papeliz-workspace-store'
 
@@ -127,8 +129,25 @@ describe('autosave', () => {
     expect(workspaceState.openNoteTabRelativePaths).toEqual(['Inbox.md'])
     expect(workspaceState.loadedVaultNotesByRelativePath['Inbox.md']?.draftVaultNoteText).toBe('precious words')
     expect(workspaceState.loadedVaultNotesByRelativePath['Inbox.md']?.noteSaveErrorMessage).toBe('Disk Full')
-    expect(workspaceState.workspaceNotice?.workspaceNoticeKind).toBe('error')
-    expect(workspaceState.workspaceNotice?.workspaceNoticeMessage).toBe('Couldn’t close “Inbox”. Its changes aren’t saved yet. Press Try Again to save them first.')
+    expect(selectNewestWorkspaceNotice(workspaceState)?.workspaceNoticeKind).toBe('error')
+    expect(selectNewestWorkspaceNotice(workspaceState)?.workspaceNoticeMessage).toBe('Couldn’t close “Inbox.md” because its changes aren’t saved yet.')
+    // Its More Info window: the title, the steps, and the log written as the close ran.
+    const closeIssueLogEntry = usePapelizWorkspaceIssueLogStore
+      .getState()
+      .workspaceIssueLogEntries.find((issueLogEntry) => issueLogEntry.workspaceIssueLogEntryId === selectNewestWorkspaceNotice(workspaceState)?.workspaceIssueLogEntryId)
+    expect(closeIssueLogEntry).toMatchObject({
+      workspaceNoticeTone: 'error',
+      issueWindowTitle: 'Couldn’t Close Your Note',
+      issueFixSteps: ['Press Try Again on the note to save its changes.', 'Close the tab again.'],
+      issueFailure: { issueFailureCode: 'other' },
+    })
+    expect(closeIssueLogEntry?.issueLogLines.filter((issueLogLine) => issueLogLine.isIssueLogLineInShortLog).map((issueLogLine) => issueLogLine.issueLogLineWords)).toEqual([
+      'Closing “Inbox”',
+      'Saving its changes first',
+      'The save failed because its changes aren’t saved yet',
+      'Kept the tab open',
+    ])
+    expect(closeIssueLogEntry?.issueLogLines.at(-2)?.issueLogLineWords).toBe('Showed the notice: Couldn’t close “Inbox.md” because its changes aren’t saved yet.')
   })
 })
 
@@ -173,7 +192,7 @@ describe('closing tabs from a tab’s menu', () => {
     expect(workspaceState.openNoteTabRelativePaths).toEqual(['Stuck.md', 'Inbox.md'])
     expect(workspaceState.activeVaultNoteRelativePath).toBe('Inbox.md')
     expect(workspaceState.loadedVaultNotesByRelativePath['Stuck.md']?.draftVaultNoteText).toBe('precious words')
-    expect(workspaceState.workspaceNotice?.workspaceNoticeKind).toBe('error')
+    expect(selectNewestWorkspaceNotice(workspaceState)?.workspaceNoticeKind).toBe('error')
   })
 
   it('Close All saves and closes every tab, leaving no note open', async () => {
@@ -210,7 +229,7 @@ describe('closing tabs from a tab’s menu', () => {
     expect(workspaceState.openNoteTabRelativePaths).toEqual(['Stuck.md'])
     expect(workspaceState.activeVaultNoteRelativePath).toBe('Stuck.md')
     expect(workspaceState.loadedVaultNotesByRelativePath['Stuck.md']?.draftVaultNoteText).toBe('precious words')
-    expect(workspaceState.workspaceNotice?.workspaceNoticeMessage).toBe('Couldn’t close “Stuck”. Its changes aren’t saved yet. Press Try Again to save them first.')
+    expect(selectNewestWorkspaceNotice(workspaceState)?.workspaceNoticeMessage).toBe('Couldn’t close “Stuck.md” because its changes aren’t saved yet.')
   })
 })
 
@@ -310,7 +329,7 @@ describe('remembered note tabs', () => {
     await openRememberingTestVault('vault-with-gone-notes', await createGardenFolderVaultAdapter({ 'Inbox.md': '# Inbox', 'Reading.md': '# Reading' }))
     expect(usePapelizWorkspaceStore.getState().openNoteTabRelativePaths).toEqual(['Inbox.md', 'Reading.md'])
     expect(usePapelizWorkspaceStore.getState().activeVaultNoteRelativePath).toBe('Reading.md')
-    expect(usePapelizWorkspaceStore.getState().workspaceNotice).toBeNull()
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())).toBeNull()
   })
 
   it('starts empty when none of the remembered notes are left', async () => {
@@ -369,7 +388,7 @@ describe('moving into another folder', () => {
     expect(workspaceState.activeVaultNoteRelativePath).toBe('Projects/Inbox.md')
     expect(workspaceState.openNoteTabRelativePaths).toEqual(['Projects/Inbox.md'])
     expect(await vaultAdapter.readVaultNoteText('Projects/Inbox.md')).toBe('keep me')
-    expect(workspaceState.workspaceNotice?.workspaceNoticeMessage).toBe('Moved “Inbox” into “Projects”.')
+    expect(selectNewestWorkspaceNotice(workspaceState)?.workspaceNoticeMessage).toBe('Moved “Inbox.md” to “Projects” successfully.')
     await usePapelizWorkspaceStore.getState().moveVaultEntryIntoFolder('Projects/Inbox.md', '')
     workspaceState = usePapelizWorkspaceStore.getState()
     expect(workspaceState.activeVaultNoteRelativePath).toBe('Inbox.md')
@@ -382,12 +401,12 @@ describe('moving into another folder', () => {
       { vaultNoteRelativePath: 'Projects/Garden/Beds.md', vaultNoteText: '' },
     ])
     await usePapelizWorkspaceStore.getState().moveVaultEntryIntoFolder('Plan.md', 'Projects')
-    expect(usePapelizWorkspaceStore.getState().workspaceNotice?.workspaceNoticeMessage).toBe(
-      'Couldn’t move “Plan”. A note named “Plan” is already there. Rename one of them first.',
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeMessage).toBe(
+      'Couldn’t move “Plan.md” because “Projects” already contains a note with that name.',
     )
     await usePapelizWorkspaceStore.getState().moveVaultEntryIntoFolder('Projects', 'Projects/Garden')
-    expect(usePapelizWorkspaceStore.getState().workspaceNotice?.workspaceNoticeMessage).toBe(
-      'Couldn’t move “Projects”. A folder can’t go inside itself. Pick a folder outside it.',
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeMessage).toBe(
+      'Couldn’t move “Projects” because a folder can’t go inside itself.',
     )
     const vaultEntryPaths = usePapelizWorkspaceStore.getState().vaultTreeEntries.map((vaultTreeEntry) => vaultTreeEntry.vaultEntryRelativePath)
     expect(vaultEntryPaths).toContain('Plan.md')
@@ -469,7 +488,7 @@ describe('duplicate, copy and paste', () => {
     await usePapelizWorkspaceStore.getState().pasteCopiedVaultEntry('')
     expect(await vaultAdapter.readVaultNoteText('Guides copy/Links.md')).toBe('links')
     await usePapelizWorkspaceStore.getState().pasteCopiedVaultEntry('Guides')
-    expect(usePapelizWorkspaceStore.getState().workspaceNotice?.workspaceNoticeMessage).toBe('Couldn’t paste “Guides”. A folder can’t go inside itself. Pick a folder outside it.')
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeMessage).toBe('Couldn’t paste “Guides” because a folder can’t go inside itself.')
   })
 })
 
@@ -507,7 +526,7 @@ describe('editing locks', () => {
     await usePapelizWorkspaceStore.getState().moveVaultEntryToTrash('Inbox.md')
     expect(usePapelizWorkspaceStore.getState().lockedVaultEntryRelativePaths).toEqual(['Projects'])
     expect(usePapelizWorkspaceStore.getState().vaultEntryLooks['Inbox.md']).toBeUndefined()
-    usePapelizWorkspaceStore.getState().workspaceNotice?.workspaceNoticeAction?.onWorkspaceNoticeAction()
+    selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeAction?.onWorkspaceNoticeAction()
     await vi.waitFor(() => expect(usePapelizWorkspaceStore.getState().lockedVaultEntryRelativePaths).toContain('Inbox.md'))
     expect(usePapelizWorkspaceStore.getState().vaultEntryLooks['Inbox.md']).toEqual({ lookColor: 'green', lookIconName: 'rocket' })
 
@@ -597,7 +616,7 @@ describe('creating and moving to the trash', () => {
     const workspaceState = usePapelizWorkspaceStore.getState()
     expect(workspaceState.openNoteTabRelativePaths).toEqual(['Other.md'])
     expect(workspaceState.activeVaultNoteRelativePath).toBe('Other.md')
-    expect(workspaceState.workspaceNotice?.workspaceNoticeMessage).toBe('Moved “Inbox” to the trash.')
+    expect(selectNewestWorkspaceNotice(workspaceState)?.workspaceNoticeMessage).toBe('Moved “Inbox.md” to the trash. You can restore it from there.')
     expect(await vaultAdapter.readVaultNoteText('.trash/Inbox.md')).toBe('keep me')
     expect(workspaceState.vaultTreeEntries.map((vaultTreeEntry) => vaultTreeEntry.vaultEntryRelativePath)).toEqual(['Other.md'])
   })
@@ -635,6 +654,7 @@ describe('creating and moving to the trash', () => {
     expect(await usePapelizWorkspaceStore.getState().finishNamingNewVaultFolder('Plan.md')).toEqual({
       newVaultFolderNamingOutcome: 'refused',
       newVaultFolderNameProblem: 'A note or folder named “Plan.md” is already there. Pick another name.',
+      newVaultFolderNameFailure: 'Name Taken',
     })
     expect(await usePapelizWorkspaceStore.getState().finishNamingNewVaultFolder('  Drafts ')).toEqual({
       newVaultFolderNamingOutcome: 'created',
@@ -651,13 +671,13 @@ describe('creating and moving to the trash', () => {
     ])
     await usePapelizWorkspaceStore.getState().openVaultNote('Projects/Inbox.md')
     await usePapelizWorkspaceStore.getState().moveVaultEntryToTrash('Projects/Inbox.md')
-    const trashNotice = usePapelizWorkspaceStore.getState().workspaceNotice
+    const trashNotice = selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())
     expect(trashNotice?.workspaceNoticeAction?.workspaceNoticeActionLabel).toBe('Undo')
     // Undo puts it back in its folder and opens it again.
     trashNotice?.workspaceNoticeAction?.onWorkspaceNoticeAction()
     await vi.waitFor(() => expect(usePapelizWorkspaceStore.getState().activeVaultNoteRelativePath).toBe('Projects/Inbox.md'))
     expect(await vaultAdapter.readVaultNoteText('Projects/Inbox.md')).toBe('first')
-    expect(usePapelizWorkspaceStore.getState().workspaceNotice?.workspaceNoticeMessage).toBe('Restored “Inbox” into “Projects”.')
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeMessage).toBe('Restored “Inbox.md” from the trash to “Projects”.')
 
     // Both go to the trash; the second lands as "Inbox 2.md" there, and still knows its place.
     await usePapelizWorkspaceStore.getState().moveVaultEntryToTrash('Projects/Inbox.md')
@@ -689,10 +709,10 @@ describe('creating and moving to the trash', () => {
     // The rest of the folder joins it under a free name.
     expect(await usePapelizWorkspaceStore.getState().restoreVaultEntryFromTrash('.trash/Projects', 'folder')).toBe('Work/Projects 2')
     expect(await vaultAdapter.readVaultNoteText('Work/Projects 2/Plan.md')).toBe('# Plan')
-    expect(usePapelizWorkspaceStore.getState().workspaceNotice?.workspaceNoticeMessage).toBe('Restored “Projects 2” into “Work”.')
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeMessage).toBe('Restored “Projects 2” from the trash to “Work”.')
     // Nothing outside the trash can be "restored".
     expect(await usePapelizWorkspaceStore.getState().restoreVaultEntryFromTrash('Work/Notes.md', 'note')).toBeNull()
-    expect(usePapelizWorkspaceStore.getState().workspaceNotice?.workspaceNoticeKind).toBe('error')
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeKind).toBe('error')
   })
 })
 
@@ -836,13 +856,13 @@ describe('text files', () => {
     const vaultAdapter = await openTestVault([{ vaultNoteRelativePath: 'settings.json', vaultNoteText: '{"a": 1}' }])
     await usePapelizWorkspaceStore.getState().duplicateVaultEntry('settings.json')
     expect(await vaultAdapter.readVaultNoteText('settings copy.json')).toBe('{"a": 1}')
-    expect(usePapelizWorkspaceStore.getState().workspaceNotice?.workspaceNoticeMessage).toBe('Duplicated “settings.json”.')
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeMessage).toBe('Duplicated “settings.json” as “settings copy.json” in the same folder.')
     await usePapelizWorkspaceStore.getState().moveVaultEntryToTrash('settings.json')
     await vaultAdapter.createVaultNote('settings.json', '{"a": 2}')
     await usePapelizWorkspaceStore.getState().refreshVaultTree()
     expect(await usePapelizWorkspaceStore.getState().restoreVaultEntryFromTrash('.trash/settings.json', 'text-file')).toBe('settings 2.json')
     expect(await vaultAdapter.readVaultNoteText('settings 2.json')).toBe('{"a": 1}')
-    expect(usePapelizWorkspaceStore.getState().workspaceNotice?.workspaceNoticeMessage).toBe('Restored “settings 2.json” to the top.')
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeMessage).toBe('Restored “settings 2.json” from the trash to the top.')
   })
 
   it('says in a sentence why a text file over 5 MB doesn’t open, and never offers it as the open note', async () => {
@@ -867,6 +887,7 @@ describe('text files', () => {
     expect(await usePapelizWorkspaceStore.getState().renameVaultEntry('notes.txt', 'todo.txt')).toEqual({
       vaultEntryRenameOutcome: 'refused',
       vaultEntryRenameProblem: 'A file named “todo.txt” is already there. Pick another name.',
+      vaultEntryRenameFailure: 'Name Taken',
     })
   })
 

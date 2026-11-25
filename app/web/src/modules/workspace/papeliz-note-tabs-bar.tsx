@@ -2,10 +2,17 @@ import { CopyX, Eye, ListX, Lock, LockOpen, Plus, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizPopoverMenu, type PapelizPopoverMenuItem, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
-import { getVaultEntryName, getVaultEntryParentFolderRelativePath, getVaultNoteTitle } from '../vault/papeliz-vault-relative-paths'
+import { getVaultEntryName, getVaultEntryParentFolderRelativePath, getVaultNoteTitle, isVaultNoteFileName } from '../vault/papeliz-vault-relative-paths'
 import { usePapelizNoteTabsLayoutStore } from './papeliz-note-tabs-layout-store'
 import { describePapelizNoteSaveFailure } from './papeliz-note-save-failure-words'
 import { findVaultNoteEditingLock, type PapelizVaultNoteEditingLock } from './papeliz-vault-entry-locks'
+import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-store'
+import {
+  describePapelizAllNotesLockedNotice,
+  describePapelizHiddenFileReadOnlyNotice,
+  describePapelizHiddenFolderNoteReadOnlyNotice,
+  describePapelizNoteUnlockedNotice,
+} from './papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 // How far the pointer travels before a pressed tab lifts and follows it.
@@ -105,7 +112,7 @@ export function PapelizNoteTabsBar() {
   const noteTabsLayout = usePapelizNoteTabsLayoutStore((noteTabsLayoutState) => noteTabsLayoutState.noteTabsLayout)
   const isNoteTabsStacked = noteTabsLayout === 'stack'
   const setVaultEntryEditingLocked = usePapelizWorkspaceStore((workspaceState) => workspaceState.setVaultEntryEditingLocked)
-  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
 
   // The lock at the front of a tab: open when the note can be edited, closed when it (or its
   // folder, or the whole vault) is locked. A click locks the note, or unlocks whatever locks it;
@@ -116,18 +123,24 @@ export function PapelizNoteTabsBar() {
       setVaultEntryEditingLocked(vaultNoteRelativePath, true)
       return
     }
+    const tabLockIssueLog = startPapelizWorkspaceIssueLog('locks')
+    tabLockIssueLog.addIssueStep(`Asked to unlock “${getVaultNoteTitle(vaultNoteRelativePath)}”`)
     if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'hidden-folder') {
-      showWorkspaceNotice('info', 'This note is in a hidden folder, which Papeliz only reads.')
+      const isHiddenFolderNote = isVaultNoteFileName(getVaultEntryName(vaultNoteRelativePath))
+      tabLockIssueLog.addIssueStep(isHiddenFolderNote ? 'It’s in a hidden folder' : 'It’s a hidden file', 'warn')
+      showWorkspaceIssueNotice(isHiddenFolderNote ? describePapelizHiddenFolderNoteReadOnlyNotice() : describePapelizHiddenFileReadOnlyNotice(), tabLockIssueLog)
       return
     }
     if (vaultNoteEditingLock.vaultNoteEditingLockKind === 'whole-vault') {
-      showWorkspaceNotice('info', 'All notes are locked. Turn off Lock All Notes in the Settings gear.')
+      tabLockIssueLog.addIssueStep('Lock All Notes is on', 'warn')
+      showWorkspaceIssueNotice(describePapelizAllNotesLockedNotice(), tabLockIssueLog)
       return
     }
     const lockingVaultEntryRelativePath = vaultNoteEditingLock.lockingVaultEntryRelativePath
     setVaultEntryEditingLocked(lockingVaultEntryRelativePath, false)
     if (lockingVaultEntryRelativePath !== vaultNoteRelativePath) {
-      showWorkspaceNotice('info', `Unlocked “${getVaultEntryName(lockingVaultEntryRelativePath)}”.`)
+      tabLockIssueLog.addIssueStep(`Unlocked its folder “${getVaultEntryName(lockingVaultEntryRelativePath)}”`)
+      showWorkspaceIssueNotice(describePapelizNoteUnlockedNotice(getVaultEntryName(lockingVaultEntryRelativePath), 'folder'), tabLockIssueLog)
     }
   }
   const openVaultNote = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVaultNote)

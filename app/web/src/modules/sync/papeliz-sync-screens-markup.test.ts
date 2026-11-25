@@ -124,8 +124,8 @@ describe('"Confirm It’s You" before an action that needs a recent sign-in', ()
     })
     expect(vaultRemovalStepMarkup).toMatch(/<p class="flex items-center font-semibold">Confirm It’s You<button[^>]*aria-label="About Confirm It’s You"/)
     // The line is the ⓘ's words for screen readers, not a line of its own in the box.
-    expect(vaultRemovalStepMarkup).toContain('class="sr-only">To remove “Work”, confirm it’s you by signing in again. The sign-in page opens in a new tab.</span>')
-    expect(vaultRemovalStepMarkup.match(/To remove “Work”/g)).toHaveLength(1)
+    expect(vaultRemovalStepMarkup).toContain('class="sr-only">To remove “Work” from Sync, confirm it’s you by signing in again. The sign-in page opens in a new tab.</span>')
+    expect(vaultRemovalStepMarkup.match(/To remove “Work” from Sync/g)).toHaveLength(1)
     // Two pills (the ⓘ is the third button), Not Now first, each half the row.
     expect(vaultRemovalStepMarkup).toMatch(/<div class="mt-2 grid grid-cols-2 gap-2"><button[^>]*>Not Now<\/button><button[^>]*>Sign In Again<\/button><\/div>/)
     // Not Now and Sign In Again wear the matched pair: an outline in the ink color at 35%, and the darker-blue edge.

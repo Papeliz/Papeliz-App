@@ -54,6 +54,13 @@ import { PapelizWorkspaceEyePreviewerSlot } from './papeliz-workspace-eye-previe
 import { PapelizVaultEntryLookPanel } from './papeliz-vault-entry-look-panel'
 import { PapelizVaultImportButton } from './papeliz-vault-import-button'
 import { describePapelizVaultEntryLookColor, papelizVaultEntryLookIcons } from './papeliz-vault-entry-looks'
+import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-store'
+import {
+  describePapelizFolderCreateFailedNotice,
+  describePapelizNoteRenameFailedNotice,
+  readPapelizWorkspaceNoticeFailureReason,
+  readPapelizWorkspaceNoticeFailureReasonFromSentence,
+} from './papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 interface PapelizFileExplorerTreeNode {
@@ -1232,7 +1239,7 @@ function PapelizFileExplorerRenameField({ vaultEntryRelativePath, vaultEntryKind
   const renameVaultEntry = usePapelizWorkspaceStore((workspaceState) => workspaceState.renameVaultEntry)
   const stopRenamingVaultEntry = usePapelizWorkspaceStore((workspaceState) => workspaceState.stopRenamingVaultEntry)
   const cancelRenamingVaultEntry = usePapelizWorkspaceStore((workspaceState) => workspaceState.cancelRenamingVaultEntry)
-  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   const [typedVaultEntryName, setTypedVaultEntryName] = useState(vaultEntryDisplayName)
   const [renameProblemMessage, setRenameProblemMessage] = useState<string | null>(null)
   const isRenameSubmittingRef = useRef(false)
@@ -1241,6 +1248,13 @@ function PapelizFileExplorerRenameField({ vaultEntryRelativePath, vaultEntryKind
   const finishRename = async (renameTrigger: 'enter' | 'blur') => {
     if (isRenameSubmittingRef.current) return
     isRenameSubmittingRef.current = true
+    const renameIssueLog = startPapelizWorkspaceIssueLog('notes')
+    const renameNoticeEntryKind = vaultEntryKind === 'folder' ? 'folder' : vaultEntryKind === 'text-file' ? 'file' : 'note'
+    const formerTitle = getVaultNoteTitle(vaultEntryRelativePath)
+    // The notice names a note or file with its extension, the name typed with the note's own.
+    const formerEntryName = getVaultEntryName(vaultEntryRelativePath)
+    const wantedEntryName = renameNoticeEntryKind === 'note' && !/\.md$/i.test(typedVaultEntryName.trim()) ? `${typedVaultEntryName.trim()}.md` : typedVaultEntryName.trim()
+    renameIssueLog.addIssueStep(`Asked to rename “${formerTitle}” to “${typedVaultEntryName.trim()}”`)
     const vaultEntryRenameResult = await renameVaultEntry(vaultEntryRelativePath, typedVaultEntryName)
     isRenameSubmittingRef.current = false
     if (vaultEntryRenameResult.vaultEntryRenameOutcome === 'refused') {
@@ -1248,7 +1262,17 @@ function PapelizFileExplorerRenameField({ vaultEntryRelativePath, vaultEntryKind
         setRenameProblemMessage(vaultEntryRenameResult.vaultEntryRenameProblem)
         return
       }
-      showWorkspaceNotice('error', `Couldn’t rename “${getVaultNoteTitle(vaultEntryRelativePath)}”. ${vaultEntryRenameResult.vaultEntryRenameProblem}`)
+      const renameFailureReason =
+        vaultEntryRenameResult.vaultEntryRenameFailure === null
+          ? readPapelizWorkspaceNoticeFailureReasonFromSentence(vaultEntryRenameResult.vaultEntryRenameProblem)
+          : readPapelizWorkspaceNoticeFailureReason(vaultEntryRenameResult.vaultEntryRenameFailure, { failedEntryName: wantedEntryName, failedEntryKind: renameNoticeEntryKind })
+      renameIssueLog.addIssueStep(
+        renameFailureReason.noticeFailureCode === 'Name Taken' ? `“${typedVaultEntryName.trim()}” is already in this folder` : 'The rename was refused',
+        'error',
+      )
+      renameIssueLog.addIssueFailure(renameFailureReason.issueFailureCode, renameFailureReason.issueFailureMessage)
+      renameIssueLog.addIssueStep('Stopped without renaming anything')
+      showWorkspaceIssueNotice(describePapelizNoteRenameFailedNotice(formerEntryName, wantedEntryName, renameFailureReason, renameNoticeEntryKind), renameIssueLog)
     }
     stopRenamingVaultEntry()
     if (renameTrigger === 'blur' || vaultEntryRenameResult.vaultEntryRenameOutcome === 'refused') return
@@ -1318,7 +1342,7 @@ function PapelizFileExplorerNewFolderNameField({ newVaultFolderParentRelativePat
   const vaultTreeEntries = usePapelizWorkspaceStore((workspaceState) => workspaceState.vaultTreeEntries)
   const finishNamingNewVaultFolder = usePapelizWorkspaceStore((workspaceState) => workspaceState.finishNamingNewVaultFolder)
   const cancelNamingNewVaultFolder = usePapelizWorkspaceStore((workspaceState) => workspaceState.cancelNamingNewVaultFolder)
-  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   // "New folder", or "New folder 2" when that is taken.
   const [typedVaultFolderName, setTypedVaultFolderName] = useState(() =>
     pickFreeVaultEntryName('New folder', '', (candidateName) =>
@@ -1346,7 +1370,13 @@ function PapelizFileExplorerNewFolderNameField({ newVaultFolderParentRelativePat
       setNewFolderNameProblemMessage(newVaultFolderNamingResult.newVaultFolderNameProblem)
       return
     }
-    showWorkspaceNotice('error', `Couldn’t create the folder. ${newVaultFolderNamingResult.newVaultFolderNameProblem}`)
+    const folderCreateIssueLog = startPapelizWorkspaceIssueLog('vaults')
+    const folderCreateFailureReason = readPapelizWorkspaceNoticeFailureReason(newVaultFolderNamingResult.newVaultFolderNameFailure, { failedEntryName: typedVaultFolderName.trim(), failedEntryKind: 'folder' })
+    folderCreateIssueLog.addIssueStep(`Asked to create the folder “${typedVaultFolderName.trim()}”`)
+    folderCreateIssueLog.addIssueStep(folderCreateFailureReason.noticeFailureCode === 'Name Taken' ? `“${typedVaultFolderName.trim()}” already exists` : 'The folder wasn’t created', 'error')
+    folderCreateIssueLog.addIssueFailure(folderCreateFailureReason.issueFailureCode, folderCreateFailureReason.issueFailureMessage)
+    folderCreateIssueLog.addIssueStep('Stopped without creating anything')
+    showWorkspaceIssueNotice(describePapelizFolderCreateFailedNotice(typedVaultFolderName.trim(), folderCreateFailureReason), folderCreateIssueLog)
     cancelNamingNewVaultFolder()
   }
 
