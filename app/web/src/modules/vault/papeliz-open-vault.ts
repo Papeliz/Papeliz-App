@@ -9,6 +9,7 @@ import {
   ensureVaultFolderPermission,
   isFolderOnDiskVaultSupported,
   isRememberedDesktopPathVaultFolder,
+  isSameDesktopVaultFolderPath,
   readDesktopVaultFolderName,
   rememberDesktopVaultFolderPath,
   rememberVaultFolder,
@@ -37,6 +38,34 @@ export const papelizFolderWindowShortestHumanCancelMilliseconds = 400
 // that opened it.
 export const papelizOpenVaultDesktopFolderPickerTitle = 'Open Vault'
 export const papelizNewVaultDesktopFolderPickerTitle = 'New Vault'
+
+// Choose Again's folder window, opened at a recent vault's folder that Papeliz for Windows no longer
+// remembers.
+export function describePapelizChooseAgainDesktopFolderPickerTitle(papelizVaultDisplayName: string): string {
+  return `Choose “${papelizVaultDisplayName}” Again to Open It`
+}
+
+// The words for a folder the native side refused because it is inside Papeliz's own folders, wherever
+// it was picked (Open Vault, New Vault, Choose Again).
+export const papelizRefusedAppFolderTitle = 'This Folder Can’t Be a Vault'
+export const papelizRefusedAppFolderSentence = 'It’s inside the folder where Papeliz keeps its settings. Choose a folder outside it.'
+
+// A folder picked in Choose Again that isn't the recent vault's own.
+export interface PapelizDifferentDesktopFolder {
+  recentVaultDisplayName: string
+  recentDesktopVaultFolderPath: string
+  pickedDesktopFolderName: string
+  pickedDesktopFolderPath: string
+}
+
+// What Papeliz for Windows asks the person while a vault's folder is picked
+// (workspace/papeliz-desktop-vault-folder-questions.tsx). Without them a refused folder fails with its words.
+export interface PapelizDesktopVaultFolderQuestions {
+  // A folder inside Papeliz's own folders was picked: true to choose another.
+  askAboutRefusedAppFolder(refusedDesktopFolderPath: string): Promise<boolean>
+  // Choose Again picked another folder: choose again, open the folder picked instead, or stop.
+  askAboutDifferentDesktopFolder(differentDesktopFolder: PapelizDifferentDesktopFolder): Promise<'choose-again' | 'open-picked-folder' | 'cancel'>
+}
 
 export interface PapelizOpenVault {
   papelizVaultId: string
@@ -104,9 +133,9 @@ export async function pickPapelizVaultFolderHandle(): Promise<PapelizVaultFolder
 // Shows the browser's folder picker and opens the folder picked, remembering it for Recent vaults.
 // Must run from a click. In Papeliz for Windows it is Windows' own folder picker, and the folder is
 // opened and remembered by its path.
-export async function pickAndOpenPapelizVaultFolder(): Promise<PapelizExistingVaultOpenResult> {
+export async function pickAndOpenPapelizVaultFolder(desktopVaultFolderQuestions?: PapelizDesktopVaultFolderQuestions): Promise<PapelizExistingVaultOpenResult> {
   const papelizDesktopPlatform = await waitForPapelizDesktopPlatform()
-  if (papelizDesktopPlatform !== null) return findPapelizLockedEndToEndVault(await pickAndOpenPapelizDesktopVaultFolder(papelizDesktopPlatform))
+  if (papelizDesktopPlatform !== null) return findPapelizLockedEndToEndVault(await pickAndOpenPapelizDesktopVaultFolder(papelizDesktopPlatform, desktopVaultFolderQuestions))
   const vaultFolderPickResult = await pickPapelizVaultFolderHandle()
   if (!('vaultFolderPickOutcome' in vaultFolderPickResult)) return vaultFolderPickResult
   return findPapelizLockedEndToEndVault(await openPapelizVaultFolderHandle(vaultFolderPickResult.papelizVaultFolderHandle))
@@ -203,10 +232,10 @@ export type PapelizNewVaultParentFolderPickResult =
 
 // The folder window, for where New Vault makes the vault (with permission to change it in a browser).
 // Must run from a click.
-export async function pickPapelizNewVaultParentFolder(): Promise<PapelizNewVaultParentFolderPickResult> {
+export async function pickPapelizNewVaultParentFolder(desktopVaultFolderQuestions?: PapelizDesktopVaultFolderQuestions): Promise<PapelizNewVaultParentFolderPickResult> {
   const papelizDesktopPlatform = await waitForPapelizDesktopPlatform()
   if (papelizDesktopPlatform !== null) {
-    const desktopFolderPickResult = await pickPapelizDesktopFolderPath(papelizDesktopPlatform, papelizNewVaultDesktopFolderPickerTitle)
+    const desktopFolderPickResult = await pickPapelizDesktopFolderPath(papelizDesktopPlatform, papelizNewVaultDesktopFolderPickerTitle, { desktopVaultFolderQuestions })
     if (!('desktopFolderPickOutcome' in desktopFolderPickResult)) return desktopFolderPickResult
     return {
       newVaultParentFolderPickOutcome: 'picked',
@@ -431,25 +460,86 @@ export async function renameOpenPapelizFolderVault(papelizOpenVault: PapelizOpen
   return papelizVaultOwnName
 }
 
-// Windows' folder picker in Papeliz for Windows: the folder's absolute path, or why there is none. It
-// is never "chooser-unavailable", since no page can stop the native picker from opening.
+// Windows' folder picker in Papeliz for Windows, opened at the folder asked for: the folder's absolute
+// path, or why there is none. It is never "chooser-unavailable", since no page can stop the native
+// picker from opening. A folder inside Papeliz's own folders is asked about, and the picker opens again
+// for another; with no one to ask, it fails with the same words.
 async function pickPapelizDesktopFolderPath(
   papelizDesktopPlatform: PapelizDesktopPlatform,
   desktopFolderPickerTitle: string,
+  {
+    desktopFolderPickerStartingFolderPath,
+    desktopVaultFolderQuestions,
+  }: { desktopFolderPickerStartingFolderPath?: string; desktopVaultFolderQuestions?: PapelizDesktopVaultFolderQuestions } = {},
 ): Promise<{ desktopFolderPickOutcome: 'picked'; pickedDesktopFolderPath: string } | PapelizOpenVaultRefusal> {
-  try {
-    const pickedDesktopFolderPath = await papelizDesktopPlatform.pickDesktopFolderPath(desktopFolderPickerTitle)
-    return pickedDesktopFolderPath === null ? { openVaultOutcome: 'cancelled' } : { desktopFolderPickOutcome: 'picked', pickedDesktopFolderPath }
-  } catch (desktopFolderPickerError) {
-    return { openVaultOutcome: 'failed', openVaultFailureMessage: describePapelizFailureMessage('Couldn’t open the folder', desktopFolderPickerError) }
+  for (;;) {
+    let desktopFolderPickAnswer: Awaited<ReturnType<PapelizDesktopPlatform['pickDesktopFolder']>>
+    try {
+      desktopFolderPickAnswer = await papelizDesktopPlatform.pickDesktopFolder(desktopFolderPickerTitle, desktopFolderPickerStartingFolderPath)
+    } catch (desktopFolderPickerError) {
+      return { openVaultOutcome: 'failed', openVaultFailureMessage: describePapelizFailureMessage('Couldn’t open the folder', desktopFolderPickerError) }
+    }
+    if (desktopFolderPickAnswer.desktopFolderPickAnswer === 'cancelled') return { openVaultOutcome: 'cancelled' }
+    if (desktopFolderPickAnswer.desktopFolderPickAnswer === 'picked') {
+      return { desktopFolderPickOutcome: 'picked', pickedDesktopFolderPath: desktopFolderPickAnswer.pickedDesktopFolderPath }
+    }
+    if (desktopVaultFolderQuestions === undefined) {
+      return { openVaultOutcome: 'failed', openVaultFailureMessage: `${papelizRefusedAppFolderTitle}. ${papelizRefusedAppFolderSentence}` }
+    }
+    if (!(await desktopVaultFolderQuestions.askAboutRefusedAppFolder(desktopFolderPickAnswer.refusedDesktopFolderPath))) return { openVaultOutcome: 'cancelled' }
   }
 }
 
 // Open Vault in Papeliz for Windows. Must run from a click.
-async function pickAndOpenPapelizDesktopVaultFolder(papelizDesktopPlatform: PapelizDesktopPlatform): Promise<PapelizOpenVaultResult> {
-  const desktopFolderPickResult = await pickPapelizDesktopFolderPath(papelizDesktopPlatform, papelizOpenVaultDesktopFolderPickerTitle)
+async function pickAndOpenPapelizDesktopVaultFolder(
+  papelizDesktopPlatform: PapelizDesktopPlatform,
+  desktopVaultFolderQuestions: PapelizDesktopVaultFolderQuestions | undefined,
+): Promise<PapelizOpenVaultResult> {
+  const desktopFolderPickResult = await pickPapelizDesktopFolderPath(papelizDesktopPlatform, papelizOpenVaultDesktopFolderPickerTitle, { desktopVaultFolderQuestions })
   if (!('desktopFolderPickOutcome' in desktopFolderPickResult)) return desktopFolderPickResult
   return openPapelizDesktopVaultFolderPath(desktopFolderPickResult.pickedDesktopFolderPath, papelizDesktopPlatform, { isDesktopVaultFolderJustPicked: true })
+}
+
+// Choose Again, for a recent vault Papeliz for Windows no longer remembers: the folder window opens at its
+// folder, titled for it. Picking that folder remembers it and opens the vault; another folder is asked
+// about (choose again, or open that one instead); one inside Papeliz's own folders is refused. Null when
+// the person closes the window or stops, with nothing to say about it. Must run from a click.
+export async function chooseRecentDesktopVaultFolderAgain(
+  recentDesktopVault: { papelizVaultDisplayName: string; desktopVaultFolderPath: string },
+  desktopVaultFolderQuestions: PapelizDesktopVaultFolderQuestions,
+): Promise<PapelizExistingVaultOpenResult | null> {
+  const papelizDesktopPlatform = await waitForPapelizDesktopPlatform()
+  if (papelizDesktopPlatform === null) {
+    return {
+      openVaultOutcome: 'failed',
+      openVaultFailureMessage: describePapelizFailureCodeMessage(`Couldn’t open “${recentDesktopVault.papelizVaultDisplayName}”`, 'Not Supported Yet'),
+    }
+  }
+  for (;;) {
+    const desktopFolderPickResult = await pickPapelizDesktopFolderPath(
+      papelizDesktopPlatform,
+      describePapelizChooseAgainDesktopFolderPickerTitle(recentDesktopVault.papelizVaultDisplayName),
+      { desktopFolderPickerStartingFolderPath: recentDesktopVault.desktopVaultFolderPath, desktopVaultFolderQuestions },
+    )
+    if (!('desktopFolderPickOutcome' in desktopFolderPickResult)) return desktopFolderPickResult.openVaultOutcome === 'cancelled' ? null : desktopFolderPickResult
+    const { pickedDesktopFolderPath } = desktopFolderPickResult
+    // Its own folder: opened by the path the recent row knows, so the row stays the same one.
+    if (isSameDesktopVaultFolderPath(pickedDesktopFolderPath, recentDesktopVault.desktopVaultFolderPath)) {
+      return findPapelizLockedEndToEndVault(
+        await openPapelizDesktopVaultFolderPath(recentDesktopVault.desktopVaultFolderPath, papelizDesktopPlatform, { isDesktopVaultFolderJustPicked: true }),
+      )
+    }
+    const differentDesktopFolderAnswer = await desktopVaultFolderQuestions.askAboutDifferentDesktopFolder({
+      recentVaultDisplayName: recentDesktopVault.papelizVaultDisplayName,
+      recentDesktopVaultFolderPath: recentDesktopVault.desktopVaultFolderPath,
+      pickedDesktopFolderName: readDesktopVaultFolderName(pickedDesktopFolderPath),
+      pickedDesktopFolderPath,
+    })
+    if (differentDesktopFolderAnswer === 'cancel') return null
+    if (differentDesktopFolderAnswer === 'open-picked-folder') {
+      return findPapelizLockedEndToEndVault(await openPapelizDesktopVaultFolderPath(pickedDesktopFolderPath, papelizDesktopPlatform, { isDesktopVaultFolderJustPicked: true }))
+    }
+  }
 }
 
 // New Vault's folder in Papeliz for Windows, by the browser's rules (makePapelizNewFolderVaultFolder):

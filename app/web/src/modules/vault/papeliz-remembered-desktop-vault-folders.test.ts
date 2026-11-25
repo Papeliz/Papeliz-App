@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { papelizVaultFolderHandlesStoreName } from '../browser-database/papeliz-browser-database'
-import type { PapelizDesktopPlatform } from '../desktop/papeliz-desktop-platform-contract'
+import type { PapelizDesktopFolderPickAnswer, PapelizDesktopPlatform, PapelizDesktopVaultFolderState } from '../desktop/papeliz-desktop-platform-contract'
 import { usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platform-store'
 import { PapelizFakeDesktopFileSystem } from './papeliz-fake-desktop-file-system.test-support'
 import { createPapelizFakeVaultFolder } from './papeliz-fake-file-system-access.test-support'
 import {
+  chooseRecentDesktopVaultFolderAgain,
+  describePapelizChooseAgainDesktopFolderPickerTitle,
   findPapelizNewFolderVaultNameProblem,
   findPapelizNewVaultFolderNameTaken,
   makeAndOpenNewPapelizFolderVault,
@@ -14,12 +16,17 @@ import {
   pickAndOpenPapelizVaultFolder,
   pickPapelizNewVaultParentFolder,
   pickPlaceAndOpenNewPapelizFolderVault,
+  papelizRefusedAppFolderSentence,
+  papelizRefusedAppFolderTitle,
   readPapelizNewVaultDefaultParentFolder,
+  type PapelizDesktopVaultFolderQuestions,
+  type PapelizDifferentDesktopFolder,
 } from './papeliz-open-vault'
 import {
   deletePapelizRecentVault,
   isPapelizRecentVaultHidden,
   listPapelizRecentVaults,
+  readPapelizRecentDesktopVaultFolderStates,
   reopenPapelizRecentVault,
   setPapelizRecentVaultHidden,
   type PapelizStartScreenRecentVault,
@@ -64,28 +71,45 @@ const movedDesktopTestVaultFailureMessage = 'Couldn’t open “Field Notes”. 
 
 // The desktop app's native side, as far as Recent Vaults reaches it: the files under the home folder
 // (picked earlier, so every call there works), the folder picker, which gives back what the test
-// says it picks and keeps each title it was shown, and the call that lets a folder go.
+// says it picks (its queued answers first) and keeps each title and starting folder it was shown, the
+// folder states it answers by path, and the call that lets a folder go.
 function createTestDesktopPlatform() {
   const fakeDesktopFileSystem = new PapelizFakeDesktopFileSystem([desktopTestHomeFolderPath])
   fakeDesktopFileSystem.addFakeDesktopFiles(desktopTestHomeFolderPath, {})
   const testDesktopPlatform = {
     fakeDesktopFileSystem,
     nextPickedDesktopFolderPath: null as string | null,
+    queuedDesktopFolderPickAnswers: [] as PapelizDesktopFolderPickAnswer[],
     shownDesktopFolderPickerTitles: [] as string[],
+    shownDesktopFolderPickerStartingFolderPaths: [] as (string | undefined)[],
+    desktopVaultFolderStatesByPath: {} as Record<string, PapelizDesktopVaultFolderState>,
     forgottenDesktopVaultFolderPaths: [] as string[],
     nativelyRememberedDesktopVaultFolderPaths: [] as string[],
     newVaultDefaultParentFolderPath: desktopTestNewVaultDefaultParentFolderPath as string | null,
   }
   const papelizDesktopPlatform: Pick<
     PapelizDesktopPlatform,
-    'desktopFileSystem' | 'pickDesktopFolderPath' | 'readDesktopNewVaultDefaultParentFolderPath' | 'rememberDesktopVaultFolderPath' | 'forgetDesktopVaultFolderPath'
+    | 'desktopFileSystem'
+    | 'pickDesktopFolder'
+    | 'readDesktopVaultFolderStates'
+    | 'readDesktopNewVaultDefaultParentFolderPath'
+    | 'rememberDesktopVaultFolderPath'
+    | 'forgetDesktopVaultFolderPath'
   > = {
     desktopFileSystem: fakeDesktopFileSystem,
     readDesktopNewVaultDefaultParentFolderPath: async () => testDesktopPlatform.newVaultDefaultParentFolderPath,
-    pickDesktopFolderPath: async (desktopFolderPickerTitle) => {
+    pickDesktopFolder: async (desktopFolderPickerTitle, desktopFolderPickerStartingFolderPath) => {
       testDesktopPlatform.shownDesktopFolderPickerTitles.push(desktopFolderPickerTitle)
-      return testDesktopPlatform.nextPickedDesktopFolderPath
+      testDesktopPlatform.shownDesktopFolderPickerStartingFolderPaths.push(desktopFolderPickerStartingFolderPath)
+      const queuedDesktopFolderPickAnswer = testDesktopPlatform.queuedDesktopFolderPickAnswers.shift()
+      if (queuedDesktopFolderPickAnswer !== undefined) return queuedDesktopFolderPickAnswer
+      const { nextPickedDesktopFolderPath } = testDesktopPlatform
+      return nextPickedDesktopFolderPath === null
+        ? { desktopFolderPickAnswer: 'cancelled' }
+        : { desktopFolderPickAnswer: 'picked', pickedDesktopFolderPath: nextPickedDesktopFolderPath }
     },
+    readDesktopVaultFolderStates: async (desktopVaultFolderPaths) =>
+      desktopVaultFolderPaths.map((desktopVaultFolderPath) => testDesktopPlatform.desktopVaultFolderStatesByPath[desktopVaultFolderPath] ?? 'remembered'),
     rememberDesktopVaultFolderPath: async (desktopVaultFolderPath) => {
       testDesktopPlatform.nativelyRememberedDesktopVaultFolderPaths.push(desktopVaultFolderPath)
     },
@@ -376,5 +400,111 @@ describe('remembered folders in a browser', () => {
     expect((await listPapelizRecentVaults(false)).map((recentVault) => recentVault.papelizRecentVaultKind)).toEqual(['desktop-folder-on-disk', 'folder-on-disk'])
     usePapelizDesktopPlatformStore.setState({ papelizDesktopPlatform: null })
     expect((await listPapelizRecentVaults(false)).map((recentVault) => recentVault.papelizVaultId)).toEqual(['old-vault-id'])
+  })
+})
+
+// The questions the app asks while a vault's folder is picked, answered the way each test says, and kept.
+function createTestDesktopVaultFolderQuestions(answers: { refusedAppFolderAnswers?: boolean[]; differentDesktopFolderAnswers?: ('choose-again' | 'open-picked-folder' | 'cancel')[] }) {
+  const askedQuestions = { refusedAppFolderPaths: [] as string[], differentDesktopFolders: [] as PapelizDifferentDesktopFolder[] }
+  const desktopVaultFolderQuestions: PapelizDesktopVaultFolderQuestions = {
+    askAboutRefusedAppFolder: async (refusedDesktopFolderPath) => {
+      askedQuestions.refusedAppFolderPaths.push(refusedDesktopFolderPath)
+      return answers.refusedAppFolderAnswers?.shift() ?? false
+    },
+    askAboutDifferentDesktopFolder: async (differentDesktopFolder) => {
+      askedQuestions.differentDesktopFolders.push(differentDesktopFolder)
+      return answers.differentDesktopFolderAnswers?.shift() ?? 'cancel'
+    },
+  }
+  return { askedQuestions, desktopVaultFolderQuestions }
+}
+
+const desktopTestAppFolderPath = 'C:\\Users\\Ada\\AppData\\Roaming\\com.papeliz.desktop\\Notes'
+const desktopTestOtherVaultFolderPath = 'C:\\Users\\Ada\\Launch Plan'
+
+describe('a recent vault Papeliz for Windows no longer remembers (Choose Again)', () => {
+  it('says which recent folders open with one click, by vault id, and nothing in a browser', async () => {
+    const testDesktopPlatform = createTestDesktopPlatform()
+    const papelizOpenVault = await openDesktopTestVaultFolder(testDesktopPlatform)
+    expect(await readPapelizRecentDesktopVaultFolderStates(await listPapelizRecentVaults(false))).toEqual(new Map([[papelizOpenVault.papelizVaultId, 'remembered']]))
+    testDesktopPlatform.desktopVaultFolderStatesByPath[desktopTestVaultFolderPath] = 'not-remembered'
+    expect(await readPapelizRecentDesktopVaultFolderStates(await listPapelizRecentVaults(false))).toEqual(new Map([[papelizOpenVault.papelizVaultId, 'not-remembered']]))
+    usePapelizDesktopPlatformStore.setState({ papelizDesktopPlatform: null })
+    expect(await readPapelizRecentDesktopVaultFolderStates([])).toEqual(new Map())
+  })
+
+  it('opens the folder window at its folder, titled for it; picking that folder opens and remembers it', async () => {
+    const testDesktopPlatform = createTestDesktopPlatform()
+    const papelizOpenVault = await openDesktopTestVaultFolder(testDesktopPlatform)
+    testDesktopPlatform.nativelyRememberedDesktopVaultFolderPaths.length = 0
+    // Picked with another letter case and a slash at the end: still its own folder, opened by the row's path.
+    testDesktopPlatform.nextPickedDesktopFolderPath = 'c:\\users\\ada\\field notes\\'
+    const { askedQuestions, desktopVaultFolderQuestions } = createTestDesktopVaultFolderQuestions({})
+    const chooseAgainResult = await chooseRecentDesktopVaultFolderAgain(await readOnlyRecentVault() as { papelizVaultDisplayName: string; desktopVaultFolderPath: string }, desktopVaultFolderQuestions)
+    expect(testDesktopPlatform.shownDesktopFolderPickerTitles.at(-1)).toBe('Choose “Field Notes” Again to Open It')
+    expect(describePapelizChooseAgainDesktopFolderPickerTitle('Field Notes')).toBe('Choose “Field Notes” Again to Open It')
+    expect(testDesktopPlatform.shownDesktopFolderPickerStartingFolderPaths.at(-1)).toBe(desktopTestVaultFolderPath)
+    expect(chooseAgainResult?.openVaultOutcome === 'opened' && chooseAgainResult.papelizOpenVault.papelizVaultId).toBe(papelizOpenVault.papelizVaultId)
+    expect(testDesktopPlatform.nativelyRememberedDesktopVaultFolderPaths).toEqual([desktopTestVaultFolderPath])
+    expect(askedQuestions).toEqual({ refusedAppFolderPaths: [], differentDesktopFolders: [] })
+  })
+
+  it('closes quietly when the folder window is closed', async () => {
+    const testDesktopPlatform = createTestDesktopPlatform()
+    await openDesktopTestVaultFolder(testDesktopPlatform)
+    testDesktopPlatform.nextPickedDesktopFolderPath = null
+    const { desktopVaultFolderQuestions } = createTestDesktopVaultFolderQuestions({})
+    expect(await chooseRecentDesktopVaultFolderAgain(await readOnlyRecentVault() as { papelizVaultDisplayName: string; desktopVaultFolderPath: string }, desktopVaultFolderQuestions)).toBeNull()
+  })
+
+  it('asks about a different folder: Choose Again opens the window again, and Open opens the folder picked', async () => {
+    const testDesktopPlatform = createTestDesktopPlatform()
+    await openDesktopTestVaultFolder(testDesktopPlatform)
+    testDesktopPlatform.fakeDesktopFileSystem.addFakeDesktopFiles(desktopTestOtherVaultFolderPath, { 'Plan.md': '# Plan' })
+    const recentDesktopVault = (await readOnlyRecentVault()) as { papelizVaultDisplayName: string; desktopVaultFolderPath: string }
+    testDesktopPlatform.queuedDesktopFolderPickAnswers.push(
+      { desktopFolderPickAnswer: 'picked', pickedDesktopFolderPath: desktopTestOtherVaultFolderPath },
+      { desktopFolderPickAnswer: 'picked', pickedDesktopFolderPath: desktopTestOtherVaultFolderPath },
+    )
+    const { askedQuestions, desktopVaultFolderQuestions } = createTestDesktopVaultFolderQuestions({ differentDesktopFolderAnswers: ['choose-again', 'open-picked-folder'] })
+    const chooseAgainResult = await chooseRecentDesktopVaultFolderAgain(recentDesktopVault, desktopVaultFolderQuestions)
+    expect(askedQuestions.differentDesktopFolders).toEqual([
+      { recentVaultDisplayName: 'Field Notes', recentDesktopVaultFolderPath: desktopTestVaultFolderPath, pickedDesktopFolderName: 'Launch Plan', pickedDesktopFolderPath: desktopTestOtherVaultFolderPath },
+      { recentVaultDisplayName: 'Field Notes', recentDesktopVaultFolderPath: desktopTestVaultFolderPath, pickedDesktopFolderName: 'Launch Plan', pickedDesktopFolderPath: desktopTestOtherVaultFolderPath },
+    ])
+    expect(testDesktopPlatform.shownDesktopFolderPickerTitles.filter((shownTitle) => shownTitle === 'Choose “Field Notes” Again to Open It')).toHaveLength(2)
+    expect(chooseAgainResult?.openVaultOutcome === 'opened' && chooseAgainResult.papelizOpenVault.papelizVaultDisplayName).toBe('Launch Plan')
+    // Cancel there stops quietly.
+    testDesktopPlatform.queuedDesktopFolderPickAnswers.push({ desktopFolderPickAnswer: 'picked', pickedDesktopFolderPath: desktopTestOtherVaultFolderPath })
+    const cancellingQuestions = createTestDesktopVaultFolderQuestions({ differentDesktopFolderAnswers: ['cancel'] })
+    expect(await chooseRecentDesktopVaultFolderAgain(recentDesktopVault, cancellingQuestions.desktopVaultFolderQuestions)).toBeNull()
+  })
+
+  it('refuses a folder inside Papeliz’s own folders at every pick, asking to choose another, or failing with the same words', async () => {
+    const testDesktopPlatform = createTestDesktopPlatform()
+    testDesktopPlatform.fakeDesktopFileSystem.addFakeDesktopFiles(desktopTestVaultFolderPath, { 'Inbox.md': '# Inbox' })
+    const refusedAppFolderAnswer: PapelizDesktopFolderPickAnswer = { desktopFolderPickAnswer: 'inside-papeliz-app-folders', refusedDesktopFolderPath: desktopTestAppFolderPath }
+    // Open Vault: refused, Choose Another Folder, then a folder outside them opens.
+    testDesktopPlatform.queuedDesktopFolderPickAnswers.push(refusedAppFolderAnswer)
+    testDesktopPlatform.nextPickedDesktopFolderPath = desktopTestVaultFolderPath
+    const openVaultQuestions = createTestDesktopVaultFolderQuestions({ refusedAppFolderAnswers: [true] })
+    const openVaultResult = await pickAndOpenPapelizVaultFolder(openVaultQuestions.desktopVaultFolderQuestions)
+    expect(openVaultQuestions.askedQuestions.refusedAppFolderPaths).toEqual([desktopTestAppFolderPath])
+    expect(openVaultResult.openVaultOutcome === 'opened' && openVaultResult.papelizOpenVault.papelizVaultDisplayName).toBe('Field Notes')
+    expect(testDesktopPlatform.nativelyRememberedDesktopVaultFolderPaths).toEqual([desktopTestVaultFolderPath])
+    // New Vault's place: refused, then Cancel.
+    testDesktopPlatform.queuedDesktopFolderPickAnswers.push(refusedAppFolderAnswer)
+    const newVaultQuestions = createTestDesktopVaultFolderQuestions({ refusedAppFolderAnswers: [false] })
+    expect(await pickPapelizNewVaultParentFolder(newVaultQuestions.desktopVaultFolderQuestions)).toEqual({ openVaultOutcome: 'cancelled' })
+    // Choose Again: refused, then Cancel, quietly.
+    testDesktopPlatform.queuedDesktopFolderPickAnswers.push(refusedAppFolderAnswer)
+    const chooseAgainQuestions = createTestDesktopVaultFolderQuestions({ refusedAppFolderAnswers: [false] })
+    expect(await chooseRecentDesktopVaultFolderAgain(await readOnlyRecentVault() as { papelizVaultDisplayName: string; desktopVaultFolderPath: string }, chooseAgainQuestions.desktopVaultFolderQuestions)).toBeNull()
+    expect(chooseAgainQuestions.askedQuestions.refusedAppFolderPaths).toEqual([desktopTestAppFolderPath])
+    // With no one to ask, the same words as a failure.
+    testDesktopPlatform.queuedDesktopFolderPickAnswers.push(refusedAppFolderAnswer)
+    expect(await pickAndOpenPapelizVaultFolder()).toEqual({ openVaultOutcome: 'failed', openVaultFailureMessage: `${papelizRefusedAppFolderTitle}. ${papelizRefusedAppFolderSentence}` })
+    expect(papelizRefusedAppFolderTitle).toBe('This Folder Can’t Be a Vault')
+    expect(papelizRefusedAppFolderSentence).toBe('It’s inside the folder where Papeliz keeps its settings. Choose a folder outside it.')
   })
 })

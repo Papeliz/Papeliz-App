@@ -17,11 +17,13 @@ import type {
   PapelizDesktopFileSystemEntry,
   PapelizDesktopFileSystemFailure,
   PapelizDesktopFileSystemFailureKind,
+  PapelizDesktopFolderPickAnswer,
   PapelizDesktopMaximizeButtonBounds,
   PapelizDesktopMaximizeButtonPointerState,
   PapelizDesktopPlatform,
   PapelizDesktopPlatformLoadResult,
   PapelizDesktopPreviousRunStop,
+  PapelizDesktopVaultFolderState,
   PapelizDesktopVaultLeftoverSavingFiles,
   PapelizDesktopWindow,
 } from '../../web/src/modules/desktop/papeliz-desktop-platform-contract'
@@ -46,6 +48,7 @@ const papelizDesktopRustCommandNames = {
   rememberVaultFolder: 'remember_papeliz_desktop_vault_folder',
   forgetVaultFolder: 'forget_papeliz_desktop_vault_folder',
   readNewVaultDefaultParentFolder: 'read_papeliz_desktop_new_vault_default_parent_folder_path',
+  readVaultFolderStates: 'read_papeliz_desktop_vault_folder_states',
   pickSaveFilePath: 'pick_papeliz_desktop_save_file_path',
   setMaximizeButtonBounds: 'set_papeliz_desktop_maximize_button_bounds',
   rememberVaultEncryptionKey: 'remember_papeliz_desktop_vault_encryption_key',
@@ -366,8 +369,16 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
     desktopAppVersion: describePapelizDesktopAppVersionForPeople(desktopAppSemverVersion),
     desktopAppDistribution,
     desktopFileSystem: papelizTauriDesktopFileSystem,
-    pickDesktopFolderPath: (desktopFolderPickerTitle) =>
-      invoke<string | null>(papelizDesktopRustCommandNames.pickVaultFolder, { folderPickerTitle: desktopFolderPickerTitle }),
+    // Rust opens the folder window, refuses a folder inside the app's own folders, and lets the app reach
+    // a folder picked for this session.
+    pickDesktopFolder: (desktopFolderPickerTitle, desktopFolderPickerStartingFolderPath) =>
+      invoke<PapelizDesktopFolderPickAnswer>(papelizDesktopRustCommandNames.pickVaultFolder, {
+        folderPickerTitle: desktopFolderPickerTitle,
+        folderPickerStartingFolderPath: desktopFolderPickerStartingFolderPath ?? null,
+      }),
+    // One answer per path; the list of remembered folders stays in Rust.
+    readDesktopVaultFolderStates: (desktopVaultFolderPaths) =>
+      invoke<PapelizDesktopVaultFolderState[]>(papelizDesktopRustCommandNames.readVaultFolderStates, { vaultFolderPaths: [...desktopVaultFolderPaths] }),
     // Refused as a forbidden path, so a no-permission failure, unless the folder is at or inside one
     // picked in this session, or already remembered.
     rememberDesktopVaultFolderPath: withPapelizDesktopFileSystemFailures((desktopVaultFolderPath: string) =>

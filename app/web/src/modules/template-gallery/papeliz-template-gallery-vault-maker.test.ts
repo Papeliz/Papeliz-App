@@ -166,12 +166,12 @@ describe('template vault maker in Papeliz for Windows', () => {
     const fakeDesktopFileSystem = new PapelizFakeDesktopFileSystem([desktopTestNewVaultDefaultParentFolderPath])
     fakeDesktopFileSystem.addFakeDesktopFiles(desktopTestNewVaultDefaultParentFolderPath, {})
     const templateTestDesktopPlatform = { fakeDesktopFileSystem, nativelyRememberedDesktopVaultFolderPaths: [] as string[], shownDesktopFolderPickerTitles: [] as string[] }
-    const papelizDesktopPlatform: Pick<PapelizDesktopPlatform, 'desktopFileSystem' | 'pickDesktopFolderPath' | 'readDesktopNewVaultDefaultParentFolderPath' | 'rememberDesktopVaultFolderPath'> = {
+    const papelizDesktopPlatform: Pick<PapelizDesktopPlatform, 'desktopFileSystem' | 'pickDesktopFolder' | 'readDesktopNewVaultDefaultParentFolderPath' | 'rememberDesktopVaultFolderPath'> = {
       desktopFileSystem: fakeDesktopFileSystem,
       readDesktopNewVaultDefaultParentFolderPath: async () => desktopTestNewVaultDefaultParentFolderPath,
-      pickDesktopFolderPath: async (desktopFolderPickerTitle) => {
+      pickDesktopFolder: async (desktopFolderPickerTitle) => {
         templateTestDesktopPlatform.shownDesktopFolderPickerTitles.push(desktopFolderPickerTitle)
-        return null
+        return { desktopFolderPickAnswer: 'cancelled' }
       },
       rememberDesktopVaultFolderPath: async (desktopVaultFolderPath) => {
         templateTestDesktopPlatform.nativelyRememberedDesktopVaultFolderPaths.push(desktopVaultFolderPath)

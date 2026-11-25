@@ -1,3 +1,4 @@
+import type { PapelizDesktopVaultFolderState } from '../desktop/papeliz-desktop-platform-contract'
 import { deletePapelizBrowserVault, listPapelizBrowserVaults, openPapelizBrowserVault, setPapelizBrowserVaultHidden, type PapelizBrowserVaultRecord } from './papeliz-browser-vaults'
 import { reopenRememberedPapelizVaultFolder, type PapelizExistingVaultOpenResult } from './papeliz-open-vault'
 import {
@@ -5,6 +6,7 @@ import {
   isRememberedDesktopPathVaultFolder,
   listRememberedVaultFolders,
   setRememberedVaultFolderHidden,
+  waitForPapelizDesktopPlatform,
   type PapelizRememberedBrowserHandleVaultFolder,
   type PapelizRememberedDesktopPathVaultFolder,
   type PapelizRememberedVaultFolder,
@@ -89,6 +91,27 @@ async function addPapelizRecentVaultEncryption(recentVaults: PapelizStartScreenR
           isVaultEncryptionKeyRememberedOnThisDevice: papelizEncryptedVaultId !== null && (await isPapelizVaultEncryptionKeyRememberedOnThisDevice(papelizEncryptedVaultId)),
         },
       }
+    }),
+  )
+}
+
+// Papeliz for Windows: whether each recent folder vault still opens with one click, by vault ID. A folder
+// the native side no longer remembers needs Choose Again once, and one inside Papeliz's own folders can
+// never open. Empty in a browser, or when the native side can't answer, so every row looks as it always did.
+export async function readPapelizRecentDesktopVaultFolderStates(
+  recentVaults: readonly PapelizStartScreenRecentVault[],
+): Promise<ReadonlyMap<string, PapelizDesktopVaultFolderState>> {
+  const recentDesktopFolderVaults = recentVaults.filter(isPapelizRecentDesktopFolderVault)
+  if (recentDesktopFolderVaults.length === 0) return new Map()
+  const papelizDesktopPlatform = await waitForPapelizDesktopPlatform()
+  if (papelizDesktopPlatform === null) return new Map()
+  const desktopVaultFolderStates = await papelizDesktopPlatform
+    .readDesktopVaultFolderStates(recentDesktopFolderVaults.map((recentDesktopFolderVault) => recentDesktopFolderVault.desktopVaultFolderPath))
+    .catch((): PapelizDesktopVaultFolderState[] => [])
+  return new Map(
+    recentDesktopFolderVaults.flatMap((recentDesktopFolderVault, recentDesktopFolderVaultIndex) => {
+      const desktopVaultFolderState = desktopVaultFolderStates[recentDesktopFolderVaultIndex]
+      return desktopVaultFolderState === undefined ? [] : [[recentDesktopFolderVault.papelizVaultId, desktopVaultFolderState] as const]
     }),
   )
 }

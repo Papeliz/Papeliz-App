@@ -462,9 +462,11 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   // or Unlock for the End-to-end vault picked there. Read once, as the screen appears.
   const [startScreenArrivalRequest] = useState(() => (startScreenEyePreview === null ? readPapelizStartScreenArrivalRequest() : null))
   const isArrivalUnlockStartedRef = useRef(false)
-  // New Vault's form, shown in the start card in place of Recent Vaults, with the name it suggests.
-  const [newVaultFormRequest, setNewVaultFormRequest] = useState<{ suggestedNewVaultName: string; initialNewVaultPlace?: PapelizNewVaultPlace } | null>(() =>
-    startScreenArrivalRequest?.startScreenArrivalKind === 'new-vault-form' ? { suggestedNewVaultName: pickFreePapelizBrowserVaultName('Notes', []) } : null,
+  // New Vault's form, shown in the start card in place of Recent Vaults. The name it suggests is picked
+  // as it shows, from the vaults this screen has read, so a form opened before they are read (from the
+  // vault switcher's New Vault…) still ends up suggesting a free one.
+  const [newVaultFormRequest, setNewVaultFormRequest] = useState<{ initialNewVaultPlace?: PapelizNewVaultPlace } | null>(() =>
+    startScreenArrivalRequest?.startScreenArrivalKind === 'new-vault-form' ? {} : null,
   )
   // Why New Vault's last Create Vault (or Browse…) didn't work, shown in the form under Location.
   const [newVaultCreateFailureMessage, setNewVaultCreateFailureMessage] = useState<string | null>(null)
@@ -909,7 +911,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     setEndToEndVaultUnlockRequest(null)
     if (newVaultFormRequest !== null) return
     setNewVaultCreateFailureMessage(null)
-    setNewVaultFormRequest({ suggestedNewVaultName: pickFreePapelizBrowserVaultName('Notes', browserVaultRecords) })
+    setNewVaultFormRequest({})
   }
 
   // New Vault's form cancelled: Recent Vaults again, and focus back on New Vault.
@@ -1449,7 +1451,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                 newVaultFormHeadingId="papeliz-new-vault-form-heading"
                 folderAccessOffReasonText={folderAccessOffReasonText}
                 browserVaultOffReasonText={browserVaultOffReasonText}
-                suggestedNewVaultName={newVaultFormRequest.suggestedNewVaultName}
+                suggestedNewVaultName={pickFreePapelizBrowserVaultName('Notes', browserVaultRecords)}
                 initialNewVaultPlace={newVaultFormRequest.initialNewVaultPlace}
                 existingBrowserVaultRecords={browserVaultRecords}
                 isNewVaultConfirmHeld={isOpeningVault}

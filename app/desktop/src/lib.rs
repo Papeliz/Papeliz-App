@@ -116,6 +116,7 @@ pub fn run_papeliz_desktop_app() {
             papeliz_desktop_vault_folders::remember_papeliz_desktop_vault_folder,
             papeliz_desktop_vault_folders::forget_papeliz_desktop_vault_folder,
             papeliz_desktop_vault_folders::read_papeliz_desktop_new_vault_default_parent_folder_path,
+            papeliz_desktop_vault_folders::read_papeliz_desktop_vault_folder_states,
             papeliz_desktop_save_files::pick_papeliz_desktop_save_file_path,
             papeliz_desktop_snap_layouts::set_papeliz_desktop_maximize_button_bounds,
             papeliz_desktop_vault_encryption_key_store::remember_papeliz_desktop_vault_encryption_key,

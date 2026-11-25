@@ -109,6 +109,15 @@ export interface PapelizDesktopWindow {
   bringForwardDesktopWindowWithVault(papelizVaultId: string): Promise<boolean>
 }
 
+// What the folder picker gave back (pickDesktopFolder).
+export type PapelizDesktopFolderPickAnswer =
+  | { desktopFolderPickAnswer: 'picked'; pickedDesktopFolderPath: string }
+  | { desktopFolderPickAnswer: 'inside-papeliz-app-folders'; refusedDesktopFolderPath: string }
+  | { desktopFolderPickAnswer: 'cancelled' }
+
+// Whether a recent vault's folder opens with one click (readDesktopVaultFolderStates).
+export type PapelizDesktopVaultFolderState = 'remembered' | 'not-remembered' | 'inside-papeliz-app-folders'
+
 // A newer Papeliz for Windows, from the update check at start.
 export interface PapelizDesktopAppUpdate {
   desktopAppUpdateVersion: string
@@ -122,9 +131,16 @@ export interface PapelizDesktopPlatform {
   // updated by the Store, so it has no update check.
   desktopAppDistribution: 'direct-download' | 'microsoft-store'
   desktopFileSystem: PapelizDesktopFileSystem
-  // The folder picker, for a vault or the place for a new one: the folder's absolute path, or null when
-  // the person cancels. The app may reach that folder, and what is inside it, for this session only.
-  pickDesktopFolderPath(desktopFolderPickerTitle: string): Promise<string | null>
+  // The folder picker, for a vault or the place for a new one, with the title asked for, opened at the
+  // folder asked for (or the nearest one still there): the folder's absolute path, a folder refused
+  // because it is inside the folders where Papeliz keeps its own settings and data, or nothing when the
+  // person cancels. The app may reach a folder picked, and what is inside it, for this session only; a
+  // refused one never.
+  pickDesktopFolder(desktopFolderPickerTitle: string, desktopFolderPickerStartingFolderPath?: string): Promise<PapelizDesktopFolderPickAnswer>
+  // Whether each recent vault's folder opens with one click, in the order asked: remembered (or picked
+  // in this session), not remembered (it needs picking again once), or inside Papeliz's own folders (it
+  // can never be a vault). The native side keeps the list itself.
+  readDesktopVaultFolderStates(desktopVaultFolderPaths: readonly string[]): Promise<PapelizDesktopVaultFolderState[]>
   // Where New Vault makes a vault until another place is picked: the absolute `<Documents>\Papeliz`
   // path, which the app may then reach, and what is inside it, for this session, as a folder picked.
   // Nothing is made here; the vault's folder is made inside it with `makeDesktopFolder`. Null when the

@@ -66,7 +66,7 @@ export function readDesktopVaultFolderName(desktopVaultFolderPath: string): stri
 }
 
 // Windows compares paths without case, with either separator, and with or without a trailing one.
-function isSameDesktopVaultFolderPath(firstDesktopVaultFolderPath: string, secondDesktopVaultFolderPath: string): boolean {
+export function isSameDesktopVaultFolderPath(firstDesktopVaultFolderPath: string, secondDesktopVaultFolderPath: string): boolean {
   const normalizeDesktopVaultFolderPath = (desktopVaultFolderPath: string) => desktopVaultFolderPath.replace(/[\\/]+/g, '\\').replace(/\\$/, '').toLowerCase()
   return normalizeDesktopVaultFolderPath(firstDesktopVaultFolderPath) === normalizeDesktopVaultFolderPath(secondDesktopVaultFolderPath)
 }

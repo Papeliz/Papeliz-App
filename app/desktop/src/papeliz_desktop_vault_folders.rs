@@ -11,12 +11,16 @@
 //   account's registry, which the page can't reach.
 // - The app's own folders are forbidden at every start, before any vault folder is allowed. A forbid
 //   wins over every allow, so a vault folder that holds them, such as a home folder, still can't reach
-//   them.
+//   them. A folder picked inside them is refused at the pick (Open Vault, New Vault, Choose Again), so
+//   the page can say why instead of failing later.
+// - The page may ask whether its recent vaults' folders are still remembered, one answer per path. It
+//   never receives the list itself.
 // The page can't widen what it reaches.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::FsExt;
@@ -191,39 +195,152 @@ pub fn set_up_papeliz_desktop_page_file_scope<R: Runtime>(app_handle: &AppHandle
     }
 }
 
-// The system folder dialog. Gives back the picked folder's absolute path, or None when the person
-// cancels. The folder is allowed for this session; the page remembers a vault folder separately.
+// The app's own folders that are on disk, resolved like a picked folder, to tell whether a folder is
+// inside one. One not made yet can't hold a folder.
+fn resolve_papeliz_desktop_app_folder_paths<R: Runtime>(app_handle: &AppHandle<R>) -> Vec<PathBuf> {
+    papeliz_desktop_app_folder_paths(app_handle)
+        .iter()
+        .filter_map(|app_folder_path| std::fs::canonicalize(app_folder_path).ok())
+        .collect()
+}
+
+// A folder at or inside one of the app's own folders (its settings, data, cache or logs) can never be a
+// vault: the page's file calls can't reach it.
+fn is_folder_inside_papeliz_app_folders(resolved_folder_path: &Path, resolved_app_folder_paths: &[PathBuf]) -> bool {
+    is_vault_folder_inside_an_allowed_folder(resolved_folder_path, resolved_app_folder_paths)
+}
+
+// Where the folder dialog opens when the page asks for a folder: that folder, or, when it has gone from
+// its place, the nearest folder above it that is still there.
+fn find_folder_dialog_starting_folder(asked_starting_folder_path: &Path) -> Option<PathBuf> {
+    asked_starting_folder_path
+        .ancestors()
+        .find(|starting_folder_ancestor| !starting_folder_ancestor.as_os_str().is_empty() && starting_folder_ancestor.is_dir())
+        .map(Path::to_path_buf)
+}
+
+// What the folder dialog gave back: the folder picked, a folder refused because it is inside the app's
+// own folders (never allowed), or nothing when the person cancels.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "desktopFolderPickAnswer", rename_all = "kebab-case")]
+pub enum PapelizDesktopVaultFolderPick {
+    #[serde(rename_all = "camelCase")]
+    Picked { picked_desktop_folder_path: String },
+    #[serde(rename_all = "camelCase")]
+    InsidePapelizAppFolders { refused_desktop_folder_path: String },
+    Cancelled,
+}
+
+// The system folder dialog, with the title the page asks for, opened at the folder it asks for (Choose
+// Again opens it at the recent vault's folder). The folder picked is allowed for this session; the page
+// remembers a vault folder separately. A folder inside the app's own folders is refused and never
+// allowed.
 #[tauri::command]
 pub async fn pick_papeliz_desktop_vault_folder<R: Runtime>(
     app_handle: AppHandle<R>,
     picked_vault_folders: State<'_, PapelizDesktopPickedVaultFolders>,
     folder_picker_title: String,
-) -> Result<Option<String>, String> {
+    folder_picker_starting_folder_path: Option<String>,
+) -> Result<PapelizDesktopVaultFolderPick, String> {
     let dialog_app_handle = app_handle.clone();
+    let folder_dialog_starting_folder = folder_picker_starting_folder_path
+        .as_deref()
+        .and_then(|asked_starting_folder_path| find_folder_dialog_starting_folder(Path::new(asked_starting_folder_path)));
     // The dialog blocks until the person answers, so it waits off the main thread.
     let picked_folder = tauri::async_runtime::spawn_blocking(move || {
-        dialog_app_handle
-            .dialog()
-            .file()
-            .set_title(folder_picker_title)
-            .blocking_pick_folder()
+        let mut folder_dialog = dialog_app_handle.dialog().file().set_title(folder_picker_title);
+        if let Some(folder_dialog_starting_folder) = folder_dialog_starting_folder {
+            folder_dialog = folder_dialog.set_directory(folder_dialog_starting_folder);
+        }
+        folder_dialog.blocking_pick_folder()
     })
     .await
     .map_err(|error| error.to_string())?;
 
     let Some(picked_folder) = picked_folder else {
-        return Ok(None);
+        return Ok(PapelizDesktopVaultFolderPick::Cancelled);
     };
     let picked_folder_path = picked_folder.into_path().map_err(|error| error.to_string())?;
+    let resolved_picked_folder_path = std::fs::canonicalize(&picked_folder_path).map_err(|error| error.to_string())?;
+    if is_folder_inside_papeliz_app_folders(&resolved_picked_folder_path, &resolve_papeliz_desktop_app_folder_paths(&app_handle)) {
+        return Ok(PapelizDesktopVaultFolderPick::InsidePapelizAppFolders {
+            refused_desktop_folder_path: picked_folder_path.to_string_lossy().into_owned(),
+        });
+    }
 
     allow_vault_folder_for_file_calls(&app_handle, &picked_folder_path)?;
-    let resolved_picked_folder_path = std::fs::canonicalize(&picked_folder_path).map_err(|error| error.to_string())?;
     picked_vault_folders
         .0
         .lock()
         .map_err(|error| error.to_string())?
         .push(resolved_picked_folder_path);
-    Ok(Some(picked_folder_path.to_string_lossy().into_owned()))
+    Ok(PapelizDesktopVaultFolderPick::Picked {
+        picked_desktop_folder_path: picked_folder_path.to_string_lossy().into_owned(),
+    })
+}
+
+// Whether a recent vault's folder opens with one click: remembered (or picked in this session), not
+// remembered (it needs choosing again in the folder dialog once), or inside the app's own folders (it can
+// never be a vault).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PapelizDesktopVaultFolderState {
+    Remembered,
+    NotRemembered,
+    InsidePapelizAppFolders,
+}
+
+fn read_papeliz_desktop_vault_folder_state(
+    vault_folder_path: &Path,
+    remembered_vault_folder_paths: &[PathBuf],
+    resolved_picked_folder_paths: &[PathBuf],
+    resolved_app_folder_paths: &[PathBuf],
+) -> PapelizDesktopVaultFolderState {
+    let resolved_vault_folder_path = std::fs::canonicalize(vault_folder_path).ok();
+    if resolved_vault_folder_path
+        .as_deref()
+        .is_some_and(|resolved_vault_folder_path| is_folder_inside_papeliz_app_folders(resolved_vault_folder_path, resolved_app_folder_paths))
+    {
+        return PapelizDesktopVaultFolderState::InsidePapelizAppFolders;
+    }
+    let is_vault_folder_remembered = remembered_vault_folder_paths.iter().any(|remembered_vault_folder_path| {
+        remembered_vault_folder_path == vault_folder_path
+            || resolved_vault_folder_path
+                .as_deref()
+                .is_some_and(|resolved_vault_folder_path| std::fs::canonicalize(remembered_vault_folder_path).ok().as_deref() == Some(resolved_vault_folder_path))
+    });
+    let is_vault_folder_picked_in_this_session = resolved_vault_folder_path
+        .as_deref()
+        .is_some_and(|resolved_vault_folder_path| is_vault_folder_inside_an_allowed_folder(resolved_vault_folder_path, resolved_picked_folder_paths));
+    if is_vault_folder_remembered || is_vault_folder_picked_in_this_session {
+        PapelizDesktopVaultFolderState::Remembered
+    } else {
+        PapelizDesktopVaultFolderState::NotRemembered
+    }
+}
+
+// One answer for each path the page asks about, in the same order. The list of remembered folders
+// itself never leaves Rust.
+#[tauri::command]
+pub fn read_papeliz_desktop_vault_folder_states<R: Runtime>(
+    app_handle: AppHandle<R>,
+    picked_vault_folders: State<'_, PapelizDesktopPickedVaultFolders>,
+    vault_folder_paths: Vec<String>,
+) -> Result<Vec<PapelizDesktopVaultFolderState>, String> {
+    let remembered_vault_folder_paths = read_remembered_vault_folder_paths(&app_handle);
+    let resolved_picked_folder_paths = picked_vault_folders.0.lock().map_err(|error| error.to_string())?.clone();
+    let resolved_app_folder_paths = resolve_papeliz_desktop_app_folder_paths(&app_handle);
+    Ok(vault_folder_paths
+        .iter()
+        .map(|vault_folder_path| {
+            read_papeliz_desktop_vault_folder_state(
+                Path::new(vault_folder_path),
+                &remembered_vault_folder_paths,
+                &resolved_picked_folder_paths,
+                &resolved_app_folder_paths,
+            )
+        })
+        .collect())
 }
 
 // New Vault's default place, inside a Documents folder.
@@ -523,5 +640,79 @@ mod tests {
             assert!(junction_made.status.success(), "the test's junction could be made");
         }
         assert_eq!(find_new_vault_default_parent_folder(&documents_folder_path), None);
+    }
+
+    fn vault_folder_state_test_run_folder(vault_folder_state_test_case_name: &str) -> PathBuf {
+        let test_run_folder = std::env::temp_dir()
+            .join("papeliz-desktop-vault-folder-state-tests")
+            .join(format!("{vault_folder_state_test_case_name}-{}", std::process::id()));
+        std::fs::create_dir_all(&test_run_folder).expect("make the test folder");
+        std::fs::canonicalize(&test_run_folder).expect("resolve the test folder")
+    }
+
+    #[test]
+    fn a_folder_inside_the_app_folders_is_refused_but_a_neighbour_with_a_longer_name_is_not() {
+        let test_run_folder = vault_folder_state_test_run_folder("inside-app-folders");
+        let app_folder_path = test_run_folder.join("com.papeliz.desktop");
+        let inner_folder_path = app_folder_path.join("Notes");
+        let neighbour_folder_path = test_run_folder.join("com.papeliz.desktop 2");
+        for made_folder_path in [&inner_folder_path, &neighbour_folder_path] {
+            std::fs::create_dir_all(made_folder_path).expect("make the folder");
+        }
+        let resolved_app_folder_paths = vec![std::fs::canonicalize(&app_folder_path).expect("resolve")];
+        assert!(is_folder_inside_papeliz_app_folders(&std::fs::canonicalize(&app_folder_path).unwrap(), &resolved_app_folder_paths));
+        assert!(is_folder_inside_papeliz_app_folders(&std::fs::canonicalize(&inner_folder_path).unwrap(), &resolved_app_folder_paths));
+        assert!(!is_folder_inside_papeliz_app_folders(&std::fs::canonicalize(&neighbour_folder_path).unwrap(), &resolved_app_folder_paths));
+        assert!(!is_folder_inside_papeliz_app_folders(&test_run_folder, &resolved_app_folder_paths));
+    }
+
+    #[test]
+    fn the_folder_dialog_opens_at_the_folder_or_the_nearest_one_still_there() {
+        let test_run_folder = vault_folder_state_test_run_folder("dialog-starting-folder");
+        let vault_folder_path = test_run_folder.join("Field Notes");
+        std::fs::create_dir_all(&vault_folder_path).expect("make the vault folder");
+        assert_eq!(find_folder_dialog_starting_folder(&vault_folder_path), Some(vault_folder_path.clone()));
+        // Moved or deleted: the folder above it.
+        let gone_folder_path = test_run_folder.join("Gone").join("Deeper");
+        assert_eq!(find_folder_dialog_starting_folder(&gone_folder_path), Some(test_run_folder.clone()));
+        assert_eq!(find_folder_dialog_starting_folder(Path::new("")), None);
+    }
+
+    #[test]
+    fn a_recent_vault_folder_says_whether_it_is_remembered_picked_or_inside_the_app_folders() {
+        let test_run_folder = vault_folder_state_test_run_folder("vault-folder-states");
+        let remembered_folder_path = test_run_folder.join("Launch Plan");
+        let forgotten_folder_path = test_run_folder.join("Field Notes");
+        let picked_parent_folder_path = test_run_folder.join("Picked");
+        let picked_inner_folder_path = picked_parent_folder_path.join("Reading Club");
+        let app_folder_path = test_run_folder.join("App Data");
+        let app_inner_folder_path = app_folder_path.join("Kept Notes");
+        for made_folder_path in [&remembered_folder_path, &forgotten_folder_path, &picked_inner_folder_path, &app_inner_folder_path] {
+            std::fs::create_dir_all(made_folder_path).expect("make the folder");
+        }
+        let remembered_vault_folder_paths = vec![remembered_folder_path.clone(), app_inner_folder_path.clone()];
+        let resolved_picked_folder_paths = vec![std::fs::canonicalize(&picked_parent_folder_path).unwrap()];
+        let resolved_app_folder_paths = vec![std::fs::canonicalize(&app_folder_path).unwrap()];
+        let read_state = |vault_folder_path: &Path| {
+            read_papeliz_desktop_vault_folder_state(vault_folder_path, &remembered_vault_folder_paths, &resolved_picked_folder_paths, &resolved_app_folder_paths)
+        };
+        assert_eq!(read_state(&remembered_folder_path), PapelizDesktopVaultFolderState::Remembered);
+        assert_eq!(read_state(&forgotten_folder_path), PapelizDesktopVaultFolderState::NotRemembered);
+        assert_eq!(read_state(&picked_inner_folder_path), PapelizDesktopVaultFolderState::Remembered);
+        // Inside the app's folders wins, even when remembered.
+        assert_eq!(read_state(&app_inner_folder_path), PapelizDesktopVaultFolderState::InsidePapelizAppFolders);
+        // A folder no longer on disk, and never remembered, needs choosing again.
+        assert_eq!(read_state(&test_run_folder.join("Moved Away")), PapelizDesktopVaultFolderState::NotRemembered);
+    }
+
+    #[test]
+    fn the_folder_dialog_answers_reach_the_page_in_its_own_words() {
+        let picked_answer = serde_json::to_value(PapelizDesktopVaultFolderPick::Picked { picked_desktop_folder_path: r"D:\Work\Field Notes".to_string() }).unwrap();
+        assert_eq!(picked_answer, serde_json::json!({ "desktopFolderPickAnswer": "picked", "pickedDesktopFolderPath": r"D:\Work\Field Notes" }));
+        let refused_answer = serde_json::to_value(PapelizDesktopVaultFolderPick::InsidePapelizAppFolders { refused_desktop_folder_path: r"C:\App".to_string() }).unwrap();
+        assert_eq!(refused_answer, serde_json::json!({ "desktopFolderPickAnswer": "inside-papeliz-app-folders", "refusedDesktopFolderPath": r"C:\App" }));
+        assert_eq!(serde_json::to_value(PapelizDesktopVaultFolderPick::Cancelled).unwrap(), serde_json::json!({ "desktopFolderPickAnswer": "cancelled" }));
+        assert_eq!(serde_json::to_value(PapelizDesktopVaultFolderState::NotRemembered).unwrap(), serde_json::json!("not-remembered"));
+        assert_eq!(serde_json::to_value(PapelizDesktopVaultFolderState::InsidePapelizAppFolders).unwrap(), serde_json::json!("inside-papeliz-app-folders"));
     }
 }

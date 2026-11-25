@@ -398,6 +398,14 @@ export function PapelizNewVaultForm({
   }
   const isFolderVaultOn = isPapelizDesktopApp || folderAccessOffReasonText === null
   const [typedNewVaultName, setTypedNewVaultName] = useState(suggestedNewVaultName)
+  // The name suggested can change after the form opens (the vaults are read a moment later, and "Notes"
+  // turns out to be taken): until the person types in the field, the field follows it.
+  const [isNewVaultNameTyped, setIsNewVaultNameTyped] = useState(false)
+  const [shownSuggestedNewVaultName, setShownSuggestedNewVaultName] = useState(suggestedNewVaultName)
+  if (shownSuggestedNewVaultName !== suggestedNewVaultName) {
+    setShownSuggestedNewVaultName(suggestedNewVaultName)
+    if (!isNewVaultNameTyped) setTypedNewVaultName(suggestedNewVaultName)
+  }
   const [chosenNewVaultPlace, setChosenNewVaultPlace] = useState<PapelizNewVaultPlace>(
     isPapelizDesktopApp
       ? 'folder-on-disk'
@@ -627,7 +635,10 @@ export function PapelizNewVaultForm({
             typedBrowserVaultName={typedNewVaultName}
             browserVaultNameProblem={newVaultNameProblem}
             browserVaultNameProblemId={`${newVaultFormIdPrefix}-name-problem`}
-            onBrowserVaultNameType={setTypedNewVaultName}
+            onBrowserVaultNameType={(typedBrowserVaultName) => {
+              setIsNewVaultNameTyped(true)
+              setTypedNewVaultName(typedBrowserVaultName)
+            }}
             onBrowserVaultNameSubmit={() => void confirmNewVault()}
           />
         </div>

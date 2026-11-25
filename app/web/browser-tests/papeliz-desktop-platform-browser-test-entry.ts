@@ -1,9 +1,11 @@
 import type {
   PapelizDesktopFileSystem,
   PapelizDesktopFileSystemEntry,
+  PapelizDesktopFolderPickAnswer,
   PapelizDesktopNewerLeftoverSavingFile,
   PapelizDesktopOtherLeftoverSavingFile,
   PapelizDesktopPlatformLoadResult,
+  PapelizDesktopVaultFolderState,
 } from '../src/modules/desktop/papeliz-desktop-platform-contract'
 import type {
   PapelizDesktopSubscriptions,
@@ -43,6 +45,12 @@ interface PapelizBrowserTestDesktopFolders {
   newerLeftoverSavingFiles?: Omit<PapelizDesktopNewerLeftoverSavingFile, 'vaultFileModifiedAt' | 'vaultFileByteCount'>[]
   otherLeftoverSavingFiles?: PapelizDesktopOtherLeftoverSavingFile[]
   deviceLogText?: string
+  // The folder window's answers, used up in order; once none are left it picks `desktopFolderPathPicked`.
+  desktopFolderPickAnswers?: PapelizDesktopFolderPickAnswer[]
+  // Written by the stand-in: each folder window asked for, with its title and starting folder.
+  desktopFolderPickRequests?: { desktopFolderPickerTitle: string; desktopFolderPickerStartingFolderPath: string | null }[]
+  // Each recent vault folder's state, by path; a folder left out is remembered.
+  desktopVaultFolderStatesByPath?: Record<string, PapelizDesktopVaultFolderState>
 }
 
 declare global {
@@ -274,7 +282,16 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
       desktopAppVersion: '0.0.0-browser-test',
       desktopAppDistribution: 'microsoft-store',
       desktopFileSystem: createdBrowserTestDesktopFileSystem ?? browserTestDesktopFileSystem,
-      pickDesktopFolderPath: async () => browserTestDesktopFolders?.desktopFolderPathPicked ?? null,
+      pickDesktopFolder: async (desktopFolderPickerTitle, desktopFolderPickerStartingFolderPath) => {
+        if (browserTestDesktopFolders === undefined) return { desktopFolderPickAnswer: 'cancelled' }
+        browserTestDesktopFolders.desktopFolderPickRequests ??= []
+        browserTestDesktopFolders.desktopFolderPickRequests.push({ desktopFolderPickerTitle, desktopFolderPickerStartingFolderPath: desktopFolderPickerStartingFolderPath ?? null })
+        return (
+          browserTestDesktopFolders.desktopFolderPickAnswers?.shift() ?? { desktopFolderPickAnswer: 'picked', pickedDesktopFolderPath: browserTestDesktopFolders.desktopFolderPathPicked }
+        )
+      },
+      readDesktopVaultFolderStates: async (desktopVaultFolderPaths) =>
+        desktopVaultFolderPaths.map((desktopVaultFolderPath) => browserTestDesktopFolders?.desktopVaultFolderStatesByPath?.[desktopVaultFolderPath] ?? 'remembered'),
       readDesktopNewVaultDefaultParentFolderPath: async () => null,
       rememberDesktopVaultFolderPath: async () => undefined,
       forgetDesktopVaultFolderPath: async () => undefined,

@@ -157,3 +157,20 @@ test('New Vault… in the switcher opens the start screen on New Vault’s form'
   await page.getByRole('menu', { name: 'Vaults' }).getByRole('menuitem', { name: 'New Vault…' }).click()
   await expect(page.getByRole('region', { name: 'New Vault' })).toBeVisible()
 })
+
+test('New Vault… in the switcher suggests a name no vault has, even before the start screen has read its vaults', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+  await seedBrowserVault(page, 'Notes')
+  await seedBrowserVault(page, 'Field Notes')
+  await page.reload()
+  await page.getByRole('button', { name: /^Field Notes/ }).first().click()
+  const fieldNotesSwitcherButton = filesSidebar(page).getByRole('button', { name: 'Field Notes', exact: true })
+  await fieldNotesSwitcherButton.click()
+  await page.getByRole('menu', { name: 'Vaults' }).getByRole('menuitem', { name: 'New Vault…' }).click()
+  const newVaultNameField = page.getByRole('region', { name: 'New Vault' }).getByLabel('Vault Name')
+  await expect(newVaultNameField).toHaveValue('Notes 2')
+  // Once the person types, the name is theirs.
+  await newVaultNameField.fill('Garden')
+  await expect(newVaultNameField).toHaveValue('Garden')
+})
