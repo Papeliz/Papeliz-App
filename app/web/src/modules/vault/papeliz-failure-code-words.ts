@@ -103,6 +103,9 @@ export function describePapelizFailureCode(failureCode: string, failureCodeConte
       return 'This note was damaged and is waiting to be brought back. Press Get It Back on it, then try again.'
     case 'Not Saved':
       return 'Its changes aren’t saved yet. Press Try Again to save them first.'
+    // Its save met a change made elsewhere, and waits until that clash is settled, in the status bar's words.
+    case 'Changed Elsewhere Too':
+      return 'It changed elsewhere too. Press Settle in the status bar, then try again.'
     case 'Not Synced':
       return 'Papeliz Sync doesn’t carry this kind of file.'
     case 'Not Supported Yet':

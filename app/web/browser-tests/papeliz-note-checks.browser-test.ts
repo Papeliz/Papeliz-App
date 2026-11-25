@@ -177,6 +177,8 @@ function readFileListLabel(page: Page, vaultNoteRelativePath: string) {
 const noteCheckStrip = (page: Page) => page.locator('[data-papeliz-note-check-kind]')
 // A card's choices, left to right: the main action is rightmost.
 const noteCheckChoiceButtons = (page: Page) => noteCheckStrip(page).locator('[data-papeliz-note-check-choice]')
+// A failed choice's red row, joined to the bottom of its card.
+const noteCheckFailureRow = (page: Page) => noteCheckStrip(page).locator('[data-papeliz-note-check-failure]')
 const notesToCheckCount = (page: Page) => page.locator('#papeliz-notes-to-check-count')
 
 test('an emptied note: its Check label and count, then its strip, which names no other app; Get It Back and Keep It Empty settle it', async ({ page }, testInfo) => {
@@ -285,21 +287,21 @@ test('a note turned to zero bytes that can’t come back now asks: This Note Was
   await expect(readOnlyWindow).toContainText('It stays read-only so the broken text isn’t sent to your other devices, which still have it as it was.')
   await readOnlyWindow.getByRole('button', { name: 'Cancel' }).click()
   await expect(readOnlyWindow).toHaveCount(0)
-  await expect(noteCheckStrip(page).getByRole('alert')).toHaveCount(0)
+  await expect(noteCheckFailureRow(page)).toHaveCount(0)
 
   // Still offline: Get It Back in the window runs the card's own Get It Back, and its failure shows as a red row joined
   // to the card: the failed choice, a colon and why, in Sync's own words. Its button reads Try Again.
   await readOnlyMark.click()
   await readOnlyWindow.getByRole('button', { name: 'Get It Back' }).click()
   await expect(readOnlyWindow).toHaveCount(0)
-  await expect(noteCheckStrip(page).getByRole('alert')).toHaveText('Couldn’t Get It Back: You’re offline. Try again once you’re back online.')
+  await expect(noteCheckFailureRow(page)).toHaveText('Couldn’t Get It Back: You’re offline. Try again once you’re back online.')
   await expect(noteCheckChoiceButtons(page)).toHaveText(['Try Again'])
   await takeNoteChecksScreenshot(page, testInfo, '06-restore-failed-try-again-light')
   await expectNoPapelizCodeWordsOnScreen(page)
 
   // Pressed again while still offline: the row comes back with the reason.
   await noteCheckStrip(page).getByRole('button', { name: 'Try Again' }).click()
-  await expect(noteCheckStrip(page).getByRole('alert')).toHaveText('Couldn’t Get It Back: You’re offline. Try again once you’re back online.')
+  await expect(noteCheckFailureRow(page)).toHaveText('Couldn’t Get It Back: You’re offline. Try again once you’re back online.')
 
   await setFakeRestoreRefused(page, false)
   await noteCheckStrip(page).getByRole('button', { name: 'Try Again' }).click()
@@ -426,4 +428,69 @@ test('Keep This One on the desktop leaves the note as it was, and the newer typi
   const deviceLogDialog = page.getByRole('dialog', { name: 'Device Log' })
   await expect(deviceLogDialog.locator('[data-papeliz-device-log-line]').first()).toContainText('leftover-save-set-aside Vault “Garden”, Seeds.md')
   await takeNoteChecksScreenshot(page, testInfo, '10-device-log-window-desktop-light')
+})
+
+// The fake engine brings a held note back by itself, as Sync does once it can: the note's check ends.
+async function restoreHeldNoteByItself(page: Page, vaultNoteRelativePath: string): Promise<void> {
+  await page.evaluate(async (restoredNoteRelativePath) => {
+    const { usePapelizSyncEngineStore } = await import('/src/modules/sync/papeliz-sync-engine-store.ts')
+    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+    const papelizSyncFakeEngine = usePapelizSyncEngineStore.getState().papelizSyncEngine as unknown as {
+      isFakeHeldFileRestoreRefused: boolean
+      restoreSyncHeldFile: (papelizVaultId: string, vaultFileRelativePath: string) => Promise<unknown>
+    }
+    papelizSyncFakeEngine.isFakeHeldFileRestoreRefused = false
+    await papelizSyncFakeEngine.restoreSyncHeldFile(usePapelizWorkspaceStore.getState().openVault!.papelizVaultId, restoredNoteRelativePath)
+  }, vaultNoteRelativePath)
+}
+
+test('the Read-Only window belongs to its damaged note: it closes when the check ends or turns into another, and never comes back', async ({ page }) => {
+  await openGardenBrowserVaultWithSync(page)
+  await openGardenNote(page, 'Ideas.md')
+  await damageGardenNote(page, 'Plan.md', 'zero-filled', true)
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Check')
+  await openGardenNote(page, 'Plan.md')
+  const readOnlyMark = noteCheckStrip(page).getByRole('button', { name: /^Read-Only/ })
+  const readOnlyWindow = page.getByRole('dialog', { name: 'This Note Is Read-Only' })
+
+  // The check turns into another while the window is open: the note is emptied instead. The window closes.
+  await readOnlyMark.click()
+  await expect(readOnlyWindow).toBeVisible()
+  await damageGardenNote(page, 'Plan.md', 'emptied')
+  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'emptied')
+  await expect(readOnlyWindow).toHaveCount(0)
+
+  // Zero bytes again, with the window open, then brought back by itself: the check ends, and later checks of the note
+  // open without the window.
+  await damageGardenNote(page, 'Plan.md', 'zero-filled', true)
+  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'damaged-by-power-cut')
+  await readOnlyMark.click()
+  await expect(readOnlyWindow).toBeVisible()
+  await restoreHeldNoteByItself(page, 'Plan.md')
+  await expect(noteCheckStrip(page)).toHaveCount(0)
+  await expect(readOnlyWindow).toHaveCount(0)
+  await damageGardenNote(page, 'Plan.md', 'emptied')
+  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'emptied')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await damageGardenNote(page, 'Plan.md', 'zero-filled', true)
+  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'damaged-by-power-cut')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('a card and its failure are read out once: the card is the one live region, and its buttons’ Try Again isn’t read out', async ({ page }) => {
+  await openGardenBrowserVaultWithSync(page)
+  await openGardenNote(page, 'Ideas.md')
+  await damageGardenNote(page, 'Plan.md', 'zero-filled', true)
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Check')
+  await openGardenNote(page, 'Plan.md')
+  await noteCheckStrip(page).getByRole('button', { name: 'Get It Back' }).click()
+  await expect(noteCheckFailureRow(page)).toHaveText('Couldn’t Get It Back: You’re offline. Try again once you’re back online.')
+
+  // One live region: the card itself, polite. Nothing inside it is a live region of its own, and its buttons, whose
+  // label flips to Try Again, are kept out of what it reads out.
+  await expect(noteCheckStrip(page)).toHaveAttribute('role', 'status')
+  await expect(noteCheckStrip(page).locator('[role="alert"], [role="status"], [role="log"], [aria-live="polite"], [aria-live="assertive"]')).toHaveCount(0)
+  await expect(noteCheckFailureRow(page)).not.toHaveAttribute('role', /.+/)
+  await expect(noteCheckStrip(page).locator('[data-papeliz-note-check-choices]')).toHaveAttribute('aria-live', 'off')
+  await expect(noteCheckChoiceButtons(page)).toHaveText(['Try Again'])
 })

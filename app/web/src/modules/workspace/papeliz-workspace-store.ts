@@ -2082,6 +2082,10 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       if (loadedNoteSessionId !== null) {
         await saveLoadedVaultNote(loadedNoteSessionId)
         const savedVaultNote = readLoadedVaultNoteForSession(loadedNoteSessionId)
+        // A save held by a clash waits until the clash is settled, so trying again alone can't help: it says so.
+        if (savedVaultNote?.noteSaveState === 'save-conflict' || getWorkspaceState().vaultNoteSaveConflictsByLoadedNoteSessionId[loadedNoteSessionId] !== undefined) {
+          throw new PapelizVaultOperationError('Changed Elsewhere Too')
+        }
         if (
           savedVaultNote === undefined ||
           savedVaultNote.noteSaveState !== 'saved' ||

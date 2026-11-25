@@ -65,6 +65,13 @@ export function PapelizNoteCheckStrip({ papelizVaultId, vaultNoteRelativePath }:
   const isNoteCheckBeingSettled = usePapelizNoteChecksStore((noteChecksState) => noteChecksState.noteCheckKeysBeingSettled.includes(noteCheckKey))
   const noteCheckChoiceFailure = usePapelizNoteChecksStore((noteChecksState) => noteChecksState.noteCheckChoiceFailuresByNoteCheckKey[noteCheckKey] ?? null)
   const [isReadOnlyWindowShown, setReadOnlyWindowShown] = useState(false)
+  // The Read-Only window belongs to this damaged note's check: when the check ends or turns into another kind, it
+  // closes, and it never opens again by itself for a later check of the note.
+  const [readOnlyWindowNoteCheckKind, setReadOnlyWindowNoteCheckKind] = useState(noteCheckKind)
+  if (noteCheckKind !== readOnlyWindowNoteCheckKind) {
+    setReadOnlyWindowNoteCheckKind(noteCheckKind)
+    setReadOnlyWindowShown(false)
+  }
   if (noteCheckKind === null) return null
   const noteCheckNoticeWords = papelizNoteCheckNoticeWords[noteCheckKind]
   const isNoteCheckAmber = noteCheckKind === 'emptied' || noteCheckKind === 'damaged-by-power-cut'
@@ -82,6 +89,8 @@ export function PapelizNoteCheckStrip({ papelizVaultId, vaultNoteRelativePath }:
   ]
   return (
     <>
+      {/* The card is the one live region, polite, for its news and its failure: the red row inside it is read out once,
+          when it appears, and the buttons are kept out of it, so a label turning to Try Again isn't read out too. */}
       <section
         role="status"
         aria-labelledby={noteCheckTitleId}
@@ -127,7 +136,7 @@ export function PapelizNoteCheckStrip({ papelizVaultId, vaultNoteRelativePath }:
               </div>
               <p>{noteCheckNoticeWords.noteCheckSentence}</p>
             </div>
-            <div className="flex flex-none flex-wrap justify-end gap-1.5">
+            <div aria-live="off" data-papeliz-note-check-choices="" className="flex flex-none flex-wrap justify-end gap-1.5">
               {noteCheckChoiceButtons.map(({ noteCheckChoiceName, noteCheckChoiceLabel, isMainNoteCheckChoice }) =>
                 noteCheckChoiceName === null || noteCheckChoiceLabel === null ? null : (
                   <button
@@ -150,7 +159,6 @@ export function PapelizNoteCheckStrip({ papelizVaultId, vaultNoteRelativePath }:
         </div>
         {shownNoteCheckChoiceFailure !== null && !isNoteCheckBeingSettled && (
           <div
-            role="alert"
             data-papeliz-notice-tone="error"
             data-papeliz-note-check-failure=""
             className="flex items-center gap-2.5 rounded-b-xl border-2 border-t-0 border-[var(--papeliz-notice-ink)] bg-[var(--papeliz-notice-ground)] px-2.5 py-[5px] text-[12.5px] leading-[1.375] font-medium text-[var(--papeliz-notice-ink)]"
@@ -165,7 +173,7 @@ export function PapelizNoteCheckStrip({ papelizVaultId, vaultNoteRelativePath }:
           </div>
         )}
       </section>
-      {isReadOnlyWindowShown && (
+      {isReadOnlyWindowShown && noteCheckKind === 'damaged-by-power-cut' && (
         <PapelizConfirmDialog
           confirmDialogTitle={papelizDamagedNoteWords.readOnlyWindowTitle}
           confirmDialogBody={papelizDamagedNoteWords.readOnlyWindowSentences.map((readOnlyWindowSentence, sentenceIndex) => (
@@ -177,7 +185,7 @@ export function PapelizNoteCheckStrip({ papelizVaultId, vaultNoteRelativePath }:
           onCancel={() => setReadOnlyWindowShown(false)}
           onConfirm={() => {
             setReadOnlyWindowShown(false)
-            runPapelizNoteCheckChoice(noteCheckNoticeWords.primaryChoiceName, papelizVaultId, vaultNoteRelativePath)
+            runPapelizNoteCheckChoice('get-it-back', papelizVaultId, vaultNoteRelativePath)
           }}
         />
       )}

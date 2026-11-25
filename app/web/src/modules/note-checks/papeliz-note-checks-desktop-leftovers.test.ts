@@ -11,7 +11,7 @@ import type { PapelizSyncEngine } from '../sync/papeliz-sync-engine-contract'
 import { usePapelizSyncEngineStore } from '../sync/papeliz-sync-engine-store'
 import { createPapelizSyncLocalVaultFiles } from '../sync/papeliz-sync-local-vault-files'
 import { createPapelizDesktopFolderVaultAdapter } from '../vault/papeliz-desktop-folder-vault-adapter'
-import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
+import { PapelizVaultOperationError, type PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import {
   findPapelizNoteCheck,
@@ -26,7 +26,7 @@ import {
   setAsidePapelizNewerChanges,
   settlePapelizNoteChecksJudgesForTests,
 } from './papeliz-note-checks-workspace-watch'
-import { papelizNoteCheckChoiceFailureTitles } from './papeliz-note-checks-words'
+import { describePapelizNoteCheckVaultFailureReason, papelizNoteCheckChoiceFailureTitles } from './papeliz-note-checks-words'
 
 // Newer typing a stopped save kept, in a desktop folder vault opened in the real workspace store: its notes open,
 // save, lock, rename and go to the trash as in the app. The desktop's disk is kept in memory here, so nothing is
@@ -483,7 +483,14 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     expect(readLoadedSeedsNote()?.draftVaultNoteText).toBe(`${seedsNoteText}- Typing another program won’t let save\n`)
     expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe(seedsNoteText)
     expectNothingChangedForSeeds(desktopLeftoverTestVault)
-    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toMatch(/^Couldn’t Use the Newer Changes: .+\.$/)
+    // The save failed on its own, not on a clash: its own reason, which Try Again can fix once the file is free.
+    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBe(
+      'Couldn’t Use the Newer Changes: Another program has this file open. Close it there, then try again.',
+    )
+    desktopLeftoverTestVault.failingWriteFileNames.delete('Seeds.md')
+    await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
+    expect(readNoteCheckKind(desktopLeftoverTestVault, 'Seeds.md')).toBeNull()
+    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBeNull()
   })
 
   // The other app's change lands whole, with its time, in one step, once the note's own judging at its opening is
@@ -500,7 +507,21 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
     expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe('- Tomato, 20 seeds\n- Basil, 1 packet\n')
     expectNothingChangedForSeeds(desktopLeftoverTestVault)
-    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toMatch(/^Couldn’t Use the Newer Changes: .+\.$/)
+    // Try Again can't help while the clash stands, so the reason says what to do first, in the status bar's words.
+    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBe(
+      'Couldn’t Use the Newer Changes: It changed elsewhere too. Press Settle in the status bar, then try again.',
+    )
+    await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
+    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBe(
+      'Couldn’t Use the Newer Changes: It changed elsewhere too. Press Settle in the status bar, then try again.',
+    )
+  })
+
+  it('says a save that failed without a reason of its own isn’t saved yet', async () => {
+    expect(describePapelizNoteCheckVaultFailureReason(new PapelizVaultOperationError('Not Saved'))).toBe('Its changes aren’t saved yet. Press Try Again to save them first.')
+    expect(describePapelizNoteCheckVaultFailureReason(new PapelizVaultOperationError('Changed Elsewhere Too'))).toBe(
+      'It changed elsewhere too. Press Settle in the status bar, then try again.',
+    )
   })
 
   it('refuses a locked note before anything is copied to the trash', async () => {
