@@ -20,6 +20,8 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { create } from 'zustand'
+import { usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platform-store'
 import { PapelizIconButton, PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizPopoverMenu, type PapelizPopoverMenuItem, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
@@ -36,10 +38,16 @@ import { PapelizAssistantContextWindowGauge } from './papeliz-assistant-context-
 import { describePapelizAssistantModelShortName, listPapelizAssistantModelNameHyphenCuts } from './papeliz-assistant-model-short-names'
 import {
   describePapelizAssistantPlanComposerPlaceholder,
+  readPapelizAssistantAnswerRouteProblem,
   selectPapelizAssistantBuildingPlanEntry,
   selectPapelizAssistantLatestPlanEntry,
   usePapelizAssistantConversationStore,
 } from './papeliz-assistant-conversation-store'
+import {
+  describePapelizSubscriptionPlanLine,
+  findPapelizSubscriptionUsedUpPlanWindow,
+  usePapelizAssistantSubscriptionPlanWindowsStore,
+} from './papeliz-assistant-subscription-turn'
 import {
   PapelizOnePressMicAudioFileInput,
   PapelizOnePressMicButton,
@@ -51,11 +59,12 @@ import {
 import { usePapelizAssistantPanelUiStore } from './papeliz-assistant-panel-ui-store'
 import { findPapelizAssistantProviderPreset } from './papeliz-assistant-provider-presets'
 import {
-  getActivePapelizAssistantProviderConnection,
   listPapelizEnabledProviderModelNames,
   listPapelizSavedAssistantProviderIds,
+  readPapelizAssistantProviderKind,
   selectActivePapelizAssistantProviderId,
   selectActivePapelizAssistantProviderModelName,
+  selectActivePapelizSubscriptionProvider,
   usePapelizAssistantProviderSettingsStore,
 } from './papeliz-assistant-provider-settings-store'
 import { usePapelizAssistantRunOptionsStore, type PapelizAssistantMode, type PapelizAssistantReasoningEffort } from './papeliz-assistant-run-options-store'
@@ -105,6 +114,48 @@ const papelizComposerChipMenuFrameHeight = 10
 interface PapelizAssistantComposerProps {
   // `floating` is focus mode's large composer at the bottom of the note.
   composerPlacement: 'panel' | 'floating'
+}
+
+// Asks the chat box to open its model chip's menu, for "Choose Another Provider" on a plan's used-up
+// window in the chat.
+const usePapelizComposerModelMenuRequestStore = create<{ composerModelMenuRequestCount: number }>()(() => ({ composerModelMenuRequestCount: 0 }))
+
+export function requestPapelizComposerModelMenu(): void {
+  usePapelizComposerModelMenuRequestStore.setState((requestState) => ({ composerModelMenuRequestCount: requestState.composerModelMenuRequestCount + 1 }))
+}
+
+// The plan line above the box while a subscription answers (3A): whose plan it is, and how much of its
+// window is used, once the program has reported it.
+function PapelizAssistantSubscriptionPlanLine({ composerPlacement }: PapelizAssistantComposerProps) {
+  const activeSubscriptionProvider = usePapelizAssistantProviderSettingsStore(selectActivePapelizSubscriptionProvider)
+  const subscriptionProgramId = activeSubscriptionProvider?.subscriptionProgramId ?? null
+  const subscriptionPlanWindows = usePapelizAssistantSubscriptionPlanWindowsStore((planWindowsState) =>
+    subscriptionProgramId === null ? undefined : planWindowsState.subscriptionPlanWindowsByProgramId[subscriptionProgramId],
+  )
+  if (subscriptionProgramId === null) return null
+  const { planLineLeadText, planLineWindowText, isPlanLimitReached } = describePapelizSubscriptionPlanLine(subscriptionProgramId, subscriptionPlanWindows)
+  // Whose plan on the first line; once the program has reported a window, how much of it is used on a
+  // second line under it, lined up with the first line's words.
+  return (
+    <p
+      data-papeliz-assistant-subscription-plan-line
+      className={joinPapelizClassNames(
+        'mb-1.5 px-2 text-[13px] leading-snug text-papeliz-ink-muted',
+        composerPlacement === 'floating' && 'w-fit rounded-2xl bg-papeliz-surface py-1 pr-3 shadow-papeliz-card',
+      )}
+    >
+      <span aria-hidden="true" className={joinPapelizClassNames('mr-1.5 inline-block size-[7px] rounded-full align-middle', isPlanLimitReached ? 'bg-papeliz-warning-ink' : 'bg-papeliz-ok')} />
+      <b className="font-semibold text-papeliz-ink">{planLineLeadText}</b>
+      {planLineWindowText !== null && (
+        <span
+          data-papeliz-assistant-subscription-plan-window-line
+          className={joinPapelizClassNames('block pl-[13px] tabular-nums', isPlanLimitReached && 'text-papeliz-warning-ink')}
+        >
+          {planLineWindowText}
+        </span>
+      )}
+    </p>
+  )
 }
 
 // Where the user writes to the assistant, laid out compactly: the text, then one row of
@@ -178,8 +229,15 @@ export function PapelizAssistantComposer({ composerPlacement }: PapelizAssistant
     }),
   )
   const isComposerMicBusy = useIsPapelizOnePressMicBusy(composerOnePressMicStore)
-  // The settings above are read, so this follows the provider as it is set up.
-  const isAssistantProviderReady = getActivePapelizAssistantProviderConnection().providerConnectionOutcome === 'ready'
+  usePapelizDesktopPlatformStore((desktopPlatformState) => desktopPlatformState.papelizDesktopPlatform)
+  // The settings and the desktop platform above are read, so this follows the provider as it is set up.
+  const isAssistantProviderReady = readPapelizAssistantAnswerRouteProblem() === null
+  // A subscription's program has no Effort to send.
+  const isActiveProviderSubscription = usePapelizAssistantProviderSettingsStore((settingsState) => selectActivePapelizSubscriptionProvider(settingsState) !== null)
+  const subscriptionPlanWindowsByProgramId = usePapelizAssistantSubscriptionPlanWindowsStore((planWindowsState) => planWindowsState.subscriptionPlanWindowsByProgramId)
+  const isEffortChipShown = !isReasoningEffortRefusedByModel && !isActiveProviderSubscription
+  const modelChipButtonRef = useRef<HTMLButtonElement>(null)
+  const composerModelMenuRequestCount = usePapelizComposerModelMenuRequestStore((requestState) => requestState.composerModelMenuRequestCount)
 
   useEffect(() => {
     if (composerFocusRequestCount > 0) composerTextAreaRef.current?.focus()
@@ -229,10 +287,12 @@ export function PapelizAssistantComposer({ composerPlacement }: PapelizAssistant
     papelizAssistantComposerModeChoices.find((modeChoice) => modeChoice.assistantMode === assistantMode) ?? papelizAssistantComposerModeChoices[0]!
   const ChosenComposerModeIcon = chosenComposerModeChoice.AssistantModeIcon
 
-  const openComposerChipMenuBelow = (composerChipMenuKind: PapelizComposerChipMenu['composerChipMenuKind'], clickEvent: MouseEvent<HTMLButtonElement>) => {
-    const chipRect = clickEvent.currentTarget.getBoundingClientRect()
+  const openComposerChipMenuBelow = (composerChipMenuKind: PapelizComposerChipMenu['composerChipMenuKind'], clickEvent: MouseEvent<HTMLButtonElement>) =>
+    openComposerChipMenuAboveChip(composerChipMenuKind, clickEvent.currentTarget)
+  const openComposerChipMenuAboveChip = (composerChipMenuKind: PapelizComposerChipMenu['composerChipMenuKind'], composerChipElement: HTMLElement) => {
+    const chipRect = composerChipElement.getBoundingClientRect()
     const isReasoningEffortInModelMenu =
-      composerChipMenuKind === 'model' && !isReasoningEffortRefusedByModel && composerRowRef.current?.hasAttribute(papelizComposerEffortFoldedAttributeName) === true
+      composerChipMenuKind === 'model' && isEffortChipShown && composerRowRef.current?.hasAttribute(papelizComposerEffortFoldedAttributeName) === true
     // The menu opens above the chip; the popover keeps it inside the window. Its Settings group holds
     // two rows, and Effort its choices when it is folded in.
     const modelMenuHeight =
@@ -258,6 +318,29 @@ export function PapelizAssistantComposer({ composerPlacement }: PapelizAssistant
   }))
   const isActiveProviderModel = (papelizAssistantProviderId: string, providerModelName: string) =>
     papelizAssistantProviderId === activeAssistantProviderId && providerModelName === activeProviderModelName
+  // A subscription's group says so, and its model waits while one of its plan's windows is used up (it
+  // offers no other profile of the same program).
+  const describeModelMenuGroupHeading = (papelizAssistantProviderId: string) => {
+    const providerDisplayName = findPapelizAssistantProviderPreset(papelizAssistantProviderId).providerPresetDisplayName
+    return readPapelizAssistantProviderKind(providerSettingsByProviderId[papelizAssistantProviderId]) === 'subscription' ? `${providerDisplayName} · Subscription` : providerDisplayName
+  }
+  const isProviderPlanLimitReached = (papelizAssistantProviderId: string) => {
+    const subscriptionProgramId = providerSettingsByProviderId[papelizAssistantProviderId]?.subscriptionProgramId
+    return (
+      readPapelizAssistantProviderKind(providerSettingsByProviderId[papelizAssistantProviderId]) === 'subscription' &&
+      subscriptionProgramId !== undefined &&
+      findPapelizSubscriptionUsedUpPlanWindow(subscriptionPlanWindowsByProgramId[subscriptionProgramId]) !== null
+    )
+  }
+
+  // "Choose Another Provider", from the chat: the model chip's menu opens.
+  const lastComposerModelMenuRequestCountRef = useRef(composerModelMenuRequestCount)
+  useEffect(() => {
+    if (composerModelMenuRequestCount === lastComposerModelMenuRequestCountRef.current) return
+    lastComposerModelMenuRequestCountRef.current = composerModelMenuRequestCount
+    if (modelChipButtonRef.current !== null && enabledProviderModelGroups.length > 0) openComposerChipMenuAboveChip('model', modelChipButtonRef.current)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [composerModelMenuRequestCount])
   const composerChipMenuItems: PapelizPopoverMenuItem[] =
     openComposerChipMenu?.composerChipMenuKind === 'model'
       ? [
@@ -266,8 +349,10 @@ export function PapelizAssistantComposer({ composerPlacement }: PapelizAssistant
               menuItemKey: `${enabledProviderModelGroup.papelizAssistantProviderId}/${enabledProviderModelName}`,
               menuItemLabel: enabledProviderModelName,
               isMenuItemChecked: isActiveProviderModel(enabledProviderModelGroup.papelizAssistantProviderId, enabledProviderModelName),
-              ...(enabledProviderModelIndex === 0
-                ? { menuItemGroupHeading: findPapelizAssistantProviderPreset(enabledProviderModelGroup.papelizAssistantProviderId).providerPresetDisplayName }
+              ...(enabledProviderModelIndex === 0 ? { menuItemGroupHeading: describeModelMenuGroupHeading(enabledProviderModelGroup.papelizAssistantProviderId) } : {}),
+              ...(isProviderPlanLimitReached(enabledProviderModelGroup.papelizAssistantProviderId) &&
+              !isActiveProviderModel(enabledProviderModelGroup.papelizAssistantProviderId, enabledProviderModelName)
+                ? { isMenuItemDisabled: true }
                 : {}),
               onMenuItemSelect: () => {
                 if (isActiveProviderModel(enabledProviderModelGroup.papelizAssistantProviderId, enabledProviderModelName)) return
@@ -393,6 +478,7 @@ export function PapelizAssistantComposer({ composerPlacement }: PapelizAssistant
 
   return (
     <>
+      <PapelizAssistantSubscriptionPlanLine composerPlacement={composerPlacement} />
       {/* Along the box's top edge: the "sees" pickers and the ring's card open here, over the conversation. */}
       <div ref={setComposerBoxTopEdgeStripElement} className="relative z-30 h-0" />
       <div
@@ -505,9 +591,12 @@ export function PapelizAssistantComposer({ composerPlacement }: PapelizAssistant
           aria-label="Message the assistant"
           placeholder={
             isAssistantRunning
-              ? isAssistantPlanBuilding
-                ? 'Steer the build, or queue a message'
-                : 'Steer the answer, or queue a message'
+              ? // A subscription's program can't read a message mid-turn: it waits for the turn to end.
+                isActiveProviderSubscription
+                ? 'Queue a message for when the answer ends'
+                : isAssistantPlanBuilding
+                  ? 'Steer the build, or queue a message'
+                  : 'Steer the answer, or queue a message'
               : isAssistantQuestionOpen
                 ? 'Pick an answer above, or write your own'
                 : // The prompt follows the mode: only Write changes notes. In Plan it follows the plan too.
@@ -620,6 +709,7 @@ export function PapelizAssistantComposer({ composerPlacement }: PapelizAssistant
               <PapelizAssistantContextWindowGauge contextWindowCardHostElement={composerBoxTopEdgeStripElement} />
               {/* With a model switched on, a menu of them all; until then, Settings › AI Provider. */}
               <button
+                ref={modelChipButtonRef}
                 type="button"
                 aria-haspopup={enabledProviderModelGroups.length > 0 ? 'menu' : undefined}
                 aria-expanded={enabledProviderModelGroups.length > 0 ? openComposerChipMenu?.composerChipMenuKind === 'model' : undefined}
@@ -662,7 +752,7 @@ export function PapelizAssistantComposer({ composerPlacement }: PapelizAssistant
                 )}
                 <ChevronDown data-papeliz-composer-give-way-chevron className={joinPapelizClassNames('size-3 flex-none opacity-70', papelizComposerRowGiveWayClassNames.chipChevron)} aria-hidden="true" />
               </button>
-              {!isReasoningEffortRefusedByModel && (
+              {isEffortChipShown && (
                 <button
                   type="button"
                   aria-haspopup="menu"

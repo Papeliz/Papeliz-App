@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { papelizAssistantModelPricesSettingName, readPapelizUserSetting, writePapelizUserSetting } from '../settings/papeliz-user-settings'
-import type { PapelizAssistantTokenUsageTally } from './papeliz-assistant-token-usage'
+import { readPapelizSubscriptionModelTallyName, type PapelizAssistantTokenUsageTally } from './papeliz-assistant-token-usage'
 
 // What a model's tokens cost, for Usage. A request's cost is the provider's own figure where it
 // gives one (OpenRouter does, on every answer). Otherwise it is worked out from the tokens and a
@@ -63,12 +63,31 @@ export const papelizAssistantBuiltInModelPrices: Readonly<Record<string, Papeliz
 
 export type PapelizAssistantModelPriceSource = 'typed-by-user' | 'papeliz-list'
 
+// Requests a subscription answered (papeliz-assistant-token-usage.ts names their tallies) are on the
+// person's own plan: they have no price, and Usage says "On your plan" for them instead.
+export function isPapelizAssistantModelTallyOnSubscriptionPlan(providerModelName: string): boolean {
+  return readPapelizSubscriptionModelTallyName(providerModelName) !== null
+}
+
+// A list of model rows split in two: those priced as today, and those on a subscription's plan.
+export function splitPapelizAssistantModelTalliesBySubscriptionPlan<ModelTally extends { providerModelName: string }>(
+  modelTokenUsageTallies: readonly ModelTally[],
+): { pricedModelTokenUsageTallies: ModelTally[]; subscriptionPlanModelTokenUsageTallies: ModelTally[] } {
+  return {
+    pricedModelTokenUsageTallies: modelTokenUsageTallies.filter((modelTokenUsageTally) => !isPapelizAssistantModelTallyOnSubscriptionPlan(modelTokenUsageTally.providerModelName)),
+    subscriptionPlanModelTokenUsageTallies: modelTokenUsageTallies.filter((modelTokenUsageTally) =>
+      isPapelizAssistantModelTallyOnSubscriptionPlan(modelTokenUsageTally.providerModelName),
+    ),
+  }
+}
+
 // The price for a model, by its name as typed or after a provider's "vendor/" prefix: the user's
-// own first, then Papeliz's. Null when neither has one.
+// own first, then Papeliz's. Null when neither has one, and always for a subscription's requests.
 export function findPapelizAssistantModelPrice(
   providerModelName: string,
   userModelPrices: Readonly<Record<string, PapelizAssistantModelPrice>>,
 ): { modelPrice: PapelizAssistantModelPrice; modelPriceSource: PapelizAssistantModelPriceSource } | null {
+  if (isPapelizAssistantModelTallyOnSubscriptionPlan(providerModelName)) return null
   const normalizedProviderModelName = providerModelName.trim().toLowerCase()
   const userModelPrice = userModelPrices[normalizedProviderModelName]
   if (userModelPrice !== undefined) return { modelPrice: userModelPrice, modelPriceSource: 'typed-by-user' }

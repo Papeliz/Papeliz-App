@@ -1,4 +1,5 @@
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
+import { describePapelizAssistantSubscriptionOwnModelName, papelizAssistantSubscriptionProviderPresets } from './papeliz-assistant-subscription-providers'
 
 // The providers offered in settings. Each speaks the OpenAI Chat Completions format; a preset only
 // fills in the base URL and suggests models, and the user can change both. The first one is
@@ -22,8 +23,9 @@ export interface PapelizAssistantProviderPreset {
   isProviderApiKeyRequired: boolean
   providerApiKeyHelpUrl: string | null
   isBrowserAccessConfirmed: boolean
-  // Where the provider runs, for the groups of Add Provider's list.
-  providerPresetPlace: 'hosted' | 'this-computer' | 'any-address'
+  // Where the provider runs, for the groups of Add Provider's list. A subscription is listed apart, on
+  // the Subscription side of Add Provider's list (papeliz-assistant-subscription-providers.ts).
+  providerPresetPlace: 'hosted' | 'this-computer' | 'any-address' | 'subscription'
   // Marked "Recommended" in Add Provider's list.
   isProviderPresetRecommended?: boolean
   // Headers this provider needs on every request besides the key's.
@@ -228,9 +230,26 @@ export function listPapelizOfferedAssistantProviderPresets(chosenAssistantProvid
   )
 }
 
+// The subscriptions as presets, so each shows under its own name wherever a provider is named (the model
+// chip, Usage, the context ring). They have no address and no key: the program on this computer answers.
+export const papelizAssistantSubscriptionAsProviderPresets: readonly PapelizAssistantProviderPreset[] = papelizAssistantSubscriptionProviderPresets.map(
+  (subscriptionProviderPreset) => ({
+    papelizAssistantProviderId: subscriptionProviderPreset.papelizAssistantProviderId,
+    providerPresetDisplayName: subscriptionProviderPreset.subscriptionProviderDisplayName,
+    providerPresetDescription: subscriptionProviderPreset.subscriptionProviderSummary,
+    providerBaseUrl: '',
+    suggestedProviderModelNames: [describePapelizAssistantSubscriptionOwnModelName(subscriptionProviderPreset)],
+    isProviderApiKeyRequired: false,
+    providerApiKeyHelpUrl: null,
+    isBrowserAccessConfirmed: false,
+    providerPresetPlace: 'subscription',
+  }),
+)
+
 export function findPapelizAssistantProviderPreset(papelizAssistantProviderId: string): PapelizAssistantProviderPreset {
   return (
     papelizAssistantProviderPresets.find((providerPreset) => providerPreset.papelizAssistantProviderId === papelizAssistantProviderId) ??
+    papelizAssistantSubscriptionAsProviderPresets.find((providerPreset) => providerPreset.papelizAssistantProviderId === papelizAssistantProviderId) ??
     papelizAssistantProviderPresets[papelizAssistantProviderPresets.length - 1]!
   )
 }

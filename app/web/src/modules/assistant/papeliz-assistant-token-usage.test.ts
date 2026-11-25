@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { findPapelizAssistantModelContextWindowTokenCount } from './papeliz-assistant-provider-presets'
 import {
   addPapelizChatCompletionToChatSessionTokenUsage,
+  addPapelizSubscriptionTurnToChatSessionTokenUsage,
+  buildPapelizSubscriptionModelTallyName,
   formatPapelizAssistantContextWindowTokenCountShort,
   formatPapelizAssistantTokenCountShort,
   papelizEmptyChatSessionTokenUsage,
   readPapelizAssistantContextWindowGauge,
+  readPapelizSubscriptionModelTallyName,
 } from './papeliz-assistant-token-usage'
 
 describe('assistant token usage', () => {
@@ -83,5 +86,31 @@ describe('assistant token usage', () => {
       expect(findPapelizAssistantModelContextWindowTokenCount(metaModelName)).toBe(1_048_576)
     }
     expect(findPapelizAssistantModelContextWindowTokenCount('constructor')).toBeNull()
+  })
+
+  it('keeps a subscription’s requests under a name that marks its program’s plan, and reads it back', () => {
+    expect(buildPapelizSubscriptionModelTallyName('codex', 'Codex')).toBe('Codex (codex plan)')
+    expect(buildPapelizSubscriptionModelTallyName('muse', null)).toBe('default model (muse plan)')
+    expect(readPapelizSubscriptionModelTallyName('Muse Code (muse plan)')).toEqual({ subscriptionProgramId: 'muse', subscriptionModelName: 'Muse Code' })
+    expect(readPapelizSubscriptionModelTallyName('gpt-5')).toBeNull()
+    expect(readPapelizSubscriptionModelTallyName('gpt-5 (grok plan)')).toBeNull()
+  })
+
+  it('adds a subscription turn’s model calls as requests, with the last call’s context, and no cost', () => {
+    const chatSessionTokenUsage = addPapelizSubscriptionTurnToChatSessionTokenUsage(papelizEmptyChatSessionTokenUsage, 'Codex (codex plan)', {
+      turnInputTokenCount: 2200,
+      turnOutputTokenCount: 80,
+      turnModelCallCount: 2,
+      turnContextTokenCount: 1230,
+      isTurnTokenUsageEstimated: false,
+    })
+    expect(chatSessionTokenUsage).toEqual({
+      chatSessionTokenUsageTally: { assistantInputTokenCount: 2200, assistantOutputTokenCount: 80, assistantRequestCount: 2, isAssistantTokenCountEstimated: false },
+      chatSessionModelTokenUsageTallies: [
+        { providerModelName: 'Codex (codex plan)', assistantInputTokenCount: 2200, assistantOutputTokenCount: 80, assistantRequestCount: 2, isAssistantTokenCountEstimated: false },
+      ],
+      chatSessionContextTokenCount: 1230,
+      isChatSessionContextTokenCountEstimated: false,
+    })
   })
 })

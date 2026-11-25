@@ -4,6 +4,8 @@
 // app carries none of this. Every call stays small and native: the vault adapter, the dialogs' use and
 // the title bar are built from them in the web app, where they are tested.
 
+import type { PapelizDesktopSubscriptions } from './papeliz-desktop-subscriptions-contract'
+
 // One entry of a folder on disk, or what a path holds.
 export interface PapelizDesktopFileSystemEntry {
   desktopEntryName: string
@@ -154,6 +156,9 @@ export interface PapelizDesktopPlatform {
   readRememberedDesktopVaultEncryptionKey(papelizVaultId: string): Promise<Uint8Array | null>
   // Removes the key kept for that vault; nothing when none is.
   forgetRememberedDesktopVaultEncryptionKey(papelizVaultId: string): Promise<void>
+  // The assistant through the person's own AI program (Codex, Muse Code), signed in there by the person
+  // (papeliz-desktop-subscriptions-contract.ts).
+  desktopSubscriptions: PapelizDesktopSubscriptions
 }
 
 // What `loadPapelizDesktopPlatform()` gives back: the platform in the desktop app, nothing in a browser.

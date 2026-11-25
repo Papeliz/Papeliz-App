@@ -162,7 +162,15 @@ async function setUpTestMetaProvider(page: Page): Promise<void> {
   const settingsPanel = page.getByRole('dialog', { name: 'Settings' })
   await settingsPanel.getByRole('button', { name: 'Add Provider', exact: true }).click()
   const addProviderDialog = page.getByRole('dialog', { name: 'Add Provider' })
-  await expect(addProviderDialog.getByRole('button', { name: /^Provider Meta Model API/ })).toBeVisible()
+  // The desktop build opens on the list of providers, Subscription first: API Key, then Meta Model API.
+  const metaModelApiChoiceButton = addProviderDialog.getByRole('button', { name: /^Provider Meta Model API/ })
+  const apiKeyListButton = addProviderDialog.getByRole('group', { name: 'Kind of Provider' }).getByRole('button', { name: 'API Key' })
+  await expect(metaModelApiChoiceButton.or(apiKeyListButton)).toBeVisible()
+  if (await apiKeyListButton.isVisible()) {
+    await apiKeyListButton.click()
+    await addProviderDialog.getByRole('option', { name: /^Meta Model API/ }).click()
+  }
+  await expect(metaModelApiChoiceButton).toBeVisible()
   await addProviderDialog.getByLabel(/^API Key/).fill(testProviderApiKey)
   await addProviderDialog.getByRole('button', { name: /^Advanced/ }).click()
   await addProviderDialog.getByRole('textbox', { name: 'Base URL' }).fill(testProviderBaseUrl)

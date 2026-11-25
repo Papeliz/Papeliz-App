@@ -8,13 +8,24 @@ import { PapelizLoadingStepList } from '../ui/papeliz-loading-step-list'
 import { getVaultNoteTitle } from '../vault/papeliz-vault-relative-paths'
 import { usePapelizKeyBindingShortcutLabel } from '../workspace/papeliz-key-bindings-store'
 import { selectActiveVaultMarkdownNoteRelativePath, usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
+import type { PapelizSubscriptionProgramId } from '../desktop/papeliz-desktop-subscriptions-contract'
+import { usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platform-store'
+import { requestPapelizComposerModelMenu } from './papeliz-assistant-composer'
 import {
   isPapelizAssistantPlanChatEntry,
   papelizSuggestLinksRequestText,
+  readPapelizAssistantAnswerRouteProblem,
   papelizSuggestTagsRequestText,
   usePapelizAssistantConversationStore,
   type PapelizAssistantChatEntry,
 } from './papeliz-assistant-conversation-store'
+import { requestPapelizSubscriptionChecksOpen } from './papeliz-assistant-subscription-status-store'
+import {
+  describePapelizSubscriptionFirstUseNotice,
+  describePapelizSubscriptionTurnFailure,
+  usePapelizAssistantSubscriptionPlanWindowsStore,
+  type PapelizSubscriptionTurnFailureDetails,
+} from './papeliz-assistant-subscription-turn'
 import { PapelizAssistantChatImaginePictures } from './papeliz-assistant-chat-imagine-pictures'
 import { PapelizAssistantMessageMarkdown } from './papeliz-assistant-message-markdown'
 import { usePapelizAssistantPanelUiStore } from './papeliz-assistant-panel-ui-store'
@@ -22,8 +33,8 @@ import { PapelizAssistantPlanBuildStrip, PapelizAssistantPlanCard, PapelizAssist
 import { PapelizAssistantProposalCard } from './papeliz-assistant-proposal-card'
 import { PapelizAssistantQuestionCard } from './papeliz-assistant-question-card'
 import {
-  getActivePapelizAssistantProviderConnection,
   papelizAssistantProviderNotChosenProblem,
+  selectActivePapelizSubscriptionProvider,
   usePapelizAssistantProviderSettingsStore,
 } from './papeliz-assistant-provider-settings-store'
 import { usePapelizAssistantRunOptionsStore } from './papeliz-assistant-run-options-store'
@@ -121,6 +132,86 @@ function PapelizAssistantToolActivityFold({ toolActivityEntries }: { toolActivit
   )
 }
 
+// The card a subscription shows in the chat until "Got It", once for each program (4D): where the
+// messages go, what goes with them, and that the program keeps its own copy of each chat.
+function PapelizAssistantSubscriptionFirstUseCard({ subscriptionProgramId }: { subscriptionProgramId: PapelizSubscriptionProgramId }) {
+  const markPapelizSubscriptionFirstUseNoticeSeen = usePapelizAssistantProviderSettingsStore((settingsState) => settingsState.markPapelizSubscriptionFirstUseNoticeSeen)
+  const { firstUseNoticeTitle, firstUseNoticeParagraphs } = describePapelizSubscriptionFirstUseNotice(subscriptionProgramId)
+  return (
+    <section aria-label={firstUseNoticeTitle} className="papeliz-pop-enter flex flex-col gap-[7px] rounded-[18px] border border-papeliz-line bg-papeliz-surface-soft px-4 py-3.5">
+      <h3 className="text-[15.5px] font-semibold">{firstUseNoticeTitle}</h3>
+      {firstUseNoticeParagraphs.map((firstUseNoticeParagraph) => (
+        <p key={firstUseNoticeParagraph} className="text-sm text-papeliz-ink-muted">
+          {firstUseNoticeParagraph}
+        </p>
+      ))}
+      <div className="mt-1 flex">
+        <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" onClick={() => void markPapelizSubscriptionFirstUseNoticeSeen(subscriptionProgramId)}>
+          Got It
+        </PapelizPillButton>
+      </div>
+    </section>
+  )
+}
+
+// A subscription's answer that failed (4G): the program and the check, with Open Checks and Try Again.
+// A plan's used-up window says when it resets instead, and offers another provider.
+function PapelizAssistantSubscriptionTurnFailureCard({
+  chatEntryId,
+  subscriptionTurnFailure,
+}: {
+  chatEntryId: string
+  subscriptionTurnFailure: PapelizSubscriptionTurnFailureDetails
+}) {
+  const retryableAssistantErrorChatEntryId = usePapelizAssistantConversationStore((conversationState) => conversationState.retryableAssistantErrorChatEntryId)
+  const retryAssistantAnswer = usePapelizAssistantConversationStore((conversationState) => conversationState.retryAssistantAnswer)
+  const subscriptionPlanWindows = usePapelizAssistantSubscriptionPlanWindowsStore(
+    (planWindowsState) => planWindowsState.subscriptionPlanWindowsByProgramId[subscriptionTurnFailure.subscriptionProgramId],
+  )
+  const { turnFailureTitle, turnFailureSentences, isPlanLimitFailure } = describePapelizSubscriptionTurnFailure(subscriptionTurnFailure, subscriptionPlanWindows)
+  if (isPlanLimitFailure) {
+    return (
+      <section role="alert" aria-label={turnFailureTitle} className="papeliz-pop-enter flex flex-col gap-[7px] rounded-[18px] border border-papeliz-line bg-papeliz-surface-soft px-4 py-3.5">
+        <h3 className="text-[15.5px] font-semibold">{turnFailureTitle}</h3>
+        <p className="text-sm text-papeliz-ink-muted">{turnFailureSentences.join(' ')}</p>
+        <div className="mt-1 flex">
+          <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" onClick={() => requestPapelizComposerModelMenu()}>
+            Choose Another Provider
+          </PapelizPillButton>
+        </div>
+      </section>
+    )
+  }
+  return (
+    <section
+      role="alert"
+      aria-label={turnFailureTitle}
+      className="papeliz-pop-enter flex flex-col gap-[7px] rounded-[18px] border border-papeliz-error-notice-line bg-papeliz-error-notice-ground px-[15px] py-[13px] text-sm text-papeliz-error-notice-ink"
+    >
+      <h3 className="flex items-center gap-[7px] text-[15px] font-semibold">
+        <CircleAlert className="size-[15px] flex-none text-papeliz-error-notice-icon" aria-hidden="true" />
+        {turnFailureTitle}
+      </h3>
+      <p className="papeliz-selectable-text">{turnFailureSentences.join(' ')}</p>
+      <div className="mt-1 flex flex-wrap gap-1.5">
+        {/* Settings › AI Provider, at this program's Checks, with the failed check marked. */}
+        <PapelizPillButton
+          pillButtonVariant="line"
+          pillButtonSize="small"
+          onClick={() => requestPapelizSubscriptionChecksOpen(subscriptionTurnFailure.subscriptionProgramId, subscriptionTurnFailure.subscriptionCheckName)}
+        >
+          Open Checks
+        </PapelizPillButton>
+        {chatEntryId === retryableAssistantErrorChatEntryId && (
+          <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" onClick={() => retryAssistantAnswer()}>
+            Try Again
+          </PapelizPillButton>
+        )}
+      </div>
+    </section>
+  )
+}
+
 function PapelizAssistantChatEntryView({ chatEntry, isPlanModeFinalAnswer }: { chatEntry: PapelizAssistantChatEntry; isPlanModeFinalAnswer: boolean }): ReactNode {
   const requestAssistantProviderSettingsPage = usePapelizAssistantPanelUiStore((panelUiState) => panelUiState.requestAssistantProviderSettingsPage)
   const retryableAssistantErrorChatEntryId = usePapelizAssistantConversationStore((conversationState) => conversationState.retryableAssistantErrorChatEntryId)
@@ -205,6 +296,9 @@ function PapelizAssistantChatEntryView({ chatEntry, isPlanModeFinalAnswer }: { c
           </p>
         )
       }
+      if (chatEntry.subscriptionTurnFailure !== undefined) {
+        return <PapelizAssistantSubscriptionTurnFailureCard chatEntryId={chatEntry.chatEntryId} subscriptionTurnFailure={chatEntry.subscriptionTurnFailure} />
+      }
       // An error: one red line, with Retry while the answer can be asked again, and AI Provider.
       return (
         <div role="alert" className="papeliz-pop-enter flex flex-wrap items-start gap-x-2 gap-y-1 text-[13px] text-papeliz-diff-removed-ink">
@@ -271,10 +365,22 @@ export function PapelizAssistantChatView() {
   const assistantMode = usePapelizAssistantRunOptionsStore((runOptionsState) => runOptionsState.assistantMode)
   usePapelizAssistantProviderSettingsStore((settingsState) => settingsState.providerSettingsByProviderId)
   usePapelizAssistantProviderSettingsStore((settingsState) => settingsState.activeAssistantProviderId)
+  usePapelizDesktopPlatformStore((desktopPlatformState) => desktopPlatformState.papelizDesktopPlatform)
   const activeVaultMarkdownNoteRelativePath = usePapelizWorkspaceStore(selectActiveVaultMarkdownNoteRelativePath)
   const chatScrollAreaRef = useRef<HTMLDivElement>(null)
   const pendingProposalCount = Object.values(assistantProposalsById).filter((assistantProposal) => assistantProposal.proposalStatus === 'pending').length
-  const activeProviderConnection = getActivePapelizAssistantProviderConnection()
+  // The settings and the desktop platform above are read, so this follows them.
+  const assistantAnswerRouteProblem = readPapelizAssistantAnswerRouteProblem()
+  const isAssistantReadyToAnswer = assistantAnswerRouteProblem === null
+  // A subscription answering for the first time here: its card, until "Got It".
+  const firstUseSubscriptionProgramId = usePapelizAssistantProviderSettingsStore((settingsState) => {
+    const activeSubscriptionProvider = selectActivePapelizSubscriptionProvider(settingsState)
+    if (activeSubscriptionProvider === null) return null
+    return settingsState.subscriptionFirstUseNoticeSeenAtByProgramId[activeSubscriptionProvider.subscriptionProgramId] === undefined
+      ? activeSubscriptionProvider.subscriptionProgramId
+      : null
+  })
+  const isSubscriptionFirstUseCardShown = firstUseSubscriptionProgramId !== null && isAssistantReadyToAnswer
   const inlineEditShortcutLabel = usePapelizKeyBindingShortcutLabel('assistant-inline-edit')
   const planModeFinalAnswerEntryIds = useMemo(() => findPlanModeFinalAnswerEntryIds(chatEntries, isAssistantRunning), [chatEntries, isAssistantRunning])
   const conversationChatEntryGroups = useMemo(() => groupPapelizAssistantConversationChatEntries(chatEntries), [chatEntries])
@@ -299,7 +405,8 @@ export function PapelizAssistantChatView() {
   return (
     <div ref={chatScrollAreaRef} className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto px-[18px] pt-[18px] pb-3">
       <PapelizAssistantPlanBuildStrip chatScrollAreaRef={chatScrollAreaRef} />
-      {chatEntries.length === 0 && activeProviderConnection.providerConnectionOutcome !== 'ready' && (
+      {isSubscriptionFirstUseCardShown && <PapelizAssistantSubscriptionFirstUseCard subscriptionProgramId={firstUseSubscriptionProgramId} />}
+      {chatEntries.length === 0 && !isAssistantReadyToAnswer && (
         <div className="papeliz-pop-enter m-auto flex max-w-[300px] flex-col items-center gap-3 py-8 text-center">
           <span className="grid size-11 place-items-center rounded-full bg-papeliz-blue-soft text-papeliz-blue">
             <WandSparkles className="size-[18px]" aria-hidden="true" />
@@ -311,13 +418,13 @@ export function PapelizAssistantChatView() {
               : 'Runs on your own API key, sent straight from this browser to the provider you pick.'}
           </p>
           {/* Half set up: what is still missing ("Add your OpenAI API key."). */}
-          {activeProviderConnection.providerSetupProblem !== papelizAssistantProviderNotChosenProblem && (
-            <p className="text-[13px] font-medium text-papeliz-ink">{activeProviderConnection.providerSetupProblem}</p>
+          {assistantAnswerRouteProblem !== null && assistantAnswerRouteProblem !== papelizAssistantProviderNotChosenProblem && (
+            <p className="text-[13px] font-medium text-papeliz-ink">{assistantAnswerRouteProblem}</p>
           )}
         </div>
       )}
-      {chatEntries.length === 0 && activeProviderConnection.providerConnectionOutcome === 'ready' && assistantMode === 'plan' && <PapelizAssistantPlanEmptyPage />}
-      {chatEntries.length === 0 && activeProviderConnection.providerConnectionOutcome === 'ready' && assistantMode !== 'plan' && (
+      {chatEntries.length === 0 && isAssistantReadyToAnswer && !isSubscriptionFirstUseCardShown && assistantMode === 'plan' && <PapelizAssistantPlanEmptyPage />}
+      {chatEntries.length === 0 && isAssistantReadyToAnswer && !isSubscriptionFirstUseCardShown && assistantMode !== 'plan' && (
         <div className="papeliz-pop-enter my-auto flex flex-col gap-3 py-6">
           <h3 className="text-[17px] font-semibold">
             {activeVaultMarkdownNoteRelativePath === null ? 'Ask about your notes' : `Ask about ${getVaultNoteTitle(activeVaultMarkdownNoteRelativePath)}`}

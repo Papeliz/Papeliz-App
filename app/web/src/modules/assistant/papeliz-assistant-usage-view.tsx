@@ -9,12 +9,24 @@ import {
   findPapelizAssistantModelPrice,
   formatPapelizAssistantCostUsd,
   papelizAssistantBuiltInModelPricesCheckedOnLabel,
+  splitPapelizAssistantModelTalliesBySubscriptionPlan,
   usePapelizAssistantModelPricesStore,
   workOutPapelizAssistantModelCost,
   type PapelizAssistantModelCost,
 } from './papeliz-assistant-model-prices'
+import type { PapelizSubscriptionProgramId } from '../desktop/papeliz-desktop-subscriptions-contract'
+import {
+  describePapelizSubscriptionPlanWindowKind,
+  describePapelizSubscriptionPlanWindowResetsAtShort,
+  describePapelizSubscriptionProgramName,
+  findPapelizSubscriptionLeadPlanWindow,
+  readPapelizSubscriptionPlanWindowUsedPercent,
+  usePapelizAssistantSubscriptionPlanWindowsStore,
+  type PapelizSubscriptionPlanWindowReading,
+} from './papeliz-assistant-subscription-turn'
 import {
   formatPapelizAssistantTokenCountInFull,
+  readPapelizSubscriptionModelTallyName,
   type PapelizAssistantModelTokenUsageTally,
   type PapelizAssistantTokenUsageTally,
 } from './papeliz-assistant-token-usage'
@@ -44,9 +56,28 @@ function describeModelCostSource(modelCost: PapelizAssistantModelCost | null): s
 }
 
 // One model under By model: its tokens, its cost and where the cost came from. Its price is set with
-// the model's Price in Settings › AI Provider.
+// the model's Price in Settings › AI Provider. A subscription's model reads "On your plan" instead.
 function PapelizUsageViewModelRow({ modelTokenUsageTally }: { modelTokenUsageTally: PapelizAssistantModelTokenUsageTally }) {
   const userModelPrices = usePapelizAssistantModelPricesStore((modelPricesState) => modelPricesState.userModelPrices)
+  const subscriptionModelTally = readPapelizSubscriptionModelTallyName(modelTokenUsageTally.providerModelName)
+  if (subscriptionModelTally !== null) {
+    const subscriptionProgramName = describePapelizSubscriptionProgramName(subscriptionModelTally.subscriptionProgramId)
+    return (
+      <li className="flex items-start gap-2 px-2 py-1.5">
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">{subscriptionModelTally.subscriptionModelName}</span>
+          <span className="block text-xs text-papeliz-ink-subtle tabular-nums">
+            {subscriptionModelTally.subscriptionModelName === subscriptionProgramName ? '' : `${subscriptionProgramName} · `}
+            {describeAssistantTokenUsageTally(modelTokenUsageTally, subscriptionModelTally.subscriptionModelName === subscriptionProgramName)}
+          </span>
+        </span>
+        <span className="flex-none text-right">
+          <span className="block text-sm font-semibold">On your plan</span>
+          <span className="block text-[11px] text-papeliz-ink-subtle">{subscriptionProgramName}</span>
+        </span>
+      </li>
+    )
+  }
   const modelCost = workOutPapelizAssistantModelCost(modelTokenUsageTally, findPapelizAssistantModelPrice(modelTokenUsageTally.providerModelName, userModelPrices))
   return (
     <li className="flex items-start gap-2 px-2 py-1.5">
@@ -66,6 +97,42 @@ function PapelizUsageViewModelRow({ modelTokenUsageTally }: { modelTokenUsageTal
 
 function PapelizUsageViewSectionHeading({ children }: { children: ReactNode }) {
   return <h3 className="px-2 pb-1 text-[12px] font-semibold text-papeliz-ink-subtle">{children}</h3>
+}
+
+// Each subscription's plan windows, as its program last reported them in this run of the app: how much
+// of each is used, and when it resets.
+function PapelizUsageViewSubscriptionPlanSections() {
+  const subscriptionPlanWindowsByProgramId = usePapelizAssistantSubscriptionPlanWindowsStore((planWindowsState) => planWindowsState.subscriptionPlanWindowsByProgramId)
+  return (Object.entries(subscriptionPlanWindowsByProgramId) as Array<[PapelizSubscriptionProgramId, PapelizSubscriptionPlanWindowReading[] | undefined]>).map(
+    ([subscriptionProgramId, subscriptionPlanWindows]) => {
+      const leadSubscriptionPlanWindow = findPapelizSubscriptionLeadPlanWindow(subscriptionPlanWindows)
+      if (leadSubscriptionPlanWindow === null) return null
+      const subscriptionProgramName = describePapelizSubscriptionProgramName(subscriptionProgramId)
+      return (
+        <section key={subscriptionProgramId} aria-label={`${subscriptionProgramName} Plan`}>
+          <PapelizUsageViewSectionHeading>{subscriptionProgramName} Plan</PapelizUsageViewSectionHeading>
+          <div className="mx-2 mt-0.5 mb-1.5 h-[5px] overflow-hidden rounded-full bg-papeliz-surface-gray text-papeliz-warning-ink">
+            <i className="block h-full rounded-[inherit] bg-current" style={{ width: `${readPapelizSubscriptionPlanWindowUsedPercent(leadSubscriptionPlanWindow)}%` }} />
+          </div>
+          <dl>
+            {(subscriptionPlanWindows ?? []).map((subscriptionPlanWindow) => {
+              const planWindowUsedPercent = readPapelizSubscriptionPlanWindowUsedPercent(subscriptionPlanWindow)
+              const planWindowResetsAtShort = describePapelizSubscriptionPlanWindowResetsAtShort(subscriptionPlanWindow)
+              return (
+                <div key={subscriptionPlanWindow.subscriptionPlanWindowKind} className="flex items-baseline justify-between gap-3 px-2 py-1 text-sm">
+                  <dt className="text-papeliz-ink-muted">{describePapelizSubscriptionPlanWindowKind(subscriptionPlanWindow.subscriptionPlanWindowKind)}</dt>
+                  <dd className="text-right font-semibold tabular-nums">
+                    {planWindowUsedPercent >= 100 ? 'Limit reached' : `${planWindowUsedPercent}% used`}
+                    {planWindowResetsAtShort !== null && <small className="block text-[11px] font-normal text-papeliz-ink-subtle">{planWindowResetsAtShort}</small>}
+                  </dd>
+                </div>
+              )
+            })}
+          </dl>
+        </section>
+      )
+    },
+  )
 }
 
 function PapelizUsageViewTotalRow({ usageTotalLabel, usageTotalCount, isUsageTotalEstimated }: { usageTotalLabel: string; usageTotalCount: number; isUsageTotalEstimated: boolean }) {
@@ -91,10 +158,11 @@ export function PapelizAssistantUsageView() {
   const liveChatSessionTokenUsage = usePapelizAssistantConversationStore((conversationState) => conversationState.chatSessionTokenUsage)
   const inlineEditUsageFileWriteCount = usePapelizAssistantInlineEditUsageFileWriteStore((writeState) => writeState.inlineEditUsageFileWriteCount)
   const userModelPrices = usePapelizAssistantModelPricesStore((modelPricesState) => modelPricesState.userModelPrices)
-  // What a list of model rows cost together, at today's prices.
+  // What a list of model rows cost together, at today's prices. A subscription's rows are on the
+  // person's plan, so they are left out of it.
   const addUpModelTokenUsageCosts = (modelTokenUsageTallies: readonly PapelizAssistantModelTokenUsageTally[]) =>
     addUpPapelizAssistantModelCosts(
-      modelTokenUsageTallies.map((modelTokenUsageTally) =>
+      splitPapelizAssistantModelTalliesBySubscriptionPlan(modelTokenUsageTallies).pricedModelTokenUsageTallies.map((modelTokenUsageTally) =>
         workOutPapelizAssistantModelCost(modelTokenUsageTally, findPapelizAssistantModelPrice(modelTokenUsageTally.providerModelName, userModelPrices)),
       ),
     )
@@ -170,6 +238,17 @@ export function PapelizAssistantUsageView() {
   const { vaultTokenUsageTally, vaultModelTokenUsageTallies, inlineEditsTokenUsageTally, inlineEditModelTokenUsageTallies } = vaultTokenUsageSummary
   const vaultAddedUpCost = addUpModelTokenUsageCosts(vaultModelTokenUsageTallies)
   const inlineEditsAddedUpCost = addUpModelTokenUsageCosts(inlineEditModelTokenUsageTallies)
+  const { pricedModelTokenUsageTallies: vaultPricedModelTokenUsageTallies, subscriptionPlanModelTokenUsageTallies: vaultSubscriptionPlanModelTokenUsageTallies } =
+    splitPapelizAssistantModelTalliesBySubscriptionPlan(vaultModelTokenUsageTallies)
+  // The programs whose plans covered some of the vault's requests.
+  const vaultSubscriptionProgramNames = [
+    ...new Set(
+      vaultSubscriptionPlanModelTokenUsageTallies.flatMap((modelTokenUsageTally) => {
+        const subscriptionModelTally = readPapelizSubscriptionModelTallyName(modelTokenUsageTally.providerModelName)
+        return subscriptionModelTally === null ? [] : [describePapelizSubscriptionProgramName(subscriptionModelTally.subscriptionProgramId)]
+      }),
+    ),
+  ]
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 py-3">
       <section aria-label="This Vault">
@@ -188,8 +267,21 @@ export function PapelizAssistantUsageView() {
           <PapelizUsageViewTotalRow usageTotalLabel="Requests" usageTotalCount={vaultTokenUsageTally.assistantRequestCount} isUsageTotalEstimated={false} />
           <div className="flex items-baseline justify-between gap-3 px-2 py-1 text-sm">
             <dt className="text-papeliz-ink-muted">Cost</dt>
-            <dd className="font-semibold tabular-nums">
-              {vaultAddedUpCost === null ? <span className="font-normal text-papeliz-ink-subtle">No prices yet</span> : describePapelizAssistantAddedUpCost(vaultAddedUpCost)}
+            <dd className="text-right font-semibold tabular-nums">
+              {/* A subscription's requests are on the person's plan; the rest are priced as before. */}
+              {vaultSubscriptionProgramNames.length > 0 && (
+                <span className="block">
+                  On your plan
+                  <small className="block text-[11px] font-normal text-papeliz-ink-subtle">{vaultSubscriptionProgramNames.join(', ')}</small>
+                </span>
+              )}
+              {vaultAddedUpCost !== null ? (
+                <span className="block">{describePapelizAssistantAddedUpCost(vaultAddedUpCost)}</span>
+              ) : (
+                (vaultSubscriptionProgramNames.length === 0 || vaultPricedModelTokenUsageTallies.length > 0) && (
+                  <span className="block font-normal text-papeliz-ink-subtle">No prices yet</span>
+                )
+              )}
             </dd>
           </div>
         </dl>
@@ -204,6 +296,8 @@ export function PapelizAssistantUsageView() {
         </ul>
       </section>
 
+      <PapelizUsageViewSubscriptionPlanSections />
+
       {inlineEditsTokenUsageTally.assistantRequestCount > 0 && (
         <section aria-label="Inline Edits">
           <PapelizUsageViewSectionHeading>Inline Edits</PapelizUsageViewSectionHeading>
@@ -216,6 +310,11 @@ export function PapelizAssistantUsageView() {
 
       {olderChatSessionsNotice}
       {usageFiguresNotice}
+      {vaultSubscriptionProgramNames.length > 0 && (
+        <p className="px-2 text-xs leading-relaxed text-papeliz-ink-subtle">
+          On a subscription, tokens are the program’s own counts where it reports them. There’s no price per token, because your plan covers them.
+        </p>
+      )}
     </div>
   )
 }

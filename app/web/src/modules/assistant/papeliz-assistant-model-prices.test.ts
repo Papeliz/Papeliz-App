@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { formatPapelizChatSessionFile, parsePapelizChatSessionFile } from './papeliz-assistant-chat-session-files'
-import { findPapelizAssistantModelPrice, formatPapelizAssistantCostUsd, workOutPapelizAssistantModelCost } from './papeliz-assistant-model-prices'
-import { addPapelizChatCompletionToChatSessionTokenUsage, papelizEmptyChatSessionTokenUsage } from './papeliz-assistant-token-usage'
+import {
+  findPapelizAssistantModelPrice,
+  formatPapelizAssistantCostUsd,
+  isPapelizAssistantModelTallyOnSubscriptionPlan,
+  splitPapelizAssistantModelTalliesBySubscriptionPlan,
+  workOutPapelizAssistantModelCost,
+} from './papeliz-assistant-model-prices'
+import { addPapelizChatCompletionToChatSessionTokenUsage, buildPapelizSubscriptionModelTallyName, papelizEmptyChatSessionTokenUsage } from './papeliz-assistant-token-usage'
 
 const oneRequestTokenUsage = { completionInputTokenCount: 1_000_000, completionOutputTokenCount: 100_000, isCompletionTokenUsageEstimated: false }
 
@@ -46,5 +52,32 @@ describe('what the assistant’s tokens cost', () => {
       assistantProviderReportedCostRequestCount: 1,
     })
     expect(savedChatSession?.chatSessionTokenUsage.chatSessionTokenUsageTally.assistantProviderReportedCostUsd).toBe(0.0123)
+  })
+
+  it('never prices a subscription’s requests, which are on the person’s plan, even when the model has a listed price', () => {
+    const subscriptionTallyName = buildPapelizSubscriptionModelTallyName('codex', 'gpt-5')
+    expect(findPapelizAssistantModelPrice('gpt-5', {})).not.toBeNull()
+    expect(findPapelizAssistantModelPrice(subscriptionTallyName, {})).toBeNull()
+    expect(findPapelizAssistantModelPrice(subscriptionTallyName, { [subscriptionTallyName]: { inputUsdPerMillionTokens: 1, outputUsdPerMillionTokens: 1 } })).toBeNull()
+    expect(isPapelizAssistantModelTallyOnSubscriptionPlan(subscriptionTallyName)).toBe(true)
+    const pricedTally = { providerModelName: 'gpt-5', assistantInputTokenCount: 1, assistantOutputTokenCount: 1, assistantRequestCount: 1, isAssistantTokenCountEstimated: false }
+    const subscriptionTally = { ...pricedTally, providerModelName: subscriptionTallyName }
+    expect(splitPapelizAssistantModelTalliesBySubscriptionPlan([pricedTally, subscriptionTally])).toEqual({
+      pricedModelTokenUsageTallies: [pricedTally],
+      subscriptionPlanModelTokenUsageTallies: [subscriptionTally],
+    })
+    // The name survives the chat's note, so a reopened chat still reads "On your plan".
+    const savedChatSession = parsePapelizChatSessionFile(
+      formatPapelizChatSessionFile({
+        papelizChatSessionId: 'on-a-plan',
+        chatSessionTitle: 'On a plan',
+        chatSessionCreatedAt: '2026-11-25T01:00:00.000Z',
+        chatSessionUpdatedAt: '2026-11-25T01:00:00.000Z',
+        chatSessionModelName: 'Codex',
+        chatSessionMessages: [{ chatSessionMessageRole: 'user', chatSessionMessageText: 'Hi' }],
+        chatSessionTokenUsage: addPapelizChatCompletionToChatSessionTokenUsage(papelizEmptyChatSessionTokenUsage, subscriptionTallyName, oneRequestTokenUsage),
+      }),
+    )
+    expect(isPapelizAssistantModelTallyOnSubscriptionPlan(savedChatSession?.chatSessionTokenUsage.chatSessionModelTokenUsageTallies[0]?.providerModelName ?? '')).toBe(true)
   })
 })

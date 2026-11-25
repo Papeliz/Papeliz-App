@@ -5,15 +5,31 @@
 mod papeliz_desktop_app_distribution;
 mod papeliz_desktop_save_files;
 mod papeliz_desktop_snap_layouts;
+// The assistant through the person's own AI program (Codex, Muse Code): the shared contract, the runner
+// and its process side, one driver per program, and Papeliz's note tool server over MCP.
+mod papeliz_desktop_subscription_driver_codex;
+mod papeliz_desktop_subscription_driver_contract;
+mod papeliz_desktop_subscription_driver_muse;
+// Public: main.rs starts the note tool server's own mode before the app.
+pub mod papeliz_desktop_subscription_note_tool_server;
+mod papeliz_desktop_subscription_note_tool_server_link;
+mod papeliz_desktop_subscription_program_process;
+mod papeliz_desktop_subscription_runner;
 mod papeliz_desktop_vault_encryption_key_store;
 mod papeliz_desktop_vault_folders;
 mod papeliz_desktop_webview_permission_requests;
 mod papeliz_desktop_window_minimum_size;
 mod papeliz_desktop_windows;
 
+use std::sync::Arc;
+
 use papeliz_desktop_app_distribution::{detect_papeliz_desktop_app_distribution, PapelizDesktopAppDistribution};
+use papeliz_desktop_subscription_driver_codex::PapelizSubscriptionDriverCodex;
+use papeliz_desktop_subscription_driver_contract::PapelizSubscriptionDriver;
+use papeliz_desktop_subscription_driver_muse::PapelizSubscriptionDriverMuse;
+use papeliz_desktop_subscription_runner::PapelizSubscriptionRunner;
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
 // The window Papeliz opens at start; later ones are named in papeliz_desktop_windows.rs.
@@ -88,9 +104,22 @@ pub fn run_papeliz_desktop_app() {
             papeliz_desktop_windows::claim_papeliz_desktop_window_vault,
             papeliz_desktop_windows::release_papeliz_desktop_window_vault,
             papeliz_desktop_windows::bring_forward_papeliz_desktop_window_with_vault,
+            papeliz_desktop_subscription_runner::read_papeliz_desktop_subscription_program_status,
+            papeliz_desktop_subscription_runner::choose_papeliz_desktop_subscription_program_file_path,
+            papeliz_desktop_subscription_runner::start_papeliz_desktop_subscription_turn,
+            papeliz_desktop_subscription_runner::cancel_papeliz_desktop_subscription_turn,
+            papeliz_desktop_subscription_runner::answer_papeliz_desktop_subscription_note_tool_call,
         ])
         .setup(|app| {
             papeliz_desktop_vault_folders::allow_remembered_papeliz_desktop_vault_folders(app.handle());
+            // The known programs, one driver each. A program with no driver here is "not supported yet".
+            let subscription_drivers: Vec<Arc<dyn PapelizSubscriptionDriver>> =
+                vec![Arc::new(PapelizSubscriptionDriverCodex), Arc::new(PapelizSubscriptionDriverMuse)];
+            app.manage(PapelizSubscriptionRunner::new(
+                app.handle(),
+                subscription_drivers,
+                Some(papeliz_desktop_subscription_note_tool_server_link::open_papeliz_note_tool_server_link),
+            ));
             // The next start opens one window on the start screen, as the first start does.
             create_papeliz_desktop_window(app.handle(), PAPELIZ_DESKTOP_MAIN_WINDOW_LABEL, PapelizDesktopWindowPlacement::Centered)?;
             Ok(())

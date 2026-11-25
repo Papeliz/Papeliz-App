@@ -1,10 +1,11 @@
-import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, ExternalLink, Eye, EyeOff, Lock, PlugZap, RefreshCw, Search, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Download, ExternalLink, Eye, EyeOff, Lock, PlugZap, RefreshCw, Search, X } from 'lucide-react'
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
+import type { PapelizSubscriptionCheckName } from '../desktop/papeliz-desktop-subscriptions-contract'
 import { PapelizIconButton, PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
-import { measurePapelizListboxSelectRoom } from '../ui/papeliz-listbox-select'
 import { PapelizLoadingWords } from '../ui/papeliz-loading-dots'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import {
@@ -16,6 +17,7 @@ import {
 import {
   findPapelizAssistantProviderPreset,
   listPapelizOfferedAssistantProviderPresets,
+  papelizAssistantSubscriptionAsProviderPresets,
   papelizCustomAssistantProviderId,
   papelizRequestCostReportingAssistantProviderIds,
   type PapelizAssistantProviderPreset,
@@ -23,12 +25,19 @@ import {
 import {
   buildPapelizAssistantProviderConnection,
   createDefaultPapelizAssistantProviderSettings,
+  isPapelizAssistantSubscriptionAvailable,
   listPapelizEnabledProviderModelNames,
   readPapelizProviderTemperature,
   readPapelizProviderTokenCount,
   usePapelizAssistantProviderSettingsStore,
   type PapelizAssistantProviderSettingsRecord,
 } from './papeliz-assistant-provider-settings-store'
+import { PapelizAssistantSubscriptionProviderForm } from './papeliz-assistant-subscription-provider-form'
+import {
+  findPapelizAssistantSubscriptionProviderPreset,
+  isPapelizAssistantSubscriptionProviderId,
+  papelizAssistantSubscriptionProviderPresets,
+} from './papeliz-assistant-subscription-providers'
 import { listPapelizProviderModelNames, testPapelizProviderConnection } from './papeliz-openai-compatible-client'
 
 // Where a provider's key is kept and erased from, in the modal's words: this browser on the web; this
@@ -37,8 +46,39 @@ const papelizAssistantProviderKeyKeptPlaceWords = isPapelizDesktopApp
   ? { providerKeyKeptPlaceWords: 'on this computer', providerKeyErasedPlaceName: 'Papeliz' }
   : { providerKeyKeptPlaceWords: 'in this browser', providerKeyErasedPlaceName: 'this browser' }
 
-// What the provider modal opens for: Add Provider, or one saved provider's gear.
-export type PapelizAssistantProviderEditorRequest = { providerEditorKind: 'add' } | { providerEditorKind: 'edit'; papelizAssistantProviderId: string }
+// What the provider modal opens for: Add Provider, or one saved provider's gear. A subscription's
+// gear can open with Checks open and one check marked, from a failed answer's Open Checks.
+export type PapelizAssistantProviderEditorRequest =
+  | { providerEditorKind: 'add' }
+  | {
+      providerEditorKind: 'edit'
+      papelizAssistantProviderId: string
+      isSubscriptionChecksOpenAtStart?: boolean
+      highlightedSubscriptionCheckName?: PapelizSubscriptionCheckName | null
+    }
+
+// Add Provider's list shows one kind at a time: a subscription the person already pays for, or a
+// provider with their own API key. The switch shows in the desktop app, where both can be added, and
+// in the web app, where the Subscription side points to the desktop app. The phone app has keys only.
+type PapelizProviderListKind = 'subscription' | 'api-key'
+
+const isPapelizProviderKindSwitchShown = !isPapelizMobileApp
+
+// Subscription first in the desktop app, where it can be added; API Key first elsewhere.
+const papelizFirstShownProviderListKind: PapelizProviderListKind = isPapelizAssistantSubscriptionAvailable ? 'subscription' : 'api-key'
+
+const papelizProviderListKindHelp: Record<PapelizProviderListKind, string> = {
+  subscription: 'Use a plan you already pay for. The provider’s own program runs on this computer, and you sign in there.',
+  'api-key': 'Paste a key from the provider. The provider bills you for what the assistant uses.',
+}
+
+// Where the web app's Subscription side sends people for the desktop app.
+const papelizDesktopAppDownloadPageUrl = 'https://papeliz.com/download'
+
+function readPapelizProviderListKind(papelizAssistantProviderId: string | null): PapelizProviderListKind {
+  if (papelizAssistantProviderId === null) return papelizFirstShownProviderListKind
+  return isPapelizAssistantSubscriptionProviderId(papelizAssistantProviderId) ? 'subscription' : 'api-key'
+}
 
 // Which check ran, so its answer shows under the field it belongs to: Test Connection under the API
 // key, Load Models under the models.
@@ -99,6 +139,7 @@ const papelizProviderPresetPlaceHeadings: Record<PapelizAssistantProviderPreset[
   hosted: null,
   'this-computer': 'Local',
   'any-address': 'Any Other',
+  subscription: null,
 }
 
 // The modal's frame: the browser's own <dialog> over the Settings panel. Esc and the close button
@@ -187,48 +228,55 @@ function listPapelizProviderPresetsInPlaceOrder(): PapelizAssistantProviderPrese
   )
 }
 
-// The provider list's height inside the dropdown: at most this tall, and never shorter than two rows.
-const papelizProviderPresetListTallestHeight = 320
-const papelizProviderPresetListShortestHeight = 84
-// What sits under the trigger besides the list: the gap, the frame's border and padding, the search
-// and its gap, and the room kept free at the modal's edge.
-const papelizProviderPresetListSurroundHeight = 74
+// A subscription the desktop app has no driver for yet: listed, but it can't be picked.
+function isPapelizSubscriptionPresetNotSupportedYet(papelizAssistantProviderId: string): boolean {
+  return findPapelizAssistantSubscriptionProviderPreset(papelizAssistantProviderId)?.subscriptionProviderSupport.subscriptionProviderSupportKind === 'not-supported-yet'
+}
 
-// Add Provider's Provider field: a select that opens on a search over every offered provider, the
-// hosted ones first, then Local and Any Other, in the same modal as the key and models. Typing narrows
-// the list, Up and Down move the blue row, Enter or a click picks it, and Esc closes only the list. One
-// already saved shows as Saved and can't be picked.
-function PapelizAssistantProviderPresetDropdown({
-  providerPresetDropdownTriggerId,
-  providerPresetDropdownLabelId,
+// Add Provider's list, in the dialog itself. On top, Subscription or API Key: Subscription lists the
+// plans whose program runs on this computer (in the web app it points to the desktop app instead), API
+// Key the hosted providers first, then Local and Any Other. Then a line on that kind, the search and the
+// providers, which take the dialog's room and scroll inside it when there are more. Typing narrows the
+// list, Up and Down move the blue row, Enter or a click picks it. One already saved shows as Saved, and a
+// subscription not supported yet shows so; neither can be picked.
+function PapelizAssistantProviderPicker({
   chosenProviderPresetId,
   onProviderPresetChoose,
+  onProviderPickerLeave,
 }: {
-  providerPresetDropdownTriggerId: string
-  providerPresetDropdownLabelId: string
-  chosenProviderPresetId: string
+  // The provider picked before Change was pressed, or null.
+  chosenProviderPresetId: string | null
   onProviderPresetChoose: (papelizAssistantProviderId: string) => void
+  // Esc after Change: back to the picked provider's settings. Null before one is picked, when Esc closes
+  // the dialog.
+  onProviderPickerLeave: (() => void) | null
 }) {
   const providerPresetListIdPrefix = useId()
-  const providerPresetDropdownRef = useRef<HTMLDivElement>(null)
-  const providerPresetDropdownTriggerRef = useRef<HTMLButtonElement>(null)
   const providerPresetSearchFieldRef = useRef<HTMLInputElement>(null)
   const providerSettingsByProviderId = usePapelizAssistantProviderSettingsStore((settingsState) => settingsState.providerSettingsByProviderId)
-  // Null while the list is closed; open, how tall it may grow and still stay inside the modal.
-  const [providerPresetListMaxHeight, setProviderPresetListMaxHeight] = useState<number | null>(null)
   const [providerPresetSearchText, setProviderPresetSearchText] = useState('')
+  const [shownProviderListKind, setShownProviderListKind] = useState<PapelizProviderListKind>(() =>
+    isPapelizProviderKindSwitchShown ? readPapelizProviderListKind(chosenProviderPresetId) : 'api-key',
+  )
   // The row moved to with the keys or the pointer; null means the chosen one, or the first match once
   // a search is typed.
   const [highlightedProviderPresetId, setHighlightedProviderPresetId] = useState<string | null>(null)
-  const isProviderPresetListOpen = providerPresetListMaxHeight !== null
-  const chosenProviderPreset = findPapelizAssistantProviderPreset(chosenProviderPresetId)
+  // The web app's Subscription side: a pointer to the desktop app, with no list.
+  const isDesktopAppPointerShown = shownProviderListKind === 'subscription' && !isPapelizAssistantSubscriptionAvailable
   const trimmedProviderPresetSearchText = providerPresetSearchText.trim().toLowerCase()
-  const shownProviderPresets = listPapelizProviderPresetsInPlaceOrder().filter((offeredProviderPreset) =>
+  const shownProviderPresetPlaces: readonly PapelizAssistantProviderPreset['providerPresetPlace'][] =
+    shownProviderListKind === 'subscription' ? ['subscription'] : papelizProviderPresetPlaceOrder
+  const kindProviderPresets =
+    shownProviderListKind === 'api-key' ? listPapelizProviderPresetsInPlaceOrder() : isDesktopAppPointerShown ? [] : papelizAssistantSubscriptionAsProviderPresets
+  const shownProviderPresets = kindProviderPresets.filter((offeredProviderPreset) =>
     `${offeredProviderPreset.providerPresetDisplayName} ${offeredProviderPreset.providerPresetDescription} ${offeredProviderPreset.isProviderPresetRecommended === true ? 'recommended' : ''}`
       .toLowerCase()
       .includes(trimmedProviderPresetSearchText),
   )
-  const pickableProviderPresets = shownProviderPresets.filter((shownProviderPreset) => providerSettingsByProviderId[shownProviderPreset.papelizAssistantProviderId] === undefined)
+  const isProviderPresetPickable = (shownProviderPreset: PapelizAssistantProviderPreset) =>
+    providerSettingsByProviderId[shownProviderPreset.papelizAssistantProviderId] === undefined &&
+    !isPapelizSubscriptionPresetNotSupportedYet(shownProviderPreset.papelizAssistantProviderId)
+  const pickableProviderPresets = shownProviderPresets.filter(isProviderPresetPickable)
   const highlightedProviderPreset =
     pickableProviderPresets.find((pickableProviderPreset) => pickableProviderPreset.papelizAssistantProviderId === highlightedProviderPresetId) ??
     (trimmedProviderPresetSearchText.length === 0
@@ -237,26 +285,23 @@ function PapelizAssistantProviderPresetDropdown({
     pickableProviderPresets[0]
   const describeProviderPresetOptionId = (papelizAssistantProviderId: string) => `${providerPresetListIdPrefix}-option-${papelizAssistantProviderId}`
 
-  // The list opens under the trigger, as tall as the modal leaves room for.
-  const openProviderPresetList = () => {
-    const providerPresetDropdownTriggerElement = providerPresetDropdownTriggerRef.current
-    if (providerPresetDropdownTriggerElement === null) return
-    const { listboxRoomBottom } = measurePapelizListboxSelectRoom(providerPresetDropdownTriggerElement)
-    const providerPresetListRoom = listboxRoomBottom - providerPresetDropdownTriggerElement.getBoundingClientRect().bottom - papelizProviderPresetListSurroundHeight
-    setProviderPresetListMaxHeight(Math.max(papelizProviderPresetListShortestHeight, Math.min(papelizProviderPresetListTallestHeight, providerPresetListRoom)))
+  // The cursor starts in the search, with the chosen row in view. Queued, so it lands after the dialog is
+  // shown, which focuses its first button.
+  useEffect(() => {
+    queueMicrotask(() => {
+      providerPresetSearchFieldRef.current?.focus({ preventScroll: true })
+      if (chosenProviderPresetId !== null) document.getElementById(describeProviderPresetOptionId(chosenProviderPresetId))?.scrollIntoView({ block: 'nearest' })
+    })
+    // Only when the list first shows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // The other kind: the search starts again, and the cursor stays where typing goes.
+  const showProviderListKind = (providerListKind: PapelizProviderListKind) => {
+    setShownProviderListKind(providerListKind)
     setProviderPresetSearchText('')
     setHighlightedProviderPresetId(null)
-  }
-
-  const closeProviderPresetList = (shouldFocusTrigger: boolean) => {
-    setProviderPresetListMaxHeight(null)
-    if (shouldFocusTrigger) providerPresetDropdownTriggerRef.current?.focus()
-  }
-
-  // Another provider swaps the fields under the dropdown, and the cursor goes to its first field there.
-  const chooseProviderPreset = (papelizAssistantProviderId: string) => {
-    closeProviderPresetList(papelizAssistantProviderId === chosenProviderPresetId)
-    if (papelizAssistantProviderId !== chosenProviderPresetId) onProviderPresetChoose(papelizAssistantProviderId)
+    queueMicrotask(() => providerPresetSearchFieldRef.current?.focus({ preventScroll: true }))
   }
 
   // Up and Down go round the rows that can be picked, keeping the blue one in view.
@@ -269,45 +314,62 @@ function PapelizAssistantProviderPresetDropdown({
     document.getElementById(describeProviderPresetOptionId(nextProviderPreset.papelizAssistantProviderId))?.scrollIntoView({ block: 'nearest' })
   }
 
-  // Open, the cursor goes to the search and the chosen row shows.
-  useEffect(() => {
-    if (!isProviderPresetListOpen) return
-    providerPresetSearchFieldRef.current?.focus({ preventScroll: true })
-    document.getElementById(`${providerPresetListIdPrefix}-option-${chosenProviderPresetId}`)?.scrollIntoView({ block: 'nearest' })
-  }, [isProviderPresetListOpen, providerPresetListIdPrefix, chosenProviderPresetId])
-
-  // A press anywhere outside the dropdown or its label closes the list.
-  useEffect(() => {
-    if (!isProviderPresetListOpen) return
-    const closeProviderPresetListOnOutsidePointer = (pointerEvent: PointerEvent) => {
-      const pressedNode = pointerEvent.target instanceof Node ? pointerEvent.target : null
-      const isPressInsideDropdown = providerPresetDropdownRef.current?.contains(pressedNode) === true
-      const isPressOnDropdownLabel = document.getElementById(providerPresetDropdownLabelId)?.contains(pressedNode) === true
-      if (!isPressInsideDropdown && !isPressOnDropdownLabel) setProviderPresetListMaxHeight(null)
-    }
-    document.addEventListener('pointerdown', closeProviderPresetListOnOutsidePointer, true)
-    return () => document.removeEventListener('pointerdown', closeProviderPresetListOnOutsidePointer, true)
-  }, [isProviderPresetListOpen, providerPresetDropdownLabelId])
-
   const renderProviderPresetOption = (shownProviderPreset: PapelizAssistantProviderPreset) => {
     const isProviderPresetSaved = providerSettingsByProviderId[shownProviderPreset.papelizAssistantProviderId] !== undefined
+    const isProviderPresetNotSupportedYet = isPapelizSubscriptionPresetNotSupportedYet(shownProviderPreset.papelizAssistantProviderId)
+    const isProviderPresetUnpickable = !isProviderPresetPickable(shownProviderPreset)
     const isProviderPresetHighlighted = shownProviderPreset === highlightedProviderPreset
     const isProviderPresetChosen = shownProviderPreset.papelizAssistantProviderId === chosenProviderPresetId
+    const subscriptionProviderPreset = findPapelizAssistantSubscriptionProviderPreset(shownProviderPreset.papelizAssistantProviderId)
+    const providerPresetOptionProps = {
+      id: describeProviderPresetOptionId(shownProviderPreset.papelizAssistantProviderId),
+      role: 'option',
+      'aria-selected': isProviderPresetChosen,
+      'aria-disabled': isProviderPresetUnpickable || undefined,
+      // Keeps the cursor in the search, so typing can go on after a pointer moved over the list.
+      onMouseDown: (mouseDownEvent: { preventDefault: () => void }) => mouseDownEvent.preventDefault(),
+      onMouseMove: () => {
+        if (!isProviderPresetUnpickable) setHighlightedProviderPresetId(shownProviderPreset.papelizAssistantProviderId)
+      },
+      onClick: () => {
+        if (!isProviderPresetUnpickable) onProviderPresetChoose(shownProviderPreset.papelizAssistantProviderId)
+      },
+    } as const
+    // A subscription's name alone doesn't say what it needs, so it keeps its line under the name.
+    if (subscriptionProviderPreset !== undefined) {
+      return (
+        <div
+          key={shownProviderPreset.papelizAssistantProviderId}
+          {...providerPresetOptionProps}
+          className={joinPapelizClassNames(
+            'flex min-h-[50px] items-center gap-2.5 rounded-2xl px-3 py-1.5',
+            isProviderPresetUnpickable ? 'text-papeliz-ink-subtle' : 'cursor-pointer',
+            isProviderPresetHighlighted && 'bg-papeliz-chosen-row-ground text-papeliz-chosen-row-ink',
+          )}
+        >
+          <span className="grid min-w-0 flex-1">
+            <span className="truncate text-sm font-medium">{shownProviderPreset.providerPresetDisplayName}</span>
+            <span
+              className={joinPapelizClassNames(
+                'truncate text-[12.5px]',
+                isProviderPresetHighlighted ? 'text-papeliz-chosen-row-ink' : isProviderPresetUnpickable ? 'text-papeliz-ink-subtle' : 'text-papeliz-ink-muted',
+              )}
+            >
+              {subscriptionProviderPreset.subscriptionProviderListDescription}
+            </span>
+          </span>
+          {isProviderPresetSaved && <span className="flex-none rounded-full bg-papeliz-surface-gray px-2 py-px text-[11.5px] font-normal text-papeliz-ink-muted">Saved</span>}
+          {!isProviderPresetSaved && isProviderPresetNotSupportedYet && (
+            <span className="flex-none rounded-full bg-papeliz-surface-gray px-2 py-px text-[11.5px] font-normal text-papeliz-ink-muted">Not supported yet</span>
+          )}
+          {isProviderPresetChosen && <Check className="size-4 flex-none" aria-hidden="true" />}
+        </div>
+      )
+    }
     return (
       <div
         key={shownProviderPreset.papelizAssistantProviderId}
-        id={describeProviderPresetOptionId(shownProviderPreset.papelizAssistantProviderId)}
-        role="option"
-        aria-selected={isProviderPresetChosen}
-        aria-disabled={isProviderPresetSaved || undefined}
-        // Keeps the cursor in the search, so typing can go on after a pointer moved over the list.
-        onMouseDown={(mouseDownEvent) => mouseDownEvent.preventDefault()}
-        onMouseMove={() => {
-          if (!isProviderPresetSaved) setHighlightedProviderPresetId(shownProviderPreset.papelizAssistantProviderId)
-        }}
-        onClick={() => {
-          if (!isProviderPresetSaved) chooseProviderPreset(shownProviderPreset.papelizAssistantProviderId)
-        }}
+        {...providerPresetOptionProps}
         className={joinPapelizClassNames(
           'flex h-[38px] items-center gap-2.5 rounded-full px-3 text-sm font-medium',
           isProviderPresetSaved ? 'text-papeliz-ink-subtle' : 'cursor-pointer',
@@ -332,43 +394,73 @@ function PapelizAssistantProviderPresetDropdown({
   }
 
   return (
-    <div ref={providerPresetDropdownRef} className="relative mt-1.5">
-      <button
-        ref={providerPresetDropdownTriggerRef}
-        id={providerPresetDropdownTriggerId}
-        type="button"
-        aria-haspopup="listbox"
-        aria-expanded={isProviderPresetListOpen}
-        aria-controls={isProviderPresetListOpen ? `${providerPresetListIdPrefix}-list` : undefined}
-        // The field's label, then the chosen provider.
-        aria-labelledby={`${providerPresetDropdownLabelId} ${providerPresetDropdownTriggerId}`}
-        onClick={() => (isProviderPresetListOpen ? closeProviderPresetList(false) : openProviderPresetList())}
-        onKeyDown={(keyboardEvent) => {
-          if (isProviderPresetListOpen || (keyboardEvent.key !== 'ArrowDown' && keyboardEvent.key !== 'ArrowUp')) return
-          keyboardEvent.preventDefault()
-          openProviderPresetList()
-        }}
-        className={`flex items-center gap-2 pr-3 text-left text-sm ${papelizProviderFieldClassName}`}
-      >
-        <span className="min-w-0 truncate">{chosenProviderPreset.providerPresetDisplayName}</span>
-        {chosenProviderPreset.isProviderPresetRecommended === true && (
-          <span className="flex-none rounded-full bg-papeliz-gradient-start px-2 py-px text-[11px] font-semibold text-white">Recommended</span>
-        )}
-        <span className="flex-1" />
-        <ChevronDown
-          className={joinPapelizClassNames('size-4 flex-none text-papeliz-ink-muted transition-transform duration-150', isProviderPresetListOpen && 'rotate-180')}
-          aria-hidden="true"
-        />
-      </button>
-      {isProviderPresetListOpen && (
-        <div
-          onBlur={(focusEvent) => {
-            // Focus went to another field. (No target means the window lost focus; the list stays.)
-            if (focusEvent.relatedTarget instanceof Node && providerPresetDropdownRef.current?.contains(focusEvent.relatedTarget) !== true) setProviderPresetListMaxHeight(null)
-          }}
-          className="papeliz-pop-enter absolute inset-x-0 top-full z-20 mt-1.5 rounded-2xl border border-papeliz-line bg-papeliz-surface p-1.5 shadow-papeliz-pop"
-        >
-          <div className="relative">
+    <div
+      onKeyDown={(keyboardEvent) => {
+        // After Change, Esc goes back to the picked provider; before one is picked, the dialog's own Esc
+        // closes it.
+        if (keyboardEvent.key !== 'Escape' || keyboardEvent.defaultPrevented || onProviderPickerLeave === null) return
+        keyboardEvent.preventDefault()
+        keyboardEvent.stopPropagation()
+        onProviderPickerLeave()
+      }}
+      className={`flex min-h-0 flex-1 flex-col pt-2 pb-5 ${papelizProviderDialogSidesClassName}`}
+    >
+      {isPapelizProviderKindSwitchShown && (
+        <div className="flex-none">
+          <div role="group" aria-label="Kind of Provider" className="grid grid-cols-2 gap-1 rounded-full bg-papeliz-surface-gray p-1">
+            {(
+              [
+                ['subscription', 'Subscription'],
+                ['api-key', 'API Key'],
+              ] as const
+            ).map(([providerListKind, providerListKindLabel]) => (
+              <button
+                key={providerListKind}
+                type="button"
+                aria-pressed={shownProviderListKind === providerListKind}
+                onClick={() => showProviderListKind(providerListKind)}
+                className={joinPapelizClassNames(
+                  'h-8 rounded-full text-[13.5px] font-semibold',
+                  shownProviderListKind === providerListKind ? 'bg-papeliz-surface text-papeliz-ink shadow-sm' : 'text-papeliz-ink-muted hover:text-papeliz-ink',
+                )}
+              >
+                {providerListKindLabel}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 mb-2.5 px-2 text-[12.5px] leading-snug text-papeliz-ink-muted">{papelizProviderListKindHelp[shownProviderListKind]}</p>
+        </div>
+      )}
+      {isDesktopAppPointerShown ? (
+        <div className="grid flex-none gap-2.5 px-2 pt-1">
+          <ul aria-label="Subscriptions in the desktop app" className="flex gap-1.5">
+            {papelizAssistantSubscriptionProviderPresets.map((subscriptionProviderPreset) => (
+              <li
+                key={subscriptionProviderPreset.papelizAssistantProviderId}
+                title={subscriptionProviderPreset.subscriptionProviderDisplayName}
+                className="grid size-8 place-items-center rounded-lg bg-papeliz-chosen-row-ground text-[11.5px] font-bold text-papeliz-chosen-row-ink"
+              >
+                <span aria-hidden="true">{subscriptionProviderPreset.subscriptionProviderTileLetters}</span>
+                <span className="sr-only">{subscriptionProviderPreset.subscriptionProviderDisplayName}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-[13px] leading-snug text-papeliz-ink-muted">Subscriptions run in the desktop app, because they need the provider’s program on your computer.</p>
+          <span>
+            <a
+              href={papelizDesktopAppDownloadPageUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-[30px] items-center gap-1.5 rounded-full bg-papeliz-blue px-3 text-[13px] font-semibold text-white hover:bg-papeliz-blue-hover"
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              Download the App
+            </a>
+          </span>
+        </div>
+      ) : (
+        <>
+          <div className="relative flex-none">
             <Search className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-papeliz-ink-subtle" aria-hidden="true" />
             <input
               ref={providerPresetSearchFieldRef}
@@ -393,23 +485,15 @@ function PapelizAssistantProviderPresetDropdown({
                   moveProviderPresetHighlight(keyboardEvent.key === 'ArrowDown' ? 1 : -1)
                 } else if (keyboardEvent.key === 'Enter') {
                   keyboardEvent.preventDefault()
-                  if (highlightedProviderPreset !== undefined) chooseProviderPreset(highlightedProviderPreset.papelizAssistantProviderId)
-                } else if (keyboardEvent.key === 'Escape') {
-                  // Canceling the key keeps the modal open: Esc closes only the list.
-                  keyboardEvent.preventDefault()
-                  keyboardEvent.stopPropagation()
-                  closeProviderPresetList(true)
-                } else if (keyboardEvent.key === 'Tab') {
-                  // Back on the trigger, the Tab itself then moves on to the next field.
-                  closeProviderPresetList(true)
+                  if (highlightedProviderPreset !== undefined) onProviderPresetChoose(highlightedProviderPreset.papelizAssistantProviderId)
                 }
               }}
               className={`${papelizProviderFieldClassName} pl-10 text-sm placeholder:text-papeliz-ink-subtle`}
             />
           </div>
-          <div className="mt-1.5 overflow-y-auto overscroll-contain [scrollbar-width:thin]" style={{ maxHeight: providerPresetListMaxHeight }}>
+          <div className="mt-1.5 min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
             <div id={`${providerPresetListIdPrefix}-list`} role="listbox" aria-label="Providers">
-              {papelizProviderPresetPlaceOrder.map((providerPresetPlace) => {
+              {shownProviderPresetPlaces.map((providerPresetPlace) => {
                 const placeProviderPresets = shownProviderPresets.filter((shownProviderPreset) => shownProviderPreset.providerPresetPlace === providerPresetPlace)
                 if (placeProviderPresets.length === 0) return null
                 const providerPresetPlaceHeading = papelizProviderPresetPlaceHeadings[providerPresetPlace]
@@ -431,8 +515,52 @@ function PapelizAssistantProviderPresetDropdown({
               </p>
             )}
           </div>
-        </div>
+        </>
       )}
+    </div>
+  )
+}
+
+// Add Provider's Provider row, above the picked provider's settings: its name, which kind it is in the
+// desktop app, and Change, which goes back to the list. A line under it says what the provider is.
+function PapelizAssistantProviderChoiceBlock({
+  providerChoiceFieldIdPrefix,
+  chosenProviderPresetId,
+  onProviderPickerShow,
+}: {
+  providerChoiceFieldIdPrefix: string
+  chosenProviderPresetId: string
+  onProviderPickerShow: () => void
+}) {
+  const chosenProviderPreset = findPapelizAssistantProviderPreset(chosenProviderPresetId)
+  return (
+    <div className={`flex-none pt-2 ${papelizProviderDialogSidesClassName}`}>
+      <label id={`${providerChoiceFieldIdPrefix}-provider-label`} className={papelizProviderFieldLabelClassName} htmlFor={`${providerChoiceFieldIdPrefix}-provider`}>
+        Provider
+      </label>
+      <button
+        id={`${providerChoiceFieldIdPrefix}-provider`}
+        type="button"
+        data-papeliz-provider-choice-button=""
+        // The field's label, then the picked provider and Change.
+        aria-labelledby={`${providerChoiceFieldIdPrefix}-provider-label ${providerChoiceFieldIdPrefix}-provider`}
+        onClick={onProviderPickerShow}
+        className={`mt-1.5 flex items-center gap-2 pr-4 text-left text-sm hover:bg-papeliz-hover ${papelizProviderFieldClassName}`}
+      >
+        <span className="min-w-0 truncate">{chosenProviderPreset.providerPresetDisplayName}</span>
+        {chosenProviderPreset.isProviderPresetRecommended === true && (
+          <span className="flex-none rounded-full bg-papeliz-gradient-start px-2 py-px text-[11px] font-semibold text-white">Recommended</span>
+        )}
+        <span className="flex-1" />
+        {/* In the desktop app both kinds can be added, so the picked one says which it is. */}
+        {isPapelizAssistantSubscriptionAvailable && (
+          <span className="flex-none rounded-full bg-papeliz-surface-gray px-2 py-px text-[11.5px] font-semibold text-papeliz-ink-muted">
+            {chosenProviderPreset.providerPresetPlace === 'subscription' ? 'Subscription' : 'API Key'}
+          </span>
+        )}
+        <span className="flex-none text-[13px] font-medium text-papeliz-blue">Change</span>
+      </button>
+      <p className={papelizProviderFieldHelpClassName}>{chosenProviderPreset.providerPresetDescription}</p>
     </div>
   )
 }
@@ -446,7 +574,7 @@ function readTypedAdvancedNumber(typedNumberText: string, readTypedNumber: (type
 }
 
 // Add Provider, or a saved provider's gear: one page in sections. Add Provider starts with the
-// Provider dropdown, and the page under it is the chosen provider's. Key: the API key (and Custom's
+// Provider row, the picked provider with Change, and the page under it is that provider's. Key: the API key (and Custom's
 // base URL), Get a key and Test Connection. Models: load the provider's models and switch
 // on the ones the assistant's model chip offers, each with its price for Usage. Advanced, folded:
 // the base URL of a preset, the context window, the longest answer and the temperature. A provider is
@@ -456,13 +584,14 @@ function PapelizAssistantProviderSettingsForm({
   papelizAssistantProviderId,
   providerEditorKind,
   providerDialogTitleId,
-  onProviderPresetChoose,
+  onProviderPickerShow,
   onProviderDialogClose,
 }: {
   papelizAssistantProviderId: string
   providerEditorKind: 'add' | 'edit'
   providerDialogTitleId: string
-  onProviderPresetChoose: (papelizAssistantProviderId: string) => void
+  // Add Provider's Change: back to the list of providers.
+  onProviderPickerShow: () => void
   onProviderDialogClose: () => void
 }) {
   const providerFieldIdPrefix = useId()
@@ -724,18 +853,11 @@ function PapelizAssistantProviderSettingsForm({
       />
       {/* Add Provider's dropdown stays put above the page it fills in, and its list opens over that page. */}
       {providerEditorKind === 'add' && (
-        <div className={`flex-none pt-2 ${papelizProviderDialogSidesClassName}`}>
-          <label id={`${providerFieldIdPrefix}-provider-label`} className={papelizProviderFieldLabelClassName} htmlFor={`${providerFieldIdPrefix}-provider`}>
-            Provider
-          </label>
-          <PapelizAssistantProviderPresetDropdown
-            providerPresetDropdownTriggerId={`${providerFieldIdPrefix}-provider`}
-            providerPresetDropdownLabelId={`${providerFieldIdPrefix}-provider-label`}
-            chosenProviderPresetId={papelizAssistantProviderId}
-            onProviderPresetChoose={onProviderPresetChoose}
-          />
-          <p className={papelizProviderFieldHelpClassName}>{providerPreset.providerPresetDescription}</p>
-        </div>
+        <PapelizAssistantProviderChoiceBlock
+          providerChoiceFieldIdPrefix={providerFieldIdPrefix}
+          chosenProviderPresetId={papelizAssistantProviderId}
+          onProviderPickerShow={onProviderPickerShow}
+        />
       )}
       <div className={`min-h-0 flex-1 overflow-y-auto pb-5 ${providerEditorKind === 'add' ? 'pt-4' : 'pt-2'} ${papelizProviderDialogSidesClassName}`}>
         {isCustomProvider && <div className="mb-3.5">{renderProviderBaseUrlField(null)}</div>}
@@ -1079,8 +1201,9 @@ function PapelizAssistantProviderSettingsForm({
   )
 }
 
-// Settings › AI Provider's modal: Add Provider (a provider from the dropdown, then its key, test and
-// models, all in one modal), or one saved provider's settings, opened by its gear.
+// Settings › AI Provider's modal: Add Provider (the list of providers in the modal itself, then the
+// picked provider's settings, with Change to go back to the list), or one saved provider's settings,
+// opened by its gear.
 export function PapelizAssistantProviderEditorDialog({
   providerEditorRequest,
   onProviderEditorClose,
@@ -1089,10 +1212,15 @@ export function PapelizAssistantProviderEditorDialog({
   onProviderEditorClose: () => void
 }) {
   const providerDialogTitleId = useId()
-  // A gear's provider; for Add Provider, the recommended one, or else the first not saved yet. Null
-  // when every provider is saved.
+  const providerPickerTitleId = useId()
+  const providerChoiceFieldIdPrefix = useId()
+  const providerEditorKind = providerEditorRequest.providerEditorKind
+  // A gear's provider. For Add Provider in the desktop app, none yet: it opens on the list, Subscription
+  // first. In the web app, the recommended one not saved yet, or else the first not saved; none when every
+  // one is saved.
   const [chosenProviderId, setChosenProviderId] = useState<string | null>(() => {
     if (providerEditorRequest.providerEditorKind === 'edit') return providerEditorRequest.papelizAssistantProviderId
+    if (isPapelizAssistantSubscriptionAvailable) return null
     const { providerSettingsByProviderId } = usePapelizAssistantProviderSettingsStore.getState()
     const unsavedProviderPresets = listPapelizProviderPresetsInPlaceOrder().filter(
       (offeredProviderPreset) => providerSettingsByProviderId[offeredProviderPreset.papelizAssistantProviderId] === undefined,
@@ -1100,28 +1228,100 @@ export function PapelizAssistantProviderEditorDialog({
     const firstProviderPreset = unsavedProviderPresets.find((unsavedProviderPreset) => unsavedProviderPreset.isProviderPresetRecommended === true) ?? unsavedProviderPresets[0]
     return firstProviderPreset?.papelizAssistantProviderId ?? null
   })
+  // Add Provider's list: shown until a provider is picked, and again after Change. The picked provider's
+  // settings stay under it meanwhile, so what was typed there is kept.
+  const [isProviderPickerShown, setIsProviderPickerShown] = useState(() => providerEditorRequest.providerEditorKind === 'add' && chosenProviderId === null)
+
+  // The Provider row's Change button, to put the cursor back on it.
+  const focusProviderChoiceButton = () =>
+    queueMicrotask(() => document.querySelector<HTMLElement>('dialog[open] [data-papeliz-provider-choice-button]')?.focus({ preventScroll: true }))
+
+  // A row picked in the list: its settings show. An API key provider's form puts the cursor in its first
+  // field itself; a subscription's leaves it on the Provider row.
+  const chooseProviderFromPicker = (pickedProviderId: string) => {
+    setIsProviderPickerShown(false)
+    if (pickedProviderId !== chosenProviderId) setChosenProviderId(pickedProviderId)
+    if (pickedProviderId === chosenProviderId || isPapelizAssistantSubscriptionProviderId(pickedProviderId)) focusProviderChoiceButton()
+  }
+  const leaveProviderPicker = () => {
+    setIsProviderPickerShown(false)
+    focusProviderChoiceButton()
+  }
+  const showProviderPicker = () => setIsProviderPickerShown(true)
+
+  // A subscription's settings: the header, and for Add Provider the Provider row above them.
+  const renderSubscriptionProviderForm = (subscriptionProviderId: string) => {
+    const subscriptionProviderPreset = findPapelizAssistantProviderPreset(subscriptionProviderId)
+    return (
+      <PapelizAssistantSubscriptionProviderForm
+        key={subscriptionProviderId}
+        papelizAssistantProviderId={subscriptionProviderId}
+        providerEditorKind={providerEditorKind}
+        providerDialogTopSlot={
+          <>
+            <PapelizAssistantProviderDialogHeader
+              providerDialogTitleId={providerDialogTitleId}
+              providerDialogTitle={providerEditorKind === 'add' ? 'Add Provider' : subscriptionProviderPreset.providerPresetDisplayName}
+              providerDialogSubtitle={providerEditorKind === 'add' ? null : subscriptionProviderPreset.providerPresetDescription}
+              onProviderDialogClose={onProviderEditorClose}
+            />
+            {providerEditorKind === 'add' && (
+              <PapelizAssistantProviderChoiceBlock
+                providerChoiceFieldIdPrefix={providerChoiceFieldIdPrefix}
+                chosenProviderPresetId={subscriptionProviderId}
+                onProviderPickerShow={showProviderPicker}
+              />
+            )}
+          </>
+        }
+        highlightedSubscriptionCheckName={providerEditorRequest.providerEditorKind === 'edit' ? (providerEditorRequest.highlightedSubscriptionCheckName ?? null) : null}
+        isSubscriptionChecksOpenAtStart={providerEditorRequest.providerEditorKind === 'edit' && providerEditorRequest.isSubscriptionChecksOpenAtStart === true}
+        onProviderDialogClose={onProviderEditorClose}
+      />
+    )
+  }
 
   return (
     <PapelizAssistantProviderDialogFrame providerDialogTitleId={providerDialogTitleId} onProviderDialogClose={onProviderEditorClose}>
-      {chosenProviderId === null ? (
+      {isProviderPickerShown && (
         <>
+          {/* The dialog's title is the picked provider's page's while it waits under the list. */}
           <PapelizAssistantProviderDialogHeader
-            providerDialogTitleId={providerDialogTitleId}
+            providerDialogTitleId={chosenProviderId === null ? providerDialogTitleId : providerPickerTitleId}
             providerDialogTitle="Add Provider"
             providerDialogSubtitle={null}
             onProviderDialogClose={onProviderEditorClose}
           />
-          <p className={`pt-2 pb-5 text-sm text-papeliz-ink-muted ${papelizProviderDialogSidesClassName}`}>Every provider is saved already. Its gear changes it.</p>
+          <PapelizAssistantProviderPicker
+            chosenProviderPresetId={chosenProviderId}
+            onProviderPresetChoose={chooseProviderFromPicker}
+            onProviderPickerLeave={chosenProviderId === null ? null : leaveProviderPicker}
+          />
+          <div className={`flex flex-none flex-wrap items-center gap-2 border-t border-papeliz-line py-3.5 ${papelizProviderDialogSidesClassName}`}>
+            <PapelizPillButton pillButtonVariant="dialog-cancel" className="ml-auto min-w-28" onClick={onProviderEditorClose}>
+              Cancel
+            </PapelizPillButton>
+            <PapelizPillButton pillButtonVariant="dialog-confirm" className="min-w-28" disabled title="Choose a provider first">
+              Add Provider
+            </PapelizPillButton>
+          </div>
         </>
-      ) : (
-        <PapelizAssistantProviderSettingsForm
-          key={chosenProviderId}
-          papelizAssistantProviderId={chosenProviderId}
-          providerEditorKind={providerEditorRequest.providerEditorKind}
-          providerDialogTitleId={providerDialogTitleId}
-          onProviderPresetChoose={setChosenProviderId}
-          onProviderDialogClose={onProviderEditorClose}
-        />
+      )}
+      {chosenProviderId !== null && (
+        <div className={isProviderPickerShown ? 'hidden' : 'contents'}>
+          {isPapelizAssistantSubscriptionProviderId(chosenProviderId) ? (
+            renderSubscriptionProviderForm(chosenProviderId)
+          ) : (
+            <PapelizAssistantProviderSettingsForm
+              key={chosenProviderId}
+              papelizAssistantProviderId={chosenProviderId}
+              providerEditorKind={providerEditorKind}
+              providerDialogTitleId={providerDialogTitleId}
+              onProviderPickerShow={showProviderPicker}
+              onProviderDialogClose={onProviderEditorClose}
+            />
+          )}
+        </div>
       )}
     </PapelizAssistantProviderDialogFrame>
   )

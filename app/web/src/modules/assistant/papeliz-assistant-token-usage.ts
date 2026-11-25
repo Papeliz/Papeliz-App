@@ -1,3 +1,4 @@
+import type { PapelizSubscriptionProgramId } from '../desktop/papeliz-desktop-subscriptions-contract'
 import type { PapelizChatCompletionTokenUsage } from './papeliz-openai-compatible-client'
 
 // How many tokens the assistant used. Each request's figures come from the provider's own count, or
@@ -32,6 +33,28 @@ export const papelizEmptyAssistantTokenUsageTally: PapelizAssistantTokenUsageTal
 
 // The name a tally is kept under when the model was not recorded.
 export const papelizUnknownProviderModelName = 'unknown'
+
+// A subscription's requests, answered by the person's own program on their own plan (desktop app only),
+// are kept under the model's name with the program's: "gpt-5 (codex plan)", or "Codex (codex plan)" when
+// the program picks its own model. The name travels in the chat's note like any other, and marks the
+// requests as on the plan, so Usage says "On your plan" for them and never prices them.
+export const papelizSubscriptionDefaultModelTallyName = 'default model'
+const papelizSubscriptionModelTallyNamePattern = /^(.+) \((codex|muse) plan\)$/
+
+export function buildPapelizSubscriptionModelTallyName(subscriptionProgramId: PapelizSubscriptionProgramId, subscriptionModelName: string | null): string {
+  return `${subscriptionModelName?.trim() || papelizSubscriptionDefaultModelTallyName} (${subscriptionProgramId} plan)`
+}
+
+export function readPapelizSubscriptionModelTallyName(
+  providerModelName: string,
+): { subscriptionProgramId: PapelizSubscriptionProgramId; subscriptionModelName: string } | null {
+  const subscriptionModelTallyNameMatch = papelizSubscriptionModelTallyNamePattern.exec(providerModelName.trim())
+  if (subscriptionModelTallyNameMatch === null) return null
+  return {
+    subscriptionProgramId: subscriptionModelTallyNameMatch[2] as PapelizSubscriptionProgramId,
+    subscriptionModelName: subscriptionModelTallyNameMatch[1] ?? papelizSubscriptionDefaultModelTallyName,
+  }
+}
 
 export function addPapelizAssistantTokenUsageTallies(
   firstTokenUsageTally: PapelizAssistantTokenUsageTally,
@@ -139,6 +162,43 @@ export function addPapelizChatCompletionToChatSessionTokenUsage(
     ),
     chatSessionContextTokenCount: completionTokenUsage.completionInputTokenCount + completionTokenUsage.completionOutputTokenCount,
     isChatSessionContextTokenCountEstimated: completionTokenUsage.isCompletionTokenUsageEstimated,
+  }
+}
+
+// One subscription turn's tokens, added up over the model calls the program made in it.
+export interface PapelizSubscriptionTurnTokenUsage {
+  turnInputTokenCount: number
+  turnOutputTokenCount: number
+  // How many model calls the counts cover; each counts as one request.
+  turnModelCallCount: number
+  // How full the context was after the turn's last model call: its input plus its output.
+  turnContextTokenCount: number
+  // True when the program reported no counts, so they are estimated.
+  isTurnTokenUsageEstimated: boolean
+}
+
+// Adds a subscription turn to its chat's figures, under its program's tally name
+// (buildPapelizSubscriptionModelTallyName). It never has a cost: the plan covers it.
+export function addPapelizSubscriptionTurnToChatSessionTokenUsage(
+  chatSessionTokenUsage: PapelizChatSessionTokenUsage,
+  subscriptionModelTallyName: string,
+  subscriptionTurnTokenUsage: PapelizSubscriptionTurnTokenUsage,
+): PapelizChatSessionTokenUsage {
+  const subscriptionTurnTokenUsageTally: PapelizAssistantTokenUsageTally = {
+    assistantInputTokenCount: subscriptionTurnTokenUsage.turnInputTokenCount,
+    assistantOutputTokenCount: subscriptionTurnTokenUsage.turnOutputTokenCount,
+    assistantRequestCount: Math.max(1, subscriptionTurnTokenUsage.turnModelCallCount),
+    isAssistantTokenCountEstimated: subscriptionTurnTokenUsage.isTurnTokenUsageEstimated,
+  }
+  return {
+    chatSessionTokenUsageTally: addPapelizAssistantTokenUsageTallies(chatSessionTokenUsage.chatSessionTokenUsageTally, subscriptionTurnTokenUsageTally),
+    chatSessionModelTokenUsageTallies: addPapelizAssistantModelTokenUsageTally(
+      chatSessionTokenUsage.chatSessionModelTokenUsageTallies,
+      subscriptionModelTallyName,
+      subscriptionTurnTokenUsageTally,
+    ),
+    chatSessionContextTokenCount: subscriptionTurnTokenUsage.turnContextTokenCount,
+    isChatSessionContextTokenCountEstimated: subscriptionTurnTokenUsage.isTurnTokenUsageEstimated,
   }
 }
 

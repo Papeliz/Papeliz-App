@@ -39,15 +39,36 @@ import {
   type PapelizAssistantPlanDocument,
   type PapelizAssistantPlanStepStatus,
 } from './papeliz-assistant-plan-document'
+import { usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platform-store'
+import type { PapelizDesktopSubscriptions } from '../desktop/papeliz-desktop-subscriptions-contract'
 import {
   getActivePapelizAssistantProviderConnection,
   selectActivePapelizAssistantProviderModelName,
+  selectActivePapelizSubscriptionProvider,
   usePapelizAssistantProviderSettingsStore,
+  type PapelizActiveSubscriptionProvider,
 } from './papeliz-assistant-provider-settings-store'
+import { isPapelizSubscriptionNoteToolCallSucceeded, runPapelizSubscriptionNoteToolCall } from './papeliz-assistant-subscription-note-tools-bridge'
+import {
+  buildPapelizSubscriptionTurnMessage,
+  describePapelizSubscriptionProgramName,
+  describePapelizSubscriptionRunningProgram,
+  describePapelizSubscriptionTurnFailure,
+  formatPapelizSubscriptionEarlierConversationText,
+  PapelizSubscriptionTurnFailure,
+  runPapelizSubscriptionTurn,
+  usePapelizAssistantSubscriptionPlanWindowsStore,
+  type PapelizSubscriptionNoteToolAnswer,
+  type PapelizSubscriptionProposalOutcome,
+  type PapelizSubscriptionTurnFailureDetails,
+} from './papeliz-assistant-subscription-turn'
 import {
   addPapelizChatCompletionToChatSessionTokenUsage,
+  addPapelizSubscriptionTurnToChatSessionTokenUsage,
+  buildPapelizSubscriptionModelTallyName,
   papelizEmptyChatSessionTokenUsage,
   type PapelizChatSessionTokenUsage,
+  type PapelizSubscriptionTurnTokenUsage,
 } from './papeliz-assistant-token-usage'
 import {
   buildPapelizAssistantUserMessageContent,
@@ -66,12 +87,20 @@ import {
 import { redactPapelizAssistantProviderErrorText } from './papeliz-assistant-provider-error-redaction'
 import { usePapelizAssistantRunOptionsStore, type PapelizAssistantMode } from './papeliz-assistant-run-options-store'
 import { findPapelizAssistantVaultEntryTrashProblem } from './papeliz-assistant-vault-entry-trash'
-import { executePapelizAssistantVaultTool, papelizAssistantVaultToolDefinitions, type PapelizAssistantProposalDraft, type PapelizAssistantToolActivityKind } from './papeliz-assistant-vault-tools'
+import {
+  executePapelizAssistantVaultTool,
+  papelizAssistantVaultToolDefinitions,
+  type PapelizAssistantProposalDraft,
+  type PapelizAssistantToolActivityKind,
+  type PapelizAssistantToolOutcome,
+} from './papeliz-assistant-vault-tools'
 import {
   estimatePapelizChatCompletionTokenUsage,
   streamPapelizChatCompletion,
+  type PapelizAssistantProviderConnection,
   type PapelizChatCompletionTokenUsage,
   type PapelizChatMessage,
+  type PapelizChatToolCall,
   type PapelizChatToolDefinition,
 } from './papeliz-openai-compatible-client'
 import { applyPapelizVaultNoteTextEdits } from './papeliz-vault-note-text-edits'
@@ -162,7 +191,15 @@ export type PapelizAssistantChatEntry = (
       toolActivityVaultNoteRelativePaths: string[]
     }
   | { chatEntryId: string; chatEntryKind: 'proposal'; assistantProposalId: string }
-  | { chatEntryId: string; chatEntryKind: 'notice'; chatEntryText: string; isChatEntryError: boolean }
+  | {
+      chatEntryId: string
+      chatEntryKind: 'notice'
+      chatEntryText: string
+      isChatEntryError: boolean
+      // A subscription's answer that failed: its program and the check that failed, so the chat names
+      // both and opens that program's Checks. The text says the same, for the saved chat.
+      subscriptionTurnFailure?: PapelizSubscriptionTurnFailureDetails
+    }
   // Pictures made from the chat box's Imagine button (papeliz-assistant-chat-imagine-store.ts).
   | { chatEntryId: string; chatEntryKind: 'imagine-pictures'; chatImagineRunId: string; imaginePromptText: string }
 ) & {
@@ -301,6 +338,48 @@ interface PapelizAssistantContextNote {
   contextNoteText: string
 }
 
+// Who answers a message: the provider at the address set for an API key, or, in the desktop app, a
+// subscription's program on this computer (papeliz-assistant-subscription-turn.ts).
+type PapelizAssistantAnswerRoute =
+  | { assistantAnswerRouteKind: 'api-key'; providerConnection: PapelizAssistantProviderConnection; providerDisplayName: string }
+  | { assistantAnswerRouteKind: 'subscription'; activeSubscriptionProvider: PapelizActiveSubscriptionProvider; desktopSubscriptions: PapelizDesktopSubscriptions }
+
+// The route the model picked on the model chip takes now, or a plain reason why it can't answer yet.
+function resolvePapelizAssistantAnswerRoute(): { assistantAnswerRoute: PapelizAssistantAnswerRoute } | { assistantAnswerRouteProblem: string } {
+  const activeSubscriptionProvider = selectActivePapelizSubscriptionProvider(usePapelizAssistantProviderSettingsStore.getState())
+  if (activeSubscriptionProvider !== null) {
+    const desktopSubscriptions = usePapelizDesktopPlatformStore.getState().papelizDesktopPlatform?.desktopSubscriptions ?? null
+    if (desktopSubscriptions === null) return { assistantAnswerRouteProblem: 'A subscription answers in the Papeliz desktop app only. Pick a model with an API key.' }
+    return { assistantAnswerRoute: { assistantAnswerRouteKind: 'subscription', activeSubscriptionProvider, desktopSubscriptions } }
+  }
+  const activeProviderConnection = getActivePapelizAssistantProviderConnection()
+  if (activeProviderConnection.providerConnectionOutcome !== 'ready') return { assistantAnswerRouteProblem: activeProviderConnection.providerSetupProblem }
+  return {
+    assistantAnswerRoute: {
+      assistantAnswerRouteKind: 'api-key',
+      providerConnection: activeProviderConnection.providerConnection,
+      providerDisplayName: activeProviderConnection.providerDisplayName,
+    },
+  }
+}
+
+// Why no message can be sent yet, or null when one can: an API key that is set up, or a subscription in
+// the desktop app.
+export function readPapelizAssistantAnswerRouteProblem(): string | null {
+  const assistantAnswerRouteResult = resolvePapelizAssistantAnswerRoute()
+  return 'assistantAnswerRouteProblem' in assistantAnswerRouteResult ? assistantAnswerRouteResult.assistantAnswerRouteProblem : null
+}
+
+export function isPapelizAssistantReadyToAnswer(): boolean {
+  return readPapelizAssistantAnswerRouteProblem() === null
+}
+
+// The most rounds a subscription's answer runs: its first turn, then one for each batch of steering
+// messages typed while it ran.
+const papelizAssistantSubscriptionMaximumTurnRounds = 4
+// The most note tools a program may call in one turn; past it, each call is refused.
+const papelizAssistantSubscriptionMaximumNoteToolCalls = 40
+
 let nextChatEntryNumber = 1
 let activeAssistantAbortController: AbortController | null = null
 // Steering messages typed during the answer running now, not yet read by the assistant.
@@ -326,6 +405,40 @@ function listAssistantChatTools(assistantMode: PapelizAssistantMode, isPlanStepR
       ? papelizAssistantVaultToolDefinitions
       : papelizAssistantVaultToolDefinitions.filter((vaultToolDefinition) => papelizAssistantLookUpToolNames.includes(vaultToolDefinition.function.name))
   return isPlanStepRun ? vaultToolDefinitions : [...vaultToolDefinitions, papelizAssistantQuestionToolDefinition]
+}
+
+// The note tools a subscription's program may call in each mode: the same as above, without the
+// question, since a program's turn runs to its end and can't wait for an answer typed in the chat.
+function listAssistantSubscriptionNoteTools(assistantMode: PapelizAssistantMode): PapelizChatToolDefinition[] {
+  return listAssistantChatTools(assistantMode, true)
+}
+
+// A note tool's name as a program may call it, with its tool server's name in front
+// ("papeliz__readVaultNote"): the tool's own name.
+function readSubscriptionNoteToolName(calledNoteToolName: string): string {
+  if (papelizAssistantVaultToolDefinitions.some((vaultToolDefinition) => vaultToolDefinition.function.name === calledNoteToolName)) return calledNoteToolName
+  const unprefixedNoteToolName = calledNoteToolName.split(/__|[./:]/).at(-1) ?? calledNoteToolName
+  return papelizAssistantVaultToolDefinitions.some((vaultToolDefinition) => vaultToolDefinition.function.name === unprefixedNoteToolName)
+    ? unprefixedNoteToolName
+    : calledNoteToolName
+}
+
+// Runs one of the note tools, or refuses a change tool outside Write.
+async function runAssistantVaultToolInMode(
+  assistantToolCall: PapelizChatToolCall,
+  assistantMode: PapelizAssistantMode,
+  executeVaultTool: (vaultToolCall: PapelizChatToolCall) => Promise<PapelizAssistantToolOutcome>,
+): Promise<PapelizAssistantToolOutcome> {
+  if (assistantMode !== 'write' && !papelizAssistantLookUpToolNames.includes(assistantToolCall.function.name)) {
+    return {
+      toolResultText: JSON.stringify({ error: 'Changes are made in Write mode only. Tell the user to switch to Write.' }),
+      toolActivityKind: 'failed',
+      toolActivityLabel: 'Changes need Write mode',
+      toolActivityVaultNoteRelativePaths: [],
+      proposalDraft: null,
+    }
+  }
+  return executeVaultTool(assistantToolCall)
 }
 
 // A proposal as the assistant is told about it when the user decides ("the proposal for Ideas.md").
@@ -547,8 +660,9 @@ function buildChatSessionMessages(
 }
 
 // What each mode lets the assistant do, as told in its instructions. A plan step Build runs is Write,
-// with the step to keep to.
-function describeAssistantModeRules(assistantMode: PapelizAssistantMode, isPlanStepRun: boolean): string[] {
+// with the step to keep to. A subscription's program has no question to ask with, so in Plan it guesses
+// and says so.
+function describeAssistantModeRules(assistantMode: PapelizAssistantMode, isPlanStepRun: boolean, isQuestionToolOffered: boolean): string[] {
   if (assistantMode === 'ask') {
     return [
       '- You are in Ask mode: answer questions about the vault. You cannot change, create or delete notes here. If the user wants a change, tell them to switch to Write.',
@@ -557,7 +671,9 @@ function describeAssistantModeRules(assistantMode: PapelizAssistantMode, isPlanS
   if (assistantMode === 'plan') {
     return [
       '- You are in Plan mode: look things up, then write a plan the user can edit. Change nothing here: the user edits the steps, then presses Build, and you carry them out in Write mode one step at a time, each reviewed before the next.',
-      `- Ask first only when the request leaves real choices open (which notes, where new notes go, what to call things): 1 to 3 short questions with ${papelizAssistantQuestionToolName} (each with a one- or two-word topic and 2 to 4 short answers), then stop. When the request is clear, plan at once.`,
+      isQuestionToolOffered
+        ? `- Ask first only when the request leaves real choices open (which notes, where new notes go, what to call things): 1 to 3 short questions with ${papelizAssistantQuestionToolName} (each with a one- or two-word topic and 2 to 4 short answers), then stop. When the request is clear, plan at once.`
+        : '- When the request leaves real choices open (which notes, where new notes go, what to call things), plan at once with your best guesses and list them in an `Assumed: ` line after the goal.',
       '- When the user asks a question rather than for a change, answer it briefly, in a few lines, with no plan: no `# ` title and no checklist.',
       '- Write a plan in Markdown in exactly this shape: a first line `# ` title; then a line `Goal: ` with one sentence; then the steps as a checklist, one `- [ ] ` line each. Each step is one sentence that names every note it touches as a [[wikilink]], a note it creates too. Keep to 2 to 8 steps, and write nothing after the last one.',
       '- When the user asks you to plan with your best guesses, add a line `Assumed: ` after the goal that lists each guess, separated by ` · `.',
@@ -583,8 +699,11 @@ function describeAssistantModeRules(assistantMode: PapelizAssistantMode, isPlanS
 // What the model is told about itself, so it can say truthfully what it runs on when asked: the
 // provider's name and the exact model name Papeliz sends the request to. Asked who it is or who made it,
 // it answers as Papeliz, the whole app, and names Papeliz's maker.
+const papelizAssistantIdentityInstructionText =
+  'When asked who you are or who made you, answer as Papeliz: Papeliz is a Free, Open-Source Markdown Editor for Building your Personal Knowledge Base, with a built-in AI Assistant that works with your Preferred AI Provider, as well as the ability to create and import Workflow Templates for Coding and AI Agents. Papeliz is made by Adam Natad.'
+
 export function describePapelizAssistantRunningProviderModel(runningProviderModelName: string, runningProviderDisplayName: string): string {
-  return `You run on the model “${runningProviderModelName}” from the provider “${runningProviderDisplayName}”: Papeliz sends this request to exactly that model name. When asked which model or provider you are, or what runs under the hood, give exactly that model name and provider. Never claim to be another model, and never guess beyond those names. When asked who you are or who made you, answer as Papeliz: Papeliz is a Free, Open-Source Markdown Editor for Building your Personal Knowledge Base, with a built-in AI Assistant that works with your Preferred AI Provider, as well as the ability to create and import Workflow Templates for Coding and AI Agents. Papeliz is made by Adam Natad.`
+  return `You run on the model “${runningProviderModelName}” from the provider “${runningProviderDisplayName}”: Papeliz sends this request to exactly that model name. When asked which model or provider you are, or what runs under the hood, give exactly that model name and provider. Never claim to be another model, and never guess beyond those names. ${papelizAssistantIdentityInstructionText}`
 }
 
 function buildAssistantSystemMessage(
@@ -595,17 +714,24 @@ function buildAssistantSystemMessage(
   runningProviderModelName: string,
   runningProviderDisplayName: string,
   isPlanStepRun: boolean,
+  // A subscription's program answers: its own words for what runs, and no question to ask with.
+  runningSubscriptionProvider: PapelizActiveSubscriptionProvider | null = null,
 ): string {
   const workspaceState = usePapelizWorkspaceStore.getState()
   const noteCount = Object.keys(usePapelizVaultKnowledgeStore.getState().vaultNoteIndexEntriesByRelativePath).length
+  const isQuestionToolOffered = runningSubscriptionProvider === null
+  const runningModelInstruction =
+    runningSubscriptionProvider === null
+      ? describePapelizAssistantRunningProviderModel(runningProviderModelName, runningProviderDisplayName)
+      : `${describePapelizSubscriptionRunningProgram(runningSubscriptionProvider.subscriptionProgramId, runningSubscriptionProvider.chosenModelName)} ${papelizAssistantIdentityInstructionText}`
   const systemMessageLines = [
     'You are the assistant inside Papeliz, a Free, Open-Source Markdown Editor for your Personal Knowledge Base, with a built-in AI Assistant and Workflow Templates for Coding and AI Agents. You help the user with their vault: a folder of Markdown notes linked with [[wikilinks]].',
     // The user can switch models in the middle of a chat, so an earlier answer may name another one.
-    `- ${describePapelizAssistantRunningProviderModel(runningProviderModelName, runningProviderDisplayName)} Earlier answers in this chat may have come from other models the user switched from.`,
+    `- ${runningModelInstruction} Earlier answers in this chat may have come from other models the user switched from.`,
     '- Look things up with the tools: searchVaultNotes, readVaultNote, listVaultNoteLinks, listVaultNotes.',
-    ...describeAssistantModeRules(assistantMode, isPlanStepRun),
-    // Plan says when to ask in its own rules; a plan step doesn't ask.
-    ...(assistantMode === 'plan' || isPlanStepRun
+    ...describeAssistantModeRules(assistantMode, isPlanStepRun, isQuestionToolOffered),
+    // Plan says when to ask in its own rules; a plan step doesn't ask, and neither does a program.
+    ...(assistantMode === 'plan' || isPlanStepRun || !isQuestionToolOffered
       ? []
       : [
           `- When the request is unclear or has real choices to make, ask with ${papelizAssistantQuestionToolName} (1 to 4 short questions, each with a one- or two-word topic and 2 to 4 short answers) and stop there. Don’t ask when the answer is clear.`,
@@ -744,6 +870,91 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
       updateProposal(assistantProposalId, { proposalStatus: 'failed', proposalProblem: describePapelizErrorSentence(proposalAcceptError) })
       return false
     }
+  }
+
+  // What one tool did in an answer, in the chat: its line and, for a change, its proposal card. Gives
+  // back the card's proposal, or null when the tool made none.
+  const showAssistantToolOutcome = (
+    assistantToolCall: PapelizChatToolCall,
+    toolOutcome: PapelizAssistantToolOutcome,
+    planStepRunTag: PapelizAssistantPlanStepRunTag | null,
+    appendRunChatEntry: (chatEntry: PapelizAssistantChatEntry) => void,
+    planStepRunFailedChangeToolLabels: string[],
+  ): string | null => {
+    appendRunChatEntry({
+      chatEntryId: createChatEntryId(),
+      chatEntryKind: 'tool-activity',
+      toolActivityKind: toolOutcome.toolActivityKind,
+      toolActivityLabel: toolOutcome.toolActivityLabel,
+      toolActivityVaultNoteRelativePaths: toolOutcome.toolActivityVaultNoteRelativePaths,
+    })
+    if (toolOutcome.toolActivityKind === 'failed' && !papelizAssistantLookUpToolNames.includes(assistantToolCall.function.name)) {
+      planStepRunFailedChangeToolLabels.push(toolOutcome.toolActivityLabel)
+    }
+    if (toolOutcome.proposalDraft === null) return null
+    const proposalDraft = toolOutcome.proposalDraft
+    const assistantProposalId = `papeliz-proposal-${createChatEntryId()}`
+    setConversationState((latestState) => ({
+      assistantProposalsById: {
+        ...latestState.assistantProposalsById,
+        [assistantProposalId]: { ...proposalDraft, assistantProposalId, proposalStatus: 'pending', proposalProblem: null },
+      },
+    }))
+    // The step's proposals: it is answered once each is decided.
+    if (planStepRunTag !== null) {
+      updateAssistantPlanDocument(planStepRunTag.planChatEntryId, (planDocument) => ({
+        ...planDocument,
+        planSteps: planDocument.planSteps.map((planStep) =>
+          planStep.planStepId === planStepRunTag.planStepId ? { ...planStep, planStepProposalIds: [...planStep.planStepProposalIds, assistantProposalId] } : planStep,
+        ),
+      }))
+    }
+    appendRunChatEntry({ chatEntryId: createChatEntryId(), chatEntryKind: 'proposal', assistantProposalId })
+    return assistantProposalId
+  }
+
+  // A tool, in the chat (showAssistantToolOutcome), with what the model is told at once: a change waits
+  // on its card ("the user will review this"), or applies now while Bypass permission is on, and the
+  // model hears how it went. Gives back the card's proposal too, or null.
+  const recordAssistantToolOutcome = async (
+    assistantToolCall: PapelizChatToolCall,
+    toolOutcome: PapelizAssistantToolOutcome,
+    planStepRunTag: PapelizAssistantPlanStepRunTag | null,
+    appendRunChatEntry: (chatEntry: PapelizAssistantChatEntry) => void,
+    planStepRunFailedChangeToolLabels: string[],
+  ): Promise<{ toolResultText: string; assistantProposalId: string | null }> => {
+    const assistantProposalId = showAssistantToolOutcome(assistantToolCall, toolOutcome, planStepRunTag, appendRunChatEntry, planStepRunFailedChangeToolLabels)
+    if (assistantProposalId === null || usePapelizAssistantRunOptionsStore.getState().assistantChangePermission !== 'bypass-permission') {
+      return { toolResultText: toolOutcome.toolResultText, assistantProposalId }
+    }
+    const isProposalApplied = await applyAssistantProposalToVault(assistantProposalId)
+    const appliedProposal = getConversationState().assistantProposalsById[assistantProposalId]
+    // What the tool said (such as entries it skipped), with how the change went.
+    return {
+      toolResultText: JSON.stringify({
+        ...(JSON.parse(toolOutcome.toolResultText) as Record<string, unknown>),
+        note: 'Bypass permission is on, so it applied at once.',
+        applied: isProposalApplied,
+        ...(isProposalApplied ? {} : { problem: appliedProposal?.proposalProblem ?? 'Unknown Error' }),
+      }),
+      assistantProposalId,
+    }
+  }
+
+  // Each proposal in the chat so far, with its card as it stands, for a subscription's next turn.
+  const listSubscriptionProposalOutcomes = (): PapelizSubscriptionProposalOutcome[] => {
+    const { chatEntries, assistantProposalsById } = getConversationState()
+    return chatEntries.flatMap((chatEntry) => {
+      const assistantProposal = chatEntry.chatEntryKind === 'proposal' ? assistantProposalsById[chatEntry.assistantProposalId] : undefined
+      if (assistantProposal === undefined) return []
+      return [
+        {
+          proposalDescription: describeAssistantProposalForProvider(assistantProposal),
+          proposalStatus: assistantProposal.proposalStatus,
+          proposalProblem: assistantProposal.proposalProblem,
+        },
+      ]
+    })
   }
 
   let isNewAssistantChatWaitingForRun = false
@@ -1047,6 +1258,171 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     }
   }
 
+  // Adds a subscription turn's tokens to the conversation that made it (not to a new chat started since).
+  const addSubscriptionTurnTokenUsage = (papelizChatSessionId: string, subscriptionModelTallyName: string, subscriptionTurnTokenUsage: PapelizSubscriptionTurnTokenUsage) =>
+    setConversationState((conversationState) =>
+      conversationState.papelizChatSessionId !== papelizChatSessionId
+        ? conversationState
+        : {
+            chatSessionTokenUsage: addPapelizSubscriptionTurnToChatSessionTokenUsage(conversationState.chatSessionTokenUsage, subscriptionModelTallyName, subscriptionTurnTokenUsage),
+          },
+    )
+
+  // A subscription's answer: one turn of the person's own program, which takes its own steps and calls
+  // Papeliz's note tools as it goes (each drawn in the chat as an API key's are, a change as its card).
+  // The program waits on each card until the person accepts or rejects it, unless Bypass permission is
+  // on. Steering messages typed during the turn go in a turn of their own once it ends. Gives back the
+  // last reply's text, for a plan step.
+  const runSubscriptionAnswer = async ({
+    activeSubscriptionProvider,
+    desktopSubscriptions,
+    userMessageText,
+    sentAttachments,
+    providerChatMessages,
+    runAssistantMode,
+    planStepRunTag,
+    appendRunChatEntry,
+    planStepRunFailedChangeToolLabels,
+    buildInstructionsText,
+    runChatSessionId,
+    runProviderModelName,
+    runProviderDisplayName,
+    abortSignal,
+  }: {
+    activeSubscriptionProvider: PapelizActiveSubscriptionProvider
+    desktopSubscriptions: PapelizDesktopSubscriptions
+    userMessageText: string
+    sentAttachments: readonly PapelizAssistantAttachment[]
+    // The conversation for the provider, ending with this answer's message; the turn adds to it.
+    providerChatMessages: PapelizChatMessage[]
+    runAssistantMode: PapelizAssistantMode
+    planStepRunTag: PapelizAssistantPlanStepRunTag | null
+    appendRunChatEntry: (chatEntry: PapelizAssistantChatEntry) => void
+    planStepRunFailedChangeToolLabels: string[]
+    buildInstructionsText: () => string
+    runChatSessionId: string
+    runProviderModelName: string
+    runProviderDisplayName: string
+    abortSignal: AbortSignal
+  }): Promise<string> => {
+    const { subscriptionProgramId, subscriptionProgramSettings, chosenModelName } = activeSubscriptionProvider
+    const subscriptionModelTallyName = buildPapelizSubscriptionModelTallyName(subscriptionProgramId, runProviderModelName)
+    const subscriptionNoteTools = listAssistantSubscriptionNoteTools(runAssistantMode)
+    let { subscriptionTurnText, subscriptionTurnPictureDataUrls } = buildPapelizSubscriptionTurnMessage(userMessageText, sentAttachments)
+    // The messages before the turn's own: the last one is the message it answers.
+    let earlierProviderChatMessageCount = providerChatMessages.length - 1
+    let lastReplyText = ''
+    // The cards this answer's turns showed: an accepted one means the vault changed. Those already told
+    // to the conversation as decided are kept apart.
+    const shownAssistantProposalIds: string[] = []
+    const notedAssistantProposalIds = new Set<string>()
+    const wereVaultNotesChangedInAnswer = () =>
+      shownAssistantProposalIds.some((shownAssistantProposalId) => getConversationState().assistantProposalsById[shownAssistantProposalId]?.proposalStatus === 'accepted')
+    for (let subscriptionTurnRound = 0; subscriptionTurnRound < papelizAssistantSubscriptionMaximumTurnRounds; subscriptionTurnRound += 1) {
+      const assistantEntryId = createChatEntryId()
+      appendRunChatEntry({
+        chatEntryId: assistantEntryId,
+        chatEntryKind: 'assistant-message',
+        chatEntryText: '',
+        isChatEntryStreaming: true,
+        assistantMessageMode: runAssistantMode,
+        savedPlanVaultNoteRelativePath: null,
+        assistantReplyProviderModelName: runProviderModelName,
+        assistantReplyProviderDisplayName: runProviderDisplayName,
+      })
+      let noteToolCallCount = 0
+      // Each note tool the program calls runs through the note tools' bridge, then shows in the chat and
+      // is answered exactly as an API key's: a change is answered at once as waiting on its card, which
+      // alone decides whether it is made (or it applies now, with Bypass permission on).
+      const runSubscriptionNoteToolCall = async (calledNoteToolCall: PapelizChatToolCall): Promise<PapelizSubscriptionNoteToolAnswer> => {
+        noteToolCallCount += 1
+        if (noteToolCallCount > papelizAssistantSubscriptionMaximumNoteToolCalls) {
+          return { noteToolOutcomeText: JSON.stringify({ error: 'Too many steps in one answer. Reply with what you have.' }), noteToolCallSucceeded: false }
+        }
+        const noteToolCall: PapelizChatToolCall = { ...calledNoteToolCall, function: { ...calledNoteToolCall.function, name: readSubscriptionNoteToolName(calledNoteToolCall.function.name) } }
+        const toolOutcome = await runPapelizSubscriptionNoteToolCall(
+          { subscriptionTurnEventKind: 'note-tool-call', noteToolCallId: noteToolCall.id, noteToolName: noteToolCall.function.name, noteToolArgumentsJson: noteToolCall.function.arguments },
+          (vaultToolCall) => runAssistantVaultToolInMode(vaultToolCall, runAssistantMode, executePapelizAssistantVaultTool),
+        )
+        const { toolResultText, assistantProposalId } = await recordAssistantToolOutcome(noteToolCall, toolOutcome, planStepRunTag, appendRunChatEntry, planStepRunFailedChangeToolLabels)
+        if (assistantProposalId !== null) shownAssistantProposalIds.push(assistantProposalId)
+        return { noteToolOutcomeText: toolResultText, noteToolCallSucceeded: isPapelizSubscriptionNoteToolCallSucceeded(toolOutcome) }
+      }
+      let subscriptionTurnResult: Awaited<ReturnType<typeof runPapelizSubscriptionTurn>>
+      try {
+        subscriptionTurnResult = await runPapelizSubscriptionTurn({
+          desktopSubscriptions,
+          subscriptionTurnRequest: {
+            subscriptionProgramId,
+            subscriptionProgramSettings,
+            papelizChatSessionId: runChatSessionId,
+            subscriptionTurnText,
+            subscriptionTurnPictureDataUrls,
+            papelizAssistantInstructionsText: buildInstructionsText(),
+            // The chat so far, with each proposal's card as it stands: a program learns the person's
+            // decision only in the turn after the one that proposed.
+            earlierConversationText: formatPapelizSubscriptionEarlierConversationText(
+              providerChatMessages.slice(0, earlierProviderChatMessageCount),
+              listSubscriptionProposalOutcomes(),
+            ),
+            chosenModelName,
+            noteToolDefinitions: subscriptionNoteTools,
+          },
+          abortSignal,
+          onAnswerTextDelta: (answerTextDelta) =>
+            updateAssistantMessageEntry(assistantEntryId, (chatEntryText) => ({ chatEntryText: chatEntryText + answerTextDelta, isChatEntryStreaming: true })),
+          runSubscriptionNoteToolCall,
+        })
+      } catch (subscriptionTurnError) {
+        // The failed answer says whether anything was written into the vault before it failed.
+        if (subscriptionTurnError instanceof PapelizSubscriptionTurnFailure) {
+          throw new PapelizSubscriptionTurnFailure({ ...subscriptionTurnError.subscriptionTurnFailureDetails, wereVaultNotesChangedInTurn: wereVaultNotesChangedInAnswer() })
+        }
+        throw subscriptionTurnError
+      } finally {
+        updateAssistantMessageEntry(assistantEntryId, (chatEntryText) => ({ chatEntryText, isChatEntryStreaming: false }))
+      }
+      addSubscriptionTurnTokenUsage(runChatSessionId, subscriptionModelTallyName, subscriptionTurnResult.subscriptionTurnTokenUsage)
+      const subscriptionAnswerText = subscriptionTurnResult.subscriptionAnswerText
+      if (subscriptionAnswerText.trim().length === 0) {
+        setConversationState((latestState) => ({ chatEntries: latestState.chatEntries.filter((chatEntry) => chatEntry.chatEntryId !== assistantEntryId) }))
+      } else {
+        lastReplyText = subscriptionAnswerText
+        // A Plan reply that is a plan becomes the plan on its card; one that isn't stays an answer.
+        const repliedPlanDocument = runAssistantMode === 'plan' ? readPapelizAssistantPlanReply(subscriptionAnswerText) : null
+        if (repliedPlanDocument !== null) {
+          setConversationState((latestState) => ({
+            chatEntries: latestState.chatEntries.map((chatEntry) =>
+              chatEntry.chatEntryId === assistantEntryId && chatEntry.chatEntryKind === 'assistant-message' ? { ...chatEntry, assistantPlanDocument: repliedPlanDocument } : chatEntry,
+            ),
+          }))
+        }
+      }
+      providerChatMessages.push({ role: 'assistant', content: subscriptionAnswerText.length > 0 ? subscriptionAnswerText : null })
+      // Cards of this answer decided while it still runs, as "(I accepted …)" lines, as an API key's are
+      // once decided: this answer's end sets the conversation from its own copy. A card decided after
+      // the answer ends adds its own line.
+      for (const shownAssistantProposalId of shownAssistantProposalIds) {
+        const decidedProposal = getConversationState().assistantProposalsById[shownAssistantProposalId]
+        if (notedAssistantProposalIds.has(shownAssistantProposalId) || (decidedProposal?.proposalStatus !== 'accepted' && decidedProposal?.proposalStatus !== 'rejected')) continue
+        notedAssistantProposalIds.add(shownAssistantProposalId)
+        providerChatMessages.push({ role: 'user', content: `(I ${decidedProposal.proposalStatus} ${describeAssistantProposalForProvider(decidedProposal)}.)` })
+      }
+      setConversationState({ providerChatMessages: [...providerChatMessages] })
+      if (subscriptionTurnResult.wasSubscriptionTurnStopped) throw new DOMException('The answer was stopped.', 'AbortError')
+      // Steering messages typed during the turn are answered in a turn of their own; past the last
+      // round, they stay for the next message.
+      if (pendingSteeringMessageTexts.length === 0 || subscriptionTurnRound === papelizAssistantSubscriptionMaximumTurnRounds - 1) break
+      earlierProviderChatMessageCount = providerChatMessages.length
+      const steeringMessageTexts = pendingSteeringMessageTexts
+      pendingSteeringMessageTexts = []
+      for (const steeringMessageText of steeringMessageTexts) providerChatMessages.push({ role: 'user', content: steeringMessageText })
+      subscriptionTurnText = steeringMessageTexts.join('\n\n')
+      subscriptionTurnPictureDataUrls = []
+    }
+    return lastReplyText
+  }
+
   // One answer: the user's message, or a plan step Build sends, then the assistant's steps until it
   // replies. A plan step runs as Write whatever the switch says, doesn't ask questions, leaves the
   // box, the selection and the attachments alone, and is drawn under its step on the plan card.
@@ -1138,10 +1514,10 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
         )
     }
 
-    const activeProviderConnection = getActivePapelizAssistantProviderConnection()
-    if (activeProviderConnection.providerConnectionOutcome !== 'ready' || openVault === null) {
+    const assistantAnswerRouteResult = resolvePapelizAssistantAnswerRoute()
+    if (!('assistantAnswerRoute' in assistantAnswerRouteResult) || openVault === null) {
       const providerProblemText =
-        openVault === null ? 'Open a vault first.' : activeProviderConnection.providerConnectionOutcome === 'ready' ? '' : activeProviderConnection.providerSetupProblem
+        openVault === null ? 'Open a vault first.' : 'assistantAnswerRouteProblem' in assistantAnswerRouteResult ? assistantAnswerRouteResult.assistantAnswerRouteProblem : ''
       appendRunChatEntry({ chatEntryId: createChatEntryId(), chatEntryKind: 'notice', chatEntryText: providerProblemText, isChatEntryError: true })
       if (planStepRunTag !== null) {
         finishAssistantPlanStepRun(planStepRunTag, { planStepRunOutcome: 'failed', planStepRunProblem: providerProblemText })
@@ -1189,9 +1565,17 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     activeAssistantAbortController = assistantAbortController
     setConversationState({ providerChatMessages })
     const runChatSessionId = conversationState.papelizChatSessionId
-    // The model and provider stay as they were when the message was sent, for the whole answer.
-    const runProviderModelName = activeProviderConnection.providerConnection.providerModelName
-    const runProviderDisplayName = activeProviderConnection.providerDisplayName
+    // The model and provider stay as they were when the message was sent, for the whole answer. A
+    // subscription's answers are named after its program's model, or the program itself.
+    const { assistantAnswerRoute } = assistantAnswerRouteResult
+    const runProviderDisplayName =
+      assistantAnswerRoute.assistantAnswerRouteKind === 'api-key'
+        ? assistantAnswerRoute.providerDisplayName
+        : describePapelizSubscriptionProgramName(assistantAnswerRoute.activeSubscriptionProvider.subscriptionProgramId)
+    const runProviderModelName =
+      assistantAnswerRoute.assistantAnswerRouteKind === 'api-key'
+        ? assistantAnswerRoute.providerConnection.providerModelName
+        : (assistantAnswerRoute.activeSubscriptionProvider.chosenModelName ?? runProviderDisplayName)
     // The request being answered now, so one that is stopped still counts what it used.
     let inFlightChatMessages: PapelizChatMessage[] | null = null
     let inFlightStreamedAssistantText = ''
@@ -1200,8 +1584,39 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     const planStepRunFailedChangeToolLabels: string[] = []
     let planStepRunLastReplyText = ''
     let planStepRunOutcome: PapelizAssistantPlanStepRunOutcome | null = null
+    // An API key's answer is the loop below, a request for each step; a subscription's program takes
+    // its own steps inside one turn.
+    const runApiKeyProviderConnection = assistantAnswerRoute.assistantAnswerRouteKind === 'api-key' ? assistantAnswerRoute.providerConnection : null
     try {
-      for (let toolRound = 0; toolRound < papelizAssistantMaximumToolRounds; toolRound += 1) {
+      if (assistantAnswerRoute.assistantAnswerRouteKind === 'subscription') {
+        planStepRunLastReplyText = await runSubscriptionAnswer({
+          activeSubscriptionProvider: assistantAnswerRoute.activeSubscriptionProvider,
+          desktopSubscriptions: assistantAnswerRoute.desktopSubscriptions,
+          userMessageText: trimmedUserMessageText,
+          sentAttachments,
+          providerChatMessages,
+          runAssistantMode,
+          planStepRunTag,
+          appendRunChatEntry,
+          planStepRunFailedChangeToolLabels,
+          buildInstructionsText: () =>
+            buildAssistantSystemMessage(
+              runAssistantMode,
+              contextNotes,
+              contextNotesLeftOutRelativePaths,
+              selectionContext,
+              runProviderModelName,
+              runProviderDisplayName,
+              isPlanStepRun,
+              assistantAnswerRoute.activeSubscriptionProvider,
+            ),
+          runChatSessionId,
+          runProviderModelName,
+          runProviderDisplayName,
+          abortSignal: assistantAbortController.signal,
+        })
+      }
+      for (let toolRound = 0; runApiKeyProviderConnection !== null && toolRound < papelizAssistantMaximumToolRounds; toolRound += 1) {
         takePendingSteeringMessages()
         const assistantEntryId = createChatEntryId()
         appendRunChatEntry({
@@ -1227,7 +1642,7 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
         const { assistantReasoningEffort, providerModelNamesRefusingReasoningEffort } = usePapelizAssistantRunOptionsStore.getState()
         const isReasoningEffortSent = !providerModelNamesRefusingReasoningEffort.includes(runProviderModelName)
         const chatCompletionResult = await streamPapelizChatCompletion({
-          providerConnection: activeProviderConnection.providerConnection,
+          providerConnection: runApiKeyProviderConnection,
           chatMessages: sentChatMessages,
           chatTools: runChatTools,
           abortSignal: assistantAbortController.signal,
@@ -1297,59 +1712,8 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
             })
             continue
           }
-          const isChangeToolOutsideWrite = runAssistantMode !== 'write' && !papelizAssistantLookUpToolNames.includes(assistantToolCall.function.name)
-          const toolOutcome = isChangeToolOutsideWrite
-            ? {
-                toolResultText: JSON.stringify({ error: 'Changes are made in Write mode only. Tell the user to switch to Write.' }),
-                toolActivityKind: 'failed' as const,
-                toolActivityLabel: 'Changes need Write mode',
-                toolActivityVaultNoteRelativePaths: [],
-                proposalDraft: null,
-              }
-            : await executePapelizAssistantVaultTool(assistantToolCall)
-          appendRunChatEntry({
-            chatEntryId: createChatEntryId(),
-            chatEntryKind: 'tool-activity',
-            toolActivityKind: toolOutcome.toolActivityKind,
-            toolActivityLabel: toolOutcome.toolActivityLabel,
-            toolActivityVaultNoteRelativePaths: toolOutcome.toolActivityVaultNoteRelativePaths,
-          })
-          if (toolOutcome.toolActivityKind === 'failed' && !papelizAssistantLookUpToolNames.includes(assistantToolCall.function.name)) {
-            planStepRunFailedChangeToolLabels.push(toolOutcome.toolActivityLabel)
-          }
-          let toolResultText = toolOutcome.toolResultText
-          if (toolOutcome.proposalDraft !== null) {
-            const proposalDraft = toolOutcome.proposalDraft
-            const assistantProposalId = `papeliz-proposal-${createChatEntryId()}`
-            setConversationState((latestState) => ({
-              assistantProposalsById: {
-                ...latestState.assistantProposalsById,
-                [assistantProposalId]: { ...proposalDraft, assistantProposalId, proposalStatus: 'pending', proposalProblem: null },
-              },
-            }))
-            // The step's proposals: it is answered once each is decided.
-            if (planStepRunTag !== null) {
-              updateAssistantPlanDocument(planStepRunTag.planChatEntryId, (planDocument) => ({
-                ...planDocument,
-                planSteps: planDocument.planSteps.map((planStep) =>
-                  planStep.planStepId === planStepRunTag.planStepId ? { ...planStep, planStepProposalIds: [...planStep.planStepProposalIds, assistantProposalId] } : planStep,
-                ),
-              }))
-            }
-            appendRunChatEntry({ chatEntryId: createChatEntryId(), chatEntryKind: 'proposal', assistantProposalId })
-            // Bypass permission: the change applies now, and the assistant hears how it went.
-            if (usePapelizAssistantRunOptionsStore.getState().assistantChangePermission === 'bypass-permission') {
-              const isProposalApplied = await applyAssistantProposalToVault(assistantProposalId)
-              const appliedProposal = getConversationState().assistantProposalsById[assistantProposalId]
-              // What the tool said (such as entries it skipped), with how the change went.
-              toolResultText = JSON.stringify({
-                ...(JSON.parse(toolOutcome.toolResultText) as Record<string, unknown>),
-                note: 'Bypass permission is on, so it applied at once.',
-                applied: isProposalApplied,
-                ...(isProposalApplied ? {} : { problem: appliedProposal?.proposalProblem ?? 'Unknown Error' }),
-              })
-            }
-          }
+          const toolOutcome = await runAssistantVaultToolInMode(assistantToolCall, runAssistantMode, executePapelizAssistantVaultTool)
+          const { toolResultText } = await recordAssistantToolOutcome(assistantToolCall, toolOutcome, planStepRunTag, appendRunChatEntry, planStepRunFailedChangeToolLabels)
           providerChatMessages.push({ role: 'tool', tool_call_id: assistantToolCall.id, content: toolResultText })
         }
         setConversationState({ providerChatMessages: [...providerChatMessages] })
@@ -1378,15 +1742,32 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
           }),
         )
       }
+      // A subscription's failed answer names its program and the check that failed.
+      const subscriptionTurnFailure = assistantRunError instanceof PapelizSubscriptionTurnFailure ? assistantRunError.subscriptionTurnFailureDetails : null
+      const subscriptionTurnFailureWords =
+        subscriptionTurnFailure === null
+          ? null
+          : describePapelizSubscriptionTurnFailure(
+              subscriptionTurnFailure,
+              usePapelizAssistantSubscriptionPlanWindowsStore.getState().subscriptionPlanWindowsByProgramId[subscriptionTurnFailure.subscriptionProgramId],
+            )
       // The notice is shown and saved in the chat file, so it is cleaned of the key first.
       const runProblemText = wasStopped
         ? 'Stopped.'
-        : redactPapelizAssistantProviderErrorText(
-            assistantRunError instanceof Error ? assistantRunError.message : 'The assistant could not answer.',
-            activeProviderConnection.providerConnection.providerApiKey,
-          )
+        : subscriptionTurnFailureWords !== null
+          ? [`${subscriptionTurnFailureWords.turnFailureTitle}.`, ...subscriptionTurnFailureWords.turnFailureSentences].join(' ')
+          : redactPapelizAssistantProviderErrorText(
+              assistantRunError instanceof Error ? assistantRunError.message : 'The assistant could not answer.',
+              runApiKeyProviderConnection?.providerApiKey ?? '',
+            )
       const runProblemChatEntryId = createChatEntryId()
-      appendRunChatEntry({ chatEntryId: runProblemChatEntryId, chatEntryKind: 'notice', chatEntryText: runProblemText, isChatEntryError: !wasStopped })
+      appendRunChatEntry({
+        chatEntryId: runProblemChatEntryId,
+        chatEntryKind: 'notice',
+        chatEntryText: runProblemText,
+        isChatEntryError: !wasStopped,
+        ...(subscriptionTurnFailure === null ? {} : { subscriptionTurnFailure }),
+      })
       if (!wasStopped && planStepRunTag === null) setConversationState({ retryableAssistantErrorChatEntryId: runProblemChatEntryId })
       planStepRunOutcome = wasStopped ? { planStepRunOutcome: 'stopped' } : { planStepRunOutcome: 'failed', planStepRunProblem: runProblemText }
     } finally {

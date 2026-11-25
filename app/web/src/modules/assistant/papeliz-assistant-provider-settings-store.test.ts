@@ -7,8 +7,10 @@ import {
 import { papelizActiveAssistantProviderModelNameSettingName, papelizActiveAssistantProviderSettingName } from '../settings/papeliz-user-settings'
 import {
   getActivePapelizAssistantProviderConnection,
+  listPapelizSavedAssistantProviderIds,
   resolvePapelizActiveAssistantProviderModel,
   selectActivePapelizAssistantProviderContextWindowTokenCount,
+  selectActivePapelizSubscriptionProvider,
   usePapelizAssistantProviderSettingsStore,
   type PapelizAssistantProviderSettingsRecord,
 } from './papeliz-assistant-provider-settings-store'
@@ -65,6 +67,7 @@ beforeEach(() => {
     activeAssistantProviderModelName: '',
     providerSettingsByProviderId: {},
     providerSettingsLoadState: 'not-loaded',
+    subscriptionFirstUseNoticeSeenAtByProgramId: {},
   })
 })
 
@@ -84,6 +87,7 @@ describe('AI Provider settings with several providers', () => {
     expect(usePapelizAssistantProviderSettingsStore.getState().providerSettingsByProviderId).toEqual({
       openrouter: {
         papelizAssistantProviderId: 'openrouter',
+        papelizAssistantProviderKind: 'api-key',
         providerBaseUrl: 'https://openrouter.ai/api/v1',
         providerApiKey: 'test-openrouter-key',
         enabledProviderModelNames: ['vendor/model-one'],
@@ -101,6 +105,7 @@ describe('AI Provider settings with several providers', () => {
     expect(await readAllPapelizBrowserDatabaseRecords(papelizAssistantProviderKeysStoreName)).toEqual([
       {
         papelizAssistantProviderId: 'openrouter',
+        papelizAssistantProviderKind: 'api-key',
         providerBaseUrl: 'https://openrouter.ai/api/v1',
         providerApiKey: 'test-openrouter-key',
         enabledProviderModelNames: ['vendor/model-one'],
@@ -199,6 +204,7 @@ describe('AI Provider settings with several providers', () => {
 
     expect(usePapelizAssistantProviderSettingsStore.getState().providerSettingsByProviderId['claude']).toEqual({
       papelizAssistantProviderId: 'claude',
+      papelizAssistantProviderKind: 'api-key',
       providerBaseUrl: 'https://api.anthropic.com/v1',
       providerApiKey: 'test-claude-key',
       enabledProviderModelNames: ['claude-sonnet-5-5'],
@@ -217,5 +223,25 @@ describe('AI Provider settings with several providers', () => {
       },
       providerDisplayName: 'Claude',
     })
+  })
+
+  it('never offers a subscription row in the web app, even one stored, and keeps answering with the API key model', async () => {
+    storeTestBrowserDatabaseRecord(papelizAssistantProviderKeysStoreName, 'codex-subscription', {
+      papelizAssistantProviderId: 'codex-subscription',
+      papelizAssistantProviderKind: 'subscription',
+      providerBaseUrl: '',
+      providerApiKey: '',
+      enabledProviderModelNames: ['Codex'],
+      subscriptionProgramId: 'codex',
+    })
+    storeTestBrowserDatabaseRecord(papelizAssistantProviderKeysStoreName, 'meta-model-api', metaProviderSettings)
+    storeTestUserSetting(papelizActiveAssistantProviderSettingName, 'codex-subscription')
+    storeTestUserSetting(papelizActiveAssistantProviderModelNameSettingName, 'Codex')
+    await usePapelizAssistantProviderSettingsStore.getState().loadAssistantProviderSettings()
+
+    const settingsState = usePapelizAssistantProviderSettingsStore.getState()
+    expect(listPapelizSavedAssistantProviderIds(settingsState.providerSettingsByProviderId)).toEqual(['meta-model-api'])
+    expect(resolvePapelizActiveAssistantProviderModel(settingsState)).toEqual({ papelizAssistantProviderId: 'meta-model-api', providerModelName: 'muse-spark-1.3' })
+    expect(selectActivePapelizSubscriptionProvider(settingsState)).toBeNull()
   })
 })

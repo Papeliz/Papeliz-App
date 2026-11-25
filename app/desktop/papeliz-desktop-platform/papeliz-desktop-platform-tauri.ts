@@ -4,7 +4,7 @@
 // this file (PAPELIZ_WEBAPP_DESKTOP_PLATFORM_ENTRY), so its @tauri-apps imports resolve from
 // app/desktop and the web build never carries them.
 import { getVersion } from '@tauri-apps/api/app'
-import { invoke } from '@tauri-apps/api/core'
+import { Channel, invoke } from '@tauri-apps/api/core'
 import { sep } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { copyFile, exists, mkdir, readDir, readFile, readTextFile, remove, rename, stat, writeFile, writeTextFile } from '@tauri-apps/plugin-fs'
@@ -24,6 +24,11 @@ import type {
   PapelizDesktopWindow,
 } from '../../web/src/modules/desktop/papeliz-desktop-platform-contract'
 import { papelizDesktopSavingFileSuffix } from '../../web/src/modules/desktop/papeliz-desktop-platform-contract'
+import type {
+  PapelizDesktopSubscriptions,
+  PapelizSubscriptionProgramStatus,
+  PapelizSubscriptionTurnEvent,
+} from '../../web/src/modules/desktop/papeliz-desktop-subscriptions-contract'
 
 type PapelizDesktopAppDistribution = PapelizDesktopPlatform['desktopAppDistribution']
 
@@ -43,6 +48,11 @@ const papelizDesktopRustCommandNames = {
   claimWindowVault: 'claim_papeliz_desktop_window_vault',
   releaseWindowVault: 'release_papeliz_desktop_window_vault',
   bringForwardWindowWithVault: 'bring_forward_papeliz_desktop_window_with_vault',
+  readSubscriptionProgramStatus: 'read_papeliz_desktop_subscription_program_status',
+  chooseSubscriptionProgramFilePath: 'choose_papeliz_desktop_subscription_program_file_path',
+  startSubscriptionTurn: 'start_papeliz_desktop_subscription_turn',
+  cancelSubscriptionTurn: 'cancel_papeliz_desktop_subscription_turn',
+  answerSubscriptionNoteToolCall: 'answer_papeliz_desktop_subscription_note_tool_call',
 } as const
 const papelizDesktopMaximizeButtonPointerStateEventName = 'papeliz-desktop-maximize-button-pointer-state'
 
@@ -243,6 +253,66 @@ function createPapelizTauriDesktopWindow(): PapelizDesktopWindow {
   }
 }
 
+// Subscriptions run on the native side (app/desktop/src/papeliz_desktop_subscription_runner.rs): the page
+// names a known program and the turn's words, never a command line. A turn's events stream back over a
+// Tauri channel; the page gives each turn its own ID, so a stop can follow a start that is still on its way.
+function isPapelizSubscriptionTurnEndEvent(subscriptionTurnEvent: PapelizSubscriptionTurnEvent): boolean {
+  return subscriptionTurnEvent.subscriptionTurnEventKind === 'turn-finished' || subscriptionTurnEvent.subscriptionTurnEventKind === 'turn-failed'
+}
+
+function createPapelizTauriDesktopSubscriptions(): PapelizDesktopSubscriptions {
+  return {
+    readSubscriptionProgramStatus: (subscriptionProgramId, subscriptionProgramSettings) =>
+      invoke<PapelizSubscriptionProgramStatus>(papelizDesktopRustCommandNames.readSubscriptionProgramStatus, {
+        subscriptionProgramId,
+        subscriptionProgramSettings,
+      }),
+    // The system's own file dialog opens from Rust, which remembers the file for this program.
+    chooseSubscriptionProgramFilePath: (subscriptionProgramId) =>
+      invoke<string | null>(papelizDesktopRustCommandNames.chooseSubscriptionProgramFilePath, { subscriptionProgramId }),
+    startSubscriptionTurn(subscriptionTurnRequest, onSubscriptionTurnEvent) {
+      const subscriptionTurnRunId = crypto.randomUUID()
+      let hasSubscriptionTurnEnded = false
+      // Exactly one last event reaches the page, whichever side gives it.
+      const deliverSubscriptionTurnEvent = (subscriptionTurnEvent: PapelizSubscriptionTurnEvent) => {
+        if (hasSubscriptionTurnEnded) return
+        if (isPapelizSubscriptionTurnEndEvent(subscriptionTurnEvent)) hasSubscriptionTurnEnded = true
+        onSubscriptionTurnEvent(subscriptionTurnEvent)
+      }
+      const subscriptionTurnEventChannel = new Channel<PapelizSubscriptionTurnEvent>()
+      subscriptionTurnEventChannel.onmessage = deliverSubscriptionTurnEvent
+      const { noteToolDefinitions, ...subscriptionTurnRequestFields } = subscriptionTurnRequest
+      const subscriptionTurnStart = invoke<void>(papelizDesktopRustCommandNames.startSubscriptionTurn, {
+        subscriptionTurnRunId,
+        // The native side takes the note tools as JSON text.
+        subscriptionTurnRequest: { ...subscriptionTurnRequestFields, noteToolDefinitionsJson: JSON.stringify(noteToolDefinitions) },
+        onSubscriptionTurnEvent: subscriptionTurnEventChannel,
+      }).then(
+        () => true,
+        (subscriptionTurnStartError: unknown) => {
+          deliverSubscriptionTurnEvent({
+            subscriptionTurnEventKind: 'turn-failed',
+            subscriptionCheckName: 'start',
+            turnFailureDetail: subscriptionTurnStartError instanceof Error ? subscriptionTurnStartError.message : String(subscriptionTurnStartError),
+          })
+          return false
+        },
+      )
+      return {
+        cancelSubscriptionTurn() {
+          if (hasSubscriptionTurnEnded) return
+          void subscriptionTurnStart.then((hasSubscriptionTurnStarted) => {
+            if (!hasSubscriptionTurnStarted || hasSubscriptionTurnEnded) return
+            return invoke<void>(papelizDesktopRustCommandNames.cancelSubscriptionTurn, { subscriptionTurnRunId }).catch(() => {})
+          })
+        },
+      }
+    },
+    answerSubscriptionNoteToolCall: (noteToolCallId, noteToolOutcomeText, noteToolCallSucceeded) =>
+      invoke<void>(papelizDesktopRustCommandNames.answerSubscriptionNoteToolCall, { noteToolCallId, noteToolOutcomeText, noteToolCallSucceeded }),
+  }
+}
+
 // The version as people read it: a pre-release's `1.0.0-preview.1` reads "1.0.0 Preview 1". A version with
 // no pre-release part reads as it is. The web app only shows them; the updater compares the semver itself.
 function describePapelizDesktopAppVersionForPeople(desktopAppSemverVersion: string): string {
@@ -321,6 +391,7 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
     },
     forgetRememberedDesktopVaultEncryptionKey: (papelizVaultId) =>
       invoke<void>(papelizDesktopRustCommandNames.forgetRememberedVaultEncryptionKey, { papelizVaultId }),
+    desktopSubscriptions: createPapelizTauriDesktopSubscriptions(),
   }
   return { papelizDesktopPlatformAvailability: 'in-the-desktop-app', papelizDesktopPlatform }
 }
