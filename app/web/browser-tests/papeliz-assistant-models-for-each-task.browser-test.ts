@@ -7,8 +7,8 @@ import { expect, test, type Locator, type Page, type Route } from '@playwright/t
 // - A provider that can neither transcribe nor draw: those rows are Add Provider, with who can.
 // - Transcribe on Automatic (the green A), then on a chosen model, then back: the row and the mic's
 //   hover follow.
-// - The chip's "Models for Transcribe and Draw" opens the page at the section, and the page never
-//   scrolls.
+// - The chip's "Models for Transcribe and Draw" opens the page at the section, and the Settings panel
+//   keeps its list's height, the page scrolling inside it.
 
 const testProviderApiKey = 'papeliz-test-key-not-a-real-key'
 const testProviderCorsHeaders = {
@@ -90,11 +90,16 @@ function readModelsForEachTaskSection(settingsPanel: Locator): Locator {
   return settingsPanel.getByRole('region', { name: 'Models for Transcribe and Draw' })
 }
 
-// The Settings panel's page column: it holds the whole AI Provider page without scrolling.
-async function isSettingsPageScrolling(settingsPanel: Locator): Promise<boolean> {
-  return settingsPanel
-    .getByRole('heading', { name: 'Saved Providers' })
-    .evaluate((savedProvidersHeading) => (savedProvidersHeading.parentElement === null ? true : savedProvidersHeading.parentElement.scrollHeight > savedProvidersHeading.parentElement.clientHeight))
+// The Settings panel keeps its list's height whatever the AI Provider page holds (314 px in the web app), the page
+// scrolling inside it, and its list never scrolls.
+async function readSettingsPanelLayout(settingsPanel: Locator): Promise<{ settingsPanelHeight: number; isSettingsListScrolling: boolean }> {
+  return settingsPanel.evaluate((settingsPanelElement) => {
+    const settingsListColumn = settingsPanelElement.querySelector('nav[aria-label="Settings"]')!.parentElement!
+    return {
+      settingsPanelHeight: (settingsPanelElement as HTMLElement).offsetHeight,
+      isSettingsListScrolling: settingsListColumn.scrollHeight > settingsListColumn.clientHeight,
+    }
+  })
 }
 
 async function readMicTitle(page: Page): Promise<string> {
@@ -133,7 +138,7 @@ test('a provider that can neither transcribe nor draw: those rows are Add Provid
   expect(refusedOutsideRequestUrls).toEqual([])
 })
 
-test('Transcribe’s row moves the mic’s model and back to Automatic, and the page never scrolls', async ({ page }) => {
+test('Transcribe’s row moves the mic’s model and back to Automatic, and the Settings panel keeps its list’s height', async ({ page }) => {
   const refusedOutsideRequestUrls = await playTestProviders(page)
   const settingsPanel = await openSampleVaultAtAiProvider(page)
   await addTestProvider(page, testMetaProvider)
@@ -150,7 +155,7 @@ test('Transcribe’s row moves the mic’s model and back to Automatic, and the 
   // The A's tooltip on hover.
   await transcribeRow.getByRole('img', { name: 'Automatic' }).hover()
   await expect(page.getByText('Uses the first of your providers that transcribes, the Meta Model API first.', { exact: true }).last()).toBeVisible()
-  expect(await isSettingsPageScrolling(settingsPanel)).toBe(false)
+  expect(await readSettingsPanelLayout(settingsPanel)).toEqual({ settingsPanelHeight: 314, isSettingsListScrolling: false })
   await page.keyboard.press('Escape')
   await expect(settingsPanel).toBeHidden()
   expect(await readMicTitle(page)).toContain('Transcribes with muse-voice-transcribe-1.0, on Meta Model API.')
@@ -163,7 +168,7 @@ test('Transcribe’s row moves the mic’s model and back to Automatic, and the 
 
   // A second provider, then Transcribe on its model: no longer Automatic, and the mic follows.
   await addTestProvider(page, testOpenAiProvider)
-  expect(await isSettingsPageScrolling(settingsPanel)).toBe(false)
+  expect(await readSettingsPanelLayout(settingsPanel)).toEqual({ settingsPanelHeight: 314, isSettingsListScrolling: false })
   await transcribeRow.click()
   const transcribeModelMenu = page.getByRole('menu', { name: 'Transcribe Model' })
   await expect(transcribeModelMenu.getByRole('menuitemradio', { name: /^Automatic/ })).toHaveAttribute('aria-checked', 'true')

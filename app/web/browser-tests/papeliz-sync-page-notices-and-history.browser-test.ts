@@ -13,9 +13,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 // - the open vault's row is tinted green with "Active Vault" over its name, and an outlined round mark says each row's
 //   state, with a tooltip: the open vault, a vault locked here, or one only in Sync;
 // - the Encryption row says only which encryption the vault uses;
-// - on a computer the settings panel is 520 px tall on every page, above the status bar, with its list and Accessibility
-//   whole and a long page scrolling inside; in a window too short for that it stops 8 px above the status bar; on a phone
-//   it reaches down to the status bar;
+// - the settings panel is its list's height on every page (314 px in a web vault), above the status bar, with its list
+//   whole and a longer page (Sync, Accessibility) scrolling inside; in a window too short for the list it stops 8 px
+//   above the status bar and only there the list scrolls; on a phone it is the same height, not the window's;
 // - Free Up Space opened from a vault's Version History goes back there and says what it freed;
 // - Sync Now shows only where a press can sync: not while paused on this device;
 // - storage full is red, with a title and a thin line under it, See Plans over Free Up Space, and no status line above
@@ -219,39 +219,39 @@ test('each synced vault’s row has one Manage button, whose menu names its acti
   await expect(page.getByRole('dialog', { name: 'Remove Vault from Sync?' })).toBeVisible()
 })
 
-// The settings panel's height, how far it stops above the status bar, and whether its list (side by side) or its page
-// scrolls.
+// The settings panel's height, how far it stops above the status bar, and whether its list or its page scrolls.
 function readSettingsPanelReading(page: Page) {
   return page.getByRole('dialog', { name: 'Settings' }).evaluate((settingsPanelElement) => {
     const settingsPanelRect = settingsPanelElement.getBoundingClientRect()
     const statusBarTop = [...document.querySelectorAll('footer')].at(-1)!.getBoundingClientRect().top
-    const [settingsListColumn, settingsPageColumn] = [...settingsPanelElement.children] as HTMLElement[]
+    const settingsListColumn = settingsPanelElement.querySelector('nav[aria-label="Settings"]')!.parentElement!
+    const settingsPageScroller = settingsPanelElement.querySelector('[data-papeliz-settings-gear-page-scroller]')
     return {
       settingsPanelHeight: Math.round(settingsPanelRect.height),
       gapAboveStatusBar: Math.round(statusBarTop - settingsPanelRect.bottom),
       isSettingsListScrolling: settingsListColumn.scrollHeight > settingsListColumn.clientHeight,
-      isSettingsPageScrolling: settingsPageColumn !== undefined && settingsPageColumn.scrollHeight > settingsPageColumn.clientHeight,
+      isSettingsPageScrolling: settingsPageScroller !== null && settingsPageScroller.scrollHeight > settingsPageScroller.clientHeight,
     }
   })
 }
 
-test('on a computer the settings panel is 520 px tall on Sync and Accessibility, above the status bar, and only Sync scrolls; Accessibility fits whole', async ({ page }) => {
+test('on a computer the settings panel is its list’s 314 px on Sync and Accessibility, above the status bar, and only their page scrolls', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await openSyncPageWithBrowserVault(page, 'on')
-  await expect.poll(() => readSettingsPanelReading(page)).toMatchObject({ settingsPanelHeight: 520, isSettingsListScrolling: false, isSettingsPageScrolling: true })
+  await expect.poll(() => readSettingsPanelReading(page)).toMatchObject({ settingsPanelHeight: 314, isSettingsListScrolling: false, isSettingsPageScrolling: true })
   expect((await readSettingsPanelReading(page)).gapAboveStatusBar).toBeGreaterThan(8)
   await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Accessibility', exact: true }).click()
-  await expect.poll(() => readSettingsPanelReading(page)).toMatchObject({ settingsPanelHeight: 520, isSettingsListScrolling: false, isSettingsPageScrolling: false })
+  await expect.poll(() => readSettingsPanelReading(page)).toMatchObject({ settingsPanelHeight: 314, isSettingsListScrolling: false, isSettingsPageScrolling: true })
 })
 
-test('in a window too short for 520 px, the settings panel stops 8 px above the status bar', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 560 })
+test('in a window too short for the list, the settings panel stops 8 px above the status bar, and only there its list scrolls', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 360 })
   await openSyncPageWithBrowserVault(page, 'on')
-  await expect.poll(() => readSettingsPanelReading(page)).toMatchObject({ gapAboveStatusBar: 8 })
-  expect((await readSettingsPanelReading(page)).settingsPanelHeight).toBeLessThan(520)
+  await expect.poll(() => readSettingsPanelReading(page)).toMatchObject({ gapAboveStatusBar: 8, isSettingsListScrolling: true })
+  expect((await readSettingsPanelReading(page)).settingsPanelHeight).toBeLessThan(314)
 })
 
-test('on a phone the settings panel reaches down to the status bar', async ({ page }) => {
+test('on a phone the settings panel is its list’s height, not the window’s', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await openWorkspaceWithBrowserVault(page, 'on')
   // The file explorer opens over the workspace on a phone; shut, it leaves the status bar free.
@@ -261,8 +261,9 @@ test('on a phone the settings panel reaches down to the status bar', async ({ pa
   })
   await page.locator('footer').getByRole('button', { name: /Open Sync settings$/ }).click()
   await expect(page.getByRole('dialog', { name: 'Settings' }).getByText('Synced Vaults', { exact: true })).toBeVisible()
-  await expect.poll(() => readSettingsPanelReading(page)).toMatchObject({ gapAboveStatusBar: 8 })
-  expect((await readSettingsPanelReading(page)).settingsPanelHeight).toBeGreaterThan(520)
+  // Sync opens over the list, at the list's height, and scrolls inside it; the panel stops well above the status bar.
+  await expect.poll(() => readSettingsPanelReading(page)).toMatchObject({ settingsPanelHeight: 314, isSettingsListScrolling: false, isSettingsPageScrolling: true })
+  expect((await readSettingsPanelReading(page)).gapAboveStatusBar).toBeGreaterThan(8)
 })
 
 test('the conflict flow’s list has Not Now outlined at the left edge and Keep Newest for All at the right', async ({ page }) => {

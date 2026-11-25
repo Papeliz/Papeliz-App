@@ -75,6 +75,7 @@ export default defineConfig({
         '**/papeliz-assistant-imagine-and-transcribe.browser-test.ts',
         '**/papeliz-assistant-subscription-settings.browser-test.ts',
         '**/papeliz-assistant-subscription-turn.browser-test.ts',
+        '**/papeliz-settings-gear-panel-height.browser-test.ts',
       ],
       grep: [/topbar-widths/, /@papeliz-desktop-app/],
       use: { ...devices['Desktop Edge'], channel: 'msedge', baseURL: 'http://127.0.0.1:14253/' },
