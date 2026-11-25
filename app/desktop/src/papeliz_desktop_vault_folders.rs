@@ -61,7 +61,10 @@ fn write_remembered_vault_folder_paths<R: Runtime>(
     }
     let vault_folders_json =
         serde_json::to_string_pretty(remembered_vault_folder_paths).map_err(|error| error.to_string())?;
-    std::fs::write(vault_folders_file_path, vault_folders_json).map_err(|error| error.to_string())
+    // Flushed to the disk before it replaces the old list, so a power cut can't empty it and lose every
+    // remembered vault.
+    crate::papeliz_desktop_power_safe_saves::write_papeliz_desktop_file_whole_flushed(&vault_folders_file_path, vault_folders_json.as_bytes())
+        .map_err(|error| error.to_string())
 }
 
 fn allow_vault_folder_for_file_calls<R: Runtime>(app_handle: &AppHandle<R>, vault_folder_path: &Path) -> Result<(), String> {

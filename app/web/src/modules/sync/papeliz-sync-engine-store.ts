@@ -1,5 +1,8 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
+import { writePapelizSyncEngineProblemToDeviceLog, writePapelizSyncHeldFileEventToDeviceLog } from '../device-log/papeliz-device-log-sync-lines'
+import { readPapelizOwnNoteSave } from '../device-log/papeliz-own-note-saves'
+import { readPapelizPreviousRunStopOnce } from '../device-log/papeliz-previous-run-stop'
 import type { PapelizSyncEngine, PapelizSyncEngineSnapshot } from './papeliz-sync-engine-contract'
 import { mergePapelizSyncNoteText } from './papeliz-sync-note-merge'
 import { readPapelizSyncSignInPageOrigin } from './papeliz-sync-sign-in-page-origin'
@@ -103,7 +106,15 @@ export const usePapelizSyncEngineStore = create<PapelizSyncEngineStoreState>()((
           papelizSyncSignInPageOrigin: readPapelizSyncSignInPageOrigin(),
           syncDevicePlatform: 'web',
           mergeSyncNoteText: mergePapelizSyncNoteText,
+          // An emptied file found after an unclean stop is held, not uploaded; and the engine's problems
+          // go to the device log as well as the console (papeliz-device-log-sync-lines.ts).
+          readPapelizPreviousRunStop: readPapelizPreviousRunStopOnce,
+          reportSyncEngineProblem: writePapelizSyncEngineProblemToDeviceLog,
+          // Papeliz's own note saves, kept whether or not Sync was loaded: an empty note counts as cleared in
+          // Papeliz only when Papeliz's last save of it was empty.
+          readPapelizOwnFileSave: readPapelizOwnNoteSave,
         })
+        papelizSyncEngine.subscribeToSyncHeldFileEvents?.(writePapelizSyncHeldFileEventToDeviceLog)
         const rememberSignInOnThisDevice = () => {
           if (papelizSyncEngine.getSyncEngineSnapshot().syncSignIn.syncSignInKind === 'signed-in') rememberPapelizSyncUsedOnThisDevice(true)
         }

@@ -7,7 +7,7 @@ import { getVersion } from '@tauri-apps/api/app'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { sep } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { copyFile, exists, mkdir, readDir, readFile, readTextFile, remove, rename, stat, writeFile, writeTextFile } from '@tauri-apps/plugin-fs'
+import { exists, mkdir, readDir, readFile, readTextFile, remove, rename, stat } from '@tauri-apps/plugin-fs'
 import { fetch as fetchFromTauriNativeSide } from '@tauri-apps/plugin-http'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { check } from '@tauri-apps/plugin-updater'
@@ -21,9 +21,9 @@ import type {
   PapelizDesktopMaximizeButtonPointerState,
   PapelizDesktopPlatform,
   PapelizDesktopPlatformLoadResult,
+  PapelizDesktopPreviousRunStop,
   PapelizDesktopWindow,
 } from '../../web/src/modules/desktop/papeliz-desktop-platform-contract'
-import { papelizDesktopSavingFileSuffix } from '../../web/src/modules/desktop/papeliz-desktop-platform-contract'
 import type {
   PapelizDesktopSubscriptions,
   PapelizSubscriptionProgramStatus,
@@ -35,6 +35,10 @@ type PapelizDesktopAppDistribution = PapelizDesktopPlatform['desktopAppDistribut
 // The Rust side's names (app/desktop/src). Its commands take their arguments in camelCase here.
 const papelizDesktopRustCommandNames = {
   getAppDistribution: 'get_papeliz_desktop_app_distribution',
+  saveFileWholeFlushed: 'save_papeliz_desktop_file_whole_flushed',
+  copyFileFlushed: 'copy_papeliz_desktop_file_flushed_command',
+  readPreviousRunStop: 'read_papeliz_desktop_previous_run_stop',
+  appendDeviceLogLine: 'append_papeliz_desktop_device_log_line',
   pickVaultFolder: 'pick_papeliz_desktop_vault_folder',
   rememberVaultFolder: 'remember_papeliz_desktop_vault_folder',
   forgetVaultFolder: 'forget_papeliz_desktop_vault_folder',
@@ -118,24 +122,29 @@ async function failWhenDesktopEntryIsTaken(toDesktopEntryPath: string): Promise<
   }
 }
 
-// A save writes the whole new file beside the old one, then moves it over the old one (on Windows the
-// move replaces it in one step), so a save that fails leaves the old note as it was. The vault
-// adapter never lists a file with this suffix (papelizDesktopSavingFileSuffix in the contract).
-async function replaceDesktopFileWhole(desktopFilePath: string, writeSavingDesktopFile: (savingDesktopFilePath: string) => Promise<void>): Promise<void> {
-  const savingDesktopFilePath = `${desktopFilePath}${papelizDesktopSavingFileSuffix}`
-  try {
-    await writeSavingDesktopFile(savingDesktopFilePath)
-    await rename(savingDesktopFilePath, desktopFilePath)
-  } catch (saveError) {
-    await remove(savingDesktopFilePath).catch(() => {})
-    throw saveError
-  }
+// The header that names the file of a whole-file save; the bytes go as the request's raw body.
+const papelizDesktopSaveFilePathHeaderName = 'papeliz-desktop-file-path'
+
+// A save writes the whole new file beside the old one, in a saving file of its own, flushes it to the disk,
+// then moves it over the old one with the move written through
+// (app/desktop/src/papeliz_desktop_power_safe_saves.rs). A save that fails leaves the old note as it was,
+// and the native side clears its saving file; a power cut just after a save leaves the new one whole. The
+// vault adapter never lists a saving file (papelizDesktopSavingFileSuffix in the contract).
+async function replaceDesktopFileWhole(desktopFilePath: string, desktopFileBytes: Uint8Array): Promise<void> {
+  await invoke<void>(papelizDesktopRustCommandNames.saveFileWholeFlushed, desktopFileBytes, {
+    headers: { [papelizDesktopSaveFilePathHeaderName]: encodeURIComponent(desktopFilePath) },
+  })
+}
+
+// A file copied to a free name the same way: whole and flushed, through a saving file of its own.
+async function copyDesktopFileFlushed(fromDesktopFilePath: string, toDesktopFilePath: string): Promise<void> {
+  await invoke<void>(papelizDesktopRustCommandNames.copyFileFlushed, { fromDesktopFilePath, toDesktopFilePath })
 }
 
 async function copyDesktopEntryWithin(fromDesktopEntryPath: string, toDesktopEntryPath: string): Promise<void> {
   const fromDesktopEntryInfo = await stat(fromDesktopEntryPath)
   if (!fromDesktopEntryInfo.isDirectory) {
-    await copyFile(fromDesktopEntryPath, toDesktopEntryPath)
+    await copyDesktopFileFlushed(fromDesktopEntryPath, toDesktopEntryPath)
     return
   }
   await mkdir(toDesktopEntryPath)
@@ -169,11 +178,12 @@ const papelizTauriDesktopFileSystem: PapelizDesktopFileSystem = {
   }),
   readDesktopFileText: withPapelizDesktopFileSystemFailures((desktopFilePath: string) => readTextFile(desktopFilePath)),
   readDesktopFileBytes: withPapelizDesktopFileSystemFailures((desktopFilePath: string) => readFile(desktopFilePath)),
+  // UTF-8 with no byte-order mark, as the fs plugin's text write wrote it.
   writeDesktopFileText: withPapelizDesktopFileSystemFailures((desktopFilePath: string, desktopFileText: string) =>
-    replaceDesktopFileWhole(desktopFilePath, (savingDesktopFilePath) => writeTextFile(savingDesktopFilePath, desktopFileText)),
+    replaceDesktopFileWhole(desktopFilePath, new TextEncoder().encode(desktopFileText)),
   ),
   writeDesktopFileBytes: withPapelizDesktopFileSystemFailures((desktopFilePath: string, desktopFileBytes: Uint8Array) =>
-    replaceDesktopFileWhole(desktopFilePath, (savingDesktopFilePath) => writeFile(savingDesktopFilePath, desktopFileBytes)),
+    replaceDesktopFileWhole(desktopFilePath, desktopFileBytes),
   ),
   makeDesktopFolder: withPapelizDesktopFileSystemFailures((desktopFolderPath: string) => mkdir(desktopFolderPath, { recursive: true })),
   renameDesktopEntry: withPapelizDesktopFileSystemFailures(async (fromDesktopEntryPath: string, toDesktopEntryPath: string) => {
@@ -378,6 +388,12 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
     // (capabilities/papeliz-desktop-main-window.json); any other address fails there.
     fetchFromDesktopNativeSide: fetchFromTauriNativeSide as typeof fetch,
     checkForDesktopAppUpdate: () => checkForPapelizDesktopAppUpdate(desktopAppDistribution),
+    // How Papeliz stopped last time, from its running mark and the system's log
+    // (app/desktop/src/papeliz_desktop_running_mark.rs); found once per start.
+    readDesktopPreviousRunStop: () => invoke<PapelizDesktopPreviousRunStop>(papelizDesktopRustCommandNames.readPreviousRunStop),
+    // A line in Papeliz's log on this device (app/desktop/src/papeliz_desktop_device_log.rs).
+    appendDesktopDeviceLogLine: (deviceLogKind, deviceLogWords) =>
+      invoke<void>(papelizDesktopRustCommandNames.appendDeviceLogLine, { deviceLogKind, deviceLogWords }),
     // An End-to-end vault's key in Windows Credential Manager, for this user on this computer. The bytes
     // cross to Rust and back as a list of numbers.
     rememberDesktopVaultEncryptionKey: (papelizVaultId, vaultEncryptionKeyBytes) =>

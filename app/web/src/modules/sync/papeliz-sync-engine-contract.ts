@@ -269,7 +269,40 @@ export interface PapelizSyncLocalVaultReading {
   syncVaultStatus: PapelizSyncStatusReading
   syncVaultTransferProgress: PapelizSyncVaultTransferProgress | null
   syncVaultSyncMode: PapelizSyncVaultSyncMode
+  // Files Sync holds here instead of uploading, because they look damaged or emptied; each waits for the
+  // person to restore its synced version or keep it as it is. Left out by readings made outside the engine.
+  syncHeldFiles?: readonly PapelizSyncHeldFileReading[]
 }
+
+// Why Sync holds a file instead of uploading it:
+// - zero-filled: every byte of it is zero, and its synced version's aren't (what a power cut just after a
+//   save can leave);
+// - emptied: it's empty while its synced version had content, and Papeliz didn't empty it in this run (it
+//   changed outside Papeliz, or its change was still waiting when Papeliz stopped uncleanly).
+export type PapelizSyncHeldFileDamageKind = 'zero-filled' | 'emptied'
+
+export interface PapelizSyncHeldFileReading {
+  vaultFileRelativePath: string
+  syncHeldFileDamageKind: PapelizSyncHeldFileDamageKind
+  syncFileHeldAt: number
+}
+
+// How a held file stopped being held: its synced version brought back; kept as it is (it then syncs);
+// changed again (saved in Papeliz, or no longer damaged), so it goes up as any change; or settled by
+// another device, which synced a newer version or deleted it (the held copy goes to the trash then).
+export type PapelizSyncHeldFileOutcome = 'restored' | 'kept-as-it-is' | 'changed-again' | 'replaced-by-newer-version' | 'deleted-on-another-device'
+
+// What Sync says about held files as they're held and let go (`syncHeldFiles` has them all). Kept apart
+// from PapelizSyncEngineEvent, whose notices are the status bar's.
+export type PapelizSyncHeldFileEvent =
+  | { syncHeldFileEventKind: 'file-held'; papelizVaultId: string; vaultFileRelativePath: string; syncHeldFileDamageKind: PapelizSyncHeldFileDamageKind }
+  | {
+      syncHeldFileEventKind: 'held-file-let-go'
+      papelizVaultId: string
+      vaultFileRelativePath: string
+      syncHeldFileDamageKind: PapelizSyncHeldFileDamageKind
+      syncHeldFileOutcome: PapelizSyncHeldFileOutcome
+    }
 
 // A vault on this device linked to a synced vault, open or not: the start screen marks its row
 // "Synced", and picks up a first download that closing the tab left unfinished.
@@ -557,6 +590,22 @@ export interface PapelizSyncOpenLocalVault {
   syncLocalVaultFiles: PapelizSyncLocalVaultFiles
 }
 
+// How Papeliz stopped before this run, as Sync uses it.
+export interface PapelizSyncPreviousRunStop {
+  isPreviousRunUnclean: boolean
+  // When this run started, by this device's clock: a change waiting from before it is from the run that
+  // stopped.
+  thisRunStartedAt: number
+}
+
+// Papeliz's own last save of a file, which the app keeps whether or not Sync is running: an empty file
+// counts as cleared in Papeliz only when Papeliz's last save of it was empty.
+export interface PapelizSyncOwnFileSave {
+  savedByteLength: number
+  // By this device's clock.
+  savedAt: number
+}
+
 export interface PapelizSyncEnginePlatform {
   // Where `/api/account/v1/` and `/api/sync/v1/` live: the app's own address, or the local dev origin.
   papelizSyncServiceOrigin: string
@@ -565,6 +614,14 @@ export interface PapelizSyncEnginePlatform {
   papelizSyncSignInPageOrigin?: string
   syncDevicePlatform: PapelizSyncDevicePlatform
   mergeSyncNoteText: PapelizSyncNoteThreeWayMerge
+  // How Papeliz stopped before this run, asked once before an emptied file would go up: one found after an
+  // unclean stop is held. Left out, the last run counts as clean.
+  readPapelizPreviousRunStop?: () => Promise<PapelizSyncPreviousRunStop>
+  // Something Sync didn't expect, for the device log as well as the console (never a note, a key or a name).
+  reportSyncEngineProblem?: (syncEngineProblemDescription: string) => void
+  // Papeliz's own last save of a file in a vault, or null when it has none. Left out, an empty file counts
+  // as cleared in Papeliz when Papeliz reported its change.
+  readPapelizOwnFileSave?: (papelizVaultId: string, vaultFileRelativePath: string) => Promise<PapelizSyncOwnFileSave | null>
 }
 
 export interface PapelizSyncEngine {
@@ -657,6 +714,13 @@ export interface PapelizSyncEngine {
   // deleted, so they leave Sync and go to the trash on the other devices.
   downloadMissingSyncFilesAgain(papelizVaultId: string): Promise<PapelizSyncActionOutcome>
   confirmMissingSyncFilesDeleted(papelizVaultId: string): Promise<PapelizSyncActionOutcome>
+  // A held file (`syncHeldFiles`). Restore brings back its synced version: a note from the synced text kept
+  // here, or from Sync; any other file downloaded again. Keep lets it go as it is, and it syncs. `not-found`
+  // when the file isn't held. Left out by an engine that holds nothing.
+  restoreSyncHeldFile?(papelizVaultId: string, vaultFileRelativePath: string): Promise<PapelizSyncActionOutcome>
+  keepSyncHeldFileAsItIs?(papelizVaultId: string, vaultFileRelativePath: string): Promise<PapelizSyncActionOutcome>
+  // Returns the unsubscribe function.
+  subscribeToSyncHeldFileEvents?(syncHeldFileEventListener: (syncHeldFileEvent: PapelizSyncHeldFileEvent) => void): () => void
 
   // Clashes to settle.
   readSyncNoteClashTexts(papelizSyncClashId: string): Promise<PapelizSyncNoteClashTexts | null>

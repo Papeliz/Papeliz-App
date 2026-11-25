@@ -3,6 +3,9 @@
 // (capabilities/papeliz-desktop-main-window.json).
 
 mod papeliz_desktop_app_distribution;
+mod papeliz_desktop_device_log;
+mod papeliz_desktop_power_safe_saves;
+mod papeliz_desktop_running_mark;
 mod papeliz_desktop_save_files;
 mod papeliz_desktop_snap_layouts;
 // The assistant through the person's own AI program (Codex, Muse Code): the shared contract, the runner
@@ -15,6 +18,7 @@ pub mod papeliz_desktop_subscription_note_tool_server;
 mod papeliz_desktop_subscription_note_tool_server_link;
 mod papeliz_desktop_subscription_program_process;
 mod papeliz_desktop_subscription_runner;
+mod papeliz_desktop_system_stop_reason;
 mod papeliz_desktop_vault_encryption_key_store;
 mod papeliz_desktop_vault_folders;
 mod papeliz_desktop_webview_permission_requests;
@@ -81,6 +85,9 @@ pub fn run_papeliz_desktop_app() {
     }
 
     papeliz_desktop_app_builder
+        // The running mark that notices an unclean stop, and the log on this device; saves are flushed to
+        // the disk by papeliz_desktop_power_safe_saves.rs.
+        .plugin(papeliz_desktop_running_mark::build_papeliz_desktop_running_mark_plugin())
         .manage(papeliz_desktop_vault_folders::PapelizDesktopPickedVaultFolders::default())
         .manage(papeliz_desktop_windows::PapelizDesktopWindowVaults::default())
         // Closing a window closes only it, after its page saved every note; the last one quits.
@@ -91,6 +98,10 @@ pub fn run_papeliz_desktop_app() {
         })
         .invoke_handler(tauri::generate_handler![
             papeliz_desktop_app_distribution::get_papeliz_desktop_app_distribution,
+            papeliz_desktop_power_safe_saves::save_papeliz_desktop_file_whole_flushed,
+            papeliz_desktop_power_safe_saves::copy_papeliz_desktop_file_flushed_command,
+            papeliz_desktop_running_mark::read_papeliz_desktop_previous_run_stop,
+            papeliz_desktop_device_log::append_papeliz_desktop_device_log_line,
             papeliz_desktop_vault_folders::pick_papeliz_desktop_vault_folder,
             papeliz_desktop_vault_folders::remember_papeliz_desktop_vault_folder,
             papeliz_desktop_vault_folders::forget_papeliz_desktop_vault_folder,

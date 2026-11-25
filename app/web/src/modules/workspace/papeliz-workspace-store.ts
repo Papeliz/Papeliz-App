@@ -97,6 +97,8 @@ import {
   writePapelizNoteRecoveryDraft,
 } from './papeliz-note-recovery-drafts'
 import { pickPapelizRememberedNoteTabsStillInVault, readPapelizRememberedNoteTabs, writePapelizRememberedNoteTabs } from '../vault/papeliz-remembered-note-tabs'
+import { carryPapelizOwnNoteSavesAfterRename, notePapelizOwnNoteSave, readPapelizOwnNoteSavesBeforeRename } from '../device-log/papeliz-own-note-saves'
+import { startPapelizDeviceLogWorkspaceWatch } from '../device-log/papeliz-device-log-workspace-watch'
 import {
   announcePapelizVaultChange,
   createPapelizVaultChangeReloadScheduler,
@@ -669,6 +671,9 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
           vaultNoteTextBeingSaved = vaultNoteMergeResult.mergedVaultNoteText
         }
         await openVault.papelizVaultAdapter.writeVaultNoteText(vaultNoteRelativePath, vaultNoteTextBeingSaved)
+        // Kept as Papeliz's own save of the note, against this vault, whether or not Sync is loaded
+        // (papeliz-own-note-saves.ts).
+        notePapelizOwnNoteSave(openVault.papelizVaultId, vaultNoteRelativePath, vaultNoteTextBeingSaved)
         announceVaultChangeHere([vaultNoteRelativePath])
         let needsAnotherSave = false
         updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => {
@@ -886,8 +891,12 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     await saveVaultNotesInside(fromVaultEntryRelativePath)
     try {
       await runVaultOperationInOrder(async () => {
+        // Papeliz's own saves of the notes it carries, read before the vault renames and carried after it
+        // (papeliz-own-note-saves.ts).
+        const ownNoteSavesBeforeRename = await readPapelizOwnNoteSavesBeforeRename(openVault.papelizVaultId, openVault.papelizVaultAdapter, fromVaultEntryRelativePath)
         await openVault.papelizVaultAdapter.renameVaultEntry(fromVaultEntryRelativePath, toVaultEntryRelativePath)
         reportPapelizSyncVaultEntryRenamed(openVault.papelizVaultId, fromVaultEntryRelativePath, toVaultEntryRelativePath)
+        await carryPapelizOwnNoteSavesAfterRename(ownNoteSavesBeforeRename, toVaultEntryRelativePath).catch(() => undefined)
         // Every path inside the moved entry changes in the same step, before the next queued save
         // looks up its note's path.
         setWorkspaceState((workspaceState) => {
@@ -1760,6 +1769,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       // A note that isn't open is written as it is; an open one saves through its tab, which tells Sync.
       if (loadedVaultNote?.noteLoadState !== 'loaded') {
         await runVaultOperationInOrder(() => openVault.papelizVaultAdapter.writeVaultNoteText(vaultNoteRelativePath, newVaultNoteText))
+        notePapelizOwnNoteSave(openVault.papelizVaultId, vaultNoteRelativePath, newVaultNoteText)
         reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, vaultNoteRelativePath)
         return
       }
@@ -1830,7 +1840,10 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         return
       }
       await runVaultOperationInOrder(async () => {
+        const ownNoteSavesBeforeRename = await readPapelizOwnNoteSavesBeforeRename(movingOpenVault.papelizVaultId, papelizVaultAdapter, fromVaultEntryRelativePath)
         await papelizVaultAdapter.renameVaultEntry(fromVaultEntryRelativePath, toVaultEntryRelativePath)
+        // Papeliz's own saves of the notes it carries go along, whether or not Sync carries the path.
+        await carryPapelizOwnNoteSavesAfterRename(ownNoteSavesBeforeRename, toVaultEntryRelativePath).catch(() => undefined)
         if (isVaultFileRelativePathSyncable(fromVaultEntryRelativePath)) {
           reportPapelizSyncVaultEntryRenamed(movingOpenVault.papelizVaultId, fromVaultEntryRelativePath, toVaultEntryRelativePath)
           return
@@ -2124,6 +2137,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
           await createMissingVaultFolders(openVault, getVaultEntryParentFolderRelativePath(vaultNoteRelativePath))
           writtenVaultNoteText = getWorkspaceState().loadedVaultNotesByRelativePath[vaultNoteRelativePath]?.draftVaultNoteText ?? ''
           await openVault.papelizVaultAdapter.writeVaultNoteText(vaultNoteRelativePath, writtenVaultNoteText)
+          notePapelizOwnNoteSave(openVault.papelizVaultId, vaultNoteRelativePath, writtenVaultNoteText)
           reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, vaultNoteRelativePath)
         })
         updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => ({
@@ -2166,3 +2180,7 @@ export function hasUnsavedPapelizVaultNotes(): boolean {
     (loadedVaultNote) => loadedVaultNote.noteSaveState !== 'saved',
   )
 }
+
+// Notices how Papeliz stopped last time as the app starts, and logs a note save that fails, on this
+// device only (papeliz-device-log-workspace-watch.ts).
+startPapelizDeviceLogWorkspaceWatch(usePapelizWorkspaceStore)

@@ -148,6 +148,13 @@ export interface PapelizDesktopPlatform {
   // Null when this version is the newest, when the check can't reach the update address, or in the
   // Microsoft Store package, which the Store updates.
   checkForDesktopAppUpdate(): Promise<PapelizDesktopAppUpdate | null>
+  // How Papeliz stopped last time on this computer, found once per start from its running mark and, after
+  // an unclean stop, the system's own log. Left out where the native side doesn't keep a mark.
+  readDesktopPreviousRunStop?(): Promise<PapelizDesktopPreviousRunStop>
+  // A line in Papeliz's log on this device, a file in the app's own local data folder capped at 1 MB with
+  // one older file kept. The words never hold note text, a key, a token, a grant, an email address or an
+  // account ID (papeliz-device-log.ts leaves them out first).
+  appendDesktopDeviceLogLine?(deviceLogKind: string, deviceLogWords: string): Promise<void>
   // Remember on This Device for an End-to-end vault (papeliz-vault-encryption.ts): its 32-byte key,
   // kept in Windows Credential Manager for this Windows account, under the vault's own encrypted-vault
   // ID (`pzvault_…`, from its `.papeliz/vault-encryption.json`). Remembering again replaces the key.
@@ -159,6 +166,39 @@ export interface PapelizDesktopPlatform {
   // The assistant through the person's own AI program (Codex, Muse Code), signed in there by the person
   // (papeliz-desktop-subscriptions-contract.ts).
   desktopSubscriptions: PapelizDesktopSubscriptions
+}
+
+// How Papeliz stopped last time, as the desktop app's running mark found it at this start:
+// - first-run: no mark (the first start, or its data folder made anew);
+// - clean: stopped cleanly; updated: ended by the updater to install a newer version;
+// - unclean: no stopped stamp, and `uncleanStop` says what is known.
+export type PapelizDesktopPreviousRunStopKind = 'first-run' | 'clean' | 'updated' | 'unclean'
+
+// Why, from the system's log: a power cut or hard reset (Kernel-Power 41 with bugcheck 0), a system crash
+// (a crash's bugcheck, or BugCheck 1001), an unexpected shutdown and nothing more (EventLog 6008), the
+// computer shut down before Papeliz closed (a clean shutdown first), Papeliz itself stopped (the
+// computer kept running), or unknown (the log can't say).
+export type PapelizDesktopUncleanStopReason =
+  | 'power-cut-or-hard-reset'
+  | 'system-crash'
+  | 'unexpected-shutdown'
+  | 'computer-shut-down'
+  | 'papeliz-stopped'
+  | 'unknown'
+
+export interface PapelizDesktopUncleanStop {
+  // Times in milliseconds since 1970; null when not known.
+  papelizLastSeenAt: number | null
+  computerStartedAt: number | null
+  isComputerRestartedSince: boolean | null
+  uncleanStopReason: PapelizDesktopUncleanStopReason
+  systemBugcheckCode: number | null
+}
+
+export interface PapelizDesktopPreviousRunStop {
+  previousRunStopKind: PapelizDesktopPreviousRunStopKind
+  thisRunStartedAt: number
+  uncleanStop: PapelizDesktopUncleanStop | null
 }
 
 // What `loadPapelizDesktopPlatform()` gives back: the platform in the desktop app, nothing in a browser.
