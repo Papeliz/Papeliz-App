@@ -1332,8 +1332,24 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
   // its tabs close, a copy waiting to be pasted is forgotten, and its locks and looks go. The trash
   // notes down where it was and those locks and looks, for Restore. Gives back where it went; throws
   // on failure.
+  // Why an open note at a path, or inside a folder there, can't be closed yet: its save waits on a clash, or failed. Null
+  // when every one is saved or on its way.
+  const readUnsavedVaultNoteCodeInside = (vaultEntryRelativePath: string): string | null => {
+    for (const [loadedVaultNoteRelativePath, loadedVaultNote] of Object.entries(getWorkspaceState().loadedVaultNotesByRelativePath)) {
+      if (!isVaultRelativePathInsideFolder(loadedVaultNoteRelativePath, vaultEntryRelativePath)) continue
+      const vaultNoteSaveConflictCode = readVaultNoteSaveConflictCode(loadedVaultNote.loadedNoteSessionId)
+      if (vaultNoteSaveConflictCode !== null) return vaultNoteSaveConflictCode
+      if (loadedVaultNote.noteSaveState === 'save-failed') return 'Not Saved'
+    }
+    return null
+  }
+
   const trashVaultEntryAndTidyUp = async (openVault: PapelizOpenVault, vaultEntryRelativePath: string): Promise<string> => {
     await saveVaultNotesInside(vaultEntryRelativePath)
+    // A note there whose save failed or waits on a clash keeps its tab and its changes: the trash would close it with
+    // them unsaved, and take the version on the disk instead.
+    const unsavedVaultNoteCode = readUnsavedVaultNoteCodeInside(vaultEntryRelativePath)
+    if (unsavedVaultNoteCode !== null) throw new PapelizVaultOperationError(unsavedVaultNoteCode)
     return runVaultOperationInOrder(async () => {
       const vaultTrashRelativePath = await openVault.papelizVaultAdapter.moveVaultEntryToTrash(vaultEntryRelativePath)
       reportPapelizSyncVaultEntryMovedToTrash(openVault.papelizVaultId, vaultEntryRelativePath, vaultTrashRelativePath)
@@ -2164,6 +2180,10 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, vaultNoteRelativePath)
         return
       }
+      // A note waiting on a clash is left as it is: the change would wait in it unsaved and go in with Settle, so a
+      // failure that says to try again would put it in twice.
+      const standingVaultNoteSaveConflictCode = readVaultNoteSaveConflictCode(loadedVaultNote.loadedNoteSessionId)
+      if (standingVaultNoteSaveConflictCode !== null) throw new PapelizVaultOperationError(standingVaultNoteSaveConflictCode)
       updateLoadedVaultNoteForSession(loadedVaultNote.loadedNoteSessionId, (note) => ({
         ...note,
         draftVaultNoteText: newVaultNoteText,

@@ -43,12 +43,25 @@ export function PapelizNoteSaveConflictDialog({ loadedNoteSessionId, vaultNoteSa
   const resolveVaultNoteSaveConflict = usePapelizWorkspaceStore((workspaceState) => workspaceState.resolveVaultNoteSaveConflict)
   const resolveVaultNoteDeletedElsewhere = usePapelizWorkspaceStore((workspaceState) => workspaceState.resolveVaultNoteDeletedElsewhere)
   const [mergeChoicesByConflictId, setMergeChoicesByConflictId] = useState<Record<string, PapelizVaultNoteMergeChoice>>({})
+  // A clash asked again (Settle found typing on the lines that clashed) is a new question, though the window stays open
+  // for it: its picks start afresh, at Keep Both, which loses nothing.
+  const [pickedVaultNoteSaveConflict, setPickedVaultNoteSaveConflict] = useState(vaultNoteSaveConflict)
+  if (pickedVaultNoteSaveConflict !== vaultNoteSaveConflict) {
+    setPickedVaultNoteSaveConflict(vaultNoteSaveConflict)
+    setMergeChoicesByConflictId({})
+  }
+  // The note's name now: a rename during the clash leaves the clash's own path behind.
+  const currentVaultNoteRelativePath = usePapelizWorkspaceStore((workspaceState) =>
+    loadedNoteSessionId === undefined
+      ? null
+      : (Object.entries(workspaceState.loadedVaultNotesByRelativePath).find(([, loadedVaultNote]) => loadedVaultNote.loadedNoteSessionId === loadedNoteSessionId)?.[0] ?? null),
+  )
   const isVaultNoteDeletedElsewhere = vaultNoteSaveConflict.vaultNoteSaveConflictKind === 'deleted-elsewhere'
   const mergeConflicts =
     vaultNoteSaveConflict.vaultNoteSaveConflictKind === 'same-lines-changed' && vaultNoteSaveConflict.vaultNoteMergeResult.mergeOutcome === 'conflict'
       ? vaultNoteSaveConflict.vaultNoteMergeResult.mergeConflicts
       : []
-  const vaultNoteTitle = getVaultNoteTitle(vaultNoteSaveConflict.vaultNoteRelativePath)
+  const vaultNoteTitle = getVaultNoteTitle(currentVaultNoteRelativePath ?? vaultNoteSaveConflict.vaultNoteRelativePath)
   const SaveConflictIcon = isVaultNoteDeletedElsewhere ? FileQuestion : GitMerge
   const otherSyncDeviceName = syncNoteClashOtherDevice === undefined ? null : (syncNoteClashOtherDevice.otherSyncDeviceName ?? 'the other device')
   const papelizMergeChoices = listMergeChoices(
