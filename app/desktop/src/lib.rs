@@ -5,6 +5,8 @@
 mod papeliz_desktop_app_distribution;
 mod papeliz_desktop_device_log;
 mod papeliz_desktop_power_safe_saves;
+// What only the native side keeps: this Windows account's registry (picks, remembered vault folders).
+mod papeliz_desktop_registry_text_store;
 mod papeliz_desktop_running_mark;
 mod papeliz_desktop_save_files;
 mod papeliz_desktop_snap_layouts;
@@ -35,6 +37,11 @@ use papeliz_desktop_subscription_runner::PapelizSubscriptionRunner;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
+
+// Public only for the integration test tests/papeliz_desktop_page_file_scope.rs, which checks it against the
+// fs plugin's real scope on Tauri's stand-in runtime. That runtime needs a manifest that build.rs gives
+// test targets only, not the library's own test binary.
+pub use papeliz_desktop_vault_folders::forbid_papeliz_desktop_app_folders_in_page_file_scope;
 
 // The window Papeliz opens at start; later ones are named in papeliz_desktop_windows.rs.
 const PAPELIZ_DESKTOP_MAIN_WINDOW_LABEL: &str = "main";
@@ -123,7 +130,8 @@ pub fn run_papeliz_desktop_app() {
             papeliz_desktop_subscription_runner::answer_papeliz_desktop_subscription_note_tool_call,
         ])
         .setup(|app| {
-            papeliz_desktop_vault_folders::allow_remembered_papeliz_desktop_vault_folders(app.handle());
+            // The app's own folders are closed to the page first, then the remembered vault folders open.
+            papeliz_desktop_vault_folders::set_up_papeliz_desktop_page_file_scope(app.handle());
             // The known programs, one driver each. A program with no driver here is "not supported yet".
             let subscription_drivers: Vec<Arc<dyn PapelizSubscriptionDriver>> =
                 vec![Arc::new(PapelizSubscriptionDriverCodex), Arc::new(PapelizSubscriptionDriverMuse)];

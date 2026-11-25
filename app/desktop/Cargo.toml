@@ -58,5 +58,10 @@ windows = { version = "=0.62.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# For tests only: Tauri's own stand-in runtime (`tauri::test::mock_app`), so a test reaches the fs
+# plugin's real scope with no window. The feature adds no crate, and the app's own build never has it.
+[dev-dependencies]
+tauri = { version = "=2.12.5", features = ["test"] }
+
 [profile.release]
 strip = true

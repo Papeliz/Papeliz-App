@@ -23,6 +23,10 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::FsExt;
 
+#[cfg(windows)]
+use crate::papeliz_desktop_registry_text_store::{
+    read_papeliz_desktop_registry_text, write_papeliz_desktop_registry_text,
+};
 use crate::papeliz_desktop_subscription_driver_contract::{
     PapelizNoteToolCallFromServer, PapelizNoteToolServerLink, PapelizNoteToolServerLinkOpener,
     PapelizNoteToolServerLinkRequest, PapelizSubscriptionCheckName,
@@ -390,67 +394,17 @@ impl PapelizSubscriptionRegistryChoiceStore {
 }
 
 #[cfg(windows)]
-fn wide_text_with_end(plain_text: &str) -> Vec<u16> {
-    plain_text
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect()
-}
-
-#[cfg(windows)]
 impl PapelizSubscriptionChoiceStore for PapelizSubscriptionRegistryChoiceStore {
     fn read_chosen_path(
         &self,
         subscription_program_id: PapelizSubscriptionProgramId,
         subscription_choice_kind: PapelizSubscriptionChoiceKind,
     ) -> Option<PathBuf> {
-        use windows::core::PCWSTR;
-        use windows::Win32::Foundation::ERROR_SUCCESS;
-        use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
-
-        let registry_key_path = wide_text_with_end(&self.registry_key_path);
-        let registry_value_name = wide_text_with_end(&subscription_choice_value_name(
-            subscription_program_id,
-            subscription_choice_kind,
-        ));
-        let mut chosen_path_byte_count: u32 = 0;
-        let size_answer = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                PCWSTR(registry_key_path.as_ptr()),
-                PCWSTR(registry_value_name.as_ptr()),
-                RRF_RT_REG_SZ,
-                None,
-                None,
-                Some(&mut chosen_path_byte_count),
-            )
-        };
-        if size_answer != ERROR_SUCCESS || chosen_path_byte_count < 2 {
-            return None;
-        }
-        let mut chosen_path_wide_text = vec![0u16; (chosen_path_byte_count as usize).div_ceil(2)];
-        let mut chosen_path_buffer_byte_count = (chosen_path_wide_text.len() * 2) as u32;
-        let read_answer = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                PCWSTR(registry_key_path.as_ptr()),
-                PCWSTR(registry_value_name.as_ptr()),
-                RRF_RT_REG_SZ,
-                None,
-                Some(chosen_path_wide_text.as_mut_ptr().cast()),
-                Some(&mut chosen_path_buffer_byte_count),
-            )
-        };
-        if read_answer != ERROR_SUCCESS {
-            return None;
-        }
-        let chosen_path_text_length = chosen_path_wide_text
-            .iter()
-            .position(|wide_character| *wide_character == 0)
-            .unwrap_or(chosen_path_wide_text.len());
-        let chosen_path_text =
-            String::from_utf16(&chosen_path_wide_text[..chosen_path_text_length]).ok()?;
-        (!chosen_path_text.is_empty()).then(|| PathBuf::from(chosen_path_text))
+        read_papeliz_desktop_registry_text(
+            &self.registry_key_path,
+            &subscription_choice_value_name(subscription_program_id, subscription_choice_kind),
+        )
+        .map(PathBuf::from)
     }
 
     fn remember_chosen_path(
@@ -459,37 +413,14 @@ impl PapelizSubscriptionChoiceStore for PapelizSubscriptionRegistryChoiceStore {
         subscription_choice_kind: PapelizSubscriptionChoiceKind,
         chosen_path: &Path,
     ) -> Result<(), String> {
-        use windows::core::PCWSTR;
-        use windows::Win32::Foundation::ERROR_SUCCESS;
-        use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
-
         let chosen_path_text = chosen_path.to_str().ok_or_else(|| {
             "Papeliz can't remember a path with characters Windows can't name.".to_string()
         })?;
-        let registry_key_path = wide_text_with_end(&self.registry_key_path);
-        let registry_value_name = wide_text_with_end(&subscription_choice_value_name(
-            subscription_program_id,
-            subscription_choice_kind,
-        ));
-        let chosen_path_wide_text = wide_text_with_end(chosen_path_text);
-        // The key is made if it isn't there yet.
-        let write_answer = unsafe {
-            RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                PCWSTR(registry_key_path.as_ptr()),
-                PCWSTR(registry_value_name.as_ptr()),
-                REG_SZ.0,
-                Some(chosen_path_wide_text.as_ptr().cast()),
-                (chosen_path_wide_text.len() * 2) as u32,
-            )
-        };
-        if write_answer != ERROR_SUCCESS {
-            return Err(format!(
-                "Papeliz couldn't remember the pick (Windows error {}).",
-                write_answer.0
-            ));
-        }
-        Ok(())
+        write_papeliz_desktop_registry_text(
+            &self.registry_key_path,
+            &subscription_choice_value_name(subscription_program_id, subscription_choice_kind),
+            chosen_path_text,
+        )
     }
 }
 
@@ -2759,20 +2690,20 @@ mod tests {
         );
     }
 
-    // The registry's own key for tests, apart from the app's: written again at each run, never removed.
-    #[cfg(windows)]
-    const PAPELIZ_SUBSCRIPTION_CHOICES_TEST_REGISTRY_KEY_PATH: &str =
-        r"Software\Papeliz\Desktop Tests\Subscription Choices";
-
     #[cfg(windows)]
     #[test]
     fn a_pick_remembered_in_this_accounts_registry_is_read_back_by_a_later_start() {
         let test_folder_path = runner_test_temp_folder("registry-picks");
         let picked_profile_folder = test_folder_path.join("Codex Work, second account");
         std::fs::create_dir_all(&picked_profile_folder).unwrap();
+        // A key of this test's own, apart from the app's, removed when the test ends.
+        let test_registry_key =
+            crate::papeliz_desktop_registry_text_store::PapelizDesktopTestRegistryKey::new(
+                "Subscription Choices",
+            );
         let registry_test_store = || {
             Arc::new(PapelizSubscriptionRegistryChoiceStore {
-                registry_key_path: PAPELIZ_SUBSCRIPTION_CHOICES_TEST_REGISTRY_KEY_PATH.to_string(),
+                registry_key_path: test_registry_key.test_registry_key_path.clone(),
             })
         };
         let picking_runner = runner_with_choice_store(
@@ -2834,9 +2765,7 @@ mod tests {
         );
         // A key with nothing picked reads as nothing.
         let unpicked_value_store = PapelizSubscriptionRegistryChoiceStore {
-            registry_key_path: format!(
-                r"{PAPELIZ_SUBSCRIPTION_CHOICES_TEST_REGISTRY_KEY_PATH}\No Such Key"
-            ),
+            registry_key_path: format!(r"{}\No Such Key", test_registry_key.test_registry_key_path),
         };
         assert_eq!(
             unpicked_value_store.read_chosen_path(
@@ -2851,6 +2780,17 @@ mod tests {
                 PapelizSubscriptionChoiceKind::ProgramFile
             ),
             "codex-program-file"
+        );
+
+        // The test's key is gone once the test ends.
+        let removed_test_registry_key_path = test_registry_key.test_registry_key_path.clone();
+        drop(test_registry_key);
+        assert_eq!(
+            read_papeliz_desktop_registry_text(
+                &removed_test_registry_key_path,
+                "muse-profile-folder"
+            ),
+            None
         );
     }
 
