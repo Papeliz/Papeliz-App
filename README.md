@@ -39,7 +39,7 @@
 
 <p align="center">
   <a href="https://papeliz.com"><strong>Website</strong></a> ·
-  <a href="https://app.papeliz.com/"><strong>Open the app</strong></a> ·
+  <a href="https://app.papeliz.com/"><strong>Launch the App</strong></a> ·
   <a href="https://papeliz.com/help/"><strong>Help</strong></a> ·
   <a href="CHANGELOG.md"><strong>Changelog</strong></a>
 </p>
