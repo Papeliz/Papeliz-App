@@ -12,7 +12,7 @@ const shoppingNoteText = '# Shopping\n\nCompost, 2 bags.\n'
 const shoppingNoteTextTyped = '# Shopping\n\nCompost, 2 bags.\nSeed potatoes, 1 bag.\n'
 
 const statusBar = (page: Page) => page.locator('footer')
-const vaultCloseQuestionWindow = (page: Page) => page.locator('dialog[open]').filter({ has: page.getByRole('heading', { name: /Isn’t Saved|Aren’t Saved/ }) })
+const vaultCloseQuestionWindow = (page: Page) => page.locator('dialog[open]').filter({ has: page.getByRole('heading', { name: /Need Review|Not Saved/ }) })
 
 async function openGardenVault(page: Page): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 800 })
@@ -98,8 +98,8 @@ test('a clashed note: Close Vault and All Vaults ask first and close nothing; Go
 
   await pressCloseVaultInGear(page)
   const closeQuestion = vaultCloseQuestionWindow(page)
-  await expect(closeQuestion.getByRole('heading')).toHaveText('“Plan” Isn’t Saved Yet')
-  await expect(closeQuestion).toContainText('Another tab or app saved “Plan” while you were editing it. Choose what to keep, then close “Garden”.')
+  await expect(closeQuestion.getByRole('heading')).toHaveText('Changes Need Review')
+  await expect(closeQuestion).toContainText('“Plan” was also changed in another tab or app while you were editing, so choose which version to keep before closing “Garden”.')
   await expect(closeQuestion.getByRole('button')).toHaveText(['Cancel', 'Go to Note'])
   await expect(page.getByRole('dialog', { name: 'Close “Garden”?' })).toHaveCount(0)
   await closeQuestion.getByRole('button', { name: 'Cancel' }).click()
@@ -107,7 +107,7 @@ test('a clashed note: Close Vault and All Vaults ask first and close nothing; Go
   await expect(statusBar(page)).toContainText('Ideas.md')
 
   await pickAllVaultsInSwitcher(page)
-  await expect(closeQuestion.getByRole('heading')).toHaveText('“Plan” Isn’t Saved Yet')
+  await expect(closeQuestion.getByRole('heading')).toHaveText('Changes Need Review')
   await expect(page.getByRole('region', { name: 'Start' })).toHaveCount(0)
 
   // Go to Note: Plan shows, and its clash window opens.
@@ -141,8 +141,8 @@ test('a failed save and a clash list both, with no Close Anyway; the failed save
 
   await pressCloseVaultInGear(page)
   const closeQuestion = vaultCloseQuestionWindow(page)
-  await expect(closeQuestion.getByRole('heading')).toHaveText('2 Notes Aren’t Saved')
-  await expect(closeQuestion.locator('[data-papeliz-unsaved-vault-notes] li')).toHaveText(['Plan: Changed elsewhere too', 'Shopping: Browser storage full'])
+  await expect(closeQuestion.getByRole('heading')).toHaveText('2 Notes Need Review')
+  await expect(closeQuestion.locator('[data-papeliz-unsaved-vault-notes] li')).toHaveText(['Plan: Also changed in another tab or app', 'Shopping: Browser storage full'])
   await expect(closeQuestion.getByRole('button')).toHaveText(['Cancel', 'Go to Note'])
 
   // The clash settled: only the failed save is left, and Close Anyway appears, in red.
@@ -150,9 +150,9 @@ test('a failed save and a clash list both, with no Close Anyway; the failed save
   await page.getByRole('dialog', { name: '“Plan” Changed Elsewhere Too' }).getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await pickAllVaultsInSwitcher(page)
-  await expect(closeQuestion.getByRole('heading')).toHaveText('“Shopping” Isn’t Saved')
-  await expect(closeQuestion).toContainText('Papeliz couldn’t save “Shopping”.')
-  await expect(closeQuestion).toContainText('Or close it anyway. Your changes stay on this device, and Restore offers them back when you open “Shopping” again.')
+  await expect(closeQuestion.getByRole('heading')).toHaveText('Note Not Saved')
+  await expect(closeQuestion).toContainText('“Shopping” couldn’t be saved. This browser’s storage for Papeliz is full. Delete a vault you no longer need, then try again.')
+  await expect(closeQuestion).toContainText('You can close anyway, and your changes will remain on this device until you reopen “Shopping” and restore them.')
   await expect(closeQuestion.getByRole('button')).toHaveText(['Cancel', 'Close Anyway', 'Go to Note'])
   const closeAnywayBackground = await closeQuestion.getByRole('button', { name: 'Close Anyway' }).evaluate((closeAnywayButton) => getComputedStyle(closeAnywayButton).backgroundColor)
   const goToNoteBackground = await closeQuestion.getByRole('button', { name: 'Go to Note' }).evaluate((goToNoteButton) => getComputedStyle(goToNoteButton).backgroundColor)
@@ -208,8 +208,8 @@ test('an End-to-end vault: Lock Now, from the status bar or the gear, asks first
 
   await statusBar(page).getByRole('button', { name: 'Lock Now' }).click()
   const lockQuestion = vaultCloseQuestionWindow(page)
-  await expect(lockQuestion.getByRole('heading')).toHaveText('“Plan” Isn’t Saved Yet')
-  await expect(lockQuestion).toContainText('Choose what to keep, then lock “Private Garden”.')
+  await expect(lockQuestion.getByRole('heading')).toHaveText('Changes Need Review')
+  await expect(lockQuestion).toContainText('so choose which version to keep before locking “Private Garden”.')
   await expect(lockQuestion.getByRole('button')).toHaveText(['Cancel', 'Go to Note'])
   await lockQuestion.getByRole('button', { name: 'Cancel' }).click()
   await expect(lockQuestion).toHaveCount(0)
@@ -217,6 +217,6 @@ test('an End-to-end vault: Lock Now, from the status bar or the gear, asks first
 
   await page.locator('header').getByRole('button', { name: 'Settings', exact: true }).click()
   await page.locator('[data-papeliz-settings-gear-lock-now]').click()
-  await expect(lockQuestion.getByRole('heading')).toHaveText('“Plan” Isn’t Saved Yet')
+  await expect(lockQuestion.getByRole('heading')).toHaveText('Changes Need Review')
   await expect(page.getByRole('region', { name: /^Unlock/ })).toHaveCount(0)
 })

@@ -3,11 +3,12 @@ import { join } from 'node:path'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 
 // The notes to check, in the real app: what shows after a stop or another app touched a note.
-// - A note another app emptied: a Check label in the file list, "1 Note to Check" in the status bar (pressed, it opens
-//   the note), and an amber strip on the note with Get It Back and Keep It Empty.
-// - A note that turned to zero bytes: Papeliz brings it back from Sync at once. A quiet Brought Back label until it's
-//   opened, then a blue strip with Got It. Not counted. If bringing it back fails, it asks: This Note Was Damaged.
-// - Newer typing a stopped save kept (desktop only): a blue strip with Use Newer Changes and Keep This One. It runs on
+// - A note another app emptied: a Review label in the file list, "1 Note to Review" in the status bar (pressed, it
+//   opens the note), and an amber card on the note with Restore Note and Keep Empty.
+// - A note that turned to zero bytes: Papeliz brings it back from Sync at once. A quiet Restored label until it's
+//   opened, then a blue card with Got It. Not counted. If bringing it back fails, it asks: Note Damaged by Power Cut,
+//   with Restore Note and Not Now.
+// - Newer typing a stopped save kept (desktop only): a blue card with Use Newer Changes and Keep Saved Version. It runs on
 //   the desktop build's dev server, whose native side is a stand-in (papeliz-desktop-platform-browser-test-entry.ts)
 //   with a disk kept in memory; the native finder of saving files is stood in for there, and tested in cargo.
 // - The Device Log's row at the top of Settings › Logs, and the log in its own window, newest lines first.
@@ -181,15 +182,15 @@ const noteCheckChoiceButtons = (page: Page) => noteCheckStrip(page).locator('[da
 const noteCheckFailureRow = (page: Page) => noteCheckStrip(page).locator('[data-papeliz-note-check-failure]')
 const notesToCheckCount = (page: Page) => page.locator('#papeliz-notes-to-check-count')
 
-test('an emptied note: its Check label and count, then its strip, which names no other app; Get It Back and Keep It Empty settle it', async ({ page }, testInfo) => {
+test('an emptied note: its Review label and count, then its card; Restore Note and Keep Empty settle it', async ({ page }, testInfo) => {
   await openGardenBrowserVaultWithSync(page)
   await openGardenNote(page, 'Ideas.md')
   await damageGardenNote(page, 'Shopping.md', 'emptied')
 
   // Ideas.md stays open; the file list and the status bar say Shopping.md waits.
-  await expect(readFileListLabel(page, 'Shopping.md')).toHaveText('Check')
+  await expect(readFileListLabel(page, 'Shopping.md')).toHaveText('Review')
   await expect(readFileListLabel(page, 'Shopping.md')).toHaveAttribute('data-papeliz-note-check-label', 'waiting-for-choice')
-  await expect(notesToCheckCount(page)).toHaveText('1 Note to Check')
+  await expect(notesToCheckCount(page)).toHaveText('1 Note to Review')
   await expect(noteCheckStrip(page)).toHaveCount(0)
   await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '01-emptied-note-label-and-count')
 
@@ -197,33 +198,33 @@ test('an emptied note: its Check label and count, then its strip, which names no
   await notesToCheckCount(page).click()
   await expect(page.locator('footer')).toContainText('Shopping.md')
   await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'emptied')
-  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('This Note Was Emptied')
-  await expect(noteCheckStrip(page)).toContainText('Your other devices still have it.')
-  await expect(noteCheckChoiceButtons(page)).toHaveText(['Keep It Empty', 'Get It Back'])
+  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('Note Emptied by Another App')
+  await expect(noteCheckStrip(page)).toContainText('Restore the copy from your other devices or keep the note empty everywhere.')
+  await expect(noteCheckChoiceButtons(page)).toHaveText(['Keep Empty', 'Restore Note'])
   await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '02-emptied-note-strip')
   await expectNoPapelizCodeWordsOnScreen(page)
 
-  // Get It Back: the note is as the other devices have it, and nothing waits.
-  await noteCheckStrip(page).getByRole('button', { name: 'Get It Back' }).click()
+  // Restore Note: the note is as the other devices have it, and nothing waits.
+  await noteCheckStrip(page).getByRole('button', { name: 'Restore Note' }).click()
   await expect(noteCheckStrip(page)).toHaveCount(0)
   await expect(readFileListLabel(page, 'Shopping.md')).toHaveCount(0)
   await expect(notesToCheckCount(page)).toHaveCount(0)
   await expect(page.locator('.cm-content')).toContainText('Compost, 2 bags.')
 
-  // Emptied again: Keep It Empty leaves it empty.
+  // Emptied again: Keep Empty leaves it empty.
   await damageGardenNote(page, 'Shopping.md', 'emptied')
   await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'emptied')
-  await noteCheckStrip(page).getByRole('button', { name: 'Keep It Empty' }).click()
+  await noteCheckStrip(page).getByRole('button', { name: 'Keep Empty' }).click()
   await expect(noteCheckStrip(page)).toHaveCount(0)
   await expect(notesToCheckCount(page)).toHaveCount(0)
 })
 
-test('a note turned to zero bytes comes back by itself: a Brought Back label first, then its strip with Got It, never counted', async ({ page }, testInfo) => {
+test('a note turned to zero bytes comes back by itself: a Restored label first, then its card with Got It, never counted', async ({ page }, testInfo) => {
   await openGardenBrowserVaultWithSync(page)
   await openGardenNote(page, 'Ideas.md')
   await damageGardenNote(page, 'Plan.md', 'zero-filled')
 
-  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Brought Back')
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Restored')
   await expect(readFileListLabel(page, 'Plan.md')).toHaveAttribute('data-papeliz-note-check-label', 'brought-back')
   await expect(notesToCheckCount(page)).toHaveCount(0)
   await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '03-brought-back-label-before-opening')
@@ -231,8 +232,8 @@ test('a note turned to zero bytes comes back by itself: a Brought Back label fir
   await openGardenNote(page, 'Plan.md')
   await expect(readFileListLabel(page, 'Plan.md')).toHaveCount(0)
   await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'brought-back-after-power-cut')
-  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('Brought Back After a Power Cut')
-  await expect(noteCheckStrip(page)).toContainText('Sync put it back as your other devices have it.')
+  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('Note Restored After Power Cut')
+  await expect(noteCheckStrip(page)).toContainText('Sync restored this note using the copy from your other devices.')
   await expect(noteCheckChoiceButtons(page)).toHaveText(['Got It'])
   await expect(page.locator('.cm-content')).toContainText('Turn the beds in March.')
   await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '04-brought-back-strip')
@@ -243,26 +244,27 @@ test('a note turned to zero bytes comes back by itself: a Brought Back label fir
   await expect(page.locator('.cm-content')).toContainText('Turn the beds in March.')
 })
 
-test('a note turned to zero bytes that can’t come back now asks: This Note Was Damaged, with Get It Back only', async ({ page }, testInfo) => {
+test('a note turned to zero bytes that can’t come back now asks: Note Damaged by Power Cut, with Restore Note and Not Now', async ({ page }, testInfo) => {
   await openGardenBrowserVaultWithSync(page)
   await openGardenNote(page, 'Ideas.md')
   await damageGardenNote(page, 'Plan.md', 'zero-filled', true)
 
-  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Check')
-  await expect(notesToCheckCount(page)).toHaveText('1 Note to Check')
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Review')
+  await expect(notesToCheckCount(page)).toHaveText('1 Note to Review')
   await notesToCheckCount(page).click()
   await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'damaged-by-power-cut')
-  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('This Note Was Damaged')
-  await expect(noteCheckStrip(page)).toContainText('A power cut broke it, but your other devices have it.')
-  // Only Get It Back: keeping zero bytes would send them to every device, so the note stays held until it comes back.
-  await expect(noteCheckChoiceButtons(page)).toHaveText(['Get It Back'])
+  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('Note Damaged by Power Cut')
+  await expect(noteCheckStrip(page)).toContainText('A working copy is available on your other devices.')
+  // Restore Note, and Not Now, which only puts the card away: keeping zero bytes would send them to every device, so the
+  // note stays held until it comes back.
+  await expect(noteCheckChoiceButtons(page)).toHaveText(['Not Now', 'Restore Note'])
   await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '05-restore-failed-asks-strip')
 
   // Held as zero bytes and not brought back, the note's broken text isn't shown, in either view: a quiet line takes its
   // place, and no editor is there to type into. Typing changes nothing, so nothing of it is saved or reported to Sync,
   // and its zero bytes never go up with typing on them.
   const damagedNotePlaceholder = page.locator('[data-papeliz-damaged-note-text-placeholder]')
-  await expect(damagedNotePlaceholder).toHaveText('This note’s text can’t be shown until it’s back.')
+  await expect(damagedNotePlaceholder).toHaveText('This note can’t be displayed until it’s restored.')
   await expect(page.locator('#papeliz-note-panel .cm-content')).toHaveCount(0)
   const syncSaveReportsBeforeTyping = await countFakeSyncSaveReports(page)
   await page.getByRole('button', { name: 'MD Code', exact: true }).click()
@@ -284,17 +286,17 @@ test('a note turned to zero bytes that can’t come back now asks: This Note Was
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(noteCheckFailureRow(page)).toHaveCount(0)
 
-  // Still offline: Get It Back's failure shows as a red row hanging under the card: the failed choice, a colon and why,
+  // Still offline: Restore Note's failure shows as a red row hanging under the card: the failed choice, a colon and why,
   // in Sync's own words. Its button reads Try Again.
-  await noteCheckStrip(page).getByRole('button', { name: 'Get It Back' }).click()
-  await expect(noteCheckFailureRow(page)).toHaveText('Couldn’t Get It Back: You’re offline. Try again once you’re back online.')
-  await expect(noteCheckChoiceButtons(page)).toHaveText(['Try Again'])
+  await noteCheckStrip(page).getByRole('button', { name: 'Restore Note' }).click()
+  await expect(noteCheckFailureRow(page)).toHaveText('Couldn’t Restore Note: You’re offline. Try again once you’re back online.')
+  await expect(noteCheckChoiceButtons(page)).toHaveText(['Not Now', 'Try Again'])
   await takeNoteChecksScreenshot(page, testInfo, '06-restore-failed-try-again-light')
   await expectNoPapelizCodeWordsOnScreen(page)
 
   // Pressed again while still offline: the row comes back with the reason.
   await noteCheckStrip(page).getByRole('button', { name: 'Try Again' }).click()
-  await expect(noteCheckFailureRow(page)).toHaveText('Couldn’t Get It Back: You’re offline. Try again once you’re back online.')
+  await expect(noteCheckFailureRow(page)).toHaveText('Couldn’t Restore Note: You’re offline. Try again once you’re back online.')
 
   await setFakeRestoreRefused(page, false)
   await noteCheckStrip(page).getByRole('button', { name: 'Try Again' }).click()
@@ -307,7 +309,7 @@ test('the Device Log’s row at the top of Settings › Logs, above the last 30 
   await openGardenBrowserVaultWithSync(page)
   await openGardenNote(page, 'Ideas.md')
   await damageGardenNote(page, 'Plan.md', 'zero-filled')
-  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Brought Back')
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Restored')
 
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click()
   await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Logs', exact: true }).click()
@@ -379,16 +381,16 @@ async function readDesktopTestFileText(page: Page, desktopFilePath: string): Pro
   return page.evaluate((readFilePath) => window.papelizBrowserTestDesktopFolders?.desktopFileTextsByPath[readFilePath] ?? null, desktopFilePath)
 }
 
-test('newer typing a stopped save kept, on the desktop: its strip, then Use Newer Changes or Keep This One', async ({ page }, testInfo) => {
+test('newer typing a stopped save kept, on the desktop: its card, then Use Newer Changes or Keep Saved Version', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'msedge', 'The desktop build runs in Edge.')
   await openDesktopGardenVaultWithLeftover(page)
-  await expect(readFileListLabel(page, 'Seeds.md')).toHaveText('Check')
-  await expect(notesToCheckCount(page)).toHaveText('1 Note to Check')
+  await expect(readFileListLabel(page, 'Seeds.md')).toHaveText('Review')
+  await expect(notesToCheckCount(page)).toHaveText('1 Note to Review')
   await notesToCheckCount(page).click()
   await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'newer-changes')
-  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('Newer Changes Were Found')
-  await expect(noteCheckStrip(page)).toContainText('Papeliz closed while saving it.')
-  await expect(noteCheckChoiceButtons(page)).toHaveText(['Keep This One', 'Use Newer Changes'])
+  await expect(noteCheckStrip(page).getByRole('heading')).toHaveText('Newer Changes Found')
+  await expect(noteCheckStrip(page)).toContainText('Papeliz stopped while saving, so choose which version to keep.')
+  await expect(noteCheckChoiceButtons(page)).toHaveText(['Keep Saved Version', 'Use Newer Changes'])
   await expect(page.locator('.cm-content')).not.toContainText('Carrot')
   await takeNoteChecksScreenshotsInBothThemes(page, testInfo, '09-newer-changes-strip-desktop')
   await expectNoPapelizCodeWordsOnScreen(page)
@@ -404,11 +406,11 @@ test('newer typing a stopped save kept, on the desktop: its strip, then Use Newe
   expect(await readDesktopTestFileText(page, 'C:\\Vaults\\Garden\\.trash\\Seeds 2.md')).toContain('Sunflower, 20 seeds.')
 })
 
-test('Keep This One on the desktop leaves the note as it was, and the newer typing goes to the trash', async ({ page }, testInfo) => {
+test('Keep Saved Version on the desktop leaves the note as it was, and the newer typing goes to the trash', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'msedge', 'The desktop build runs in Edge.')
   await openDesktopGardenVaultWithLeftover(page)
   await openGardenNote(page, 'Seeds.md')
-  await noteCheckStrip(page).getByRole('button', { name: 'Keep This One' }).click()
+  await noteCheckStrip(page).getByRole('button', { name: 'Keep Saved Version' }).click()
   await expect(noteCheckStrip(page)).toHaveCount(0)
   await expect(page.locator('.cm-content')).not.toContainText('Carrot')
   expect(await readDesktopTestFileText(page, 'C:\\Vaults\\Garden\\Seeds.md')).not.toContain('Carrot')
@@ -456,15 +458,15 @@ test('the card hangs from the tab row: on its line, with no top border, the note
   expect(ideasFirstLineTop).toBe(110)
 
   await damageGardenNote(page, 'Plan.md', 'zero-filled', true)
-  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Check')
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Review')
   await openGardenNote(page, 'Plan.md')
   await expect(page.locator('[data-papeliz-damaged-note-text-placeholder]')).toBeVisible()
   const hangingCard = await measureHangingNoteCheckCard(page)
+  // Its height follows its words and buttons; the note starts the panel's 22 px under it.
   expect(hangingCard).toMatchObject({
     tabRowBottom: 88,
     cardTop: 88,
-    cardBottom: 142,
-    noteTop: 164,
+    noteTop: hangingCard.cardBottom + 22,
     cardPosition: 'static',
     cardRowTopBorderWidth: '0px',
     cardRowTopCornerRadius: '0px',
@@ -475,7 +477,7 @@ test('the card hangs from the tab row: on its line, with no top border, the note
 
   // The red row hangs under the card: the card's own corners go square, and the row takes the rounded corners and the
   // shadow.
-  await noteCheckStrip(page).getByRole('button', { name: 'Get It Back' }).click()
+  await noteCheckStrip(page).getByRole('button', { name: 'Restore Note' }).click()
   await expect(noteCheckFailureRow(page)).toBeVisible()
   const hangingCardWithFailure = await measureHangingNoteCheckCard(page)
   expect(hangingCardWithFailure).toMatchObject({ cardTop: 88, cardRowBottomCornerRadius: '0px', cardRowShadow: 'none', failureRowBottomCornerRadius: '12px' })
@@ -487,10 +489,10 @@ test('a card and its failure are read out once: the card is the one live region,
   await openGardenBrowserVaultWithSync(page)
   await openGardenNote(page, 'Ideas.md')
   await damageGardenNote(page, 'Plan.md', 'zero-filled', true)
-  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Check')
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Review')
   await openGardenNote(page, 'Plan.md')
-  await noteCheckStrip(page).getByRole('button', { name: 'Get It Back' }).click()
-  await expect(noteCheckFailureRow(page)).toHaveText('Couldn’t Get It Back: You’re offline. Try again once you’re back online.')
+  await noteCheckStrip(page).getByRole('button', { name: 'Restore Note' }).click()
+  await expect(noteCheckFailureRow(page)).toHaveText('Couldn’t Restore Note: You’re offline. Try again once you’re back online.')
 
   // One live region: the card itself, polite. Nothing inside it is a live region of its own, and its buttons, whose
   // label flips to Try Again, are kept out of what it reads out.
@@ -498,5 +500,34 @@ test('a card and its failure are read out once: the card is the one live region,
   await expect(noteCheckStrip(page).locator('[role="alert"], [role="status"], [role="log"], [aria-live="polite"], [aria-live="assertive"]')).toHaveCount(0)
   await expect(noteCheckFailureRow(page)).not.toHaveAttribute('role', /.+/)
   await expect(noteCheckStrip(page).locator('[data-papeliz-note-check-choices]')).toHaveAttribute('aria-live', 'off')
-  await expect(noteCheckChoiceButtons(page)).toHaveText(['Try Again'])
+  await expect(noteCheckChoiceButtons(page)).toHaveText(['Not Now', 'Try Again'])
+})
+
+test('Not Now puts the damaged note’s card away for now; it comes back when the note is opened again or the count is pressed', async ({ page }) => {
+  await openGardenBrowserVaultWithSync(page)
+  await openGardenNote(page, 'Ideas.md')
+  await damageGardenNote(page, 'Plan.md', 'zero-filled', true)
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Review')
+  await openGardenNote(page, 'Plan.md')
+  const damagedNotePlaceholder = page.locator('[data-papeliz-damaged-note-text-placeholder]')
+
+  // Put away: the note stays read-only behind its placeholder, and its label and the count stay.
+  await noteCheckStrip(page).getByRole('button', { name: 'Not Now' }).click()
+  await expect(noteCheckStrip(page)).toHaveCount(0)
+  await expect(damagedNotePlaceholder).toHaveText('This note can’t be displayed until it’s restored.')
+  await expect(page.locator('#papeliz-note-panel .cm-content')).toHaveCount(0)
+  await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Review')
+  await expect(notesToCheckCount(page)).toHaveText('1 Note to Review')
+
+  // Opened again: the card is back.
+  await openGardenNote(page, 'Ideas.md')
+  await openGardenNote(page, 'Plan.md')
+  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'damaged-by-power-cut')
+
+  // Put away again, then the count pressed while the note shows: the card is back.
+  await noteCheckStrip(page).getByRole('button', { name: 'Not Now' }).click()
+  await expect(noteCheckStrip(page)).toHaveCount(0)
+  await notesToCheckCount(page).click()
+  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'damaged-by-power-cut')
+  await expect(noteCheckChoiceButtons(page)).toHaveText(['Not Now', 'Restore Note'])
 })

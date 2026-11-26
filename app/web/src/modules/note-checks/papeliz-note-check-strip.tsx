@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizWorkspaceNoticeFilledIcon } from '../workspace/papeliz-workspace-notice'
 import { dismissPapelizBroughtBackNote, findPapelizNoteCheck, makePapelizNoteCheckKey, usePapelizNoteChecksStore } from './papeliz-note-checks-store'
@@ -16,7 +16,7 @@ interface PapelizNoteCheckStripProps {
   vaultNoteRelativePath: string
 }
 
-// What each button does.
+// What each button does. Not Now is the card's own (it puts the card away), so it isn't here.
 function runPapelizNoteCheckChoice(noteCheckChoiceName: PapelizNoteCheckChoiceName, papelizVaultId: string, vaultNoteRelativePath: string): void {
   if (noteCheckChoiceName === 'got-it') dismissPapelizBroughtBackNote(papelizVaultId, vaultNoteRelativePath)
   if (noteCheckChoiceName === 'get-it-back') void getPapelizHeldNoteBack(papelizVaultId, vaultNoteRelativePath)
@@ -69,7 +69,19 @@ export function PapelizNoteCheckStrip({ papelizVaultId, vaultNoteRelativePath }:
   const noteCheckKind = usePapelizNoteChecksStore((noteChecksState) => findPapelizNoteCheck(noteChecksState, papelizVaultId, vaultNoteRelativePath)?.noteCheckKind ?? null)
   const isNoteCheckBeingSettled = usePapelizNoteChecksStore((noteChecksState) => noteChecksState.noteCheckKeysBeingSettled.includes(noteCheckKey))
   const noteCheckChoiceFailure = usePapelizNoteChecksStore((noteChecksState) => noteChecksState.noteCheckChoiceFailuresByNoteCheckKey[noteCheckKey] ?? null)
+  const noteCheckCardsShownAgainCount = usePapelizNoteChecksStore((noteChecksState) => noteChecksState.noteCheckCardsShownAgainCount)
+  // Not Now puts this card away for now: the note stays as it is (a damaged one read-only behind its placeholder), and
+  // its file list label and the status bar's count stay. The card is back when the note is opened again (the note's
+  // panel, and this card with it, start afresh) or when the count is pressed.
+  const [noteCheckPutAwayForNow, setNoteCheckPutAwayForNow] = useState<{ putAwayNoteCheckKind: string; putAwayAtShownAgainCount: number } | null>(null)
   if (noteCheckKind === null) return null
+  if (
+    noteCheckPutAwayForNow !== null &&
+    noteCheckPutAwayForNow.putAwayNoteCheckKind === noteCheckKind &&
+    noteCheckPutAwayForNow.putAwayAtShownAgainCount === noteCheckCardsShownAgainCount
+  ) {
+    return null
+  }
   const noteCheckNoticeWords = papelizNoteCheckNoticeWords[noteCheckKind]
   const isNoteCheckAmber = noteCheckKind === 'emptied' || noteCheckKind === 'damaged-by-power-cut'
   const noteCheckTitleId = `papeliz-note-check-title-${noteCheckKind}`
@@ -125,7 +137,13 @@ export function PapelizNoteCheckStrip({ papelizVaultId, vaultNoteRelativePath }:
                   type="button"
                   disabled={isNoteCheckBeingSettled}
                   data-papeliz-note-check-choice={isMainNoteCheckChoice ? 'primary' : 'secondary'}
-                  onClick={() => runPapelizNoteCheckChoice(noteCheckChoiceName, papelizVaultId, vaultNoteRelativePath)}
+                  onClick={() => {
+                    if (noteCheckChoiceName === 'not-now') {
+                      setNoteCheckPutAwayForNow({ putAwayNoteCheckKind: noteCheckKind, putAwayAtShownAgainCount: noteCheckCardsShownAgainCount })
+                      return
+                    }
+                    runPapelizNoteCheckChoice(noteCheckChoiceName, papelizVaultId, vaultNoteRelativePath)
+                  }}
                   className={joinPapelizClassNames(
                     papelizNoteCheckButtonClassName,
                     isMainNoteCheckChoice ? papelizNoteCheckMainButtonClassName : papelizNoteCheckOtherButtonClassName,

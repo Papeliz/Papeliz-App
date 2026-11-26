@@ -114,7 +114,7 @@ describe('typing while a save clash stands', () => {
     expect(usePapelizWorkspaceStore.getState().openNoteTabRelativePaths).toContain('Garden.md')
     expect(readLoadedGardenNote()?.draftVaultNoteText).toBe(`${gardenNoteTextTypedHere}Peppers\n`)
     expect(usePapelizWorkspaceStore.getState().workspaceNotices.at(-1)?.workspaceNoticeMessage).toBe(
-      'Couldn’t close “Garden.md”. It changed elsewhere too. Press Settle in the status bar, then try again.',
+      'Couldn’t close “Garden.md”. This note also changed elsewhere. Select Settle in the status bar, then try again.',
     )
 
     await usePapelizWorkspaceStore.getState().closeOtherVaultNoteTabs('Seeds.md')
@@ -136,7 +136,7 @@ describe('typing while a save clash stands', () => {
     expect(vaultFilesAfterTrash['Garden.md']).toBe(gardenNoteTextSavedElsewhere)
     expect(Object.keys(vaultFilesAfterTrash).filter((vaultFilePath) => vaultFilePath.startsWith('.trash/'))).toEqual([])
     expect(usePapelizWorkspaceStore.getState().workspaceNotices.at(-1)?.workspaceNoticeMessage).toBe(
-      'Couldn’t move “Garden.md” to the trash. It changed elsewhere too. Press Settle in the status bar, then try again.',
+      'Couldn’t move “Garden.md” to the trash. This note also changed elsewhere. Select Settle in the status bar, then try again.',
     )
 
     // The Assistant's trash is refused the same way.
@@ -216,7 +216,7 @@ describe('typing while a save clash stands', () => {
     await usePapelizImagineStore.getState().acceptImaginePictureInsertion()
     expect(usePapelizImagineStore.getState().imaginePictureInsertion).toMatchObject({
       insertionStage: 'failed',
-      insertionProblem: 'It changed elsewhere too. Press Settle in the status bar, then try again.',
+      insertionProblem: 'This note also changed elsewhere. Select Settle in the status bar, then try again.',
     })
     expect(readLoadedGardenNote()?.draftVaultNoteText).toBe(`${gardenNoteTextTypedHere}Peppers\n`)
   })
@@ -236,7 +236,7 @@ describe('typing while a save clash stands', () => {
     )
     await usePapelizWorkspaceStore.getState().closeVaultNoteTab('Garden.md')
     expect(usePapelizWorkspaceStore.getState().workspaceNotices.at(-1)?.workspaceNoticeMessage).toBe(
-      'Couldn’t close “Garden.md”. It was moved or deleted elsewhere. Press Settle in the status bar, then try again.',
+      'Couldn’t close “Garden.md”. This note was moved or deleted elsewhere. Select Settle in the status bar, then try again.',
     )
   })
 })

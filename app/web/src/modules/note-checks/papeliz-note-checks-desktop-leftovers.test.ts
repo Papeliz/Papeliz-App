@@ -485,7 +485,7 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     expectNothingChangedForSeeds(desktopLeftoverTestVault)
     // The save failed on its own, not on a clash: its own reason, which Try Again can fix once the file is free.
     expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBe(
-      'Couldn’t Use the Newer Changes: Another program has this file open. Close it there, then try again.',
+      'Couldn’t Use Newer Changes: Another program has this file open. Close it there, then try again.',
     )
     desktopLeftoverTestVault.failingWriteFileNames.delete('Seeds.md')
     await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
@@ -509,11 +509,11 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     expectNothingChangedForSeeds(desktopLeftoverTestVault)
     // Try Again can't help while the clash stands, so the reason says what to do first, in the status bar's words.
     expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBe(
-      'Couldn’t Use the Newer Changes: It changed elsewhere too. Press Settle in the status bar, then try again.',
+      'Couldn’t Use Newer Changes: This note also changed elsewhere. Select Settle in the status bar, then try again.',
     )
     await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
     expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBe(
-      'Couldn’t Use the Newer Changes: It changed elsewhere too. Press Settle in the status bar, then try again.',
+      'Couldn’t Use Newer Changes: This note also changed elsewhere. Select Settle in the status bar, then try again.',
     )
 
     // Typed on during the clash: the note still waits on it, so the status bar keeps Settle, as the row says.
@@ -522,7 +522,7 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
     expect(readLoadedSeedsNote()?.noteSaveState).toBe('save-conflict')
     expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBe(
-      'Couldn’t Use the Newer Changes: It changed elsewhere too. Press Settle in the status bar, then try again.',
+      'Couldn’t Use Newer Changes: This note also changed elsewhere. Select Settle in the status bar, then try again.',
     )
     expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe('- Tomato, 20 seeds\n- Basil, 1 packet\n')
   })
@@ -558,10 +558,10 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
   it('says a save that failed without a reason of its own isn’t saved yet, and names each kind of clash', async () => {
     expect(describePapelizNoteCheckVaultFailureReason(new PapelizVaultOperationError('Not Saved'))).toBe('Its changes aren’t saved yet. Press Try Again to save them first.')
     expect(describePapelizNoteCheckVaultFailureReason(new PapelizVaultOperationError('Changed Elsewhere Too'))).toBe(
-      'It changed elsewhere too. Press Settle in the status bar, then try again.',
+      'This note also changed elsewhere. Select Settle in the status bar, then try again.',
     )
     expect(describePapelizNoteCheckVaultFailureReason(new PapelizVaultOperationError('Moved Or Deleted Elsewhere'))).toBe(
-      'It was moved or deleted elsewhere. Press Settle in the status bar, then try again.',
+      'This note was moved or deleted elsewhere. Select Settle in the status bar, then try again.',
     )
   })
 
@@ -572,7 +572,7 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
     expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe(seedsNoteText)
     expectNothingChangedForSeeds(desktopLeftoverTestVault)
-    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBe('Couldn’t Use the Newer Changes: This note is locked. Unlock it, then try again.')
+    expect(readNoteCheckFailureWords(desktopLeftoverTestVault, 'Seeds.md')).toBe('Couldn’t Use Newer Changes: This note is locked. Unlock it, then try again.')
   })
 
   it('keeps the check through an autosave made while it’s up, and Use Newer Changes then still works', async () => {

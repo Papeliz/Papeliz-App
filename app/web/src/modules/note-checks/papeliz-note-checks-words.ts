@@ -10,16 +10,18 @@ import { describePapelizVaultError } from '../vault/papeliz-vault-adapter'
 // What happened to a note:
 // - emptied: it was emptied, and Sync kept it from going up (it asks). Another app may have emptied it, or the person
 //   cleared it in Papeliz just before a stop, which Sync can't tell apart, so its words fit both;
-// - damaged-by-power-cut: it turned to zero bytes, and bringing it back by itself didn't work. It offers only Get It
-//   Back: keeping zero bytes would send them to every device. Until it comes back the note is read-only, so no typing
-//   lands on its zero bytes and lets them go up, and nothing on screen suggests editing or deleting it;
+// - damaged-by-power-cut: it turned to zero bytes, and bringing it back by itself didn't work. It offers Restore Note, and
+//   Not Now, which only puts the card away for now: keeping zero bytes would send them to every device. Until it comes
+//   back the note is read-only, so no typing lands on its zero bytes and lets them go up, and nothing on screen suggests
+//   editing or deleting it;
 // - brought-back-after-power-cut: it turned to zero bytes, and Papeliz brought it back by itself (it tells);
 // - newer-changes: Papeliz stopped in the middle of saving it, and the save's newer typing was kept (it asks).
 export type PapelizNoteCheckKind = 'emptied' | 'damaged-by-power-cut' | 'brought-back-after-power-cut' | 'newer-changes'
 
-// Each choice a card offers, by what it does. Got It only closes the card, so it can't fail.
+// Each choice a card offers, by what it does. Got It only closes the card, and Not Now only puts it away until the note
+// is opened again, so neither can fail.
 export type PapelizNoteCheckSettledChoiceName = 'get-it-back' | 'keep-as-it-is' | 'use-newer-changes' | 'keep-this-one'
-export type PapelizNoteCheckChoiceName = PapelizNoteCheckSettledChoiceName | 'got-it'
+export type PapelizNoteCheckChoiceName = PapelizNoteCheckSettledChoiceName | 'got-it' | 'not-now'
 
 export interface PapelizNoteCheckNoticeWords {
   noteCheckTitle: string
@@ -35,62 +37,62 @@ export interface PapelizNoteCheckNoticeWords {
 
 export const papelizNoteCheckNoticeWords: Readonly<Record<PapelizNoteCheckKind, PapelizNoteCheckNoticeWords>> = {
   emptied: {
-    noteCheckTitle: 'This Note Was Emptied',
-    noteCheckSentence: 'Your other devices still have it.',
+    noteCheckTitle: 'Note Emptied by Another App',
+    noteCheckSentence: 'Restore the copy from your other devices or keep the note empty everywhere.',
     primaryChoiceName: 'get-it-back',
-    primaryChoiceLabel: 'Get It Back',
+    primaryChoiceLabel: 'Restore Note',
     secondaryChoiceName: 'keep-as-it-is',
-    secondaryChoiceLabel: 'Keep It Empty',
+    secondaryChoiceLabel: 'Keep Empty',
   },
   'damaged-by-power-cut': {
-    noteCheckTitle: 'This Note Was Damaged',
-    noteCheckSentence: 'A power cut broke it, but your other devices have it.',
+    noteCheckTitle: 'Note Damaged by Power Cut',
+    noteCheckSentence: 'A working copy is available on your other devices.',
     primaryChoiceName: 'get-it-back',
-    primaryChoiceLabel: 'Get It Back',
-    secondaryChoiceName: null,
-    secondaryChoiceLabel: null,
+    primaryChoiceLabel: 'Restore Note',
+    secondaryChoiceName: 'not-now',
+    secondaryChoiceLabel: 'Not Now',
   },
   'brought-back-after-power-cut': {
-    noteCheckTitle: 'Brought Back After a Power Cut',
-    noteCheckSentence: 'Sync put it back as your other devices have it.',
+    noteCheckTitle: 'Note Restored After Power Cut',
+    noteCheckSentence: 'Sync restored this note using the copy from your other devices.',
     primaryChoiceName: 'got-it',
     primaryChoiceLabel: 'Got It',
     secondaryChoiceName: null,
     secondaryChoiceLabel: null,
   },
   'newer-changes': {
-    noteCheckTitle: 'Newer Changes Were Found',
-    noteCheckSentence: 'Papeliz closed while saving it.',
+    noteCheckTitle: 'Newer Changes Found',
+    noteCheckSentence: 'Papeliz stopped while saving, so choose which version to keep.',
     primaryChoiceName: 'use-newer-changes',
     primaryChoiceLabel: 'Use Newer Changes',
     secondaryChoiceName: 'keep-this-one',
-    secondaryChoiceLabel: 'Keep This One',
+    secondaryChoiceLabel: 'Keep Saved Version',
   },
 }
 
 // Beside a note in the file list: one that waits for a choice, and one brought back by itself until it's opened.
-export const papelizNoteCheckWaitingLabel = 'Check'
-export const papelizNoteCheckBroughtBackLabel = 'Brought Back'
+export const papelizNoteCheckWaitingLabel = 'Review'
+export const papelizNoteCheckBroughtBackLabel = 'Restored'
 
 // The status bar's count of notes that wait for a choice.
 export function describePapelizNotesToCheckCount(notesToCheckCount: number): string {
-  return notesToCheckCount === 1 ? '1 Note to Check' : `${notesToCheckCount.toLocaleString()} Notes to Check`
+  return notesToCheckCount === 1 ? '1 Note to Review' : `${notesToCheckCount.toLocaleString()} Notes to Review`
 }
 
-export const papelizNotesToCheckCountTooltip = 'Open the next note to check'
+export const papelizNotesToCheckCountTooltip = 'Open the next note that needs review.'
 
 // A choice that didn't go through: a slim red row joined to the bottom of its card reads its title, a colon and the
 // reason, and the choice's own button reads Try Again.
 export const papelizNoteCheckChoiceFailureTitles: Readonly<Record<PapelizNoteCheckSettledChoiceName, string>> = {
-  'get-it-back': 'Couldn’t Get It Back',
-  'keep-as-it-is': 'Couldn’t Keep It as It Is',
-  'use-newer-changes': 'Couldn’t Use the Newer Changes',
-  'keep-this-one': 'Couldn’t Set the Newer Changes Aside',
+  'get-it-back': 'Couldn’t Restore Note',
+  'keep-as-it-is': 'Couldn’t Keep Empty',
+  'use-newer-changes': 'Couldn’t Use Newer Changes',
+  'keep-this-one': 'Couldn’t Keep Saved Version',
 }
 export const papelizNoteCheckTryAgainLabel = 'Try Again'
 
 // The reason when the cause isn't known: nothing on screen guesses at one.
-export const papelizNoteCheckUnknownFailureReason = 'Try again in a moment.'
+export const papelizNoteCheckUnknownFailureReason = 'Please try again in a moment.'
 
 // Why a Sync choice (Get It Back, Keep It Empty) didn't go through, in the words Sync's own screens give each failure.
 export function describePapelizNoteCheckSyncFailureReason(syncActionOutcome: PapelizSyncActionOutcome | null): string {
@@ -107,5 +109,5 @@ export function describePapelizNoteCheckVaultFailureReason(vaultError: unknown):
 
 // The damaged note: its text isn't shown while it's away, only this line, so there is nothing to type in.
 export const papelizDamagedNoteWords = {
-  textPlaceholder: 'This note’s text can’t be shown until it’s back.',
+  textPlaceholder: 'This note can’t be displayed until it’s restored.',
 } as const

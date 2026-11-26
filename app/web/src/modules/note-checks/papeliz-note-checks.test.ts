@@ -86,14 +86,14 @@ afterEach(() => {
 })
 
 describe('the notes to check, from Sync’s held files', () => {
-  it('asks about a note another app emptied, with its Check label and the count, and Keep It Empty settles it', async () => {
+  it('asks about a note another app emptied, with its Review label and the count, and Keep Empty settles it', async () => {
     const { papelizSyncFakeEngine, vaultFileBytesByPath } = startFakeEngineWithGardenVault()
     await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Shopping.md', 'emptied')
     expect(listPapelizNoteChecks(readNoteChecksState(), gardenVaultId)).toEqual([
       { papelizVaultId: gardenVaultId, vaultFileRelativePath: 'Shopping.md', noteCheckKind: 'emptied', isNoteCheckWaitingForChoice: true },
     ])
     expect(findPapelizNoteCheckFileListLabelKind(readNoteChecksState(), gardenVaultId, 'Shopping.md')).toBe('waiting-for-choice')
-    expect(describePapelizNotesToCheckCount(listPapelizNotesWaitingForChoice(readNoteChecksState(), gardenVaultId).length)).toBe('1 Note to Check')
+    expect(describePapelizNotesToCheckCount(listPapelizNotesWaitingForChoice(readNoteChecksState(), gardenVaultId).length)).toBe('1 Note to Review')
     expect(findPapelizNoteCheck(readNoteChecksState(), gardenVaultId, 'Week 48.md')).toBeNull()
 
     await keepPapelizHeldNoteAsItIs(gardenVaultId, 'Shopping.md')
@@ -103,7 +103,7 @@ describe('the notes to check, from Sync’s held files', () => {
     expect(readVaultFileText(vaultFileBytesByPath, 'Shopping.md')).toBe('')
   })
 
-  it('Get It Back brings an emptied note back as the other devices have it', async () => {
+  it('Restore Note brings an emptied note back as the other devices have it', async () => {
     const { papelizSyncFakeEngine, vaultFileBytesByPath } = startFakeEngineWithGardenVault()
     await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Shopping.md', 'emptied')
     expect(readVaultFileText(vaultFileBytesByPath, 'Shopping.md')).toBe('')
@@ -133,7 +133,7 @@ describe('the notes to check, from Sync’s held files', () => {
     expect(listPapelizNoteChecks(readNoteChecksState(), gardenVaultId)).toEqual([])
   })
 
-  it('asks as a damaged note when bringing it back fails, and Get It Back works once it can', async () => {
+  it('asks as a damaged note when bringing it back fails, and Restore Note works once it can', async () => {
     const { papelizSyncFakeEngine, vaultFileBytesByPath } = startFakeEngineWithGardenVault()
     papelizSyncFakeEngine.isFakeHeldFileRestoreRefused = true
     await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Plan.md', 'zero-filled')
@@ -152,7 +152,7 @@ describe('the notes to check, from Sync’s held files', () => {
       failedNoteCheckChoiceName: 'get-it-back',
       noteCheckFailureReason: 'You’re offline. Try again once you’re back online.',
     })
-    expect(papelizNoteCheckChoiceFailureTitles['get-it-back']).toBe('Couldn’t Get It Back')
+    expect(papelizNoteCheckChoiceFailureTitles['get-it-back']).toBe('Couldn’t Restore Note')
     expect(damagedNoteChoiceFailure?.noteCheckFailureReason).not.toMatch(/edit|delet/i)
     expect(findPapelizNoteCheck(readNoteChecksState(), gardenVaultId, 'Plan.md')?.noteCheckKind).toBe('damaged-by-power-cut')
 
@@ -217,7 +217,7 @@ describe('the notes to check, from Sync’s held files', () => {
     expect(describePapelizNoteCheckSyncFailureReason(failedSyncOutcome('signed-out'))).toBe('Sign in to Papeliz Sync first.')
     expect(describePapelizNoteCheckSyncFailureReason(failedSyncOutcome('locked'))).toBe('Enter this vault’s passphrase on this device first.')
     expect(describePapelizNoteCheckSyncFailureReason(null)).toBe(papelizNoteCheckUnknownFailureReason)
-    expect(papelizNoteCheckUnknownFailureReason).toBe('Try again in a moment.')
+    expect(papelizNoteCheckUnknownFailureReason).toBe('Please try again in a moment.')
 
     expect(describePapelizNoteCheckVaultFailureReason(new PapelizVaultOperationError('Note Locked'))).toBe('This note is locked. Unlock it, then try again.')
     expect(describePapelizNoteCheckVaultFailureReason(new DOMException('In use', 'NoModificationAllowedError'))).toBe(
@@ -229,10 +229,10 @@ describe('the notes to check, from Sync’s held files', () => {
     consoleWarnSpy.mockRestore()
 
     expect(papelizNoteCheckChoiceFailureTitles).toEqual({
-      'get-it-back': 'Couldn’t Get It Back',
-      'keep-as-it-is': 'Couldn’t Keep It as It Is',
-      'use-newer-changes': 'Couldn’t Use the Newer Changes',
-      'keep-this-one': 'Couldn’t Set the Newer Changes Aside',
+      'get-it-back': 'Couldn’t Restore Note',
+      'keep-as-it-is': 'Couldn’t Keep Empty',
+      'use-newer-changes': 'Couldn’t Use Newer Changes',
+      'keep-this-one': 'Couldn’t Keep Saved Version',
     })
   })
 
@@ -251,25 +251,29 @@ describe('the notes to check, from Sync’s held files', () => {
     expect(isPapelizNoteHeldAsZeroBytes(readNoteChecksState(), gardenVaultId, 'Plan.md')).toBe(false)
   })
 
-  // Sync holds a note cleared in Papeliz just before an unclean stop as emptied, as it does one
-  // another app emptied (papeliz-sync-held-files.ts in the sync client), so the words fit both.
-  it('asks about an emptied note without naming another app, as it may have been cleared in Papeliz before a stop', async () => {
+  // Sync holds a note cleared in Papeliz just before an unclean stop as emptied, as it does one another app emptied
+  // (papeliz-sync-held-files.ts in the sync client). The card's words name another app all the same.
+  it('asks about an emptied note in the card’s words, whatever emptied it', async () => {
     const { papelizSyncFakeEngine } = startFakeEngineWithGardenVault()
     await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Shopping.md', 'emptied')
     expect(findPapelizNoteCheck(readNoteChecksState(), gardenVaultId, 'Shopping.md')?.noteCheckKind).toBe('emptied')
     const emptiedNoteWords = papelizNoteCheckNoticeWords.emptied
-    expect(emptiedNoteWords.noteCheckTitle).toBe('This Note Was Emptied')
-    expect(emptiedNoteWords.noteCheckSentence).toBe('Your other devices still have it.')
-    for (const shownWords of [emptiedNoteWords.noteCheckTitle, emptiedNoteWords.noteCheckSentence]) expect(shownWords).not.toMatch(/another app|other program/i)
+    expect(emptiedNoteWords.noteCheckTitle).toBe('Note Emptied by Another App')
+    expect(emptiedNoteWords.noteCheckSentence).toBe('Restore the copy from your other devices or keep the note empty everywhere.')
+    expect([emptiedNoteWords.primaryChoiceLabel, emptiedNoteWords.secondaryChoiceLabel]).toEqual(['Restore Note', 'Keep Empty'])
   })
 
-  it('offers only Get It Back for a damaged note, which stays held so nothing uploads until it comes back', async () => {
+  it('offers Restore Note, and Not Now beside it, for a damaged note, which stays held so nothing uploads until it comes back', async () => {
     const { papelizSyncFakeEngine } = startFakeEngineWithGardenVault()
     papelizSyncFakeEngine.isFakeHeldFileRestoreRefused = true
     await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Plan.md', 'zero-filled')
     await vi.waitFor(() => expect(findPapelizNoteCheck(readNoteChecksState(), gardenVaultId, 'Plan.md')?.noteCheckKind).toBe('damaged-by-power-cut'))
-    expect(papelizNoteCheckNoticeWords['damaged-by-power-cut'].primaryChoiceLabel).toBe('Get It Back')
-    expect(papelizNoteCheckNoticeWords['damaged-by-power-cut'].secondaryChoiceLabel).toBeNull()
+    expect(papelizNoteCheckNoticeWords['damaged-by-power-cut']).toMatchObject({
+      primaryChoiceName: 'get-it-back',
+      primaryChoiceLabel: 'Restore Note',
+      secondaryChoiceName: 'not-now',
+      secondaryChoiceLabel: 'Not Now',
+    })
     expect(papelizSyncFakeEngine.fakeEngineCallNames).not.toContain('keepSyncHeldFileAsItIs')
     expect(papelizSyncFakeEngine.getSyncEngineSnapshot().syncLocalVaults[0]?.syncHeldFiles).toEqual([expect.objectContaining({ vaultFileRelativePath: 'Plan.md' })])
   })
@@ -280,7 +284,7 @@ describe('the notes to check, from Sync’s held files', () => {
     await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Shopping.md', 'emptied')
     await papelizSyncFakeEngine.holdFakeSyncFile(gardenVaultId, 'Plan.md', 'zero-filled')
     await vi.waitFor(() => expect(listPapelizNotesWaitingForChoice(readNoteChecksState(), gardenVaultId)).toEqual(['Plan.md', 'Shopping.md']))
-    expect(describePapelizNotesToCheckCount(2)).toBe('2 Notes to Check')
+    expect(describePapelizNotesToCheckCount(2)).toBe('2 Notes to Review')
     expect(pickPapelizNextNoteToCheck(['Plan.md', 'Shopping.md'], 'Week 48.md')).toBe('Plan.md')
     expect(pickPapelizNextNoteToCheck(['Plan.md', 'Shopping.md'], 'Plan.md')).toBe('Shopping.md')
     expect(pickPapelizNextNoteToCheck(['Plan.md', 'Shopping.md'], 'Shopping.md')).toBe('Plan.md')
@@ -305,7 +309,7 @@ describe('the notes to check, from Sync’s held files', () => {
 })
 
 describe('a note brought back while it’s open here', () => {
-  it('reads its file again, after Get It Back and after a bring-back by itself, so it shows the text that came back', async () => {
+  it('reads its file again, after Restore Note and after a bring-back by itself, so it shows the text that came back', async () => {
     vi.stubGlobal('window', globalThis)
     const notesReadAgain: string[] = []
     const noteChecksTestWorkspaceStore = create(() => ({
@@ -337,11 +341,18 @@ describe('the notes to check’s words', () => {
       return bareWord === '' || !/^\p{Ll}/u.test(bareWord) || (titleWordIndex > 0 && titleCaseSmallWords.has(bareWord))
     })
 
-  it('say each notice in word Set 1, in Title Case and at most two sentences, with none of Papeliz’s own terms', () => {
-    expect(papelizNoteCheckNoticeWords.emptied.noteCheckTitle).toBe('This Note Was Emptied')
-    expect(papelizNoteCheckNoticeWords['damaged-by-power-cut'].noteCheckTitle).toBe('This Note Was Damaged')
-    expect(papelizNoteCheckNoticeWords['brought-back-after-power-cut'].noteCheckTitle).toBe('Brought Back After a Power Cut')
-    expect(papelizNoteCheckNoticeWords['newer-changes'].noteCheckTitle).toBe('Newer Changes Were Found')
+  it('say each notice in its final words, in Title Case and at most two sentences, with none of Papeliz’s own terms', () => {
+    expect(papelizNoteCheckNoticeWords.emptied.noteCheckTitle).toBe('Note Emptied by Another App')
+    expect(papelizNoteCheckNoticeWords['damaged-by-power-cut'].noteCheckTitle).toBe('Note Damaged by Power Cut')
+    expect(papelizNoteCheckNoticeWords['damaged-by-power-cut'].noteCheckSentence).toBe('A working copy is available on your other devices.')
+    expect(papelizNoteCheckNoticeWords['brought-back-after-power-cut'].noteCheckTitle).toBe('Note Restored After Power Cut')
+    expect(papelizNoteCheckNoticeWords['brought-back-after-power-cut'].noteCheckSentence).toBe('Sync restored this note using the copy from your other devices.')
+    expect(papelizNoteCheckNoticeWords['newer-changes']).toMatchObject({
+      noteCheckTitle: 'Newer Changes Found',
+      noteCheckSentence: 'Papeliz stopped while saving, so choose which version to keep.',
+      primaryChoiceLabel: 'Use Newer Changes',
+      secondaryChoiceLabel: 'Keep Saved Version',
+    })
     for (const noticeWords of Object.values(papelizNoteCheckNoticeWords)) {
       for (const shownWords of [noticeWords.noteCheckTitle, noticeWords.noteCheckSentence, noticeWords.primaryChoiceLabel, noticeWords.secondaryChoiceLabel ?? '']) {
         for (const papelizCodeWordPattern of papelizCodeWordPatterns) expect(shownWords).not.toMatch(papelizCodeWordPattern)

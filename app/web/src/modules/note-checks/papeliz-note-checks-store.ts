@@ -68,6 +68,9 @@ export interface PapelizNoteChecksState {
   // The last choice that didn't go through on each note's card. It stays while the next try runs, and goes when a try
   // succeeds or the note's check ends.
   noteCheckChoiceFailuresByNoteCheckKey: Readonly<Record<string, PapelizNoteCheckChoiceFailure>>
+  // Counts the presses of the status bar's count: a card put away with Not Now comes back at the next one, as it does
+  // when its note is opened again.
+  noteCheckCardsShownAgainCount: number
 }
 
 export function makePapelizNoteCheckKey(papelizVaultId: string, vaultFileRelativePath: string): string {
@@ -86,6 +89,7 @@ export const papelizNoteChecksFirstState: PapelizNoteChecksState = {
   newerLeftoversByNoteCheckKey: {},
   noteCheckKeysBeingSettled: [],
   noteCheckChoiceFailuresByNoteCheckKey: {},
+  noteCheckCardsShownAgainCount: 0,
 }
 
 export const usePapelizNoteChecksStore = create<PapelizNoteChecksState>()(() => papelizNoteChecksFirstState)
@@ -197,6 +201,11 @@ export function pickPapelizNextNoteToCheck(vaultFileRelativePathsWaiting: readon
 }
 
 // ---- Changes to the store. ----
+
+// The status bar's count was pressed: every card put away with Not Now shows again.
+export function showPapelizNoteCheckCardsAgain(): void {
+  usePapelizNoteChecksStore.setState((noteChecksState) => ({ noteCheckCardsShownAgainCount: noteChecksState.noteCheckCardsShownAgainCount + 1 }))
+}
 
 export function setPapelizNoteChecksSyncHeldFiles(syncHeldFilesByVaultId: Record<string, readonly PapelizSyncHeldFileReading[]>): void {
   usePapelizNoteChecksStore.setState({ syncHeldFilesByVaultId })
