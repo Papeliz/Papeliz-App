@@ -103,9 +103,15 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
     void usePapelizWorkspaceStore.getState().closeVaultInWorkspace()
   }
 
-  // A change of kind: the vault is held (its notes saved and closed), then rewritten file by file.
+  // A change of kind: the vault is held (its notes saved and closed), then rewritten file by file. While a note can't be
+  // saved, nothing starts: this window gives way to the one that names the note, which has no Close Anyway.
   const runVaultEncryptionKindChange = async () => {
     const changedOpenVaultAdapter = changedOpenVault.papelizVaultAdapter
+    const isEveryNoteSaved = await usePapelizWorkspaceStore.getState().askBeforeVaultClose('change-vault-encryption', { continueVaultClose: () => undefined })
+    if (!isEveryNoteSaved) {
+      onVaultEncryptionChangeDialogClose()
+      return
+    }
     setEncryptionChangeStage({ encryptionChangeStageKind: 'checking-passphrase' })
     await usePapelizWorkspaceStore.getState().holdOpenVaultForEncryptionChange()
     const showVaultEncryptionKindChangeProgress = (vaultEncryptionKindChangeProgress: PapelizVaultEncryptionKindChangeProgress) =>

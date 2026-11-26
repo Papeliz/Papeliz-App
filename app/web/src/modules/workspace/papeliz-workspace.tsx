@@ -37,13 +37,133 @@ import {
 } from './papeliz-workspace-panel-widths-store'
 import { PapelizSingleFileAddToVaultDialog } from './papeliz-single-file-add-to-vault-dialog'
 import { PapelizWorkspaceTopbar } from './papeliz-workspace-topbar'
-import { usePapelizWorkspaceStore, type PapelizWorkspaceSidePanel } from './papeliz-workspace-store'
+import {
+  usePapelizWorkspaceStore,
+  type PapelizUnsavedVaultNoteBeforeClose,
+  type PapelizVaultCloseKind,
+  type PapelizVaultCloseQuestion,
+  type PapelizWorkspaceSidePanel,
+} from './papeliz-workspace-store'
 
 // Where Close Vault leads, in the Close dialog's words: the web app's start page, the desktop app's
 // start screen.
 const papelizCloseVaultStartPlaceName = isPapelizDesktopApp ? 'start screen' : 'start page'
 // Where the sample vault lives, in the Close dialog's words: a browser tab, or the desktop app's memory.
 const papelizCloseVaultSampleVaultPlaceWords = isPapelizDesktopApp ? 'in memory' : 'in this browser tab'
+
+// The words of the window a close opens while a note can't be saved, all in one place.
+const papelizVaultCloseQuestionWords = {
+  // Who else changed a note: the desktop app has no other tabs.
+  elsewhereName: isPapelizDesktopApp ? 'Another app' : 'Another tab or app',
+  goToNoteLabel: 'Go to Note',
+  // Close Anyway's own words for each close it's offered on; an encryption change never offers it.
+  closeAnywayLabels: {
+    'close-vault': 'Close Anyway',
+    'lock-vault': 'Lock Anyway',
+    'close-desktop-window': 'Close Anyway',
+    'change-vault-encryption': 'Close Anyway',
+  } satisfies Record<PapelizVaultCloseKind, string>,
+  // What the close was: "Choose what to keep, then close “Garden”."
+  describeCloseAction: (vaultCloseKind: PapelizVaultCloseKind, vaultDisplayName: string): string =>
+    vaultCloseKind === 'lock-vault'
+      ? `lock “${vaultDisplayName}”`
+      : vaultCloseKind === 'close-desktop-window'
+        ? 'close Papeliz'
+        : vaultCloseKind === 'change-vault-encryption'
+          ? `change “${vaultDisplayName}”’s encryption`
+          : `close “${vaultDisplayName}”`,
+  // The same close in Close Anyway's sentence: "Or close it anyway."
+  describeCloseAnywayAction: (vaultCloseKind: PapelizVaultCloseKind): string =>
+    vaultCloseKind === 'close-desktop-window' ? 'close Papeliz' : vaultCloseKind === 'lock-vault' ? 'lock it' : 'close it',
+  clashedNoteTitle: (vaultNoteTitle: string) => `“${vaultNoteTitle}” Isn’t Saved Yet`,
+  failedNoteTitle: (vaultNoteTitle: string) => `“${vaultNoteTitle}” Isn’t Saved`,
+  severalNotesTitle: (unsavedVaultNoteCount: number) => `${unsavedVaultNoteCount.toLocaleString()} Notes Aren’t Saved`,
+  changedElsewhereSentence: (elsewhereName: string, vaultNoteTitle: string, closeActionWords: string) =>
+    `${elsewhereName} saved “${vaultNoteTitle}” while you were editing it. Choose what to keep, then ${closeActionWords}.`,
+  movedElsewhereSentence: (elsewhereName: string, vaultNoteTitle: string, closeActionWords: string) =>
+    `${elsewhereName} moved “${vaultNoteTitle}” or put it in the trash while you were editing it. Choose whether to keep your copy, then ${closeActionWords}.`,
+  failedSaveSentence: (vaultNoteTitle: string, noteSaveFailureAdvice: string) => `Papeliz couldn’t save “${vaultNoteTitle}”. ${noteSaveFailureAdvice}`,
+  severalNotesSentence: (closeActionWords: string) => `Settle them, then ${closeActionWords}.`,
+  // Why a note in the list of several isn't saved, in a few words; a failed save gives its own.
+  changedElsewhereReason: 'Changed elsewhere too',
+  movedElsewhereReason: 'Moved or deleted elsewhere',
+  closeAnywayKeptSentence: (closeAnywayActionWords: string, reopenedNotesWords: string) =>
+    `Or ${closeAnywayActionWords} anyway. Your changes stay on this device, and Restore offers them back when you open ${reopenedNotesWords} again.`,
+  closeAnywayLostSentence: (closeAnywayActionWords: string, lostNotesWords: string) =>
+    `Or ${closeAnywayActionWords} anyway. Your changes to ${lostNotesWords} are lost, as an End-to-end vault keeps no copy on this device.`,
+  eachNoteWords: 'each note',
+  theseNotesWords: 'these notes',
+} as const
+
+// Why a note in the window's list isn't saved, in a few words.
+function describeUnsavedVaultNoteReason(unsavedVaultNote: PapelizUnsavedVaultNoteBeforeClose): string {
+  if (unsavedVaultNote.unsavedVaultNoteReason === 'changed-elsewhere') return papelizVaultCloseQuestionWords.changedElsewhereReason
+  if (unsavedVaultNote.unsavedVaultNoteReason === 'moved-or-deleted-elsewhere') return papelizVaultCloseQuestionWords.movedElsewhereReason
+  return describePapelizNoteSaveFailure(unsavedVaultNote.noteSaveErrorCode).noteSaveFailureShortReason
+}
+
+// The window a close opens while a note can't be saved, in the app's confirm window: it names the note and why, with
+// Cancel and Go to Note, and Close Anyway in red when every note left is a failed save. Nothing closes until a note is
+// settled, or Close Anyway.
+function PapelizVaultCloseQuestionDialog({ vaultCloseQuestion, vaultDisplayName }: { vaultCloseQuestion: PapelizVaultCloseQuestion; vaultDisplayName: string }) {
+  const dismissVaultCloseQuestion = usePapelizWorkspaceStore((workspaceState) => workspaceState.dismissVaultCloseQuestion)
+  const goToUnsavedVaultNote = usePapelizWorkspaceStore((workspaceState) => workspaceState.goToUnsavedVaultNote)
+  const { vaultCloseKind, unsavedVaultNotesBeforeClose, closeVaultAnyway, isUnsavedTypingKeptOnDevice } = vaultCloseQuestion
+  const firstUnsavedVaultNote = unsavedVaultNotesBeforeClose[0]
+  if (firstUnsavedVaultNote === undefined) return null
+  const vaultCloseWords = papelizVaultCloseQuestionWords
+  const isOneUnsavedVaultNote = unsavedVaultNotesBeforeClose.length === 1
+  const firstUnsavedVaultNoteTitle = getVaultNoteTitle(firstUnsavedVaultNote.vaultNoteRelativePath)
+  const vaultCloseActionWords = vaultCloseWords.describeCloseAction(vaultCloseKind, vaultDisplayName)
+  const vaultCloseAnywayActionWords = vaultCloseWords.describeCloseAnywayAction(vaultCloseKind)
+
+  const vaultCloseQuestionTitle = !isOneUnsavedVaultNote
+    ? vaultCloseWords.severalNotesTitle(unsavedVaultNotesBeforeClose.length)
+    : firstUnsavedVaultNote.unsavedVaultNoteReason === 'save-failed'
+      ? vaultCloseWords.failedNoteTitle(firstUnsavedVaultNoteTitle)
+      : vaultCloseWords.clashedNoteTitle(firstUnsavedVaultNoteTitle)
+  const vaultCloseQuestionSentence = !isOneUnsavedVaultNote
+    ? vaultCloseWords.severalNotesSentence(vaultCloseActionWords)
+    : firstUnsavedVaultNote.unsavedVaultNoteReason === 'changed-elsewhere'
+      ? vaultCloseWords.changedElsewhereSentence(vaultCloseWords.elsewhereName, firstUnsavedVaultNoteTitle, vaultCloseActionWords)
+      : firstUnsavedVaultNote.unsavedVaultNoteReason === 'moved-or-deleted-elsewhere'
+        ? vaultCloseWords.movedElsewhereSentence(vaultCloseWords.elsewhereName, firstUnsavedVaultNoteTitle, vaultCloseActionWords)
+        : vaultCloseWords.failedSaveSentence(firstUnsavedVaultNoteTitle, describePapelizNoteSaveFailure(firstUnsavedVaultNote.noteSaveErrorCode).noteSaveFailureAdvice)
+  const vaultCloseAnywaySentence = isUnsavedTypingKeptOnDevice
+    ? vaultCloseWords.closeAnywayKeptSentence(vaultCloseAnywayActionWords, isOneUnsavedVaultNote ? `“${firstUnsavedVaultNoteTitle}”` : vaultCloseWords.eachNoteWords)
+    : vaultCloseWords.closeAnywayLostSentence(vaultCloseAnywayActionWords, isOneUnsavedVaultNote ? `“${firstUnsavedVaultNoteTitle}”` : vaultCloseWords.theseNotesWords)
+
+  return (
+    <PapelizConfirmDialog
+      confirmDialogTitle={vaultCloseQuestionTitle}
+      confirmDialogBody={
+        <>
+          <p>{vaultCloseQuestionSentence}</p>
+          {!isOneUnsavedVaultNote && (
+            <ul className="mt-2 flex flex-col gap-1" data-papeliz-unsaved-vault-notes="">
+              {unsavedVaultNotesBeforeClose.map((unsavedVaultNote) => (
+                <li key={unsavedVaultNote.loadedNoteSessionId}>
+                  <span className="font-semibold text-papeliz-ink">{getVaultNoteTitle(unsavedVaultNote.vaultNoteRelativePath)}</span>
+                  {': '}
+                  {describeUnsavedVaultNoteReason(unsavedVaultNote)}
+                </li>
+              ))}
+            </ul>
+          )}
+          {closeVaultAnyway !== null && <p className="mt-2">{vaultCloseAnywaySentence}</p>}
+        </>
+      }
+      confirmButtonLabel={vaultCloseWords.goToNoteLabel}
+      confirmDialogSecondaryAction={
+        closeVaultAnyway === null
+          ? undefined
+          : { secondaryActionLabel: vaultCloseWords.closeAnywayLabels[vaultCloseKind], isSecondaryActionDangerous: true, onSecondaryActionSelect: closeVaultAnyway }
+      }
+      onConfirm={() => void goToUnsavedVaultNote(firstUnsavedVaultNote.loadedNoteSessionId)}
+      onCancel={dismissVaultCloseQuestion}
+    />
+  )
+}
 
 function focusNoteEditorTextSoon(): void {
   requestAnimationFrame(() => document.querySelector<HTMLElement>('.papeliz-note-editor .cm-content')?.focus())
@@ -65,6 +185,7 @@ export function PapelizWorkspace() {
   const isAssistantProposalPreviewShown = usePapelizWorkspaceStore((workspaceState) => workspaceState.assistantProposalPreview !== null)
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
   const isVaultCloseConfirmationShown = usePapelizWorkspaceStore((workspaceState) => workspaceState.isVaultCloseConfirmationShown)
+  const vaultCloseQuestion = usePapelizWorkspaceStore((workspaceState) => workspaceState.vaultCloseQuestion)
   const setVaultCloseConfirmationShown = usePapelizWorkspaceStore((workspaceState) => workspaceState.setVaultCloseConfirmationShown)
   const closeVaultInWorkspace = usePapelizWorkspaceStore((workspaceState) => workspaceState.closeVaultInWorkspace)
   const setExplorerPanelOpen = usePapelizWorkspaceStore((workspaceState) => workspaceState.setExplorerPanelOpen)
@@ -182,12 +303,16 @@ export function PapelizWorkspace() {
   const isExplorerShown = !isFocusModeOn && isExplorerPanelOpen && openVault?.papelizVaultAdapter.papelizVaultKind !== 'single-file-read-only'
   const isAssistantShown = !isFocusModeOn && isAssistantPanelOpen
 
-  // What every layout shows over itself: the workspace's notices and the Close Vault dialog.
+  // What every layout shows over itself: the workspace's notices, the Close Vault dialog, and the window a close opens
+  // while a note can't be saved.
   const workspaceOverlays = (
     <>
       <PapelizWorkspaceNotice dockedAssistantPanelWidth={isAssistantShown && isWideScreen ? assistantPanelWidth : null} />
       {/* A file opened on its own: Add to a Vault…, asked for by its strip, its tab's lock, the File chip or its notice. */}
       <PapelizSingleFileAddToVaultDialog />
+      {vaultCloseQuestion !== null && openVault !== null && (
+        <PapelizVaultCloseQuestionDialog vaultCloseQuestion={vaultCloseQuestion} vaultDisplayName={openVault.papelizVaultDisplayName} />
+      )}
       {isVaultCloseConfirmationShown && openVault !== null && (
         <PapelizConfirmDialog
           confirmDialogTitle={`Close “${openVault.papelizVaultDisplayName}”?`}

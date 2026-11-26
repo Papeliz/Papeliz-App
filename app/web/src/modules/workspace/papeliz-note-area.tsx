@@ -115,8 +115,9 @@ interface PapelizNoteAreaProps {
 // How much Ctrl+scroll adds up to one zoom step: one notch of a mouse wheel, or a short pinch.
 const papelizNoteZoomWheelStepDelta = 50
 
-// The space above the note, under the tabs, where its first line (or its card) starts: 22 px, so 110 px from the
-// window's top under the top bar's 48 px and the tab row's 40 px. Smaller screens keep 24 px.
+// The space above the note, under the tabs, where its first line starts: 22 px, so 110 px from the window's top under
+// the top bar's 48 px and the tab row's 40 px. Smaller screens keep 24 px. A note's card (note-checks/) takes this space
+// back to hang from the tab row's line, and leaves the same space under it.
 const papelizNotePanelTopSpaceClassName = 'pt-6 sm:pt-[22px]'
 
 export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps) {

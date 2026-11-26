@@ -161,6 +161,7 @@ export function PapelizVaultSwitcher() {
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
   const openVaultInWorkspace = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVaultInWorkspace)
   const closeVaultInWorkspace = usePapelizWorkspaceStore((workspaceState) => workspaceState.closeVaultInWorkspace)
+  const askBeforeVaultClose = usePapelizWorkspaceStore((workspaceState) => workspaceState.askBeforeVaultClose)
   const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   const askBrowserToKeepStorage = usePapelizBrowserStorageStore((browserStorageState) => browserStorageState.askBrowserToKeepStorage)
   const vaultSwitcherButtonRef = useRef<HTMLButtonElement>(null)
@@ -323,14 +324,19 @@ export function PapelizVaultSwitcher() {
     }
   }
 
+  // Every pick closes the vault in use, so each asks first while a note can't be saved; Close Anyway goes on with it.
   const pickVaultSwitch = (vaultSwitch: PapelizVaultSwitch) => {
     closeVaultSwitcherMenu()
     vaultSwitcherButtonRef.current?.focus({ preventScroll: true })
-    if (isSampleVaultOpen) {
-      setVaultSwitchAwaitingSampleVaultClose(vaultSwitch)
-      return
-    }
-    void runVaultSwitch(vaultSwitch)
+    void askBeforeVaultClose('close-vault', {
+      continueVaultClose: () => {
+        if (isSampleVaultOpen) {
+          setVaultSwitchAwaitingSampleVaultClose(vaultSwitch)
+          return
+        }
+        return runVaultSwitch(vaultSwitch)
+      },
+    })
   }
 
   const moveVaultSwitcherMenuFocus = (keyboardEvent: KeyboardEvent<HTMLDivElement>) => {

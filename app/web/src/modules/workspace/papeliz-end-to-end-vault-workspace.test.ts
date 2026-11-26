@@ -124,6 +124,31 @@ describe('Lock Now', () => {
     expect(usePapelizWorkspaceStore.getState().takeLockedEndToEndVaultForUnlock()).toBeNull()
   })
 
+  it('asks first and doesn’t lock while a note waits on a save clash, as the vault keeps no recovery copy', async () => {
+    const privateOpenVault = await makeTestEndToEndVault('Private Notes')
+    await privateOpenVault.papelizVaultAdapter.createVaultNote('Plan.md', '# Plan\n\nKale\n')
+    await usePapelizWorkspaceStore
+      .getState()
+      .openVaultInWorkspace(privateOpenVault, { firstVaultNoteRelativePathToOpen: 'Plan.md', firstNoteViewMode: 'md-code', expandAllTopLevelFolders: false })
+    const planSessionId = usePapelizWorkspaceStore.getState().loadedVaultNotesByRelativePath['Plan.md']!.loadedNoteSessionId
+    usePapelizWorkspaceStore.getState().updateVaultNoteDraftText(planSessionId, '# Plan\n\nKale, red\n')
+    await privateOpenVault.papelizVaultAdapter.writeVaultNoteText('Plan.md', '# Plan\n\nKale, curly\n')
+    await usePapelizWorkspaceStore.getState().saveVaultNoteNow('Plan.md')
+    expect(usePapelizWorkspaceStore.getState().loadedVaultNotesByRelativePath['Plan.md']?.noteSaveState).toBe('save-conflict')
+
+    await usePapelizWorkspaceStore.getState().lockOpenEndToEndVault()
+    expect(usePapelizWorkspaceStore.getState().openVault).toBe(privateOpenVault)
+    expect(privateOpenVault.papelizVaultAdapter.isEndToEndVaultLocked()).toBe(false)
+    expect(usePapelizWorkspaceStore.getState().loadedVaultNotesByRelativePath['Plan.md']?.draftVaultNoteText).toBe('# Plan\n\nKale, red\n')
+    expect(usePapelizWorkspaceStore.getState().vaultCloseQuestion).toMatchObject({
+      vaultCloseKind: 'lock-vault',
+      unsavedVaultNotesBeforeClose: [{ vaultNoteRelativePath: 'Plan.md', unsavedVaultNoteReason: 'changed-elsewhere' }],
+      closeVaultAnyway: null,
+      isUnsavedTypingKeptOnDevice: false,
+    })
+    expect(usePapelizWorkspaceStore.getState().lockedEndToEndVaultForUnlock).toBeNull()
+  })
+
   it('does nothing in a Standard vault', async () => {
     const standardOpenVault = await makeTestFolderVault('Standard Notes')
     await usePapelizWorkspaceStore.getState().openVaultInWorkspace(standardOpenVault, { firstVaultNoteRelativePathToOpen: null, firstNoteViewMode: 'md-code', expandAllTopLevelFolders: false })

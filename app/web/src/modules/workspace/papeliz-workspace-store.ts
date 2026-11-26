@@ -286,6 +286,8 @@ interface PapelizWorkspaceState {
   isFocusModeOn: boolean
   // The "Close vault?" question is open. Every button that leaves the vault asks it first.
   isVaultCloseConfirmationShown: boolean
+  // A close asked while a note can't be saved: the window that names the note, with Go to Note (papeliz-workspace.tsx).
+  vaultCloseQuestion: PapelizVaultCloseQuestion | null
   // The End-to-end vault Lock Now just locked: the start screen shows its Unlock, saying it's locked,
   // and takes this back.
   lockedEndToEndVaultForUnlock: PapelizLockedEndToEndVaultForUnlock | null
@@ -415,9 +417,17 @@ interface PapelizWorkspaceState {
   // longer fit, the one opened first closes. After a panel is dragged wider, the dragged one stays.
   fitWorkspaceSidePanelsToWindow: (keptWorkspaceSidePanel?: PapelizWorkspaceSidePanel) => void
   setFocusModeOn: (isFocusModeOn: boolean) => void
+  // Showing Close Vault's question saves every note first; while one can't be saved, the unsaved-notes question opens
+  // in its place.
   setVaultCloseConfirmationShown: (isVaultCloseConfirmationShown: boolean) => void
+  // Before any close: every note saved, then the close goes on, or, while a note can't be saved, the question opens and
+  // nothing closes. Gives back whether the close went on.
+  askBeforeVaultClose: (vaultCloseKind: PapelizVaultCloseKind, vaultCloseSteps: PapelizVaultCloseSteps) => Promise<boolean>
+  dismissVaultCloseQuestion: () => void
+  // Go to Note: the note shows, and a clash's window opens again even if Not Now put it away.
+  goToUnsavedVaultNote: (loadedNoteSessionId: number) => Promise<void>
   // Lock Now, for an unlocked End-to-end vault: every note saved, the vault's tabs closed, its notes
-  // and key cleared from memory, then the start screen's Unlock.
+  // and key cleared from memory, then the start screen's Unlock. While a note can't be saved, it asks first.
   lockOpenEndToEndVault: () => Promise<void>
   takeLockedEndToEndVaultForUnlock: () => PapelizLockedEndToEndVaultForUnlock | null
   // Before a change of encryption: every note saved and closed, and the vault no longer watched.
@@ -464,6 +474,40 @@ interface PapelizWorkspaceState {
 export interface PapelizLockedEndToEndVaultForUnlock {
   papelizVaultId: string
   papelizVaultDisplayName: string
+}
+
+// What was asked of the open vault: closing it (Close Vault, or a pick in the vault switcher), Lock Now, closing Papeliz
+// for Windows' window, or changing its encryption.
+export type PapelizVaultCloseKind = 'close-vault' | 'lock-vault' | 'close-desktop-window' | 'change-vault-encryption'
+
+// Why an open note can't be saved: its save meets a clash (changed, or moved or deleted, elsewhere), or it failed.
+export type PapelizUnsavedVaultNoteReason = 'changed-elsewhere' | 'moved-or-deleted-elsewhere' | 'save-failed'
+
+export interface PapelizUnsavedVaultNoteBeforeClose {
+  loadedNoteSessionId: number
+  vaultNoteRelativePath: string
+  unsavedVaultNoteReason: PapelizUnsavedVaultNoteReason
+  // The failed save's code ('File In Use', …); null for a clash.
+  noteSaveErrorCode: string | null
+}
+
+// The question a close asks while a note can't be saved. Close Anyway is offered only when every note left is a failed
+// save (a clash always has a way out that loses nothing, Keep Both), and never for an encryption change; null when
+// it isn't.
+export interface PapelizVaultCloseQuestion {
+  vaultCloseKind: PapelizVaultCloseKind
+  unsavedVaultNotesBeforeClose: readonly PapelizUnsavedVaultNoteBeforeClose[]
+  closeVaultAnyway: (() => void) | null
+  // Whether unsaved typing stays on this device in a recovery copy, for Restore: not in an End-to-end vault, which keeps
+  // none, nor in the sample vault.
+  isUnsavedTypingKeptOnDevice: boolean
+}
+
+export interface PapelizVaultCloseSteps {
+  // What the close does once every note is saved.
+  continueVaultClose: () => void | Promise<void>
+  // What Close Anyway does, after the recovery copies are written; continueVaultClose when not given.
+  closeVaultAnyway?: () => void | Promise<void>
 }
 
 export interface PapelizOpenVaultInWorkspaceOptions {
@@ -618,17 +662,19 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
   // least every 2 s while it goes on, at once when the tab is hidden; a folder's or a browser vault's
   // notes, not the sample's.
   const noteRecoveryDraftTimersByLoadedNoteSessionId = new Map<number, { recoveryDraftTimer: ReturnType<typeof setTimeout>; firstUnwrittenChangeAt: number }>()
-  const writeNoteRecoveryDraftNow = (loadedNoteSessionId: number) => {
+  // The copy is read from the note as it is at the call, so its write may finish after the note is gone; the promise
+  // gives back when it has.
+  const writeNoteRecoveryDraftNow = (loadedNoteSessionId: number): Promise<void> => {
     const pendingRecoveryDraft = noteRecoveryDraftTimersByLoadedNoteSessionId.get(loadedNoteSessionId)
     if (pendingRecoveryDraft !== undefined) clearTimeout(pendingRecoveryDraft.recoveryDraftTimer)
     noteRecoveryDraftTimersByLoadedNoteSessionId.delete(loadedNoteSessionId)
     const { openVault, loadedVaultNotesByRelativePath } = getWorkspaceState()
-    if (openVault === null || !isOpenVaultRememberedInBrowserDatabase(openVault)) return
+    if (openVault === null || !isOpenVaultRememberedInBrowserDatabase(openVault)) return Promise.resolve()
     const vaultNoteRelativePath = findVaultNoteRelativePathForSession(loadedVaultNotesByRelativePath, loadedNoteSessionId)
     const loadedVaultNote = vaultNoteRelativePath === null ? undefined : loadedVaultNotesByRelativePath[vaultNoteRelativePath]
-    if (vaultNoteRelativePath === null || loadedVaultNote?.noteLoadState !== 'loaded') return
-    if (loadedVaultNote.draftVaultNoteText === loadedVaultNote.savedVaultNoteText) return
-    void writePapelizNoteRecoveryDraft(openVault.papelizVaultId, vaultNoteRelativePath, loadedVaultNote.draftVaultNoteText, loadedVaultNote.savedVaultNoteText).catch(
+    if (vaultNoteRelativePath === null || loadedVaultNote?.noteLoadState !== 'loaded') return Promise.resolve()
+    if (loadedVaultNote.draftVaultNoteText === loadedVaultNote.savedVaultNoteText) return Promise.resolve()
+    return writePapelizNoteRecoveryDraft(openVault.papelizVaultId, vaultNoteRelativePath, loadedVaultNote.draftVaultNoteText, loadedVaultNote.savedVaultNoteText).catch(
       () => undefined,
     )
   }
@@ -639,19 +685,19 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     if (pendingRecoveryDraft !== undefined) clearTimeout(pendingRecoveryDraft.recoveryDraftTimer)
     const waitedWhileTypingMilliseconds = typedAt - firstUnwrittenChangeAt
     if (waitedWhileTypingMilliseconds >= papelizNoteRecoveryDraftWhileTypingMilliseconds) {
-      writeNoteRecoveryDraftNow(loadedNoteSessionId)
+      void writeNoteRecoveryDraftNow(loadedNoteSessionId)
       return
     }
     noteRecoveryDraftTimersByLoadedNoteSessionId.set(loadedNoteSessionId, {
       recoveryDraftTimer: setTimeout(
-        () => writeNoteRecoveryDraftNow(loadedNoteSessionId),
+        () => void writeNoteRecoveryDraftNow(loadedNoteSessionId),
         Math.min(papelizNoteRecoveryDraftAfterTypingStopsMilliseconds, papelizNoteRecoveryDraftWhileTypingMilliseconds - waitedWhileTypingMilliseconds),
       ),
       firstUnwrittenChangeAt,
     })
   }
-  const writeEveryNoteRecoveryDraftNow = () => {
-    for (const loadedVaultNote of Object.values(getWorkspaceState().loadedVaultNotesByRelativePath)) writeNoteRecoveryDraftNow(loadedVaultNote.loadedNoteSessionId)
+  const writeEveryNoteRecoveryDraftNow = async (): Promise<void> => {
+    await Promise.all(Object.values(getWorkspaceState().loadedVaultNotesByRelativePath).map((loadedVaultNote) => writeNoteRecoveryDraftNow(loadedVaultNote.loadedNoteSessionId)))
   }
 
   // A note just opened that has a recovery copy different from what is on disk offers it back. The
@@ -1052,10 +1098,11 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     // away: every unsaved note's recovery copy is written now.
     const lookAgainOnReturn = () => {
       if (isPageInView()) vaultReloadScheduler.scheduleVaultReload(null)
-      else writeEveryNoteRecoveryDraftNow()
+      else void writeEveryNoteRecoveryDraftNow()
     }
+    const writeEveryNoteRecoveryDraftOnPageHide = () => void writeEveryNoteRecoveryDraftNow()
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', lookAgainOnReturn)
-    if (typeof window !== 'undefined') window.addEventListener('pagehide', writeEveryNoteRecoveryDraftNow)
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', writeEveryNoteRecoveryDraftOnPageHide)
     const vaultChangePollTimer =
       openVault.papelizVaultAdapter.papelizVaultKind === 'folder-on-disk'
         ? setInterval(() => {
@@ -1067,7 +1114,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       stopListeningToVaultChanges()
       vaultReloadScheduler.cancelVaultReload()
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', lookAgainOnReturn)
-      if (typeof window !== 'undefined') window.removeEventListener('pagehide', writeEveryNoteRecoveryDraftNow)
+      if (typeof window !== 'undefined') window.removeEventListener('pagehide', writeEveryNoteRecoveryDraftOnPageHide)
       if (vaultChangePollTimer !== null) clearInterval(vaultChangePollTimer)
     }
   }
@@ -1328,10 +1375,6 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     return vaultTrashRecordUpdate
   }
 
-  // Moves a note or folder into `.trash` after saving what is open inside it, and tidies up after it:
-  // its tabs close, a copy waiting to be pasted is forgotten, and its locks and looks go. The trash
-  // notes down where it was and those locks and looks, for Restore. Gives back where it went; throws
-  // on failure.
   // Why an open note at a path, or inside a folder there, can't be closed yet: its save waits on a clash, or failed. Null
   // when every one is saved or on its way.
   const readUnsavedVaultNoteCodeInside = (vaultEntryRelativePath: string): string | null => {
@@ -1344,6 +1387,42 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     return null
   }
 
+  // Every open note the vault can't close over: a clash first, as it needs a choice, then a failed save, each in the tab
+  // row's order, so Go to Note goes to the first one along that needs a choice.
+  const listUnsavedVaultNotesBeforeClose = (): PapelizUnsavedVaultNoteBeforeClose[] => {
+    const { openNoteTabRelativePaths, loadedVaultNotesByRelativePath } = getWorkspaceState()
+    const orderedVaultNoteRelativePaths = [
+      ...openNoteTabRelativePaths.filter((openNoteTabRelativePath) => loadedVaultNotesByRelativePath[openNoteTabRelativePath] !== undefined),
+      ...Object.keys(loadedVaultNotesByRelativePath).filter((loadedVaultNoteRelativePath) => !openNoteTabRelativePaths.includes(loadedVaultNoteRelativePath)),
+    ]
+    const clashedVaultNotes: PapelizUnsavedVaultNoteBeforeClose[] = []
+    const failedVaultNotes: PapelizUnsavedVaultNoteBeforeClose[] = []
+    for (const vaultNoteRelativePath of orderedVaultNoteRelativePaths) {
+      const loadedVaultNote = loadedVaultNotesByRelativePath[vaultNoteRelativePath]!
+      const vaultNoteSaveConflictCode = readVaultNoteSaveConflictCode(loadedVaultNote.loadedNoteSessionId)
+      if (vaultNoteSaveConflictCode !== null) {
+        clashedVaultNotes.push({
+          loadedNoteSessionId: loadedVaultNote.loadedNoteSessionId,
+          vaultNoteRelativePath,
+          unsavedVaultNoteReason: vaultNoteSaveConflictCode === 'Changed Elsewhere Too' ? 'changed-elsewhere' : 'moved-or-deleted-elsewhere',
+          noteSaveErrorCode: null,
+        })
+      } else if (loadedVaultNote.noteSaveState === 'save-failed') {
+        failedVaultNotes.push({
+          loadedNoteSessionId: loadedVaultNote.loadedNoteSessionId,
+          vaultNoteRelativePath,
+          unsavedVaultNoteReason: 'save-failed',
+          noteSaveErrorCode: loadedVaultNote.noteSaveErrorMessage,
+        })
+      }
+    }
+    return [...clashedVaultNotes, ...failedVaultNotes]
+  }
+
+  // Moves a note or folder into `.trash` after saving what is open inside it, and tidies up after it:
+  // its tabs close, a copy waiting to be pasted is forgotten, and its locks and looks go. The trash
+  // notes down where it was and those locks and looks, for Restore. Gives back where it went; throws
+  // on failure.
   const trashVaultEntryAndTidyUp = async (openVault: PapelizOpenVault, vaultEntryRelativePath: string): Promise<string> => {
     await saveVaultNotesInside(vaultEntryRelativePath)
     // A note there whose save failed or waits on a clash keeps its tab and its changes: the trash would close it with
@@ -1542,6 +1621,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     vaultNoteSaveConflictsByLoadedNoteSessionId: {},
     lockedEndToEndVaultForUnlock: null,
     isOpenVaultEncryptionChanging: false,
+    vaultCloseQuestion: null,
 
     openVaultInWorkspace: async (papelizOpenVault, openVaultOptions) => {
       await getWorkspaceState().closeVaultInWorkspace()
@@ -1558,6 +1638,9 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       autosaveTimersByLoadedNoteSessionId.clear()
       // A browser vault lets go of its open lock once its last save is done.
       await runVaultOperationInOrder(async () => undefined).catch(() => undefined)
+      // A note still unsaved (a clash, a failed save) keeps its newest typing in its recovery copy, written now rather
+      // than on its timer, which would find the vault gone.
+      await writeEveryNoteRecoveryDraftNow()
       closingOpenVault.papelizVaultAdapter.closeVaultAdapter?.()
       setWorkspaceState({
         openVault: null,
@@ -1572,6 +1655,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         assistantProposalPreview: null,
         vaultNoteSaveConflictsByLoadedNoteSessionId: {},
         isVaultCloseConfirmationShown: false,
+        vaultCloseQuestion: null,
         vaultEntryOrder: {},
         lockedVaultEntryRelativePaths: [],
         vaultEntryLooks: {},
@@ -1582,21 +1666,72 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
 
     lockOpenEndToEndVault: async () => {
       const lockingOpenVault = getWorkspaceState().openVault
-      if (lockingOpenVault === null || !isPapelizEndToEndVaultAdapter(lockingOpenVault.papelizVaultAdapter)) return
-      // Kept before closing: the start screen reads it as it appears, the moment the vault closes.
-      setWorkspaceState({
-        lockedEndToEndVaultForUnlock: { papelizVaultId: lockingOpenVault.papelizVaultId, papelizVaultDisplayName: lockingOpenVault.papelizVaultDisplayName },
-      })
-      // Closing saves every note, closes the tabs and closes the adapter, which locks it; locking here
-      // too drops the key even where closing an adapter does nothing more.
-      await getWorkspaceState().closeVaultInWorkspace()
-      lockingOpenVault.papelizVaultAdapter.lockEndToEndVault()
+      if (lockingOpenVault === null) return
+      const lockingVaultAdapter = lockingOpenVault.papelizVaultAdapter
+      if (!isPapelizEndToEndVaultAdapter(lockingVaultAdapter)) return
+      const lockOpenVaultNow = async () => {
+        if (getWorkspaceState().openVault !== lockingOpenVault) return
+        // Kept before closing: the start screen reads it as it appears, the moment the vault closes.
+        setWorkspaceState({
+          lockedEndToEndVaultForUnlock: { papelizVaultId: lockingOpenVault.papelizVaultId, papelizVaultDisplayName: lockingOpenVault.papelizVaultDisplayName },
+        })
+        // Closing saves every note, closes the tabs and closes the adapter, which locks it; locking here
+        // too drops the key even where closing an adapter does nothing more.
+        await getWorkspaceState().closeVaultInWorkspace()
+        lockingVaultAdapter.lockEndToEndVault()
+      }
+      // An End-to-end vault keeps no recovery copy, so a note that can't be saved would be lost: Lock Now asks first.
+      await getWorkspaceState().askBeforeVaultClose('lock-vault', { continueVaultClose: lockOpenVaultNow })
     },
 
     takeLockedEndToEndVaultForUnlock: () => {
       const { lockedEndToEndVaultForUnlock } = getWorkspaceState()
       if (lockedEndToEndVaultForUnlock !== null) setWorkspaceState({ lockedEndToEndVaultForUnlock: null })
       return lockedEndToEndVaultForUnlock
+    },
+
+    askBeforeVaultClose: async (vaultCloseKind, { continueVaultClose, closeVaultAnyway = continueVaultClose }) => {
+      const askedOpenVault = getWorkspaceState().openVault
+      if (askedOpenVault !== null) await getWorkspaceState().saveAllVaultNotesNow()
+      const unsavedVaultNotesBeforeClose = askedOpenVault === null ? [] : listUnsavedVaultNotesBeforeClose()
+      if (unsavedVaultNotesBeforeClose.length === 0) {
+        await continueVaultClose()
+        return true
+      }
+      const isCloseAnywayOffered =
+        vaultCloseKind !== 'change-vault-encryption' && unsavedVaultNotesBeforeClose.every((unsavedVaultNote) => unsavedVaultNote.unsavedVaultNoteReason === 'save-failed')
+      setWorkspaceState({
+        vaultCloseQuestion: {
+          vaultCloseKind,
+          unsavedVaultNotesBeforeClose,
+          isUnsavedTypingKeptOnDevice: askedOpenVault !== null && isOpenVaultRememberedInBrowserDatabase(askedOpenVault),
+          closeVaultAnyway: isCloseAnywayOffered
+            ? () => {
+                setWorkspaceState({ vaultCloseQuestion: null })
+                if (getWorkspaceState().openVault !== askedOpenVault) return
+                // The newest typing goes to the recovery copies before anything closes.
+                void writeEveryNoteRecoveryDraftNow().then(() => closeVaultAnyway())
+              }
+            : null,
+        },
+      })
+      return false
+    },
+
+    dismissVaultCloseQuestion: () => setWorkspaceState({ vaultCloseQuestion: null }),
+
+    goToUnsavedVaultNote: async (loadedNoteSessionId) => {
+      setWorkspaceState({ vaultCloseQuestion: null })
+      const unsavedVaultNoteRelativePath = findVaultNoteRelativePathForSession(getWorkspaceState().loadedVaultNotesByRelativePath, loadedNoteSessionId)
+      if (unsavedVaultNoteRelativePath === null) return
+      await getWorkspaceState().openVaultNote(unsavedVaultNoteRelativePath)
+      // The status bar opens a clash's window for each clash it hasn't seen put away: the record, asked anew, opens it
+      // again even after Not Now. Its picks start afresh, at Keep Both.
+      const vaultNoteSaveConflict = getWorkspaceState().vaultNoteSaveConflictsByLoadedNoteSessionId[loadedNoteSessionId]
+      if (vaultNoteSaveConflict === undefined) return
+      setWorkspaceState((workspaceState) => ({
+        vaultNoteSaveConflictsByLoadedNoteSessionId: { ...workspaceState.vaultNoteSaveConflictsByLoadedNoteSessionId, [loadedNoteSessionId]: { ...vaultNoteSaveConflict } },
+      }))
     },
 
     holdOpenVaultForEncryptionChange: async () => {
@@ -2515,7 +2650,18 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       )
     },
     setFocusModeOn: (isFocusModeOn) => setWorkspaceState({ isFocusModeOn }),
-    setVaultCloseConfirmationShown: (isVaultCloseConfirmationShown) => setWorkspaceState({ isVaultCloseConfirmationShown }),
+    setVaultCloseConfirmationShown: (isVaultCloseConfirmationShown) => {
+      if (!isVaultCloseConfirmationShown) {
+        setWorkspaceState({ isVaultCloseConfirmationShown: false })
+        return
+      }
+      // Close Vault, Close File and the phone's vault name all come here: each asks about unsaved notes first. Close
+      // Anyway closes at once, since its window has already said what closing does.
+      void getWorkspaceState().askBeforeVaultClose('close-vault', {
+        continueVaultClose: () => setWorkspaceState({ isVaultCloseConfirmationShown: true }),
+        closeVaultAnyway: () => getWorkspaceState().closeVaultInWorkspace(),
+      })
+    },
 
     moveVaultEntryUpOrDown: (vaultEntryRelativePath, vaultEntryMoveDirection) => {
       const { vaultTreeEntries, vaultEntryOrder } = getWorkspaceState()

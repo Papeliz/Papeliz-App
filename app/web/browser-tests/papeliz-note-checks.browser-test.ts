@@ -278,22 +278,15 @@ test('a note turned to zero bytes that can’t come back now asks: This Note Was
   expect(planNoteBytesAfterTyping.every((planNoteByte) => planNoteByte === 0)).toBe(true)
   await page.getByRole('button', { name: 'MD View', exact: true }).click()
 
-  // The Read-Only mark is a button: it opens a window that says why, with Get It Back and Cancel.
-  const readOnlyMark = noteCheckStrip(page).getByRole('button', { name: /^Read-Only/ })
-  await expect(readOnlyMark).toHaveAttribute('aria-haspopup', 'dialog')
-  await readOnlyMark.click()
-  const readOnlyWindow = page.getByRole('dialog', { name: 'This Note Is Read-Only' })
-  await expect(readOnlyWindow).toContainText('A power cut broke this note’s text while it was being saved.')
-  await expect(readOnlyWindow).toContainText('It stays read-only so the broken text isn’t sent to your other devices, which still have it as it was.')
-  await readOnlyWindow.getByRole('button', { name: 'Cancel' }).click()
-  await expect(readOnlyWindow).toHaveCount(0)
+  // No Read-Only mark and no window: the placeholder stands in for the text, so there is nothing to type in, and Get It
+  // Back is the card's own button.
+  await expect(noteCheckStrip(page)).not.toContainText('Read-Only')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(noteCheckFailureRow(page)).toHaveCount(0)
 
-  // Still offline: Get It Back in the window runs the card's own Get It Back, and its failure shows as a red row joined
-  // to the card: the failed choice, a colon and why, in Sync's own words. Its button reads Try Again.
-  await readOnlyMark.click()
-  await readOnlyWindow.getByRole('button', { name: 'Get It Back' }).click()
-  await expect(readOnlyWindow).toHaveCount(0)
+  // Still offline: Get It Back's failure shows as a red row hanging under the card: the failed choice, a colon and why,
+  // in Sync's own words. Its button reads Try Again.
+  await noteCheckStrip(page).getByRole('button', { name: 'Get It Back' }).click()
   await expect(noteCheckFailureRow(page)).toHaveText('Couldn’t Get It Back: You’re offline. Try again once you’re back online.')
   await expect(noteCheckChoiceButtons(page)).toHaveText(['Try Again'])
   await takeNoteChecksScreenshot(page, testInfo, '06-restore-failed-try-again-light')
@@ -430,51 +423,64 @@ test('Keep This One on the desktop leaves the note as it was, and the newer typi
   await takeNoteChecksScreenshot(page, testInfo, '10-device-log-window-desktop-light')
 })
 
-// The fake engine brings a held note back by itself, as Sync does once it can: the note's check ends.
-async function restoreHeldNoteByItself(page: Page, vaultNoteRelativePath: string): Promise<void> {
-  await page.evaluate(async (restoredNoteRelativePath) => {
-    const { usePapelizSyncEngineStore } = await import('/src/modules/sync/papeliz-sync-engine-store.ts')
-    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
-    const papelizSyncFakeEngine = usePapelizSyncEngineStore.getState().papelizSyncEngine as unknown as {
-      isFakeHeldFileRestoreRefused: boolean
-      restoreSyncHeldFile: (papelizVaultId: string, vaultFileRelativePath: string) => Promise<unknown>
+// Where the card's parts sit, from the window's top, and how its top and bottom are drawn.
+async function measureHangingNoteCheckCard(page: Page) {
+  return page.evaluate(() => {
+    const notePanel = document.querySelector<HTMLElement>('#papeliz-note-panel')!
+    const cardSection = notePanel.querySelector<HTMLElement>('[data-papeliz-note-check-kind]')!
+    const cardRow = cardSection.firstElementChild as HTMLElement
+    const failureRow = cardSection.querySelector<HTMLElement>('[data-papeliz-note-check-failure]')
+    const cardRowLook = getComputedStyle(cardRow)
+    const firstNotePart = notePanel.querySelector('[data-papeliz-damaged-note-text-placeholder]') ?? notePanel.querySelector('.cm-line')
+    return {
+      tabRowBottom: Math.round(notePanel.getBoundingClientRect().top),
+      cardTop: Math.round(cardSection.getBoundingClientRect().top),
+      cardBottom: Math.round(cardSection.getBoundingClientRect().bottom),
+      noteTop: firstNotePart === null ? null : Math.round(firstNotePart.getBoundingClientRect().top),
+      cardPosition: getComputedStyle(cardSection).position,
+      cardRowTopBorderWidth: cardRowLook.borderTopWidth,
+      cardRowTopCornerRadius: cardRowLook.borderTopLeftRadius,
+      cardRowBottomCornerRadius: cardRowLook.borderBottomLeftRadius,
+      cardRowShadow: cardRowLook.boxShadow,
+      failureRowBottomCornerRadius: failureRow === null ? null : getComputedStyle(failureRow).borderBottomLeftRadius,
+      failureRowShadow: failureRow === null ? null : getComputedStyle(failureRow).boxShadow,
     }
-    papelizSyncFakeEngine.isFakeHeldFileRestoreRefused = false
-    await papelizSyncFakeEngine.restoreSyncHeldFile(usePapelizWorkspaceStore.getState().openVault!.papelizVaultId, restoredNoteRelativePath)
-  }, vaultNoteRelativePath)
+  })
 }
 
-test('the Read-Only window belongs to its damaged note: it closes when the check ends or turns into another, and never comes back', async ({ page }) => {
+test('the card hangs from the tab row: on its line, with no top border, the note 22 px under it, and its red row hanging under it', async ({ page }) => {
   await openGardenBrowserVaultWithSync(page)
   await openGardenNote(page, 'Ideas.md')
+  // A note with no card starts where it always has, 22 px under the tab row.
+  const ideasFirstLineTop = await page.evaluate(() => Math.round(document.querySelector('#papeliz-note-panel .cm-line')!.getBoundingClientRect().top))
+  expect(ideasFirstLineTop).toBe(110)
+
   await damageGardenNote(page, 'Plan.md', 'zero-filled', true)
   await expect(readFileListLabel(page, 'Plan.md')).toHaveText('Check')
   await openGardenNote(page, 'Plan.md')
-  const readOnlyMark = noteCheckStrip(page).getByRole('button', { name: /^Read-Only/ })
-  const readOnlyWindow = page.getByRole('dialog', { name: 'This Note Is Read-Only' })
+  await expect(page.locator('[data-papeliz-damaged-note-text-placeholder]')).toBeVisible()
+  const hangingCard = await measureHangingNoteCheckCard(page)
+  expect(hangingCard).toMatchObject({
+    tabRowBottom: 88,
+    cardTop: 88,
+    cardBottom: 142,
+    noteTop: 164,
+    cardPosition: 'static',
+    cardRowTopBorderWidth: '0px',
+    cardRowTopCornerRadius: '0px',
+    cardRowBottomCornerRadius: '12px',
+    failureRowBottomCornerRadius: null,
+  })
+  expect(hangingCard.cardRowShadow).not.toBe('none')
 
-  // The check turns into another while the window is open: the note is emptied instead. The window closes.
-  await readOnlyMark.click()
-  await expect(readOnlyWindow).toBeVisible()
-  await damageGardenNote(page, 'Plan.md', 'emptied')
-  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'emptied')
-  await expect(readOnlyWindow).toHaveCount(0)
-
-  // Zero bytes again, with the window open, then brought back by itself: the check ends, and later checks of the note
-  // open without the window.
-  await damageGardenNote(page, 'Plan.md', 'zero-filled', true)
-  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'damaged-by-power-cut')
-  await readOnlyMark.click()
-  await expect(readOnlyWindow).toBeVisible()
-  await restoreHeldNoteByItself(page, 'Plan.md')
-  await expect(noteCheckStrip(page)).toHaveCount(0)
-  await expect(readOnlyWindow).toHaveCount(0)
-  await damageGardenNote(page, 'Plan.md', 'emptied')
-  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'emptied')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await damageGardenNote(page, 'Plan.md', 'zero-filled', true)
-  await expect(noteCheckStrip(page)).toHaveAttribute('data-papeliz-note-check-kind', 'damaged-by-power-cut')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  // The red row hangs under the card: the card's own corners go square, and the row takes the rounded corners and the
+  // shadow.
+  await noteCheckStrip(page).getByRole('button', { name: 'Get It Back' }).click()
+  await expect(noteCheckFailureRow(page)).toBeVisible()
+  const hangingCardWithFailure = await measureHangingNoteCheckCard(page)
+  expect(hangingCardWithFailure).toMatchObject({ cardTop: 88, cardRowBottomCornerRadius: '0px', cardRowShadow: 'none', failureRowBottomCornerRadius: '12px' })
+  expect(hangingCardWithFailure.failureRowShadow).not.toBe('none')
+  expect(hangingCardWithFailure.noteTop).toBe(hangingCardWithFailure.cardBottom + 22)
 })
 
 test('a card and its failure are read out once: the card is the one live region, and its buttons’ Try Again isn’t read out', async ({ page }) => {

@@ -87,7 +87,7 @@ export function PapelizWebapp() {
   // that need it wait for it, so nothing runs before it is there; one that fails to load leaves the
   // browser's own way in place. Once it is there, web links go to the person's browser, and closing
   // the window (its close button, Alt+F4) first saves every note: if one still isn't saved, the window
-  // stays open, with the save's own failure showing.
+  // stays open, and a window inside it names the note.
   useEffect(() => {
     let stopSendingExternalLinksToSystemBrowser: (() => void) | null = null
     let stopSavingBeforeDesktopWindowCloses: (() => void) | null = null
@@ -96,9 +96,19 @@ export function PapelizWebapp() {
       .then((papelizDesktopPlatform) => {
         if (papelizDesktopPlatform === null || !isPapelizWebappShown) return
         stopSendingExternalLinksToSystemBrowser = sendPapelizDesktopExternalLinksToSystemBrowser(papelizDesktopPlatform)
+        // While a note can't be saved, the window that names it opens and Papeliz stays. Its Close Anyway, offered only
+        // for failed saves, writes the recovery copies and then closes the window, letting that close through.
+        let isDesktopWindowClosingAnyway = false
         stopSavingBeforeDesktopWindowCloses = papelizDesktopPlatform.desktopWindow.setDesktopWindowCloseRequestHandler(async () => {
-          await usePapelizWorkspaceStore.getState().saveAllVaultNotesNow()
-          if (hasUnsavedPapelizVaultNotes()) throw new Error('A note isn’t saved yet, so the window stays open.')
+          if (isDesktopWindowClosingAnyway) return
+          const isEveryNoteSaved = await usePapelizWorkspaceStore.getState().askBeforeVaultClose('close-desktop-window', {
+            continueVaultClose: () => undefined,
+            closeVaultAnyway: () => {
+              isDesktopWindowClosingAnyway = true
+              void papelizDesktopPlatform.desktopWindow.closeDesktopWindow()
+            },
+          })
+          if (!isEveryNoteSaved || hasUnsavedPapelizVaultNotes()) throw new Error('A note isn’t saved yet, so the window stays open.')
         })
         // A direct download looks for a newer version once, unless that's switched off in Updates.
         const { isDesktopAppUpdateCheckAtStartOn, checkForDesktopAppUpdateNow } = usePapelizDesktopAppUpdateStore.getState()

@@ -105,15 +105,7 @@ export function describePapelizNoteCheckVaultFailureReason(vaultError: unknown):
   return vaultFailureCode === 'Unknown Error' ? papelizNoteCheckUnknownFailureReason : describePapelizFailureCode(vaultFailureCode)
 }
 
-// The damaged note: its text isn't shown while it's away, and its Read-Only mark opens a window that says why.
+// The damaged note: its text isn't shown while it's away, only this line, so there is nothing to type in.
 export const papelizDamagedNoteWords = {
   textPlaceholder: 'This note’s text can’t be shown until it’s back.',
-  readOnlyMarkLabel: 'Read-Only',
-  readOnlyMarkAccessibleName: 'Read-Only: why this note can’t be edited',
-  readOnlyWindowTitle: 'This Note Is Read-Only',
-  readOnlyWindowSentences: [
-    'A power cut broke this note’s text while it was being saved.',
-    'It stays read-only so the broken text isn’t sent to your other devices, which still have it as it was.',
-  ],
-  readOnlyWindowConfirmLabel: 'Get It Back',
 } as const

@@ -10,8 +10,14 @@ interface PapelizConfirmDialogProps {
   isConfirmActionDangerous?: boolean
   // Holds the action back until the body's own condition is met (a typed name, say).
   isConfirmButtonDisabled?: boolean
-  // A second, harmless action beside the main one (Download backup before Close vault, say).
-  confirmDialogSecondaryAction?: { secondaryActionLabel: string; isSecondaryActionDisabled?: boolean; onSecondaryActionSelect: () => void }
+  // A second action beside the main one: harmless and outlined (Download backup before Close vault, say), or, asked for,
+  // a risky one in the erase red, as wide as the main one (Close Anyway beside Go to Note).
+  confirmDialogSecondaryAction?: {
+    secondaryActionLabel: string
+    isSecondaryActionDisabled?: boolean
+    isSecondaryActionDangerous?: boolean
+    onSecondaryActionSelect: () => void
+  }
   onConfirm: () => void
   onCancel: () => void
 }
@@ -78,7 +84,8 @@ export function PapelizConfirmDialog({
           <span className="flex flex-wrap items-center justify-end gap-2">
             {confirmDialogSecondaryAction !== undefined && (
               <PapelizPillButton
-                pillButtonVariant="line"
+                pillButtonVariant={confirmDialogSecondaryAction.isSecondaryActionDangerous === true ? 'dialog-confirm-danger' : 'line'}
+                className={confirmDialogSecondaryAction.isSecondaryActionDangerous === true ? 'min-w-28' : undefined}
                 disabled={confirmDialogSecondaryAction.isSecondaryActionDisabled}
                 onClick={confirmDialogSecondaryAction.onSecondaryActionSelect}
               >
