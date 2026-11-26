@@ -1929,21 +1929,23 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       if (getWorkspaceState().isOpenVaultEncryptionChanging) {
         return { openVaultEncryptionKindChangeOutcome: 'refused', vaultEncryptionFailureCode: papelizVaultHeldForEncryptionChangeFailureCode }
       }
+      // Set before anything waits: the window shows the change running from the press, and the Settings panel holds
+      // only while this is set.
+      setWorkspaceState({ isOpenVaultEncryptionChanging: true })
       if ((await countOtherTabsWithVaultOpen(changedOpenVault.papelizVaultId)) > 0) {
+        if (getWorkspaceState().openVault === changedOpenVault) setWorkspaceState({ isOpenVaultEncryptionChanging: false })
         return { openVaultEncryptionKindChangeOutcome: 'refused', vaultEncryptionFailureCode: papelizVaultOpenInAnotherTabFailureCode }
       }
-      setWorkspaceState({ isOpenVaultEncryptionChanging: true })
       const isEveryNoteSaved = await getWorkspaceState().askBeforeVaultClose('change-vault-encryption', { continueVaultClose: () => undefined })
       if (!isEveryNoteSaved || getWorkspaceState().openVault !== changedOpenVault) {
         if (getWorkspaceState().openVault === changedOpenVault) setWorkspaceState({ isOpenVaultEncryptionChanging: false })
         return { openVaultEncryptionKindChangeOutcome: 'not-started' }
       }
       await getWorkspaceState().holdOpenVaultForEncryptionChange()
-      // Another tab may have opened it while the notes were saved.
-      if ((await countOtherTabsWithVaultOpen(changedOpenVault.papelizVaultId)) > 0) {
-        await getWorkspaceState().finishOpenVaultEncryptionChange(null)
-        return { openVaultEncryptionKindChangeOutcome: 'refused', vaultEncryptionFailureCode: papelizVaultOpenInAnotherTabFailureCode }
-      }
+      // Another tab may have opened it while the notes were saved. Counted again inside the change's lock, which every open
+      // waits on, so none can open it after this count: a refusal there gives the vault back, as nothing was written.
+      const findOpenInAnotherTabRefusalWhileLocked = async () =>
+        (await countOtherTabsWithVaultOpen(changedOpenVault.papelizVaultId)) > 0 ? papelizVaultOpenInAnotherTabFailureCode : null
       const changedOpenVaultAdapter = changedOpenVault.papelizVaultAdapter
       let vaultEncryptionKindChangeResult: PapelizVaultEncryptionKindChangeResult
       try {
@@ -1953,6 +1955,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
             papelizVaultId: changedOpenVault.papelizVaultId,
             vaultPassphrase,
             onVaultEncryptionKindChangeProgress,
+            findVaultEncryptionChangeRefusalWhileLocked: findOpenInAnotherTabRefusalWhileLocked,
           })
         } else if (isPapelizEndToEndVaultAdapter(changedOpenVaultAdapter)) {
           vaultEncryptionKindChangeResult = await changePapelizVaultToStandard({
@@ -1960,6 +1963,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
             papelizVaultId: changedOpenVault.papelizVaultId,
             vaultPassphrase,
             onVaultEncryptionKindChangeProgress,
+            findVaultEncryptionChangeRefusalWhileLocked: findOpenInAnotherTabRefusalWhileLocked,
           })
         } else {
           vaultEncryptionKindChangeResult = { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Already Standard' }

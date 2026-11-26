@@ -175,9 +175,11 @@ async function finishChangeToEndToEnd(
 
 export async function changePapelizVaultToEndToEnd(vaultChangeToEndToEndRequest: PapelizVaultChangeToEndToEndRequest): Promise<PapelizVaultEncryptionKindChangeResult> {
   const storedVaultAdapter = readPapelizVaultAdapterBehindPlainWriteRefusal(vaultChangeToEndToEndRequest.standardVaultAdapter)
-  return runOnePapelizVaultEncryptionChangeAtATime(storedVaultAdapter, vaultChangeToEndToEndRequest.papelizVaultId, refusedPapelizVaultEncryptionKindChange, () =>
-    changePapelizStoredVaultToEndToEnd(storedVaultAdapter, vaultChangeToEndToEndRequest),
-  )
+  return runOnePapelizVaultEncryptionChangeAtATime(storedVaultAdapter, vaultChangeToEndToEndRequest.papelizVaultId, refusedPapelizVaultEncryptionKindChange, async () => {
+    const vaultEncryptionChangeRefusalCode = (await vaultChangeToEndToEndRequest.findVaultEncryptionChangeRefusalWhileLocked?.()) ?? null
+    if (vaultEncryptionChangeRefusalCode !== null) return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: vaultEncryptionChangeRefusalCode }
+    return changePapelizStoredVaultToEndToEnd(storedVaultAdapter, vaultChangeToEndToEndRequest)
+  })
 }
 
 async function changePapelizStoredVaultToEndToEnd(
@@ -318,7 +320,11 @@ export async function changePapelizVaultToStandard(vaultChangeToStandardRequest:
     endToEndVaultAdapter.readStoredVaultAdapterForEncryption(),
     vaultChangeToStandardRequest.papelizVaultId,
     refusedPapelizVaultEncryptionKindChange,
-    () => changePapelizEndToEndVaultToStandard(endToEndVaultAdapter, vaultChangeToStandardRequest),
+    async () => {
+      const vaultEncryptionChangeRefusalCode = (await vaultChangeToStandardRequest.findVaultEncryptionChangeRefusalWhileLocked?.()) ?? null
+      if (vaultEncryptionChangeRefusalCode !== null) return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: vaultEncryptionChangeRefusalCode }
+      return changePapelizEndToEndVaultToStandard(endToEndVaultAdapter, vaultChangeToStandardRequest)
+    },
   )
 }
 

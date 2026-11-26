@@ -85,7 +85,7 @@ import { downloadPapelizBrowserVaultBackupFromClick } from './papeliz-browser-va
 import { PapelizBrowserVaultNameDialog } from './papeliz-browser-vault-name-dialog'
 import { usePapelizDesktopVaultFolderQuestions } from './papeliz-desktop-vault-folder-questions'
 import { PapelizNewVaultForm, type PapelizNewVaultConfirmDetails, type PapelizNewVaultPlace } from './papeliz-new-vault-form'
-import { PapelizEndToEndVaultUnlockPanel, type PapelizEndToEndVaultUnlockReason } from './papeliz-end-to-end-vault-unlock-panel'
+import { PapelizEndToEndVaultUnlockPanel, type PapelizEndToEndVaultUnlockReason, type PapelizUnlockedEndToEndOpenVault } from './papeliz-end-to-end-vault-unlock-panel'
 import { readPapelizRecentVaultSyncBadgeKind, readPapelizRecentVaultSyncBadges, type PapelizRecentVaultSyncBadgeKind } from './papeliz-recent-vault-sync-badges'
 import {
   describePapelizVaultEncryptionFailureMessage,
@@ -486,6 +486,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     endToEndVaultPlaceLine: string
     endToEndVaultUnlockReason: PapelizEndToEndVaultUnlockReason
     endToEndVaultUnlockNoticeLine: string | null
+    rememberedKeyUnlockedOpenVault: PapelizUnlockedEndToEndOpenVault | null
   } | null>(null)
   // The Synced Vaults page, shown there instead, and why the sign-in its button started didn't happen.
   const [isSyncedVaultsPageShown, setSyncedVaultsPageShown] = useState(false)
@@ -744,18 +745,24 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   }
 
   // An End-to-end vault found: a key this device remembers opens it at once (except after Lock Now,
-  // which asks again); otherwise Unlock shows in the start card.
+  // which asks again); otherwise Unlock shows in the start card. A vault whose change of kind stopped part-way opens only
+  // once Unlock has carried the change on, with its progress, even with the remembered key: opened as it is, half its
+  // notes would be hidden, and another tab's change of it would get past the change's lock.
   const startEndToEndVaultUnlock = async (
     papelizLockedEndToEndVault: PapelizLockedEndToEndVault,
     endToEndVaultUnlockReason: PapelizEndToEndVaultUnlockReason,
     lockedRecentVault = recentVaults.find((recentVault) => recentVault.papelizVaultId === papelizLockedEndToEndVault.papelizVaultId),
   ) => {
     let endToEndVaultUnlockNoticeLine: string | null = null
+    let rememberedKeyUnlockedOpenVault: PapelizUnlockedEndToEndOpenVault | null = null
     if (endToEndVaultUnlockReason !== 'locked-now') {
       const rememberedKeyUnlockResult = await unlockPapelizEndToEndVaultWithRememberedKey(papelizLockedEndToEndVault)
       if (rememberedKeyUnlockResult.endToEndVaultUnlockOutcome === 'unlocked') {
-        await openUnlockedEndToEndVault(rememberedKeyUnlockResult.papelizOpenVault)
-        return
+        if (rememberedKeyUnlockResult.papelizOpenVault.papelizVaultAdapter.unfinishedVaultEncryptionKindChange === null) {
+          await openUnlockedEndToEndVault(rememberedKeyUnlockResult.papelizOpenVault)
+          return
+        }
+        rememberedKeyUnlockedOpenVault = rememberedKeyUnlockResult.papelizOpenVault
       }
       if (rememberedKeyUnlockResult.endToEndVaultUnlockOutcome === 'failed') {
         endToEndVaultUnlockNoticeLine = describePapelizVaultEncryptionFailureMessage(
@@ -773,6 +780,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       endToEndVaultPlaceLine: describeEndToEndVaultPlace(lockedRecentVault, papelizLockedEndToEndVault),
       endToEndVaultUnlockReason,
       endToEndVaultUnlockNoticeLine,
+      rememberedKeyUnlockedOpenVault,
     })
     scrollStartPagePanelIntoViewOnPhone()
   }
@@ -1571,6 +1579,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                 endToEndVaultPlaceLine={endToEndVaultUnlockRequest.endToEndVaultPlaceLine}
                 endToEndVaultUnlockReason={endToEndVaultUnlockRequest.endToEndVaultUnlockReason}
                 endToEndVaultUnlockNoticeLine={endToEndVaultUnlockRequest.endToEndVaultUnlockNoticeLine}
+                rememberedKeyUnlockedOpenVault={endToEndVaultUnlockRequest.rememberedKeyUnlockedOpenVault}
                 onEndToEndVaultUnlocked={(unlockedOpenVault) => void openUnlockedEndToEndVault(unlockedOpenVault)}
                 onEndToEndVaultUnlockCancel={cancelEndToEndVaultUnlock}
               />

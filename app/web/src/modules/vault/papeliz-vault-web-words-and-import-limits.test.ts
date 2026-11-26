@@ -24,6 +24,7 @@ describe('the failure sentences in the web app', () => {
     expect(describePapelizFailureCode('No Permission')).toBe('Papeliz may no longer change this folder. Close the vault and open it again from Recent Vaults to allow it.')
     expect(describePapelizFailureCode('Not In Vault')).toBe('It was moved or deleted in another tab or app.')
     expect(describePapelizFailureCode('Not In Trash')).toBe('It’s no longer in the trash. It was restored or deleted in another tab or app.')
+    expect(describePapelizFailureCode('Open In Another Tab')).toBe('It’s open in another Papeliz tab. Close it there, then try again.')
     expect(describePapelizFailureCode('Import Too Large')).toBe('Papeliz imports up to 2 GB at a time, and this is more. Import it in parts.')
   })
 })

@@ -1,5 +1,5 @@
 import { Lock, TriangleAlert } from 'lucide-react'
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { PapelizSyncPassphraseField } from '../sync/papeliz-sync-passphrase-fields'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizLoadingCoverCard } from '../ui/papeliz-loading-cover-card'
@@ -11,6 +11,7 @@ import {
   describePapelizWrongVaultPassphrase,
   finishPapelizVaultEncryptionKindChange,
   unlockPapelizEndToEndVault,
+  type PapelizEndToEndVaultUnlockResult,
   type PapelizLockedEndToEndVault,
   type PapelizVaultEncryptionKindChangeProgress,
 } from '../vault/papeliz-vault-encryption'
@@ -39,6 +40,9 @@ const papelizEndToEndVaultUnlockHelpLinkLabel = 'Help: End-to-end vaults'
 // says the folder it found is an End-to-end vault; Lock Now says the vault was locked.
 export type PapelizEndToEndVaultUnlockReason = 'opened-from-recent-vaults' | 'found-by-open-vault' | 'locked-now'
 
+// An End-to-end vault once its key is open, as unlocking gives it back.
+export type PapelizUnlockedEndToEndOpenVault = Extract<PapelizEndToEndVaultUnlockResult, { endToEndVaultUnlockOutcome: 'unlocked' }>['papelizOpenVault']
+
 interface PapelizEndToEndVaultUnlockPanelProps {
   endToEndVaultUnlockPanelHeadingId: string
   papelizLockedEndToEndVault: PapelizLockedEndToEndVault
@@ -48,6 +52,9 @@ interface PapelizEndToEndVaultUnlockPanelProps {
   // Why the vault didn't open without its passphrase (the key this device remembered no longer opens
   // it), or null.
   endToEndVaultUnlockNoticeLine: string | null
+  // A vault the key this device remembers has already unlocked, with a change of kind left unfinished: Unlock carries
+  // the change on at once, with its progress, and the vault opens only once it's done. Null otherwise.
+  rememberedKeyUnlockedOpenVault: PapelizUnlockedEndToEndOpenVault | null
   // The vault, unlocked (and, when a change of kind had stopped part-way, changed): the start screen
   // opens it.
   onEndToEndVaultUnlocked: (unlockedOpenVault: PapelizOpenVault) => void
@@ -73,6 +80,7 @@ export function PapelizEndToEndVaultUnlockPanel({
   endToEndVaultPlaceLine,
   endToEndVaultUnlockReason,
   endToEndVaultUnlockNoticeLine,
+  rememberedKeyUnlockedOpenVault,
   onEndToEndVaultUnlocked,
   onEndToEndVaultUnlockCancel,
 }: PapelizEndToEndVaultUnlockPanelProps) {
@@ -109,7 +117,12 @@ export function PapelizEndToEndVaultUnlockPanel({
       return
     }
     setTypedVaultPassphrase('')
-    const unlockedOpenVault = endToEndVaultUnlockResult.papelizOpenVault
+    await carryOnUnfinishedKindChangeThenOpen(endToEndVaultUnlockResult.papelizOpenVault)
+  }
+
+  // A change of kind that had stopped part-way carries on, with its progress, before the vault opens. It takes the
+  // vault's lock, so while another tab's change of this vault runs it's refused: nothing opens, and the key is dropped.
+  const carryOnUnfinishedKindChangeThenOpen = async (unlockedOpenVault: PapelizUnlockedEndToEndOpenVault) => {
     if (unlockedOpenVault.papelizVaultAdapter.unfinishedVaultEncryptionKindChange === null) {
       onEndToEndVaultUnlocked(unlockedOpenVault)
       return
@@ -122,6 +135,7 @@ export function PapelizEndToEndVaultUnlockPanel({
       onEndToEndVaultUnlocked({ ...unlockedOpenVault, papelizVaultAdapter: vaultEncryptionKindChangeResult.changedVaultAdapter })
       return
     }
+    unlockedOpenVault.papelizVaultAdapter.lockEndToEndVault()
     setEndToEndVaultUnlockStage({
       endToEndVaultUnlockStageKind: 'failed',
       endToEndVaultUnlockFailureMessage:
@@ -130,6 +144,15 @@ export function PapelizEndToEndVaultUnlockPanel({
           : `Couldn’t finish changing “${papelizVaultDisplayName}”.`,
     })
   }
+
+  const isRememberedKeyCarryOnStartedRef = useRef(false)
+  useEffect(() => {
+    if (rememberedKeyUnlockedOpenVault === null || isRememberedKeyCarryOnStartedRef.current) return
+    isRememberedKeyCarryOnStartedRef.current = true
+    void carryOnUnfinishedKindChangeThenOpen(rememberedKeyUnlockedOpenVault)
+    // Once, as Unlock shows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const endToEndVaultUnlockTopLine: ReactNode =
     endToEndVaultUnlockNoticeLine ??

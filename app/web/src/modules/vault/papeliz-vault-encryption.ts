@@ -170,8 +170,21 @@ export interface PapelizEndToEndVaultAdapter extends PapelizVaultAdapter {
 // `.papeliz/vault-encryption.json` says End-to-end comes back as 'needs-unlock', its adapter kept
 // inside the locked vault and refusing plain writes. A vault whose file can't be read fails with the
 // file's failure, rather than opening as plain. Anything else comes back as it was.
-export function findPapelizLockedEndToEndVault(openVaultResult: PapelizOpenVaultResult): Promise<PapelizExistingVaultOpenResult> {
-  return papelizVaultEncryptionOperations.findPapelizLockedEndToEndVault(openVaultResult)
+//
+// Every open of a vault passes here, so here it waits while a change of the vault's encryption runs in another tab or
+// window (that change holds the vault's change lock), then reads the vault as the change left it. Opened as its old kind
+// meanwhile, every note made there would be lost. The wait holds the same lock shared, so a change can't start while an
+// open reads the vault. A lock held by a tab that's gone is let go by the browser, so the wait can't last for good.
+export async function findPapelizLockedEndToEndVault(openVaultResult: PapelizOpenVaultResult): Promise<PapelizExistingVaultOpenResult> {
+  const browserLockManager = typeof navigator === 'undefined' ? undefined : navigator.locks
+  if (openVaultResult.openVaultOutcome !== 'opened' || browserLockManager === undefined) {
+    return papelizVaultEncryptionOperations.findPapelizLockedEndToEndVault(openVaultResult)
+  }
+  return browserLockManager.request(
+    papelizVaultEncryptionKindChange.buildPapelizVaultEncryptionChangeLockName(openVaultResult.papelizOpenVault.papelizVaultId),
+    { mode: 'shared' },
+    () => papelizVaultEncryptionOperations.findPapelizLockedEndToEndVault(openVaultResult),
+  )
 }
 
 export function isPapelizEndToEndVaultAdapter(papelizVaultAdapter: PapelizVaultAdapter): papelizVaultAdapter is PapelizEndToEndVaultAdapter {
@@ -328,7 +341,13 @@ export interface PapelizVaultChangeToEndToEndRequest {
   vaultPassphrase: string
   onVaultPassphraseKeyProgress?: PapelizVaultPassphraseKeyProgressListener
   onVaultEncryptionKindChangeProgress?: PapelizVaultEncryptionKindChangeProgressListener
+  findVaultEncryptionChangeRefusalWhileLocked?: PapelizVaultEncryptionChangeRefusalFinder
 }
+
+// Run inside the vault's change lock, once it's taken and before the change reads anything: a failure code refuses the
+// change, null lets it go on. The workspace counts the other tabs with the vault open here, so no tab can open the vault
+// between that count and the change: an open waits on the same lock (findPapelizLockedEndToEndVault).
+export type PapelizVaultEncryptionChangeRefusalFinder = () => Promise<string | null>
 
 export function changePapelizVaultToEndToEnd(vaultChangeToEndToEndRequest: PapelizVaultChangeToEndToEndRequest): Promise<PapelizVaultEncryptionKindChangeResult> {
   return papelizVaultEncryptionKindChange.changePapelizVaultToEndToEnd(vaultChangeToEndToEndRequest)
@@ -341,6 +360,7 @@ export interface PapelizVaultChangeToStandardRequest {
   vaultPassphrase: string
   onVaultPassphraseKeyProgress?: PapelizVaultPassphraseKeyProgressListener
   onVaultEncryptionKindChangeProgress?: PapelizVaultEncryptionKindChangeProgressListener
+  findVaultEncryptionChangeRefusalWhileLocked?: PapelizVaultEncryptionChangeRefusalFinder
 }
 
 // The remembered key is forgotten once the vault is Standard.

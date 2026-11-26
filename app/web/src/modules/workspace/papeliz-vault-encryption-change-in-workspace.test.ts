@@ -193,6 +193,19 @@ async function countVaultOpenLockHolders(papelizVaultId: string): Promise<number
   return ((await navigator.locks.query()).held ?? []).filter((heldLock) => heldLock.name === buildPapelizVaultOpenInWorkspaceLockName(papelizVaultId)).length
 }
 
+describe('the change running from the press', () => {
+  it('is set in the press itself, before the other tabs are counted, so the Settings panel holds from the start', async () => {
+    await openFieldNotesVault()
+    const openVaultEncryptionKindChange = usePapelizWorkspaceStore
+      .getState()
+      .runOpenVaultEncryptionKindChange({ vaultEncryptionKindChangeDirection: 'to-end-to-end', vaultPassphrase: testVaultPassphrase })
+    const isChangeRunningInThePress = usePapelizWorkspaceStore.getState().isOpenVaultEncryptionChanging
+    // The change runs to its end before anything is checked, so nothing of it is left for the next test.
+    expect(await openVaultEncryptionKindChange).toEqual({ openVaultEncryptionKindChangeOutcome: 'changed' })
+    expect(isChangeRunningInThePress).toBe(true)
+  })
+})
+
 describe('another tab or window with the vault open', () => {
   it('holds the vault’s open lock from the open to the close, one share for this tab', async () => {
     await openFieldNotesVault()

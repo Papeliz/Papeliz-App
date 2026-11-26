@@ -35,6 +35,10 @@ describe('the failure sentences in the desktop app', () => {
     expect(describePapelizFailureCode('Not In Trash')).toBe('It’s no longer in the trash. It was restored or deleted in another app.')
   })
 
+  it('names another window, not another tab, for a vault open elsewhere', () => {
+    expect(describePapelizFailureCode('Open In Another Tab')).toBe('It’s open in another Papeliz window. Close it there, then try again.')
+  })
+
   it('names the per-file limit when an import is too large', () => {
     expect(describePapelizFailureCode('Import Too Large')).toBe('Papeliz imports files up to 1 GB each, and one here is bigger. Import the others without it.')
   })

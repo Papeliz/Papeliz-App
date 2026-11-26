@@ -402,6 +402,145 @@ test('the close question’s words for a note still saving, and for a change of 
   await dismissVaultCloseQuestion()
 })
 
+// An End-to-end browser vault with twelve notes and its key remembered on this device, whose change to Standard stopped
+// at its sixth file, as a closed window or a crash would leave it, then closed. Gives back the vault's ID.
+async function makeRememberedVaultWithStoppedChangeToStandard(page: Page): Promise<string | null> {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+  const isBrowserStorageOn = await page.evaluate(() => navigator.storage.getDirectory().then(() => true, () => false))
+  if (!isBrowserStorageOn) return null
+  await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ }).click()
+  const endToEndVaultForm = page.getByRole('region', { name: 'New Vault' })
+  const endToEndBrowserStorageChoice = endToEndVaultForm.getByRole('radio', { name: /^Browser Storage/ })
+  if (await endToEndBrowserStorageChoice.isVisible().catch(() => false)) await endToEndBrowserStorageChoice.check()
+  await endToEndVaultForm.getByLabel('Vault Name').fill('Private Notes')
+  await endToEndVaultForm.getByRole('radio', { name: /^End-to-end/ }).check()
+  await endToEndVaultForm.getByLabel('Vault passphrase').fill(testVaultPassphrase)
+  await endToEndVaultForm.getByLabel('Type it again').fill(testVaultPassphrase)
+  await endToEndVaultForm.getByRole('button', { name: 'Create Vault' }).click()
+  await expect(statusBar(page)).toContainText('End-to-end', { timeout: 20_000 })
+  const stoppedChangeVaultId = await page.evaluate(
+    async ({ createdNoteTexts, changeVaultPassphrase }) => {
+      const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+      const { rememberPapelizVaultEncryptionKeyOnThisDevice } = await import('/src/modules/vault/papeliz-vault-encryption.ts')
+      const workspaceStore = usePapelizWorkspaceStore.getState()
+      for (const [createdNotePath, createdNoteText] of Object.entries(createdNoteTexts)) await workspaceStore.createVaultNoteFromAssistant(createdNotePath, createdNoteText)
+      const { openVault } = usePapelizWorkspaceStore.getState()
+      await rememberPapelizVaultEncryptionKeyOnThisDevice(openVault!.papelizVaultAdapter)
+      const storedVaultAdapter = (
+        openVault!.papelizVaultAdapter as unknown as {
+          readStoredVaultAdapterForEncryption(): { writeStoredVaultFileBytes(storedFilePath: string, storedFileBytes: Uint8Array): Promise<void> }
+        }
+      ).readStoredVaultAdapterForEncryption()
+      const writeStoredVaultFileBytesAsBuilt = storedVaultAdapter.writeStoredVaultFileBytes.bind(storedVaultAdapter)
+      let plainFileWriteCount = 0
+      storedVaultAdapter.writeStoredVaultFileBytes = async (storedFilePath: string, storedFileBytes: Uint8Array) => {
+        plainFileWriteCount += 1
+        if (plainFileWriteCount === 6) throw new Error('The disk stopped answering.')
+        return writeStoredVaultFileBytesAsBuilt(storedFilePath, storedFileBytes)
+      }
+      const changeResult = await usePapelizWorkspaceStore
+        .getState()
+        .runOpenVaultEncryptionKindChange({ vaultEncryptionKindChangeDirection: 'to-standard', vaultPassphrase: changeVaultPassphrase })
+      if (changeResult.openVaultEncryptionKindChangeOutcome !== 'stopped') throw new Error(`The change didn’t stop part-way: ${JSON.stringify(changeResult)}`)
+      await usePapelizWorkspaceStore.getState().closeVaultInWorkspace()
+      return openVault!.papelizVaultId
+    },
+    { createdNoteTexts: twelveNoteTexts, changeVaultPassphrase: testVaultPassphrase },
+  )
+  await expect(statusBar(page)).toHaveCount(0)
+  return stoppedChangeVaultId
+}
+
+// Once the change is carried on, the vault opens as Standard with every note listed.
+async function expectVaultOpenAsStandardWithEveryNote(page: Page): Promise<void> {
+  await expect(statusBar(page)).toContainText('Private Notes', { timeout: 60_000 })
+  const openedVault = await page.evaluate(async () => {
+    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+    const { isPapelizEndToEndVaultAdapter } = await import('/src/modules/vault/papeliz-vault-encryption.ts')
+    const { openVault, vaultTreeEntries } = usePapelizWorkspaceStore.getState()
+    return {
+      isOpenVaultEndToEnd: isPapelizEndToEndVaultAdapter(openVault!.papelizVaultAdapter),
+      listedNotePaths: vaultTreeEntries.filter((vaultTreeEntry) => vaultTreeEntry.vaultEntryKind === 'note').map((vaultTreeEntry) => vaultTreeEntry.vaultEntryRelativePath),
+    }
+  })
+  expect(openedVault.isOpenVaultEndToEnd).toBe(false)
+  expect(openedVault.listedNotePaths).toEqual(expect.arrayContaining(Object.keys(twelveNoteTexts)))
+}
+
+test('a remembered key opens a vault whose change to Standard stopped part-way only once Unlock carries the change on, and not when another tab starts changing it', async ({
+  page,
+}) => {
+  const stoppedChangeVaultId = await makeRememberedVaultWithStoppedChangeToStandard(page)
+  test.skip(stoppedChangeVaultId === null, 'This browser refuses its private storage, so it keeps no browser vaults.')
+
+  // Another tab starts changing the vault just after this tab's open has read it: the carrying on is refused, Unlock says
+  // why, and nothing opens.
+  await page.evaluate(async (changedVaultId) => {
+    const { buildPapelizVaultEncryptionChangeLockName } = await import('/src/modules/vault/papeliz-vault-encryption-kind-change.ts')
+    const changeLockName = buildPapelizVaultEncryptionChangeLockName(changedVaultId!)
+    const browserLockManager = navigator.locks
+    const requestLockAsBuilt = browserLockManager.request.bind(browserLockManager) as (...lockRequestArguments: unknown[]) => Promise<unknown>
+    const otherTabChange = window as unknown as { endPapelizOtherTabChange: () => void }
+    let isOtherTabChangeStarted = false
+    ;(browserLockManager as unknown as { request: (...lockRequestArguments: unknown[]) => Promise<unknown> }).request = async (...lockRequestArguments: unknown[]) => {
+      const lockRequestResult = await requestLockAsBuilt(...lockRequestArguments)
+      const [requestedLockName, requestedLockOptions] = lockRequestArguments as [string, { mode?: string } | undefined]
+      if (requestedLockName === changeLockName && requestedLockOptions?.mode === 'shared' && !isOtherTabChangeStarted) {
+        isOtherTabChangeStarted = true
+        await new Promise<void>((resolveLockHeld) => {
+          void requestLockAsBuilt(changeLockName, () => {
+            resolveLockHeld()
+            return new Promise<void>((resolveOtherTabChange) => {
+              otherTabChange.endPapelizOtherTabChange = resolveOtherTabChange
+            })
+          })
+        })
+      }
+      return lockRequestResult
+    }
+  }, stoppedChangeVaultId)
+  await page.getByRole('button', { name: /^Private Notes/ }).first().click()
+  const unlockPanel = page.getByRole('region', { name: 'Unlock Private Notes' })
+  await expect(unlockPanel.getByRole('alert')).toContainText('Couldn’t finish changing “Private Notes”. This vault’s encryption is already being changed. Wait for that to finish.', {
+    timeout: 20_000,
+  })
+  await expect(statusBar(page)).toHaveCount(0)
+
+  // Once the other tab is done, the same row carries the change on first, then opens the vault.
+  await page.evaluate(() => (window as unknown as { endPapelizOtherTabChange: () => void }).endPapelizOtherTabChange())
+  await unlockPanel.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: /^Private Notes/ }).first().click()
+  await expectVaultOpenAsStandardWithEveryNote(page)
+})
+
+test('an open waits while another tab changes the vault, behind the start screen’s opening cover, then goes on', async ({ page }) => {
+  const stoppedChangeVaultId = await makeRememberedVaultWithStoppedChangeToStandard(page)
+  test.skip(stoppedChangeVaultId === null, 'This browser refuses its private storage, so it keeps no browser vaults.')
+
+  // Another tab's change of the vault is running.
+  await page.evaluate(async (changedVaultId) => {
+    const { buildPapelizVaultEncryptionChangeLockName } = await import('/src/modules/vault/papeliz-vault-encryption-kind-change.ts')
+    await new Promise<void>((resolveLockHeld) => {
+      void navigator.locks.request(buildPapelizVaultEncryptionChangeLockName(changedVaultId!), () => {
+        resolveLockHeld()
+        return new Promise<void>((resolveOtherTabChange) => {
+          ;(window as unknown as { endPapelizOtherTabChange: () => void }).endPapelizOtherTabChange = resolveOtherTabChange
+        })
+      })
+    })
+  }, stoppedChangeVaultId)
+  await page.getByRole('button', { name: /^Private Notes/ }).first().click()
+  await expect(page.getByText('Opening the vault')).toBeVisible()
+  await page.waitForTimeout(2000)
+  await expect(statusBar(page)).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Unlock Private Notes' })).toHaveCount(0)
+
+  // Once it's done, the open goes on: the change is carried on, then the vault opens.
+  await page.evaluate(() => (window as unknown as { endPapelizOtherTabChange: () => void }).endPapelizOtherTabChange())
+  await expectVaultOpenAsStandardWithEveryNote(page)
+})
+
 test('a switch to a folder opens the folder window in its own click, before the notes are saved and checked', async ({ page }) => {
   const gardenFolderPath = 'C:\\Vaults\\Garden'
   const kitchenFolderPath = 'C:\\Vaults\\Kitchen'

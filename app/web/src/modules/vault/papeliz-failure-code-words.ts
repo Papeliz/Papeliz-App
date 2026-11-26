@@ -78,7 +78,8 @@ export function describePapelizFailureCode(failureCode: string, failureCodeConte
     case 'Folder Not Found':
       return 'The folder was moved, renamed or deleted. Find it on your disk and open it again.'
     case 'Open In Another Tab':
-      return 'It’s open in another Papeliz tab. Close it there, then try again.'
+      // Papeliz for Windows has windows, not tabs.
+      return isPapelizDesktopApp ? 'It’s open in another Papeliz window. Close it there, then try again.' : 'It’s open in another Papeliz tab. Close it there, then try again.'
     case 'Not In Vault':
       return `It was moved or deleted ${papelizElsewhereChangeWords}.`
     case 'Outside Vault':

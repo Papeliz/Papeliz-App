@@ -592,6 +592,46 @@ describe('one encryption change at a time', () => {
   })
 })
 
+describe('an open while another tab changes the vault', () => {
+  const twelveNoteTexts = Object.fromEntries(Array.from({ length: 12 }, (_, noteIndex) => [`Note ${noteIndex + 1}.md`, `The note numbered ${noteIndex + 1}`]))
+
+  it('waits until the change is done, then reads the vault as the change left it', async () => {
+    const testVault = await createFolderOnDiskTestVault(twelveNoteTexts)
+    // Another tab's change of this vault holds its lock (the vault's ID is the test vault row's).
+    const endOtherTabChange = await holdVaultEncryptionChangeLockInAnotherTab('test-vault-row')
+    const vaultOpen = findPapelizLockedEndToEndVault({ openVaultOutcome: 'opened', papelizOpenVault: makeTestOpenVault(testVault.openStoredVaultAdapter()) })
+    const vaultOpenSoon = await Promise.race([vaultOpen.then(() => 'opened'), new Promise((resolveLater) => setTimeout(() => resolveLater('still waiting'), 100))])
+    expect(vaultOpenSoon).toBe('still waiting')
+    // The other tab's change makes the vault End-to-end, then lets its lock go.
+    expect((await changePapelizVaultToEndToEnd({ standardVaultAdapter: testVault.openStoredVaultAdapter(), vaultPassphrase: testVaultPassphrase })).vaultEncryptionKindChangeOutcome).toBe(
+      'changed',
+    )
+    endOtherTabChange()
+    expect((await vaultOpen).openVaultOutcome).toBe('needs-unlock')
+  })
+
+  it('counts the other tabs inside the change’s lock, and a refusal there writes nothing', async () => {
+    const testVault = await createFolderOnDiskTestVault(twelveNoteTexts)
+    const vaultFilesBefore = await testVault.readStoredVaultFiles()
+    let isChangeLockHeldWhileCounting = false
+    expect(
+      await changePapelizVaultToEndToEnd({
+        standardVaultAdapter: testVault.openStoredVaultAdapter(),
+        papelizVaultId: 'counted-vault',
+        vaultPassphrase: testVaultPassphrase,
+        findVaultEncryptionChangeRefusalWhileLocked: async () => {
+          isChangeLockHeldWhileCounting = ((await navigator.locks.query()).held ?? []).some(
+            (heldLock) => heldLock.name === buildPapelizVaultEncryptionChangeLockName('counted-vault'),
+          )
+          return 'Open In Another Tab'
+        },
+      }),
+    ).toEqual({ vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Open In Another Tab' })
+    expect(isChangeLockHeldWhileCounting).toBe(true)
+    expect(await testVault.readStoredVaultFiles()).toEqual(vaultFilesBefore)
+  })
+})
+
 describe('Change Passphrase and the other tabs', () => {
   const twelveNoteTexts = Object.fromEntries(Array.from({ length: 12 }, (_, noteIndex) => [`Note ${noteIndex + 1}.md`, `The note numbered ${noteIndex + 1}`]))
 

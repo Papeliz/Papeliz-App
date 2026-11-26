@@ -73,6 +73,7 @@ function renderUnlockPanel(endToEndVaultUnlockReason: PapelizEndToEndVaultUnlock
       endToEndVaultPlaceLine: 'Folder Storage',
       endToEndVaultUnlockReason,
       endToEndVaultUnlockNoticeLine,
+      rememberedKeyUnlockedOpenVault: null,
       onEndToEndVaultUnlocked: () => undefined,
       onEndToEndVaultUnlockCancel: () => undefined,
     }),
