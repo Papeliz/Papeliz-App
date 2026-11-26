@@ -15,6 +15,7 @@ import type {
 } from './papeliz-sync-engine-contract'
 import { rememberPapelizSyncUsedOnThisDevice, usePapelizSyncEngineStore } from './papeliz-sync-engine-store'
 import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links'
+import { PapelizSyncSignInCopyLinkLine, papelizSyncSignInWaitingWords } from './papeliz-sync-sign-in-copy-link'
 import { cancelPapelizSyncSignIn, startPapelizSyncSignInFromClick, usePapelizSyncFlowStore } from './papeliz-sync-flow-store'
 import { PapelizSyncSignInFailureLine } from './papeliz-sync-sign-in-failure-line'
 import { openPapelizSyncNewTabWhenAddressIsReady, papelizSyncBlockedNewTabWords } from './papeliz-sync-new-tab'
@@ -371,11 +372,12 @@ export function PapelizSyncAccountPage() {
             )
           }
           return (
-            <PapelizSyncAccountCenteredState accountStateTitle="Finish in the new tab">
+            <PapelizSyncAccountCenteredState accountStateTitle={papelizSyncSignInWaitingWords.accountWaitingTitle}>
               <p className="mt-1 flex items-center gap-1.5 text-[12px] text-papeliz-ink-subtle" role="status">
                 <PapelizLoadingRing />
                 <PapelizLoadingWords loadingWords="Waiting for sign-in…" />
               </p>
+              <PapelizSyncSignInCopyLinkLine isCentered className="mt-1.5" />
               <PapelizPillButton pillButtonVariant="gray" className="mt-3.5 w-full" onClick={cancelPapelizSyncSignIn}>
                 Cancel
               </PapelizPillButton>

@@ -5,7 +5,7 @@ import { PapelizLoadingWords } from '../ui/papeliz-loading-dots'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import type { PapelizSyncEngine, PapelizSyncEngineSnapshot } from './papeliz-sync-engine-contract'
 import { closePapelizSyncSubscribeFlow, continuePapelizSyncSubscribeToCheckout, continuePapelizSyncSubscribeToSignIn, type PapelizSyncSubscribeStep } from './papeliz-sync-flow-store'
-import { PapelizSyncBlockedSignInLinks } from './papeliz-sync-blocked-sign-in-links'
+import { PapelizSyncWaitingSignInLinks } from './papeliz-sync-blocked-sign-in-links'
 import { PapelizSyncDialogFrame, PapelizSyncFailureLine } from './papeliz-sync-page-parts'
 import { papelizSyncPlanDisplayNames } from './papeliz-sync-screen-words'
 
@@ -73,7 +73,7 @@ export function PapelizSyncSubscribeDialog({ papelizSyncEngine, syncEngineSnapsh
           <Check className="size-4 flex-none text-papeliz-ok" aria-hidden="true" />
           <span className="min-w-0 flex-1">{chosenPlanLine}</span>
         </p>
-        {isSigningIn && <PapelizSyncBlockedSignInLinks signInLinksAlignment="from-left-edge" className="mt-3" />}
+        {isSigningIn && <PapelizSyncWaitingSignInLinks signInLinksAlignment="from-left-edge" className="mt-3" />}
         {failureLine}
       </PapelizSyncDialogFrame>
     )

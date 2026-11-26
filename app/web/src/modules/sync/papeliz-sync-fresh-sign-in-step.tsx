@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizInfoTip } from '../ui/papeliz-info-tip'
-import { PapelizSyncBlockedSignInLinks } from './papeliz-sync-blocked-sign-in-links'
+import { PapelizSyncWaitingSignInLinks } from './papeliz-sync-blocked-sign-in-links'
 import type { PapelizSyncEngine } from './papeliz-sync-engine-contract'
 import { describePapelizSyncSignInFromClickFailure, startPapelizSyncSignInFromClick } from './papeliz-sync-flow-store'
 import { papelizSyncFreshSignInWords } from './papeliz-sync-screen-words'
@@ -71,7 +71,7 @@ export function PapelizSyncFreshSignInStep({
             {signInAgainButtonContent}
           </PapelizPillButton>
         </div>
-        {isFreshSignInWaiting && <PapelizSyncBlockedSignInLinks signInLinksAlignment="from-left-edge" className="mt-2" />}
+        {isFreshSignInWaiting && <PapelizSyncWaitingSignInLinks signInLinksAlignment="from-left-edge" className="mt-2" />}
       </div>
     )
   }
@@ -102,7 +102,7 @@ export function PapelizSyncFreshSignInStep({
           {signInAgainButtonContent}
         </PapelizPillButton>
       </div>
-      {isFreshSignInWaiting && <PapelizSyncBlockedSignInLinks signInLinksAlignment="from-left-edge" className="mt-2" />}
+      {isFreshSignInWaiting && <PapelizSyncWaitingSignInLinks signInLinksAlignment="from-left-edge" className="mt-2" />}
     </div>
   )
 }

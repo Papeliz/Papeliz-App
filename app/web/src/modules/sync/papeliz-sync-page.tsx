@@ -30,7 +30,14 @@ import {
   startPapelizSyncSignInFromClick,
   usePapelizSyncFlowStore,
 } from './papeliz-sync-flow-store'
-import { PapelizSyncBlockedSignInLinks } from './papeliz-sync-blocked-sign-in-links'
+import { PapelizSyncWaitingSignInLinks } from './papeliz-sync-blocked-sign-in-links'
+import {
+  PapelizSyncSignInCopyLinkButton,
+  PapelizSyncSignInLinkCopiedLine,
+  papelizSyncSignInWaitingWords,
+  usePapelizSyncSignInLinkCopy,
+  usePapelizSyncWaitingSignInPageUrl,
+} from './papeliz-sync-sign-in-copy-link'
 import { PapelizSyncSignInFailureLine } from './papeliz-sync-sign-in-failure-line'
 import { openPapelizSyncNewTabWhenAddressIsReady, papelizSyncBlockedNewTabWords } from './papeliz-sync-new-tab'
 import {
@@ -190,20 +197,32 @@ function PapelizSyncVaultEncryptionKindSwitch({
   )
 }
 
-// While a sign-in waits: on the tab that opened, or, when the browser blocked it, on its Sign In link and
-// Copy Sign-In URL to Clipboard. Cancel lets it go either way.
+// While a sign-in waits: on the tab that opened, with Copy Link to paste it elsewhere, or, when the browser
+// blocked it, on its Sign In link and Copy Link. Cancel lets it go either way.
 function PapelizSyncSignInWaitingLine({ className }: { className?: string }) {
   const isSyncSignInTabBlocked = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.blockedSyncSignInPageUrl !== null)
+  const waitingSyncSignInPageUrl = usePapelizSyncWaitingSignInPageUrl()
+  const signInLinkCopy = usePapelizSyncSignInLinkCopy(waitingSyncSignInPageUrl)
   if (!isSyncSignInTabBlocked) {
     return (
-      <PapelizSyncPageSmallText className={className}>
-        Finish signing in in the new tab. <PapelizSyncTextButton onClick={cancelPapelizSyncSignIn}>Cancel</PapelizSyncTextButton>
-      </PapelizSyncPageSmallText>
+      <div className={className}>
+        <PapelizSyncPageSmallText>
+          {papelizSyncSignInWaitingWords.syncPageWaitingLead}{' '}
+          {waitingSyncSignInPageUrl !== null && (
+            <>
+              <PapelizSyncSignInCopyLinkButton signInLinkCopy={signInLinkCopy} />
+              {' · '}
+            </>
+          )}
+          <PapelizSyncTextButton onClick={cancelPapelizSyncSignIn}>Cancel</PapelizSyncTextButton>
+        </PapelizSyncPageSmallText>
+        <PapelizSyncSignInLinkCopiedLine signInLinkCopy={signInLinkCopy} className="mt-1" />
+      </div>
     )
   }
   return (
     <div className={className}>
-      <PapelizSyncBlockedSignInLinks signInLinksAlignment="from-left-edge" />
+      <PapelizSyncWaitingSignInLinks signInLinksAlignment="from-left-edge" />
       <PapelizSyncPageSmallText className="mt-1.5">
         <PapelizSyncTextButton onClick={cancelPapelizSyncSignIn}>Cancel</PapelizSyncTextButton>
       </PapelizSyncPageSmallText>

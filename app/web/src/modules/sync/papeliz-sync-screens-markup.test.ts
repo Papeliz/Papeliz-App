@@ -47,11 +47,11 @@ describe('Synced Vaults before sign-in', () => {
     }
   })
 
-  it('shows the sign-in link and Copy Sign-In URL to Clipboard in the middle while a blocked sign-in waits, on either step', () => {
+  it('shows the sign-in link and Copy Link in the middle while a blocked sign-in waits, on either step', () => {
     for (const syncedVaultsSignInStep of ['waiting-for-sign-in', 'signed-out'] as const) {
       const blockedStepMarkup = renderSyncedVaultsSignInStep(syncedVaultsSignInStep, exampleSyncSignInPageUrl)
       expect(blockedStepMarkup).toContain('Sign in to see your synced vaults')
-      expect(blockedStepMarkup).toContain('>Copy Sign-In URL to Clipboard</button>')
+      expect(blockedStepMarkup).toContain('>Copy Link</button>')
       expect(blockedStepMarkup).not.toContain('>Sign In</button>')
     }
     // A tab that opened: the page waits for it.
@@ -224,13 +224,13 @@ describe('a Sync dialog’s frame', () => {
 })
 
 describe('a blocked sign-in tab', () => {
-  it('leaves a Sign In link the person presses, and Copy Sign-In URL to Clipboard, in place of asking to allow pop-ups', () => {
+  it('leaves a Sign In link the person presses, and Copy Link, in place of asking to allow pop-ups', () => {
     const signInLinksMarkup = renderToStaticMarkup(createElement(PapelizSyncSignInPageLinks, { syncSignInPageUrl: exampleSyncSignInPageUrl }))
     expect(signInLinksMarkup).toMatch(/<a href="https:\/\/papeliz\.com\/account\/\?papeliz-sync-sign-in=example" target="_blank" rel="noopener"[^>]*>Sign In<\/a>/)
-    expect(signInLinksMarkup).toContain('>Copy Sign-In URL to Clipboard</button>')
+    expect(signInLinksMarkup).toContain('>Copy Link</button>')
     expect(signInLinksMarkup).not.toContain('Allow pop-ups')
     // The copy button on the left, Sign In on the right, as in every footer.
-    expect(signInLinksMarkup.indexOf('>Copy Sign-In URL to Clipboard</button>')).toBeLessThan(signInLinksMarkup.indexOf('>Sign In</a>'))
+    expect(signInLinksMarkup.indexOf('>Copy Link</button>')).toBeLessThan(signInLinksMarkup.indexOf('>Sign In</a>'))
   })
 })
 

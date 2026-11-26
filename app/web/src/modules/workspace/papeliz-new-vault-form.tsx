@@ -2,7 +2,7 @@ import { AppWindow, FileText, Folder, FolderOpen, Lock, TriangleAlert, type Luci
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { isPapelizSyncEngineInThisBuild } from 'virtual:papeliz-sync-engine-availability'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { PapelizSyncSignInPageLinks } from '../sync/papeliz-sync-blocked-sign-in-links'
+import { PapelizSyncWaitingSignInLinks } from '../sync/papeliz-sync-blocked-sign-in-links'
 import type { PapelizSyncVaultEncryptionChoice } from '../sync/papeliz-sync-engine-contract'
 import { readPapelizSyncDevFakeEngineScenarioText, usePapelizSyncEngineSnapshot, usePapelizSyncEngineStore } from '../sync/papeliz-sync-engine-store'
 import { describePapelizSyncSignInFromClickFailure, startPapelizSyncSignInFromClick, usePapelizSyncFlowStore } from '../sync/papeliz-sync-flow-store'
@@ -915,7 +915,7 @@ export function PapelizNewVaultForm({
                 onSyncSwitchToggle={() => setSyncThisVaultSwitchPick(!isSyncThisVaultOn)}
               />
             </div>
-            {blockedSyncSignInPageUrl !== null && newVaultSyncSignInState === 'not-signed-in' && <PapelizSyncSignInPageLinks syncSignInPageUrl={blockedSyncSignInPageUrl} signInLinksAlignment="from-left-edge" />}
+            {newVaultSyncSignInState === 'not-signed-in' && (blockedSyncSignInPageUrl !== null || isSyncSignInRunning) && <PapelizSyncWaitingSignInLinks signInLinksAlignment="from-left-edge" />}
             {syncSignInFailureWords !== null && <PapelizNewVaultFailureLine>{syncSignInFailureWords}</PapelizNewVaultFailureLine>}
           </section>
         )}

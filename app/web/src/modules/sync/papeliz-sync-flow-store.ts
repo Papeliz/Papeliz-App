@@ -72,9 +72,12 @@ interface PapelizSyncFlowState {
   // shows until the next sign-in starts, from anywhere, or until it is dismissed.
   syncSignInFailure: PapelizSyncSignInFailureReading | null
   // A sign-in whose new tab the browser blocked: the sign-in page's address, for a Sign In link the person
-  // presses themselves (browsers don't block those) and Copy Sign-In URL to Clipboard. The sign-in waits on it
-  // as on a tab that opened. Null while no sign-in is blocked.
+  // presses themselves (browsers don't block those) and Copy Link. The sign-in waits on it as on a tab that
+  // opened. Null while no sign-in is blocked.
   blockedSyncSignInPageUrl: string | null
+  // The sign-in page's address while any sign-in waits, its tab blocked or not, for Copy Link. Null while none
+  // waits.
+  waitingSyncSignInPageUrl: string | null
   syncSetUpDialogRequest: PapelizSyncSetUpDialogRequest | null
   // The conflict flow, while it is open. It opens only when asked: Review in the workspace's conflict notice, its
   // More Info window, the bell, or the Sync page.
@@ -126,6 +129,7 @@ export const usePapelizSyncFlowStore = create<PapelizSyncFlowState>()(() => ({
   syncSubscribeFailureWords: null,
   syncSignInFailure: null,
   blockedSyncSignInPageUrl: null,
+  waitingSyncSignInPageUrl: null,
   syncSetUpDialogRequest: null,
   syncNoteConflictFlow: null,
   shownSyncOldVersionsVaultNote: null,
@@ -158,11 +162,16 @@ export type PapelizSyncSignInFromClickOutcome = PapelizSyncSignInOutcome
 function followPapelizSyncSignInAttempt(syncSignInAttempt: PapelizSyncSignInAttempt, isSyncSignInTabBlocked: boolean): Promise<PapelizSyncSignInFromClickOutcome> {
   currentSyncSignInAttempt = syncSignInAttempt
   showPapelizSyncDeviceLimit(null)
-  setSyncFlowState({ blockedSyncSignInPageUrl: isSyncSignInTabBlocked ? syncSignInAttempt.syncSignInPageUrl : null, syncSignInFailure: null, syncDeviceSwapRemovedDeviceName: null })
+  setSyncFlowState({
+    blockedSyncSignInPageUrl: isSyncSignInTabBlocked ? syncSignInAttempt.syncSignInPageUrl : null,
+    waitingSyncSignInPageUrl: syncSignInAttempt.syncSignInPageUrl,
+    syncSignInFailure: null,
+    syncDeviceSwapRemovedDeviceName: null,
+  })
   return syncSignInAttempt.syncSignInOutcome.finally(() => {
     if (currentSyncSignInAttempt !== syncSignInAttempt) return
     currentSyncSignInAttempt = null
-    setSyncFlowState({ blockedSyncSignInPageUrl: null })
+    setSyncFlowState({ blockedSyncSignInPageUrl: null, waitingSyncSignInPageUrl: null })
   })
 }
 
@@ -261,7 +270,7 @@ export function usePapelizSyncSignInFailureWords(syncSignInStartPlace: PapelizSy
 export function cancelPapelizSyncSignIn(): void {
   currentSyncSignInAttempt?.cancelSyncSignIn()
   currentSyncSignInAttempt = null
-  setSyncFlowState({ blockedSyncSignInPageUrl: null })
+  setSyncFlowState({ blockedSyncSignInPageUrl: null, waitingSyncSignInPageUrl: null })
 }
 
 // The same from a click made before the engine has loaded (Synced Vaults on the start screen): a
@@ -463,6 +472,7 @@ export function resetPapelizSyncFlowsForTests(): void {
     syncSubscribeFailureWords: null,
     syncSignInFailure: null,
     blockedSyncSignInPageUrl: null,
+    waitingSyncSignInPageUrl: null,
     syncSetUpDialogRequest: null,
     syncNoteConflictFlow: null,
     shownSyncOldVersionsVaultNote: null,

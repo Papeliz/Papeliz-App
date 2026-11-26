@@ -32,6 +32,13 @@ import {
 } from './papeliz-sync-flow-store'
 import { PapelizSyncAccountBannedPage, PapelizSyncAccountBannedStep } from './papeliz-sync-account-banned-step'
 import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links'
+import {
+  PapelizSyncSignInCopyLinkButton,
+  PapelizSyncSignInLinkCopiedLine,
+  papelizSyncSignInWaitingWords,
+  usePapelizSyncSignInLinkCopy,
+  usePapelizSyncWaitingSignInPageUrl,
+} from './papeliz-sync-sign-in-copy-link'
 import { usePapelizSyncClockTime } from './papeliz-sync-clock'
 import { usePapelizSyncSyncedVaultsPagePreviewStore, type PapelizSyncSyncedVaultsPageStep } from './papeliz-sync-synced-vaults-page-preview-store'
 import { PapelizSyncDetailPieces, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncTextButton } from './papeliz-sync-page-parts'
@@ -123,24 +130,45 @@ function PapelizSyncSyncedVaultsPageStepText({ children }: { children: ReactNode
 
 type PapelizSyncSyncedVaultsSignInStepName = Extract<PapelizSyncSyncedVaultsPageStep, 'waiting-for-fetch' | 'signed-out' | 'device-removed' | 'waiting-for-sign-in'>
 
+// While a sign-in waits on a tab that opened: Open the Sign-In Page again, or Copy Link to paste it, and once
+// copied, where the link works.
+function PapelizSyncSyncedVaultsWaitingLinks({ waitingSyncSignInPageUrl, onSignInClick }: { waitingSyncSignInPageUrl: string | null; onSignInClick: () => void }) {
+  const signInLinkCopy = usePapelizSyncSignInLinkCopy(waitingSyncSignInPageUrl)
+  return (
+    <>
+      <p className="mt-1 text-[12px] text-papeliz-ink-subtle">
+        {papelizSyncSignInWaitingWords.signInPageDidNotOpenLead} <PapelizSyncTextButton onClick={onSignInClick}>Open the Sign-In Page</PapelizSyncTextButton>
+        {waitingSyncSignInPageUrl !== null && (
+          <>
+            {' · '}
+            <PapelizSyncSignInCopyLinkButton signInLinkCopy={signInLinkCopy} />
+          </>
+        )}
+      </p>
+      <PapelizSyncSignInLinkCopiedLine signInLinkCopy={signInLinkCopy} className="mt-1 max-w-[310px]" />
+    </>
+  )
+}
+
 // The steps before sign-in: Sign In in the middle, under the heading. While a sign-in waits on a tab the
-// browser blocked, its link and Copy Sign-In URL to Clipboard stand in for it.
+// browser blocked, its link and Copy Link stand in for it.
 export function PapelizSyncSyncedVaultsSignInStep({
   syncedVaultsSignInStep,
   blockedSyncSignInPageUrl,
+  waitingSyncSignInPageUrl = null,
   onSignInClick,
 }: {
   syncedVaultsSignInStep: PapelizSyncSyncedVaultsSignInStepName
   blockedSyncSignInPageUrl: string | null
+  // The waiting sign-in page's address, for Copy Link; null while none waits.
+  waitingSyncSignInPageUrl?: string | null
   onSignInClick: () => void
 }) {
   if (syncedVaultsSignInStep === 'waiting-for-sign-in' && blockedSyncSignInPageUrl === null) {
     return (
-      <PapelizSyncSyncedVaultsPageCenteredStep SyncedVaultsPageStepIcon={Cloud} syncedVaultsPageStepTitle="Finish signing in in the new tab">
+      <PapelizSyncSyncedVaultsPageCenteredStep SyncedVaultsPageStepIcon={Cloud} syncedVaultsPageStepTitle={papelizSyncSignInWaitingWords.syncedVaultsWaitingTitle}>
         <PapelizSyncSyncedVaultsPageStepText>Papeliz carries on here once you’re signed in.</PapelizSyncSyncedVaultsPageStepText>
-        <p className="mt-1 text-[12px] text-papeliz-ink-subtle">
-          Tab didn’t open? <PapelizSyncTextButton onClick={onSignInClick}>Open the Sign-In Page</PapelizSyncTextButton>
-        </p>
+        <PapelizSyncSyncedVaultsWaitingLinks waitingSyncSignInPageUrl={waitingSyncSignInPageUrl} onSignInClick={onSignInClick} />
       </PapelizSyncSyncedVaultsPageCenteredStep>
     )
   }
@@ -270,6 +298,8 @@ export function PapelizSyncSyncedVaultsPage({
   const syncClockTime = usePapelizSyncClockTime()
   const liveBlockedSyncSignInPageUrl = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.blockedSyncSignInPageUrl)
   const blockedSyncSignInPageUrl = heldSyncedVaultsPagePreview === null ? liveBlockedSyncSignInPageUrl : null
+  const liveWaitingSyncSignInPageUrl = usePapelizSyncWaitingSignInPageUrl()
+  const waitingSyncSignInPageUrl = heldSyncedVaultsPagePreview === null ? liveWaitingSyncSignInPageUrl : null
   // Why the sign-in the first step's Sign In started didn't happen, when it didn't.
   const [syncedVaultsPageActionWords, setSyncedVaultsPageActionWords] = useState<string | null>(null)
   const [isSyncedVaultsPageActionRunning, setSyncedVaultsPageActionRunning] = useState(false)
@@ -469,6 +499,7 @@ export function PapelizSyncSyncedVaultsPage({
         <PapelizSyncSyncedVaultsSignInStep
           syncedVaultsSignInStep={syncedVaultsPageStep}
           blockedSyncSignInPageUrl={blockedSyncSignInPageUrl}
+          waitingSyncSignInPageUrl={waitingSyncSignInPageUrl}
           onSignInClick={syncedVaultsPageStep === 'waiting-for-fetch' ? fetchSyncedVaultsFromClick : signInFromClick}
         />
       )

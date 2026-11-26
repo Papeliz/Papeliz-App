@@ -515,7 +515,7 @@ describe('signing in from Synced Vaults, before the engine has loaded', () => {
     await settleFakeCalls()
     expect(papelizSyncTestTabs).toHaveLength(0)
     expect(usePapelizSyncFlowStore.getState().blockedSyncSignInPageUrl).toBe('about:blank#papeliz-sync-fake-sign-in')
-    // The page shows that step: Sign In and Copy Sign-In URL to Clipboard in the middle.
+    // The page shows that step: Sign In and Copy Link in the middle.
     const syncEngineSnapshot = papelizSyncFakeEngine.getSyncEngineSnapshot()
     expect(readPapelizSyncSyncedVaultsPageStep(true, 'in-this-build', syncEngineSnapshot)).toBe('waiting-for-sign-in')
     papelizSyncFakeEngine.finishFakeSyncSignIn()

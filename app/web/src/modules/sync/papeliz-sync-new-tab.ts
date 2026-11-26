@@ -1,3 +1,4 @@
+import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import type { PapelizSyncActionOutcome } from './papeliz-sync-engine-contract'
 
 // Sync's pages on other sites (the sign-in page, checkout, the subscription's own page) open in a new
@@ -6,10 +7,12 @@ import type { PapelizSyncActionOutcome } from './papeliz-sync-engine-contract'
 
 export type PapelizSyncNewTabOutcome = { syncNewTabOutcome: 'opened' } | { syncNewTabOutcome: 'blocked' } | { syncNewTabOutcome: 'failed'; syncNewTabFailedOutcome: Extract<PapelizSyncActionOutcome<unknown>, { syncActionOutcome: 'failed' }> }
 
-// Opens an address already known, from the click. False when the browser blocked the tab.
+// Opens an address already known, from the click. False when the browser blocked the tab. Papeliz for Windows
+// opens every new window in the computer's own browser and refuses it in its own, so the page gets no window
+// back there: the address opened all the same.
 export function openPapelizSyncNewTabFromClick(syncNewTabUrl: string): boolean {
   const syncNewTab = window.open(syncNewTabUrl, '_blank')
-  if (syncNewTab === null) return false
+  if (syncNewTab === null) return isPapelizDesktopApp
   syncNewTab.opener = null
   return true
 }
