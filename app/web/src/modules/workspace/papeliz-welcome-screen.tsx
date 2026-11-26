@@ -398,6 +398,14 @@ function PapelizRecentVaultEncryptionBadges({ recentVault }: { recentVault: Pape
   )
 }
 
+// What the start screen is opening: a vault (Open Vault, New Vault, Recent Vaults), or a single file
+// (Open File, Recent Files), and the words its cover shows for each.
+type PapelizStartScreenOpeningEntryKind = 'vault' | 'single-file'
+const papelizStartScreenOpeningCoverWords: Record<PapelizStartScreenOpeningEntryKind, string> = {
+  vault: 'Opening the vault',
+  'single-file': 'Opening the file',
+}
+
 // What the delete dialog is about to delete: one hidden vault, or every hidden vault (Delete All).
 type PapelizRecentVaultDeleteRequest =
   | { recentVaultDeleteScope: 'one-vault'; recentVault: PapelizStartScreenRecentVault }
@@ -511,10 +519,15 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       ? new Set(findPreviewHiddenRecentVaults(startScreenEyePreview).map((recentVault) => recentVault.papelizVaultId))
       : null,
   )
-  const [isOpeningVault, setIsOpeningVault] = useState(false)
+  // What the start screen is opening, which its cover names: a vault, or a single file (Open File, Recent
+  // Files). Null while nothing is opening.
+  const [openingStartScreenEntryKind, setOpeningStartScreenEntryKind] = useState<PapelizStartScreenOpeningEntryKind | null>(null)
+  const isStartScreenEntryOpening = openingStartScreenEntryKind !== null
   // The system's folder window is open (Open Vault, or New Vault's Pick Folder): the list says so, in
   // case the window opened behind this one or on another screen.
   const [isVaultFolderWindowOpen, setVaultFolderWindowOpen] = useState(false)
+  // Open File's window is open. The cover waits until it closes, as it does for the folder window.
+  const [isSingleFileWindowOpen, setSingleFileWindowOpen] = useState(false)
   // The recent vault row a keyboard user is on: its words' tooltips show under them.
   const [keyboardFocusedVaultRowWords, setKeyboardFocusedVaultRowWords] = useState<{
     focusedPapelizVaultId: string
@@ -918,7 +931,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       return
     }
     const recentVaultToOpen = recentVaults.find((recentVault) => recentVault.papelizVaultId === papelizVaultId)
-    if (recentVaultToOpen !== undefined && !isOpeningVault) void reopenRecentVault(recentVaultToOpen)
+    if (recentVaultToOpen !== undefined && !isStartScreenEntryOpening) void reopenRecentVault(recentVaultToOpen)
   }
 
   // New Vault: its form in the start card (the vault's name, and where to keep it).
@@ -1039,16 +1052,16 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     if (chosenNewVaultPlace === 'folder-on-disk' || isPapelizDesktopApp) {
       const pickedNewVaultParentFolder = newVaultParentFolder ?? (await pickNewVaultParentFolderFromForm())
       if (pickedNewVaultParentFolder === null) return
-      setIsOpeningVault(true)
+      setOpeningStartScreenEntryKind('vault')
       try {
         await openNewVaultInWorkspace(await makeAndOpenNewPapelizFolderVault(pickedNewVaultParentFolder, newVaultFolderName ?? typedNewVaultName, typedNewVaultName))
       } finally {
-        setIsOpeningVault(false)
+        setOpeningStartScreenEntryKind(null)
       }
       return
     }
     askBrowserToKeepStorage()
-    setIsOpeningVault(true)
+    setOpeningStartScreenEntryKind('vault')
     try {
       const createdBrowserVaultRecord = await createPapelizBrowserVault(typedNewVaultName)
       await openNewVaultInWorkspace(await openPapelizBrowserVault(createdBrowserVaultRecord))
@@ -1058,7 +1071,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       )
       reloadRecentVaults()
     } finally {
-      setIsOpeningVault(false)
+      setOpeningStartScreenEntryKind(null)
     }
   }
 
@@ -1070,13 +1083,13 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       showStartScreenPreviewOnlyNotice()
       return
     }
-    setIsOpeningVault(true)
+    setOpeningStartScreenEntryKind('vault')
     try {
       const existingVaultOpenResult = await openPapelizExistingFolderVaultInNewVaultPlace(newVaultParentFolder, existingVaultFolderName)
       if (existingVaultOpenResult.openVaultOutcome === 'opened') setNewVaultFormRequest(null)
       await finishOpeningVault(existingVaultOpenResult, false, 'found-by-open-vault')
     } finally {
-      setIsOpeningVault(false)
+      setOpeningStartScreenEntryKind(null)
     }
   }
 
@@ -1112,7 +1125,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
 
   // Shows the folder window and opens the folder picked. Must run from a click.
   const pickAndOpenFolderVault = async (isNewVault: boolean) => {
-    setIsOpeningVault(true)
+    setOpeningStartScreenEntryKind('vault')
     setVaultFolderWindowOpen(true)
     try {
       let pickedVaultFolderOpenResult: PapelizExistingVaultOpenResult
@@ -1123,7 +1136,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       }
       await finishOpeningVault(pickedVaultFolderOpenResult, isNewVault, 'found-by-open-vault')
     } finally {
-      setIsOpeningVault(false)
+      setOpeningStartScreenEntryKind(null)
     }
   }
 
@@ -1166,11 +1179,18 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     await openVaultInWorkspace(papelizOpenVault, { firstVaultNoteRelativePathToOpen: singleFileVaultNoteRelativePath, firstNoteViewMode: 'md-view', expandAllTopLevelFolders: false })
   }
 
-  // Papeliz for Windows: a window opened for a file (Open with) opens it as it appears, as Open File would.
+  // Papeliz for Windows: a window opened for a file (Open with) opens it as it appears, as Open File would,
+  // under the same cover.
   useEffect(() => {
     if (startScreenEyePreview !== null) return
-    void takePapelizDesktopWindowOpenedSingleFile().then((windowOpenedSingleFilePickResult) => {
-      if (windowOpenedSingleFilePickResult !== null) void openPickedSingleFile(windowOpenedSingleFilePickResult)
+    void takePapelizDesktopWindowOpenedSingleFile().then(async (windowOpenedSingleFilePickResult) => {
+      if (windowOpenedSingleFilePickResult === null) return
+      setOpeningStartScreenEntryKind('single-file')
+      try {
+        await openPickedSingleFile(windowOpenedSingleFilePickResult)
+      } finally {
+        setOpeningStartScreenEntryKind(null)
+      }
     })
     // Once, as the window's start screen appears.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1182,21 +1202,28 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       showStartScreenPreviewOnlyNotice()
       return
     }
-    setIsOpeningVault(true)
+    setOpeningStartScreenEntryKind('single-file')
+    setSingleFileWindowOpen(true)
     try {
-      await openPickedSingleFile(await pickPapelizSingleFile())
+      let singleFilePickResult: PapelizSingleFilePickResult
+      try {
+        singleFilePickResult = await pickPapelizSingleFile()
+      } finally {
+        setSingleFileWindowOpen(false)
+      }
+      await openPickedSingleFile(singleFilePickResult)
     } finally {
-      setIsOpeningVault(false)
+      setOpeningStartScreenEntryKind(null)
     }
   }
 
   // A Recent Files row. A browser may ask to read the file again, so it runs from the click.
   const reopenRecentSingleFile = async (recentSingleFile: PapelizRecentSingleFile) => {
-    setIsOpeningVault(true)
+    setOpeningStartScreenEntryKind('single-file')
     try {
       await openPickedSingleFile(await reopenPapelizRecentSingleFile(recentSingleFile))
     } finally {
-      setIsOpeningVault(false)
+      setOpeningStartScreenEntryKind(null)
     }
   }
 
@@ -1213,7 +1240,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       if (await desktopVaultFolderQuestions.askAboutRefusedAppFolder(recentVault.desktopVaultFolderPath)) await pickAndOpenFolderVault(false)
       return
     }
-    setIsOpeningVault(true)
+    setOpeningStartScreenEntryKind('vault')
     try {
       // A folder it no longer remembers: Choose Again, its folder window opened there. Closing it says nothing.
       if (recentDesktopVaultFolderState === 'not-remembered' && isPapelizRecentDesktopFolderVault(recentVault)) {
@@ -1230,7 +1257,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       }
       await finishOpeningVault(await reopenPapelizRecentVault(recentVault), false)
     } finally {
-      setIsOpeningVault(false)
+      setOpeningStartScreenEntryKind(null)
     }
   }
 
@@ -1423,7 +1450,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                 welcomeActionDescription={
                   isNewVaultPlaceChoiceShown ? 'On disk or in this browser.' : isBrowserVaultOn ? 'Kept in this browser.' : 'Start in a new folder.'
                 }
-                isWelcomeActionDisabled={isOpeningVault}
+                isWelcomeActionDisabled={isStartScreenEntryOpening}
                 welcomeActionOffReasonText={isBrowserVaultOn ? null : folderAccessOffReason === 'unsupported' ? browserVaultOffReasonText : folderAccessOffReasonText}
                 isWelcomeActionCurrent={newVaultFormRequest !== null}
                 welcomeActionButtonRef={newVaultActionButtonRef}
@@ -1434,7 +1461,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                   WelcomeActionIcon={FolderOpen}
                   welcomeActionTitle="Open Vault"
                   welcomeActionDescription="Use notes you have."
-                  isWelcomeActionDisabled={isOpeningVault}
+                  isWelcomeActionDisabled={isStartScreenEntryOpening}
                   welcomeActionOffReasonText={folderAccessOffReasonText}
                   onWelcomeActionSelect={() => void openFolderVault(false)}
                 />
@@ -1443,7 +1470,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                 WelcomeActionIcon={FileText}
                 welcomeActionTitle="Open File"
                 welcomeActionDescription="One .md or .txt file."
-                isWelcomeActionDisabled={isOpeningVault}
+                isWelcomeActionDisabled={isStartScreenEntryOpening}
                 onWelcomeActionSelect={() => void openSingleFile()}
               />
             </div>
@@ -1456,7 +1483,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                   WelcomeActionIcon={LayoutTemplate}
                   welcomeActionTitle="Templates"
                   welcomeActionDescription="Start from a template."
-                  isWelcomeActionDisabled={isOpeningVault}
+                  isWelcomeActionDisabled={isStartScreenEntryOpening}
                   isWelcomeActionCurrent={isTemplateGalleryPageOnScreen}
                   onWelcomeActionSelect={openTemplateGalleryPage}
                 />
@@ -1467,7 +1494,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                     WelcomeActionIcon={CloudDownload}
                     welcomeActionTitle="Synced Vaults"
                     welcomeActionDescription="Across devices."
-                    isWelcomeActionDisabled={isOpeningVault}
+                    isWelcomeActionDisabled={isStartScreenEntryOpening}
                     welcomeActionOffReasonText={syncedVaultsActionOffReasonText}
                     isWelcomeActionCurrent={isSyncedVaultsPageOnScreen}
                     onWelcomeActionSelect={openSyncedVaultsPage}
@@ -1562,7 +1589,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                 suggestedNewVaultName={pickFreePapelizBrowserVaultName('Notes', browserVaultRecords)}
                 initialNewVaultPlace={newVaultFormRequest.initialNewVaultPlace}
                 existingBrowserVaultRecords={browserVaultRecords}
-                isNewVaultConfirmHeld={isOpeningVault}
+                isNewVaultConfirmHeld={isStartScreenEntryOpening}
                 onNewVaultParentFolderPick={pickNewVaultParentFolderFromForm}
                 isNewVaultFolderNameEditable
                 onNewVaultExistingFolderVaultOpen={(newVaultParentFolder, existingVaultFolderName) => void openExistingFolderVaultFromNewVault(newVaultParentFolder, existingVaultFolderName)}
@@ -1595,7 +1622,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                       <PapelizPillButton
                         pillButtonVariant="outline"
                         pillButtonSize="small"
-                        disabled={isOpeningVault}
+                        disabled={isStartScreenEntryOpening}
                         title={`Open the sample vault: ${papelizSampleVaultNotes.length} notes, nothing saved`}
                         onClick={() => void openSampleVault()}
                         className="h-8 gap-1.5 px-3 text-[12.5px] max-sm:w-8 max-sm:px-0 pointer-coarse:h-10 max-sm:pointer-coarse:w-10"
@@ -1710,11 +1737,11 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                               : 'Start with the sample, or make your own.'}
                         </p>
                         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                          <PapelizPillButton pillButtonVariant="outline" disabled={isOpeningVault} onClick={() => void openSampleVault()} className="pointer-coarse:h-10">
+                          <PapelizPillButton pillButtonVariant="outline" disabled={isStartScreenEntryOpening} onClick={() => void openSampleVault()} className="pointer-coarse:h-10">
                             Try Sample
                           </PapelizPillButton>
                           {(isBrowserVaultOn || isFolderVaultOn) && (
-                            <PapelizPillButton pillButtonVariant="primary" disabled={isOpeningVault} onClick={startNewVault} className="pointer-coarse:h-10">
+                            <PapelizPillButton pillButtonVariant="primary" disabled={isStartScreenEntryOpening} onClick={startNewVault} className="pointer-coarse:h-10">
                               New Vault
                             </PapelizPillButton>
                           )}
@@ -1835,7 +1862,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                                 </span>
                                 <button
                                   type="button"
-                                  disabled={isOpeningVault || syncStartScreenDownload !== undefined}
+                                  disabled={isStartScreenEntryOpening || syncStartScreenDownload !== undefined}
                                   aria-describedby={syncStartScreenDownload === undefined ? vaultRowWordsDescriptionId : undefined}
                                   onClick={() => void reopenRecentVault(recentVault)}
                                   onFocus={(focusEvent) => {
@@ -1918,7 +1945,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                             >
                               <button
                                 type="button"
-                                disabled={isOpeningVault}
+                                disabled={isStartScreenEntryOpening}
                                 onClick={() => void reopenRecentSingleFile(recentSingleFile)}
                                 className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2.5 py-2 text-left disabled:cursor-default"
                               >
@@ -2097,8 +2124,10 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
               />
             )}
           </section>
-          {/* Opening a vault covers the card with what is happening, except while the folder window is open. */}
-          {isOpeningVault && !isVaultFolderWindowOpen && <PapelizLoadingCoverCard loadingWords="Opening the vault" loadingCoverPlacement="over-pane" />}
+          {/* Opening a vault or a file covers the card with what is happening, except while the folder or file window is open. */}
+          {openingStartScreenEntryKind !== null && !isVaultFolderWindowOpen && !isSingleFileWindowOpen && (
+            <PapelizLoadingCoverCard loadingWords={papelizStartScreenOpeningCoverWords[openingStartScreenEntryKind]} loadingCoverPlacement="over-pane" />
+          )}
         </div>
       </main>
 
