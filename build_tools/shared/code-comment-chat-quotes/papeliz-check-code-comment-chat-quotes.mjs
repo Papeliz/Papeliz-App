@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Papeliz chat quote check. Code and its comments say what the code does and why, never who asked
-// for it, when, in what words, or which option was picked. This finds such chat quotes in code and
-// configuration files (Markdown and plain text are never read):
+// for it, when, in what words, or which option was picked, and they carry no process labels from the
+// planning behind the code. This finds such chat quotes and labels in code and configuration files
+// (Markdown and plain text are never read):
 //   node build_tools/shared/code-comment-chat-quotes/papeliz-check-code-comment-chat-quotes.mjs [<file or folder>...]
 // With no path it checks every file Git tracks or would track, skipping dependencies, builds,
 // test_trash/ and the paths listed in the repository's .papeliz-code-comment-chat-quotes-ignore. `--staged` checks only the lines the next commit adds; the Git pre-commit hook runs it
@@ -26,8 +27,10 @@ Usage:
   node build_tools/shared/code-comment-chat-quotes/papeliz-check-code-comment-chat-quotes.mjs [<file or folder>...]
   node build_tools/shared/code-comment-chat-quotes/papeliz-check-code-comment-chat-quotes.mjs --staged
 
-Finds comments and strings in code that quote or retell a conversation: an attribution to the
-owner with a date, quoted chat words, or which option the owner picked or asked for. Code says
+Finds comments, strings and test names in code that quote or retell a conversation (an attribution
+to the owner with a date, quoted chat words, or a pick or request told by name), and process labels
+from the planning behind the code (a review finding's code, a numbered round of fixes or reviews, a
+working session's name, a planning record or its path, a design option that was picked). Code says
 what it does and why instead. Markdown, plain text, dependencies, builds and test_trash/ are skipped,
 with the paths listed in ${papelizCodeChatQuoteIgnoreFileName} at the repository root.
 
@@ -110,7 +113,8 @@ function reportPapelizCodeChatQuotes(fileChatQuotes, checkedSourceLabel) {
     return
   }
   console.log(`\n  ${fileChatQuotes.length} chat quote(s) in ${quotedFileCount} file(s) of ${checkedSourceLabel}.`)
-  console.log('  Rewrite each so it says what the code does and why: no quoted chat, no names or dates of a conversation.')
+  console.log('  Rewrite each so it says what the code does and why, in plain words: no quoted chat, no names or dates of a')
+  console.log('  conversation, no process labels. Where a label carries a reason, keep the reason and drop the label.')
   process.exitCode = 1
 }
 

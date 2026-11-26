@@ -3827,8 +3827,8 @@ mod tests {
     // ---------------------------------------------------------------------------------------------
     // Real runs with the person's own Codex. Ignored by default: each one starts Codex, and the turn
     // spends the person's plan. Run one at a time, by name, with `--ignored --exact`, only with made-up
-    // words, and only when the person whose plan it spends agrees. They use the product's own runner folder, so Codex's one
-    // trust entry is the one the product makes anyway.
+    // words, and only when the person whose plan it spends agrees. They use the product's own runner
+    // folder, so Codex's one trust entry is the one the product makes anyway.
     // ---------------------------------------------------------------------------------------------
 
     // The product's own runner folder: the app's local data folder for com.papeliz.desktop.

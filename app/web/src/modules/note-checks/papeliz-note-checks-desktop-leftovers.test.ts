@@ -644,8 +644,8 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     await expectSeedsCheckEndedWithSavingFileInTrash(desktopLeftoverTestVault, /: the note changed outside Papeliz after a save that never finished was found, so /)
   })
 
-  // The read after the copy is compared with the note as the judge accepted it, so a Sync write at
-  // any moment from the judge to the copy is caught.
+  // The read after the copy is compared with the note as the judge accepted it, so a Sync write at any moment from
+  // the judge to the copy is caught.
   it('a Sync write while the saving file is being read ends the check, and nothing is written', async () => {
     const desktopLeftoverTestVault = await openDesktopVaultWithLeftover()
     await vi.waitFor(() => expect(readNoteCheckKind(desktopLeftoverTestVault, 'Seeds.md')).toBe('newer-changes'))
@@ -831,8 +831,8 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     await vi.waitFor(() => expect(listPapelizNotesWaitingForChoice(usePapelizNoteChecksStore.getState(), desktopLeftoverTestVault.papelizVaultId)).toEqual([]))
   })
 
-  // A saving file whose note can't be read when the vault opens stays where it is, to be judged
-  // again at the next opening.
+  // A saving file whose note can't be read when the vault opens stays where it is, to be judged again at the next
+  // opening.
   it('leaves a saving file whose note can’t be read at opening where it is, and offers it at the next opening', async () => {
     let isSeedsUnreadable = true
     const desktopLeftoverTestVault = await openDesktopVaultWithLeftover({

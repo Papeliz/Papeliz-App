@@ -79,9 +79,12 @@ node build_tools/shared/image-metadata/papeliz-strip-image-metadata.mjs --instal
 
 ## Chat quote check
 
-Code and its comments say what the code does and why. They never quote or retell a conversation
-about it: who asked for it, when, in what words, or which option was picked.
-`papeliz-check-code-comment-chat-quotes.mjs` finds such quotes in code and configuration files
+Code, its comments, strings and test names say what the code does and why. They never quote or
+retell a conversation about it: who asked for it, when, in what words, or which option was picked.
+They carry no process labels from the planning behind the code either: a review finding's code, a
+numbered round of fixes or reviews, a working session's name, a planning record or its path, or a
+design option that was picked. Where a label carries a reason, the reason stays and the label goes.
+`papeliz-check-code-comment-chat-quotes.mjs` finds both in code and configuration files
 (TypeScript, JavaScript, CSS, HTML, shell, JSON, YAML and the like) and reports each one as
 `file:line`, with exit code 1. It never reads Markdown or plain text. It skips dependencies, builds,
 `test_trash/` and any path listed in `.papeliz-code-comment-chat-quotes-ignore` at the repository
@@ -95,4 +98,10 @@ node build_tools/shared/code-comment-chat-quotes/papeliz-check-code-comment-chat
 With no path it checks every file Git tracks or would track. `--staged` checks only the lines the
 next commit adds, and the pre-commit hook runs it in that mode, so a line already in Git does not
 stop a commit. The patterns are in `papeliz-code-comment-chat-quote-patterns.mjs`, which an editor or
-agent hook can import to check text before it is written.
+agent hook can import to check text before it is written. Its test shows each pattern catching its
+example, and the product's own words (Sync's sign-in hand-over, Mermaid's packet diagram, CSS's
+`round`) and the project's credits passing:
+
+```text
+node --test build_tools/shared/code-comment-chat-quotes/papeliz-code-comment-chat-quote-patterns.test.mjs
+```
