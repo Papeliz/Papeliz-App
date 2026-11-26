@@ -54,7 +54,7 @@ const papelizSyncDevicePlatformLabels: Record<PapelizSyncDevicePlatform, Papeliz
 }
 
 // A kind this build doesn't know (one a newer Papeliz added) gets a plain device icon and "Unnamed device".
-function readPapelizSyncDevicePlatformLabel(syncDevicePlatform: PapelizSyncDevicePlatform): PapelizSyncDevicePlatformLabel {
+export function readPapelizSyncDevicePlatformLabel(syncDevicePlatform: PapelizSyncDevicePlatform): PapelizSyncDevicePlatformLabel {
   return Object.hasOwn(papelizSyncDevicePlatformLabels, syncDevicePlatform)
     ? papelizSyncDevicePlatformLabels[syncDevicePlatform]
     : { syncDevicePlatformName: 'Unnamed device', SyncDevicePlatformIcon: MonitorSmartphone }

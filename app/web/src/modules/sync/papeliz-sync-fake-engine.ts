@@ -92,6 +92,9 @@ export type PapelizSyncFakeEngineScenario =
   | 'account-banned'
   // Signed out, and every sign-in comes back refused by the sign-in page, as the engine reports it.
   | 'sign-in-refused'
+  // Signed out on a Free account whose two devices are signed in elsewhere: every sign-in comes back
+  // refused at the plan's devices, naming "Work Laptop" and a browser, until one is swapped for this one.
+  | 'device-limit-reached'
 
 export const papelizSyncFakeEngineScenarios: readonly PapelizSyncFakeEngineScenario[] = [
   'signed-out',
@@ -113,7 +116,27 @@ export const papelizSyncFakeEngineScenarios: readonly PapelizSyncFakeEngineScena
   'download-stops',
   'account-banned',
   'sign-in-refused',
+  'device-limit-reached',
 ]
+
+// The handles the fake's `device-limit-reached` scenario names its two devices by.
+export const papelizSyncFakeEngineWorkLaptopSwapHandle = 'fake-work-laptop-handle'
+export const papelizSyncFakeEngineBrowserSwapHandle = 'fake-browser-handle-0000'
+
+// How the fake's `device-limit-reached` scenario ends a sign-in: Free's two devices, "Work Laptop" (synced 5
+// minutes ago) and an unnamed browser (2 days ago), with a swap that ends 10 minutes on.
+export function buildPapelizSyncFakeEngineDeviceLimitOutcome(fakeNowAt: number): PapelizSyncSignInOutcome {
+  return {
+    syncSignInOutcome: 'device-limit-reached',
+    syncDeviceLimit: {
+      syncDeviceLimitSignedInDevices: [
+        { papelizSyncDeviceSwapHandle: papelizSyncFakeEngineWorkLaptopSwapHandle, syncDevicePlatform: 'desktop', syncDeviceName: 'Work Laptop', syncDeviceLastSeenAt: fakeNowAt - 5 * 60_000 },
+        { papelizSyncDeviceSwapHandle: papelizSyncFakeEngineBrowserSwapHandle, syncDevicePlatform: 'web', syncDeviceName: null, syncDeviceLastSeenAt: fakeNowAt - 2 * papelizSyncFakeEngineDayMilliseconds },
+      ],
+      syncDeviceSwapExpiresAt: fakeNowAt + 10 * 60_000,
+    },
+  }
+}
 
 // How the fake's `sign-in-refused` scenario ends a sign-in.
 export const papelizSyncFakeEngineRefusedSignInOutcome: PapelizSyncSignInOutcome = {
@@ -475,6 +498,8 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
   private readonly fakeUnlockedSyncVaultIds = new Set<string>()
   private fakeSignedInAt: number
   private fakePendingSignIn: { resolveSignIn: (signInOutcome: PapelizSyncSignInOutcome) => void } | null = null
+  // The swap a sign-in refused at the plan's devices left, as the engine keeps it: used once.
+  private fakeHeldDeviceSwap: { fakeDeviceSwapHandles: string[]; fakeDeviceSwapExpiresAt: number } | null = null
   private fakePendingCheckoutPlanName: PapelizSyncPlanName | null = null
   private fakePendingCheckoutBillingPeriod: PapelizSyncBillingPeriod = 'monthly'
   private fakeThisDeviceName: string | null = null
@@ -527,7 +552,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     this.fakeEngineStartedAt = fakeCurrentTime()
     this.fakeSyncingSoonUntil = this.fakeEngineStartedAt + papelizSyncFakeEngineSyncingSoonMilliseconds
     this.fakeAccountOnlyVaults = listPapelizSyncFakeAccountOnlyVaults(fakeEngineScenario)
-    const isSignedIn = fakeEngineScenario !== 'signed-out' && fakeEngineScenario !== 'new-device' && fakeEngineScenario !== 'sign-in-refused'
+    const isSignedIn = fakeEngineScenario !== 'signed-out' && fakeEngineScenario !== 'new-device' && fakeEngineScenario !== 'sign-in-refused' && fakeEngineScenario !== 'device-limit-reached'
     // Long enough ago that changing a passphrase, Start over and Delete account ask to sign in again.
     this.fakeSignedInAt = fakeCurrentTime() - 2 * 60 * 60_000
     this.fakeEngineSnapshot = {
@@ -808,25 +833,47 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     if (fakePendingSignIn === null) return
     this.fakePendingSignIn = null
     if (signInOutcome.syncSignInOutcome === 'signed-in') {
-      this.fakeSignedInAt = this.fakeCurrentTime()
-      const wasSignedInBefore = this.fakeEngineSnapshot.syncAccount !== null
-      this.changeFakeSnapshot({
-        syncSignIn: {
-          syncSignInKind: 'signed-in',
-          papelizSyncAccountId: papelizSyncFakeEngineAccountId,
-          papelizSyncDeviceId: papelizSyncFakeEngineThisDeviceId,
-          syncSignInEmailAddress: 'you@example.com',
-          syncSignInMethod: 'email-code',
-        },
-        // A new device signs in to an account that already has a plan.
-        syncAccount: wasSignedInBefore ? this.fakeEngineSnapshot.syncAccount : this.buildFakeAccountReading(this.fakeEngineScenario === 'new-device' ? 'plus' : null),
-      })
-      this.refreshFakeLocalVaultStatuses()
-      for (const fakeEventListener of [...this.fakeEventListeners]) fakeEventListener({ syncEngineEventKind: 'signed-in' })
+      this.signFakeEngineIn()
     } else {
+      if (signInOutcome.syncSignInOutcome === 'device-limit-reached') {
+        this.fakeHeldDeviceSwap = {
+          fakeDeviceSwapHandles: signInOutcome.syncDeviceLimit.syncDeviceLimitSignedInDevices.map((signedInDevice) => signedInDevice.papelizSyncDeviceSwapHandle),
+          fakeDeviceSwapExpiresAt: signInOutcome.syncDeviceLimit.syncDeviceSwapExpiresAt,
+        }
+      }
       this.changeFakeSnapshot({ syncSignIn: this.fakeEngineSnapshot.syncAccount === null ? { syncSignInKind: 'signed-out' } : this.fakeEngineSnapshot.syncSignIn })
     }
     fakePendingSignIn.resolveSignIn(signInOutcome)
+  }
+
+  // The held swap, used once: a handle it named, before it ends, signs this device in.
+  async swapSyncDeviceForSignIn(papelizSyncDeviceSwapHandle: string): Promise<PapelizSyncSignInOutcome> {
+    await this.waitForFakeCall('swapSyncDeviceForSignIn')
+    const fakeHeldDeviceSwap = this.fakeHeldDeviceSwap
+    this.fakeHeldDeviceSwap = null
+    if (fakeHeldDeviceSwap === null || this.fakeCurrentTime() >= fakeHeldDeviceSwap.fakeDeviceSwapExpiresAt || !fakeHeldDeviceSwap.fakeDeviceSwapHandles.includes(papelizSyncDeviceSwapHandle)) {
+      return { syncSignInOutcome: 'failed', syncSignInFailureMessage: 'The device swap ended or was used already; sign in again.', syncSignInFailureReason: 'device-swap-refused' }
+    }
+    this.signFakeEngineIn()
+    return { syncSignInOutcome: 'signed-in' }
+  }
+
+  private signFakeEngineIn(): void {
+    this.fakeSignedInAt = this.fakeCurrentTime()
+    const wasSignedInBefore = this.fakeEngineSnapshot.syncAccount !== null
+    this.changeFakeSnapshot({
+      syncSignIn: {
+        syncSignInKind: 'signed-in',
+        papelizSyncAccountId: papelizSyncFakeEngineAccountId,
+        papelizSyncDeviceId: papelizSyncFakeEngineThisDeviceId,
+        syncSignInEmailAddress: 'you@example.com',
+        syncSignInMethod: 'email-code',
+      },
+      // A new device signs in to an account that already has a plan.
+      syncAccount: wasSignedInBefore ? this.fakeEngineSnapshot.syncAccount : this.buildFakeAccountReading(this.fakeEngineScenario === 'new-device' ? 'plus' : null),
+    })
+    this.refreshFakeLocalVaultStatuses()
+    for (const fakeEventListener of [...this.fakeEventListeners]) fakeEventListener({ syncEngineEventKind: 'signed-in' })
   }
 
   finishFakeSyncCheckout(): void {
@@ -966,7 +1013,14 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     if (this.fakeEngineSnapshot.syncSignIn.syncSignInKind !== 'signed-in') this.changeFakeSnapshot({ syncSignIn: { syncSignInKind: 'waiting-for-sign-in-page' } })
     if (this.fakeOtherTabFinishMilliseconds !== null) {
       setTimeout(
-        () => this.finishFakeSyncSignIn(this.fakeEngineScenario === 'sign-in-refused' ? papelizSyncFakeEngineRefusedSignInOutcome : undefined),
+        () =>
+          this.finishFakeSyncSignIn(
+            this.fakeEngineScenario === 'sign-in-refused'
+              ? papelizSyncFakeEngineRefusedSignInOutcome
+              : this.fakeEngineScenario === 'device-limit-reached'
+                ? buildPapelizSyncFakeEngineDeviceLimitOutcome(this.fakeCurrentTime())
+                : undefined,
+          ),
         this.fakeOtherTabFinishMilliseconds,
       )
     }

@@ -566,6 +566,45 @@ const papelizSyncSignInFailureReasonWords: Record<PapelizSyncSignInFailureReason
   refused: 'Papeliz Sync refused it. Try again in a moment.',
   'service-error': 'the sign-in page couldn’t reach Papeliz Sync. Try again in a moment.',
   'hand-over-code-refused': 'it had ended or was used already. Sign in again.',
+  'device-swap-refused': 'it had ended or was used already. Sign in again.',
+}
+
+// A sign-in refused at the plan's devices: the step naming the devices signed in, each with Remove, and the
+// confirm Remove opens in the step's place.
+export const papelizSyncDeviceLimitStepWords = {
+  seePlansButtonLabel: 'See Plans for More Devices',
+  removeButtonLabel: 'Remove',
+  confirmTitle: 'Remove Device?',
+  cancelButtonLabel: 'Cancel',
+  confirmButtonLabel: 'Remove Device',
+  signedInLineLead: 'Signed in.',
+} as const
+
+const papelizSyncSmallCountWords = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
+
+// "Free Syncs 2 Devices": the plan's devices are as many as are signed in when a sign-in is refused.
+export function describePapelizSyncDeviceLimitStepTitle(signedInDeviceCount: number): string {
+  return `Free Syncs ${signedInDeviceCount} ${signedInDeviceCount === 1 ? 'Device' : 'Devices'}`
+}
+
+// "These two are signed in. Remove one to sign in on this browser."
+export function describePapelizSyncDeviceLimitStepLine(signedInDeviceCount: number, thisDeviceWord: string): string {
+  const signedInCountWords = signedInDeviceCount === 1 ? 'This one is' : `These ${papelizSyncSmallCountWords[signedInDeviceCount] ?? String(signedInDeviceCount)} are`
+  return `${signedInCountWords} signed in. Remove one to sign in on this ${thisDeviceWord}.`
+}
+
+// A listed device's line under its name: when it last synced.
+export function describePapelizSyncDeviceLimitDeviceSeen(syncDeviceLastSeenAt: number | null, currentTime: number): string {
+  return syncDeviceLastSeenAt === null ? 'Not seen yet' : `Synced ${describePapelizSyncTimeAgo(syncDeviceLastSeenAt, currentTime)}`
+}
+
+export function describePapelizSyncDeviceSwapConfirmLine(removedSyncDeviceName: string): string {
+  return `This will remove “${removedSyncDeviceName}” from Sync.`
+}
+
+// The line over the signed-in Settings tab once the swap signed this device in, after `signedInLineLead`.
+export function describePapelizSyncDeviceSwapSignedInLine(removedSyncDeviceName: string, thisDeviceWord: string): string {
+  return `${removedSyncDeviceName} was removed, and this ${thisDeviceWord} syncs in its place.`
 }
 
 export function describePapelizSyncSignInFailure(syncSignInFailureMessage: string, syncSignInFailureReason: PapelizSyncSignInFailureReason | undefined): string {

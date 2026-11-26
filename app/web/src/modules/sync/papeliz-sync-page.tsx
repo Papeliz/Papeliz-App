@@ -19,9 +19,11 @@ import { PapelizSyncAccountBannedPage } from './papeliz-sync-account-banned-step
 import { PapelizSyncChangeEncryptionWaitsDialog } from './papeliz-sync-change-encryption-waits-dialog'
 import { usePapelizSyncOverStorageNoticeShown } from './papeliz-sync-over-storage-notice'
 import { readPapelizSyncOpenVaultEncryptedOnDiskLine } from './papeliz-sync-vault-on-disk-encryption'
+import { PapelizSyncDeviceLimitStep, PapelizSyncDeviceSwapSignedInLine } from './papeliz-sync-device-limit-step'
 import {
   cancelPapelizSyncSignIn,
   canPapelizSyncAccountSync,
+  dismissPapelizSyncDeviceSwapSignedInLine,
   openPapelizSyncSetUpDialog,
   showPapelizSyncMissingFiles,
   openPapelizSyncNoteConflictFlow,
@@ -810,7 +812,12 @@ function PapelizSyncSettingsTab({
   onSyncPlansTabShow: () => void
 }) {
   const currentTime = usePapelizSyncClockTime()
+  const syncDeviceLimit = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.syncDeviceLimit)
   const { syncSignIn, syncAccount, syncLinkedLocalVaults } = syncEngineSnapshot
+  // A sign-in refused at the plan's devices: the devices to remove one of, in place of Sign In.
+  if (syncSignIn.syncSignInKind !== 'signed-in' && syncDeviceLimit !== null) {
+    return <PapelizSyncDeviceLimitStep papelizSyncEngine={papelizSyncEngine} syncDeviceLimit={syncDeviceLimit} onSyncPlansTabShow={onSyncPlansTabShow} />
+  }
   if (syncSignIn.syncSignInKind === 'device-removed') {
     return (
       <PapelizSyncCenteredStep SyncStepIcon={CloudOff} syncStepTitle="This device is signed out of Sync">
@@ -862,8 +869,10 @@ function PapelizSyncSettingsTab({
 function PapelizSyncPageForSnapshot({ papelizSyncEngine, syncEngineSnapshot }: { papelizSyncEngine: PapelizSyncEngine; syncEngineSnapshot: PapelizSyncEngineSnapshot }) {
   const syncSignInKind = syncEngineSnapshot.syncSignIn.syncSignInKind
   const isPlanPickedFromAddress = usePapelizSyncSettingsGearRequestStore((requestState) => (requestState.syncPlanPickedFromAddress?.pickedSyncPlanName ?? null) !== null)
+  const syncDeviceLimit = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.syncDeviceLimit)
+  const syncDeviceSwapRemovedDeviceName = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.syncDeviceSwapRemovedDeviceName)
   const [chosenSyncPageTab, setChosenSyncPageTab] = useState<PapelizSyncPageTab>(() =>
-    (syncSignInKind === 'signed-in' || syncSignInKind === 'device-removed') && !isPlanPickedFromAddress ? 'settings' : 'plans',
+    (syncSignInKind === 'signed-in' || syncSignInKind === 'device-removed' || syncDeviceLimit !== null) && !isPlanPickedFromAddress ? 'settings' : 'plans',
   )
   // Signing in from Free's card or Settings goes on to Settings, where the account now shows.
   const [lastSeenSyncSignInKind, setLastSeenSyncSignInKind] = useState(syncSignInKind)
@@ -871,8 +880,19 @@ function PapelizSyncPageForSnapshot({ papelizSyncEngine, syncEngineSnapshot }: {
     setLastSeenSyncSignInKind(syncSignInKind)
     if (syncSignInKind === 'signed-in') setChosenSyncPageTab('settings')
   }
+  // A sign-in refused at the plan's devices goes on to Settings, where its step shows.
+  const [lastSeenSyncDeviceLimit, setLastSeenSyncDeviceLimit] = useState(syncDeviceLimit)
+  if (syncDeviceLimit !== lastSeenSyncDeviceLimit) {
+    setLastSeenSyncDeviceLimit(syncDeviceLimit)
+    if (syncDeviceLimit !== null) setChosenSyncPageTab('settings')
+  }
+  // The line naming the device a swap removed stays until the Sync page closes.
+  useEffect(() => dismissPapelizSyncDeviceSwapSignedInLine, [])
+  // The step, or its confirm, sits in the middle of the room under the switch: the page fills the panel's one
+  // height, and the tab fills what the switch leaves. A taller step scrolls with the page.
+  const isSyncDeviceLimitStepShown = chosenSyncPageTab === 'settings' && syncSignInKind !== 'signed-in' && syncDeviceLimit !== null
   return (
-    <div>
+    <div className={isSyncDeviceLimitStepShown ? 'flex min-h-full flex-col' : undefined}>
       <PapelizSlidingChoiceGroup<PapelizSyncPageTab>
         slidingChoiceGroupLabel="Sync"
         slidingChoiceGroupRole="tablist"
@@ -885,11 +905,14 @@ function PapelizSyncPageForSnapshot({ papelizSyncEngine, syncEngineSnapshot }: {
         onSlidingChoiceSelect={setChosenSyncPageTab}
         slidingChoiceGroupClassName="mb-2.5"
       />
-      <div role="tabpanel" aria-label={chosenSyncPageTab === 'plans' ? 'Plans' : 'Settings'}>
+      <div role="tabpanel" aria-label={chosenSyncPageTab === 'plans' ? 'Plans' : 'Settings'} className={isSyncDeviceLimitStepShown ? 'flex flex-1 flex-col justify-center' : undefined}>
         {chosenSyncPageTab === 'plans' ? (
           <PapelizSyncPlansTab papelizSyncEngine={papelizSyncEngine} syncEngineSnapshot={syncEngineSnapshot} />
         ) : (
-          <PapelizSyncSettingsTab papelizSyncEngine={papelizSyncEngine} syncEngineSnapshot={syncEngineSnapshot} onSyncPlansTabShow={() => setChosenSyncPageTab('plans')} />
+          <>
+            {syncSignInKind === 'signed-in' && syncDeviceSwapRemovedDeviceName !== null && <PapelizSyncDeviceSwapSignedInLine removedSyncDeviceName={syncDeviceSwapRemovedDeviceName} />}
+            <PapelizSyncSettingsTab papelizSyncEngine={papelizSyncEngine} syncEngineSnapshot={syncEngineSnapshot} onSyncPlansTabShow={() => setChosenSyncPageTab('plans')} />
+          </>
         )}
       </div>
     </div>

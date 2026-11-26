@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type {
   PapelizSyncAccountReading,
   PapelizSyncBillingPeriod,
+  PapelizSyncDeviceLimitReading,
   PapelizSyncEngine,
   PapelizSyncEngineSnapshot,
   PapelizSyncNoteClashVersionReading,
@@ -14,6 +15,7 @@ import type {
 } from './papeliz-sync-engine-contract'
 import { openPapelizSyncNewTabFromClick, openPapelizSyncNewTabWhenAddressIsReady, papelizSyncBlockedNewTabWords } from './papeliz-sync-new-tab'
 import { describePapelizSyncActionFailure, describePapelizSyncSignInFailure } from './papeliz-sync-screen-words'
+import { requestPapelizSettingsGearSyncPage } from './papeliz-sync-settings-gear-request-store'
 
 // Where Papeliz Sync's flows stand, outside any one screen, so closing the Settings gear midway
 // loses nothing: the subscribe flow (Upgrade on a plan → sign in → checkout), a sign-in
@@ -84,6 +86,11 @@ interface PapelizSyncFlowState {
   // status bar or the Sync page opens it again).
   shownMissingSyncFilesVaultId: string | null
   laterMissingSyncFilesVaultIds: readonly string[]
+  // A sign-in refused because the plan's devices are all signed in: the devices for the Sync page's step,
+  // until one is swapped for this device, its swap ends, or the next sign-in starts.
+  syncDeviceLimit: PapelizSyncDeviceLimitReading | null
+  // The device a swap removed, for the line over the signed-in Settings tab; null once the Sync page closes.
+  syncDeviceSwapRemovedDeviceName: string | null
 }
 
 // The conflict flow's screens: the open vault's notes in conflict (the list), one note's versions, and the notes
@@ -124,6 +131,8 @@ export const usePapelizSyncFlowStore = create<PapelizSyncFlowState>()(() => ({
   shownSyncOldVersionsVaultNote: null,
   shownMissingSyncFilesVaultId: null,
   laterMissingSyncFilesVaultIds: [],
+  syncDeviceLimit: null,
+  syncDeviceSwapRemovedDeviceName: null,
 }))
 
 const setSyncFlowState = usePapelizSyncFlowStore.setState
@@ -148,7 +157,8 @@ export type PapelizSyncSignInFromClickOutcome = PapelizSyncSignInOutcome
 // address waits in the store for the person to open it themselves; it goes once the attempt ends.
 function followPapelizSyncSignInAttempt(syncSignInAttempt: PapelizSyncSignInAttempt, isSyncSignInTabBlocked: boolean): Promise<PapelizSyncSignInFromClickOutcome> {
   currentSyncSignInAttempt = syncSignInAttempt
-  setSyncFlowState({ blockedSyncSignInPageUrl: isSyncSignInTabBlocked ? syncSignInAttempt.syncSignInPageUrl : null, syncSignInFailure: null })
+  showPapelizSyncDeviceLimit(null)
+  setSyncFlowState({ blockedSyncSignInPageUrl: isSyncSignInTabBlocked ? syncSignInAttempt.syncSignInPageUrl : null, syncSignInFailure: null, syncDeviceSwapRemovedDeviceName: null })
   return syncSignInAttempt.syncSignInOutcome.finally(() => {
     if (currentSyncSignInAttempt !== syncSignInAttempt) return
     currentSyncSignInAttempt = null
@@ -157,14 +167,70 @@ function followPapelizSyncSignInAttempt(syncSignInAttempt: PapelizSyncSignInAtte
 }
 
 // Keeps a failed sign-in's words for the place it was started from (syncSignInFailure). A sign-in
-// started without a place (the subscribe flow, Confirm It's You) says its failure its own way.
+// started without a place (the subscribe flow, Confirm It's You) says its failure its own way. A sign-in
+// refused at the plan's devices, from anywhere, shows its step on the Sync page, and the gear opens there.
 function keepPapelizSyncSignInFailure(
   signInFromClickOutcome: PapelizSyncSignInFromClickOutcome,
   syncSignInStartPlace: PapelizSyncSignInStartPlace | null,
 ): PapelizSyncSignInFromClickOutcome {
+  if (signInFromClickOutcome.syncSignInOutcome === 'device-limit-reached') {
+    showPapelizSyncDeviceLimit(signInFromClickOutcome.syncDeviceLimit)
+    if (syncSignInStartPlace !== 'sync-page') requestPapelizSettingsGearSyncPage()
+    return signInFromClickOutcome
+  }
   const syncSignInFailureWords = describePapelizSyncSignInFromClickFailure(signInFromClickOutcome)
   if (syncSignInStartPlace !== null && syncSignInFailureWords !== null) setSyncFlowState({ syncSignInFailure: { syncSignInFailureWords, syncSignInStartPlace } })
   return signInFromClickOutcome
+}
+
+// The step of a sign-in refused at the plan's devices -------------------------------------------------------
+
+let syncDeviceLimitEndTimer: ReturnType<typeof setTimeout> | null = null
+
+// Shows the step (or takes it away, with null). Once its swap ends, the step goes and the Sync page says
+// the sign-in didn't finish, beside its Sign In.
+function showPapelizSyncDeviceLimit(syncDeviceLimit: PapelizSyncDeviceLimitReading | null): void {
+  if (syncDeviceLimitEndTimer !== null) clearTimeout(syncDeviceLimitEndTimer)
+  syncDeviceLimitEndTimer = null
+  setSyncFlowState({ syncDeviceLimit })
+  if (syncDeviceLimit === null) return
+  syncDeviceLimitEndTimer = setTimeout(
+    () => {
+      syncDeviceLimitEndTimer = null
+      if (getSyncFlowState().syncDeviceLimit !== syncDeviceLimit) return
+      setSyncFlowState({
+        syncDeviceLimit: null,
+        syncSignInFailure: { syncSignInFailureWords: describePapelizSyncSignInFailure('', 'device-swap-refused'), syncSignInStartPlace: 'sync-page' },
+      })
+    },
+    Math.max(0, syncDeviceLimit.syncDeviceSwapExpiresAt - Date.now()),
+  )
+}
+
+// Remove on a listed device, once its confirm is pressed: that device is removed and this one signed in, in one
+// step. A swap that is refused again at the plan's devices shows the new list; one that ended or failed takes
+// the step away and says so beside Sign In.
+export async function swapPapelizSyncDeviceForSignIn(
+  papelizSyncEngine: PapelizSyncEngine,
+  papelizSyncDeviceSwapHandle: string,
+  removedSyncDeviceName: string,
+): Promise<PapelizSyncSignInOutcome> {
+  const deviceSwapOutcome = await papelizSyncEngine.swapSyncDeviceForSignIn(papelizSyncDeviceSwapHandle)
+  if (deviceSwapOutcome.syncSignInOutcome === 'signed-in') {
+    showPapelizSyncDeviceLimit(null)
+    setSyncFlowState({ syncDeviceSwapRemovedDeviceName: removedSyncDeviceName, syncSignInFailure: null })
+  } else if (deviceSwapOutcome.syncSignInOutcome === 'device-limit-reached') {
+    showPapelizSyncDeviceLimit(deviceSwapOutcome.syncDeviceLimit)
+  } else {
+    showPapelizSyncDeviceLimit(null)
+    const syncSignInFailureWords = describePapelizSyncSignInFromClickFailure(deviceSwapOutcome)
+    if (syncSignInFailureWords !== null) setSyncFlowState({ syncSignInFailure: { syncSignInFailureWords, syncSignInStartPlace: 'sync-page' } })
+  }
+  return deviceSwapOutcome
+}
+
+export function dismissPapelizSyncDeviceSwapSignedInLine(): void {
+  setSyncFlowState({ syncDeviceSwapRemovedDeviceName: null })
 }
 
 // Opens the sign-in page in a new tab from the click, and waits for it to hand the sign-in back. A
@@ -390,7 +456,9 @@ export function putOffPapelizSyncMissingFiles(papelizVaultId: string): void {
 // Tests start each case from nothing.
 export function resetPapelizSyncFlowsForTests(): void {
   cancelPapelizSyncSignIn()
+  showPapelizSyncDeviceLimit(null)
   setSyncFlowState({
+    syncDeviceSwapRemovedDeviceName: null,
     syncSubscribeStep: null,
     syncSubscribeFailureWords: null,
     syncSignInFailure: null,

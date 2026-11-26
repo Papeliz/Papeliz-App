@@ -487,16 +487,36 @@ export type PapelizSyncActionOutcome<SyncActionDoneValue = null> =
       syncRetryAt: number | null
     }
 
-export type PapelizSyncSignInFailureReason = 'refused' | 'service-error' | 'hand-over-code-refused'
+export type PapelizSyncSignInFailureReason = 'refused' | 'service-error' | 'hand-over-code-refused' | 'device-swap-refused'
+
+// One of the plan's devices already signed in, as a sign-in refused at the plan's devices names it: what the
+// account page shows of it, and a handle for `swapSyncDeviceForSignIn` that works with that refusal only.
+export interface PapelizSyncDeviceLimitSignedInDeviceReading {
+  papelizSyncDeviceSwapHandle: string
+  syncDevicePlatform: PapelizSyncDevicePlatform
+  // Null until named.
+  syncDeviceName: string | null
+  syncDeviceLastSeenAt: number | null
+}
+
+// A sign-in refused because the plan's devices are all signed in (Free's two): those devices, last synced
+// first, and when the one-time swap that removes one of them and signs this device in ends.
+export interface PapelizSyncDeviceLimitReading {
+  syncDeviceLimitSignedInDevices: PapelizSyncDeviceLimitSignedInDeviceReading[]
+  syncDeviceSwapExpiresAt: number
+}
 
 export type PapelizSyncSignInOutcome =
   | { syncSignInOutcome: 'signed-in' }
   // The tab was closed, or the sign-in was cancelled from the screen.
   | { syncSignInOutcome: 'cancelled' }
   // `syncSignInFailureReason`, when the engine knows it, lets the screens use their own words: the
-  // sign-in page refused it or couldn't reach Papeliz Sync, or the hand-over's one-time code was refused
-  // (ended, or used already).
+  // sign-in page refused it or couldn't reach Papeliz Sync, the hand-over's one-time code was refused
+  // (ended, or used already), or a device swap was (ended, or used already).
   | { syncSignInOutcome: 'failed'; syncSignInFailureMessage: string; syncSignInFailureReason?: PapelizSyncSignInFailureReason }
+  // The plan's devices are all signed in. `swapSyncDeviceForSignIn` removes one of them and signs this
+  // device in, until the swap ends.
+  | { syncSignInOutcome: 'device-limit-reached'; syncDeviceLimit: PapelizSyncDeviceLimitReading }
 
 export interface PapelizSyncSignInAttempt {
   // Open this in a new tab from the click itself, so the browser allows it.
@@ -644,6 +664,11 @@ export interface PapelizSyncEngine {
   // The Free plan's limits, from the same table: no request, no price and no checkout.
   readSyncFreePlanLimits(): PapelizSyncVisiblePlanLimits
   startSyncSignIn(syncSignInOptions: PapelizSyncSignInOptions): PapelizSyncSignInAttempt
+  // After a sign-in refused at the plan's devices (`device-limit-reached`): removes the device whose handle
+  // is given and signs this device in, in one step, with no second sign-in. The swap works once. It answers
+  // `device-limit-reached` again, with a new swap, when that device left already and the plan's devices
+  // are still all signed in; `failed` with `device-swap-refused` once the swap has ended or was used.
+  swapSyncDeviceForSignIn(papelizSyncDeviceSwapHandle: string): Promise<PapelizSyncSignInOutcome>
   // Ends this device's session on the service and forgets the keys here. Notes stay.
   signOutOfSync(): Promise<PapelizSyncActionOutcome>
   refreshSyncAccountReading(): Promise<PapelizSyncActionOutcome<PapelizSyncAccountReading>>
