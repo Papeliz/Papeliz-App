@@ -192,26 +192,39 @@ export async function findPapelizLockedEndToEndVault(openVaultResult: PapelizOpe
 // sample vault, a file opened on its own). The workspace reads it again as it opens a vault, once its own share of the
 // vault's open lock is held: a change that started after the open first read the vault couldn't see this tab, and may
 // have changed the vault since.
-export async function readPapelizOpenVaultEncryptionStateOnceNoChangeRuns(papelizOpenVault: PapelizOpenVault): Promise<PapelizVaultEncryptionStateReadResult | null> {
+export function readPapelizOpenVaultEncryptionStateOnceNoChangeRuns(papelizOpenVault: PapelizOpenVault): Promise<PapelizVaultEncryptionStateReadResult | null> {
+  return runPapelizOpenVaultStepOnceNoChangeRuns(papelizOpenVault, async (vaultEncryptionStateNow) => vaultEncryptionStateNow)
+}
+
+// Runs a step on an open vault, such as a write, given the vault's kind as stored now, while no change of its encryption
+// can start: it holds the vault's change lock, shared, through the read and the step, and waits first while a change
+// runs. A copy written into a vault from outside the workspace goes in this way, so it can't land as the vault's old
+// kind just as a change starts. The kind is null for a vault with no stored files of its own.
+export async function runPapelizOpenVaultStepOnceNoChangeRuns<StepResult>(
+  papelizOpenVault: PapelizOpenVault,
+  runVaultStep: (vaultEncryptionStateNow: PapelizVaultEncryptionStateReadResult | null) => Promise<StepResult>,
+): Promise<StepResult> {
   const { papelizVaultAdapter } = papelizOpenVault
   const storedVaultAdapter =
     papelizVaultAdapter instanceof PapelizEndToEndEncryptingVaultAdapter
       ? papelizVaultAdapter.readStoredVaultAdapterForEncryption()
       : readPapelizVaultAdapterBehindPlainWriteRefusal(papelizVaultAdapter)
-  if (!hasPapelizVaultStoredFileAccess(storedVaultAdapter)) return null
-  const readVaultEncryptionStateNow = () =>
-    papelizVaultEncryptionOperations.readPapelizVaultEncryptionState(storedVaultAdapter).catch(
+  if (!hasPapelizVaultStoredFileAccess(storedVaultAdapter)) return runVaultStep(null)
+  const readVaultEncryptionStateThenRunStep = async () => {
+    const vaultEncryptionStateNow = await papelizVaultEncryptionOperations.readPapelizVaultEncryptionState(storedVaultAdapter).catch(
       (vaultEncryptionStateReadError: unknown): PapelizVaultEncryptionStateReadResult => ({
         vaultEncryptionStateReadOutcome: 'failed',
         vaultEncryptionFailureCode: describePapelizVaultError(vaultEncryptionStateReadError),
       }),
     )
+    return runVaultStep(vaultEncryptionStateNow)
+  }
   const browserLockManager = typeof navigator === 'undefined' ? undefined : navigator.locks
-  if (browserLockManager === undefined) return readVaultEncryptionStateNow()
+  if (browserLockManager === undefined) return readVaultEncryptionStateThenRunStep()
   return browserLockManager.request(
     papelizVaultEncryptionKindChange.buildPapelizVaultEncryptionChangeLockName(papelizOpenVault.papelizVaultId),
     { mode: 'shared' },
-    readVaultEncryptionStateNow,
+    readVaultEncryptionStateThenRunStep,
   )
 }
 

@@ -14,8 +14,9 @@ import {
 } from './papeliz-open-vault'
 import { reopenPapelizRecentVault, type PapelizStartScreenRecentVault } from './papeliz-recent-vaults'
 import { readDesktopVaultFolderName, waitForPapelizDesktopPlatform } from './papeliz-remembered-vault-folders'
-import { findPapelizLockedEndToEndVault } from './papeliz-vault-encryption'
+import { findPapelizLockedEndToEndVault, runPapelizOpenVaultStepOnceNoChangeRuns } from './papeliz-vault-encryption'
 import type { PapelizSingleFileReadOnlyVaultAdapter } from './papeliz-single-file-read-only-vault-adapter'
+import { PapelizVaultOperationError } from './papeliz-vault-adapter'
 import { pickFreeVaultEntryName } from './papeliz-vault-relative-paths'
 
 // Add to a Vault…, for a file opened on its own, read only. Each way ends with a vault open on the note, ready
@@ -149,7 +150,10 @@ async function pickFreeCopyName(papelizOpenVault: PapelizOpenVault, singleFileVa
   return pickFreeVaultEntryName(copyBaseName, copyExtension, (candidateCopyName) => takenVaultEntryNames.has(candidateCopyName.toLowerCase()))
 }
 
-// Writes the copy into a vault that has just opened, under a free name at its top.
+// Writes the copy into a vault that has just opened, under a free name at its top. It reads the vault's kind again first,
+// and writes while no change of its encryption can start: a change that started since the vault was opened has made it
+// End-to-end, and a plain copy written now would never be listed. Then it asks for the vault's Unlock, as an End-to-end
+// vault found at the open does.
 async function writeCopyIntoOpenedVault(
   singleFileAdapter: PapelizSingleFileReadOnlyVaultAdapter,
   vaultOpenResult: PapelizOpenVaultResult,
@@ -159,9 +163,18 @@ async function writeCopyIntoOpenedVault(
   const { papelizOpenVault } = vaultOpenResult
   try {
     const singleFileText = await singleFileAdapter.singleFileSource.readSingleFileText()
-    const copyVaultNoteRelativePath = await pickFreeCopyName(papelizOpenVault, singleFileAdapter.singleFileVaultNoteRelativePath)
-    await papelizOpenVault.papelizVaultAdapter.createVaultNote(copyVaultNoteRelativePath, singleFileText)
-    return finishOpenedVault(vaultOpenResult, copyVaultNoteRelativePath, addedToVaultWords)
+    const copyWriteOutcome = await runPapelizOpenVaultStepOnceNoChangeRuns(papelizOpenVault, async (vaultEncryptionStateNow) => {
+      if (vaultEncryptionStateNow?.vaultEncryptionStateReadOutcome === 'failed') throw new PapelizVaultOperationError(vaultEncryptionStateNow.vaultEncryptionFailureCode)
+      if (vaultEncryptionStateNow !== null && vaultEncryptionStateNow.papelizVaultEncryptionState.vaultEncryptionKind !== 'standard') return null
+      const freeCopyVaultNoteRelativePath = await pickFreeCopyName(papelizOpenVault, singleFileAdapter.singleFileVaultNoteRelativePath)
+      await papelizOpenVault.papelizVaultAdapter.createVaultNote(freeCopyVaultNoteRelativePath, singleFileText)
+      return freeCopyVaultNoteRelativePath
+    })
+    if (copyWriteOutcome === null) {
+      papelizOpenVault.papelizVaultAdapter.closeVaultAdapter?.()
+      return describeEndToEndVaultUnlockNeededForCopy(papelizOpenVault.papelizVaultDisplayName)
+    }
+    return finishOpenedVault(vaultOpenResult, copyWriteOutcome, addedToVaultWords)
   } catch (copyWriteError) {
     papelizOpenVault.papelizVaultAdapter.closeVaultAdapter?.()
     return {
@@ -174,15 +187,17 @@ async function writeCopyIntoOpenedVault(
   }
 }
 
+function describeEndToEndVaultUnlockNeededForCopy(papelizVaultDisplayName: string): PapelizOpenVaultRefusal {
+  return { openVaultOutcome: 'failed', openVaultFailureMessage: `Couldn’t copy into “${papelizVaultDisplayName}”. Unlock it from Recent Vaults first, then try again.` }
+}
+
 // Add a Copy to a Vault You Have. A folder may ask for permission again, so run it from a click.
 export async function copyPapelizSingleFileIntoRecentVault(
   singleFileAdapter: PapelizSingleFileReadOnlyVaultAdapter,
   recentVault: PapelizStartScreenRecentVault,
 ): Promise<PapelizSingleFileAddToVaultResult> {
   const recentVaultOpenResult = await reopenPapelizRecentVault(recentVault)
-  if (recentVaultOpenResult.openVaultOutcome === 'needs-unlock') {
-    return { openVaultOutcome: 'failed', openVaultFailureMessage: `Couldn’t copy into “${recentVault.papelizVaultDisplayName}”. Unlock it from Recent Vaults first, then try again.` }
-  }
+  if (recentVaultOpenResult.openVaultOutcome === 'needs-unlock') return describeEndToEndVaultUnlockNeededForCopy(recentVault.papelizVaultDisplayName)
   return writeCopyIntoOpenedVault(singleFileAdapter, recentVaultOpenResult, (papelizOpenVault) => `A copy is in ${papelizOpenVault.papelizVaultDisplayName}. The original file isn’t changed.`)
 }
 

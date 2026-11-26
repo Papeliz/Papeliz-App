@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPapelizFakeVaultFolder, readPapelizFakeVaultFolder } from '../vault/papeliz-fake-file-system-access.test-support'
 import { PapelizFolderOnDiskVaultAdapter } from '../vault/papeliz-folder-on-disk-vault-adapter'
-import { describePapelizVaultError } from '../vault/papeliz-vault-adapter'
+import { describePapelizVaultError, PapelizVaultOperationError } from '../vault/papeliz-vault-adapter'
 import {
   changePapelizVaultToEndToEnd,
   changePapelizVaultToStandard,
@@ -49,12 +49,27 @@ vi.mock('./papeliz-note-recovery-drafts', async (importOriginal) => {
   }
 })
 
+// Each vault's remembered tabs, here in place of the browser's database.
+const rememberedNoteTabsTestStore = vi.hoisted(() => ({ rememberedNoteTabPathsByVaultId: new Map<string, string[]>() }))
+
+vi.mock('../vault/papeliz-remembered-note-tabs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../vault/papeliz-remembered-note-tabs')>()),
+  readPapelizRememberedNoteTabs: async () => null,
+  writePapelizRememberedNoteTabs: async (papelizVaultId: string, rememberedNoteTabRelativePaths: readonly string[]) => {
+    rememberedNoteTabsTestStore.rememberedNoteTabPathsByVaultId.set(papelizVaultId, [...rememberedNoteTabRelativePaths])
+  },
+  deletePapelizRememberedNoteTabs: async (papelizVaultId: string) => {
+    rememberedNoteTabsTestStore.rememberedNoteTabPathsByVaultId.delete(papelizVaultId)
+  },
+}))
+
 const testVaultPassphrase = 'maple river cloud lantern'
 const testVaultId = 'encryption-change-in-workspace-vault'
 const fieldNoteTexts: Record<string, string> = { 'Garden.md': '# Garden\n\nKale\n', 'Seeds.md': '# Seeds\n\nTomato\n' }
 
 beforeEach(() => {
   recoveryDraftTestStore.recoveryDraftsByKey.clear()
+  rememberedNoteTabsTestStore.rememberedNoteTabPathsByVaultId.clear()
   usePapelizVaultArgon2idSettingsForTests({ argon2idMemoryKibibytes: 64, argon2idPassCount: 1, argon2idParallelism: 1 })
   const recentKindRecords = new Map<string, PapelizRecentVaultEncryptionKindRecord>()
   usePapelizVaultEncryptionDeviceStoreForTests(
@@ -370,6 +385,34 @@ describe('recovery copies before a change to End-to-end', () => {
     const workspaceStateAfterAsk = usePapelizWorkspaceStore.getState()
     expect(workspaceStateAfterAsk.vaultCloseQuestion?.unsavedVaultNotesBeforeClose.map((unsavedVaultNote) => unsavedVaultNote.vaultNoteRelativePath)).toEqual(['Seeds.md'])
     expect(isPapelizEndToEndVaultAdapter(workspaceStateAfterAsk.openVault!.papelizVaultAdapter)).toBe(false)
+    expect([...recoveryDraftTestStore.recoveryDraftsByKey.values()].map((noteRecoveryDraft) => noteRecoveryDraft.vaultNoteRelativePath)).toEqual(['Seeds.md'])
+  })
+
+  it('removes the vault’s remembered tabs once it’s End-to-end, as they hold its notes’ names in plain', async () => {
+    await openFieldNotesVault()
+    await usePapelizWorkspaceStore.getState().openVaultNote('Seeds.md')
+    await vi.waitFor(() => expect(rememberedNoteTabsTestStore.rememberedNoteTabPathsByVaultId.get(testVaultId)).toEqual(['Garden.md', 'Seeds.md']))
+    expect(
+      await usePapelizWorkspaceStore.getState().runOpenVaultEncryptionKindChange({ vaultEncryptionKindChangeDirection: 'to-end-to-end', vaultPassphrase: testVaultPassphrase }),
+    ).toEqual({ openVaultEncryptionKindChangeOutcome: 'changed' })
+    expect(rememberedNoteTabsTestStore.rememberedNoteTabPathsByVaultId.has(testVaultId)).toBe(false)
+  })
+
+  it('starts nothing while a copy can’t be taken in, so the copy isn’t left behind in plain: the change is refused with the read’s failure', async () => {
+    const { folderVaultAdapter } = await openFieldNotesVault()
+    leaveRecoveryDraftFromEarlierVisit('Seeds.md', '# Seeds\n\nTomato, cherry\n', fieldNoteTexts['Seeds.md']!)
+    // The folder's permission lapsed for that note.
+    const readVaultNoteTextAsBuilt = folderVaultAdapter.readVaultNoteText.bind(folderVaultAdapter)
+    vi.spyOn(folderVaultAdapter, 'readVaultNoteText').mockImplementation(async (vaultNoteRelativePath) => {
+      if (vaultNoteRelativePath === 'Seeds.md') throw new PapelizVaultOperationError('Permission Not Given')
+      return readVaultNoteTextAsBuilt(vaultNoteRelativePath)
+    })
+    expect(
+      await usePapelizWorkspaceStore.getState().runOpenVaultEncryptionKindChange({ vaultEncryptionKindChangeDirection: 'to-end-to-end', vaultPassphrase: testVaultPassphrase }),
+    ).toEqual({ openVaultEncryptionKindChangeOutcome: 'refused', vaultEncryptionFailureCode: 'Permission Not Given' })
+    const workspaceStateAfterRefusal = usePapelizWorkspaceStore.getState()
+    expect(workspaceStateAfterRefusal.isOpenVaultEncryptionChanging).toBe(false)
+    expect(isPapelizEndToEndVaultAdapter(workspaceStateAfterRefusal.openVault!.papelizVaultAdapter)).toBe(false)
     expect([...recoveryDraftTestStore.recoveryDraftsByKey.values()].map((noteRecoveryDraft) => noteRecoveryDraft.vaultNoteRelativePath)).toEqual(['Seeds.md'])
   })
 

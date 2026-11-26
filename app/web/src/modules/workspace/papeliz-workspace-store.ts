@@ -107,7 +107,12 @@ import {
   readPapelizNoteRecoveryDraft,
   writePapelizNoteRecoveryDraft,
 } from './papeliz-note-recovery-drafts'
-import { pickPapelizRememberedNoteTabsStillInVault, readPapelizRememberedNoteTabs, writePapelizRememberedNoteTabs } from '../vault/papeliz-remembered-note-tabs'
+import {
+  deletePapelizRememberedNoteTabs,
+  pickPapelizRememberedNoteTabsStillInVault,
+  readPapelizRememberedNoteTabs,
+  writePapelizRememberedNoteTabs,
+} from '../vault/papeliz-remembered-note-tabs'
 import { carryPapelizOwnNoteSavesAfterRename, notePapelizOwnNoteSave, readPapelizOwnNoteSavesBeforeRename } from '../device-log/papeliz-own-note-saves'
 import { startPapelizDeviceLogWorkspaceWatch } from '../device-log/papeliz-device-log-workspace-watch'
 import { startPapelizNoteChecksWorkspaceWatch } from '../note-checks/papeliz-note-checks-workspace-watch'
@@ -887,45 +892,58 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
   //   the change then merge it with anything saved since, and a clash opens the question instead, keeping the copy.
   // - A copy whose note is gone makes the note again, so its typing isn't lost.
   // - A note open now with typing of its own keeps that typing: it's newer, its copy is that typing, and it's saved first.
+  // - A copy that can't be taken in (its note can't be read, the copies can't be listed) stops the change, with its
+  //   failure code: changing the vault with the copy left behind would leave it in plain, never offered again.
   const vaultNoteRelativePathsTakingInRecoveryDraft = new Set<string>()
-  const takeInVaultNoteRecoveryDraftsBeforeEndToEnd = async (changedOpenVault: PapelizOpenVault) => {
-    if (!isOpenVaultRememberedInBrowserDatabase(changedOpenVault)) return
-    const noteRecoveryDrafts = await listPapelizNoteRecoveryDraftsOfVault(changedOpenVault.papelizVaultId).catch(() => [])
+  const papelizUnknownTakeInFailureCode = 'Unknown Error'
+  const takeInVaultNoteRecoveryDraftsBeforeEndToEnd = async (changedOpenVault: PapelizOpenVault): Promise<string | null> => {
+    if (!isOpenVaultRememberedInBrowserDatabase(changedOpenVault)) return null
+    let noteRecoveryDrafts: Awaited<ReturnType<typeof listPapelizNoteRecoveryDraftsOfVault>>
+    try {
+      noteRecoveryDrafts = await listPapelizNoteRecoveryDraftsOfVault(changedOpenVault.papelizVaultId)
+    } catch (recoveryDraftsListError) {
+      return describePapelizVaultError(recoveryDraftsListError)
+    }
     for (const noteRecoveryDraft of noteRecoveryDrafts) {
-      if (getWorkspaceState().openVault !== changedOpenVault) return
+      if (getWorkspaceState().openVault !== changedOpenVault) return null
       const { vaultNoteRelativePath } = noteRecoveryDraft
       const openVaultNote = getWorkspaceState().loadedVaultNotesByRelativePath[vaultNoteRelativePath]
       if (openVaultNote?.noteLoadState === 'loaded' && openVaultNote.draftVaultNoteText !== openVaultNote.savedVaultNoteText) continue
       vaultNoteRelativePathsTakingInRecoveryDraft.add(vaultNoteRelativePath)
       try {
-        await getWorkspaceState().openVaultNote(vaultNoteRelativePath)
-        const takenInVaultNote = getWorkspaceState().loadedVaultNotesByRelativePath[vaultNoteRelativePath]
-        if (takenInVaultNote?.noteLoadState === 'loaded') {
-          if (takenInVaultNote.savedVaultNoteText === noteRecoveryDraft.recoveryDraftVaultNoteText) {
-            await deletePapelizNoteRecoveryDraft(changedOpenVault.papelizVaultId, vaultNoteRelativePath).catch(() => undefined)
-          } else {
-            updateLoadedVaultNoteForSession(takenInVaultNote.loadedNoteSessionId, (note) => ({
-              ...note,
-              savedVaultNoteText: noteRecoveryDraft.recoveryDraftBaseVaultNoteText,
-              draftVaultNoteText: noteRecoveryDraft.recoveryDraftVaultNoteText,
-              noteSaveState: 'unsaved',
-            }))
-          }
+        // Read first, so a note that's gone, or one that can't be read, is known before it's opened.
+        const vaultNoteReadFailure = await changedOpenVault.papelizVaultAdapter.readVaultNoteText(vaultNoteRelativePath).then(
+          () => null,
+          (vaultNoteReadError: unknown) => (isPapelizVaultEntryMissingError(vaultNoteReadError) ? 'gone' : describePapelizVaultError(vaultNoteReadError)),
+        )
+        if (vaultNoteReadFailure === 'gone') {
+          await createVaultNoteWithItsFolders(changedOpenVault, vaultNoteRelativePath, noteRecoveryDraft.recoveryDraftVaultNoteText)
+          await deletePapelizNoteRecoveryDraft(changedOpenVault.papelizVaultId, vaultNoteRelativePath)
           continue
         }
-        const isVaultNoteGone = await changedOpenVault.papelizVaultAdapter.readVaultNoteText(vaultNoteRelativePath).then(
-          () => false,
-          (vaultNoteReadError: unknown) => isPapelizVaultEntryMissingError(vaultNoteReadError),
-        )
-        if (!isVaultNoteGone) continue
-        await createVaultNoteWithItsFolders(changedOpenVault, vaultNoteRelativePath, noteRecoveryDraft.recoveryDraftVaultNoteText)
-        await deletePapelizNoteRecoveryDraft(changedOpenVault.papelizVaultId, vaultNoteRelativePath).catch(() => undefined)
-      } catch {
-        // Left as it is: the copy stays, and the note opens as it was.
+        if (vaultNoteReadFailure !== null) return vaultNoteReadFailure
+        await getWorkspaceState().openVaultNote(vaultNoteRelativePath)
+        const takenInVaultNote = getWorkspaceState().loadedVaultNotesByRelativePath[vaultNoteRelativePath]
+        if (takenInVaultNote?.noteLoadState !== 'loaded') return papelizUnknownTakeInFailureCode
+        if (takenInVaultNote.savedVaultNoteText === noteRecoveryDraft.recoveryDraftVaultNoteText) {
+          await deletePapelizNoteRecoveryDraft(changedOpenVault.papelizVaultId, vaultNoteRelativePath)
+          continue
+        }
+        updateLoadedVaultNoteForSession(takenInVaultNote.loadedNoteSessionId, (note) => ({
+          ...note,
+          savedVaultNoteText: noteRecoveryDraft.recoveryDraftBaseVaultNoteText,
+          draftVaultNoteText: noteRecoveryDraft.recoveryDraftVaultNoteText,
+          noteSaveState: 'unsaved',
+        }))
+        // Saved even if the change then stops before its own saves, as Restore's typing is.
+        scheduleAutosave(takenInVaultNote.loadedNoteSessionId)
+      } catch (recoveryDraftTakeInError) {
+        return describePapelizVaultError(recoveryDraftTakeInError)
       } finally {
         vaultNoteRelativePathsTakingInRecoveryDraft.delete(vaultNoteRelativePath)
       }
     }
+    return null
   }
 
   // The failure code of the clash a note's save waits on, by its kind, as the status bar names it; null with none.
@@ -2038,7 +2056,11 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         if (getWorkspaceState().openVault === changedOpenVault) setWorkspaceState({ isOpenVaultEncryptionChanging: false })
         return { openVaultEncryptionKindChangeOutcome: 'refused', vaultEncryptionFailureCode: papelizVaultOpenInAnotherTabFailureCode }
       }
-      if (vaultEncryptionKindChangeDirection === 'to-end-to-end') await takeInVaultNoteRecoveryDraftsBeforeEndToEnd(changedOpenVault)
+      const recoveryDraftTakeInFailureCode = vaultEncryptionKindChangeDirection === 'to-end-to-end' ? await takeInVaultNoteRecoveryDraftsBeforeEndToEnd(changedOpenVault) : null
+      if (recoveryDraftTakeInFailureCode !== null) {
+        if (getWorkspaceState().openVault === changedOpenVault) setWorkspaceState({ isOpenVaultEncryptionChanging: false })
+        return { openVaultEncryptionKindChangeOutcome: 'refused', vaultEncryptionFailureCode: recoveryDraftTakeInFailureCode }
+      }
       const isEveryNoteSaved = await getWorkspaceState().askBeforeVaultClose('change-vault-encryption', { continueVaultClose: () => undefined })
       if (!isEveryNoteSaved || getWorkspaceState().openVault !== changedOpenVault) {
         if (getWorkspaceState().openVault === changedOpenVault) setWorkspaceState({ isOpenVaultEncryptionChanging: false })
@@ -2076,6 +2098,12 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         // stopped part-way, so the vault stays held until it closes, and is read as it is the next time it opens.
         return { openVaultEncryptionKindChangeOutcome: 'stopped', vaultEncryptionFailureCode: describePapelizVaultError(unexpectedKindChangeError) }
       }
+      // End-to-end now, finished or not: the vault keeps no tabs in this browser's database, which would hold its notes'
+      // names in plain, never read again.
+      const isVaultEndToEndNow =
+        vaultEncryptionKindChangeDirection === 'to-end-to-end' &&
+        (vaultEncryptionKindChangeResult.vaultEncryptionKindChangeOutcome === 'changed' || vaultEncryptionKindChangeResult.vaultEncryptionKindChangeOutcome === 'stopped')
+      if (isVaultEndToEndNow) await deletePapelizRememberedNoteTabs(changedOpenVault.papelizVaultId).catch(() => undefined)
       if (vaultEncryptionKindChangeResult.vaultEncryptionKindChangeOutcome === 'changed') {
         await getWorkspaceState().finishOpenVaultEncryptionChange(vaultEncryptionKindChangeResult.changedVaultAdapter)
         return { openVaultEncryptionKindChangeOutcome: 'changed' }

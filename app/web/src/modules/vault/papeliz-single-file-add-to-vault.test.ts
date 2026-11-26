@@ -4,9 +4,10 @@ import { usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platf
 import { createPapelizDesktopFolderVaultAdapter } from './papeliz-desktop-folder-vault-adapter'
 import { PapelizFakeDesktopFileSystem } from './papeliz-fake-desktop-file-system.test-support'
 import { pickAndOpenPapelizVaultFolder } from './papeliz-open-vault'
-import { editPapelizSingleFileWhereItIs } from './papeliz-single-file-add-to-vault'
+import { listPapelizRecentVaults } from './papeliz-recent-vaults'
+import { copyPapelizSingleFileIntoRecentVault, editPapelizSingleFileWhereItIs } from './papeliz-single-file-add-to-vault'
 import { PapelizSingleFileReadOnlyVaultAdapter } from './papeliz-single-file-read-only-vault-adapter'
-import { makePapelizEndToEndVault } from './papeliz-vault-encryption'
+import { changePapelizVaultToEndToEnd, makePapelizEndToEndVault } from './papeliz-vault-encryption'
 import { usePapelizVaultEncryptionDeviceStoreForTests, type PapelizRecentVaultEncryptionKindRecord } from './papeliz-vault-encryption-device-store'
 import { buildPapelizVaultEncryptionChangeLockName } from './papeliz-vault-encryption-kind-change'
 import { usePapelizVaultArgon2idSettingsForTests } from './papeliz-vault-encryption-passphrase-key'
@@ -149,5 +150,52 @@ describe('Edit It Where It Is opens the folder as every open does', () => {
       endOtherWindowChange()
     }
     expect(await editWhereItIs).toMatchObject({ singleFileAddToVaultOutcome: 'opened', vaultNoteRelativePath: 'meeting-notes.md' })
+  })
+})
+
+describe('Add a Copy writes while no change of the vault can start', () => {
+  it('reads the vault again before it writes the copy, so a change that started after the open writes no plain copy into it', async () => {
+    const { fakeDesktopFileSystem, pickLaunchFolderNext } = createTestDesktopPlatform()
+    fakeDesktopFileSystem.addFakeDesktopFiles(launchFolderPath, { 'Plan.md': '# Plan\n' })
+    pickLaunchFolderNext()
+    const knownVaultOpenResult = await pickAndOpenPapelizVaultFolder()
+    if (knownVaultOpenResult.openVaultOutcome !== 'opened') throw new Error(`The Launch folder didn’t open: ${knownVaultOpenResult.openVaultOutcome}`)
+    const launchVaultId = knownVaultOpenResult.papelizOpenVault.papelizVaultId
+    knownVaultOpenResult.papelizOpenVault.papelizVaultAdapter.closeVaultAdapter?.()
+    const launchRecentVault = (await listPapelizRecentVaults(false)).find((recentVault) => recentVault.papelizVaultId === launchVaultId)!
+
+    // Another window starts changing the vault to End-to-end just after Add a Copy's open has read it.
+    const browserLockManager = navigator.locks as unknown as { request: (...lockRequestArguments: unknown[]) => Promise<unknown> }
+    const requestLockAsBuilt = browserLockManager.request.bind(browserLockManager)
+    let isOtherWindowChangeRun = false
+    browserLockManager.request = async (...lockRequestArguments: unknown[]) => {
+      const lockRequestResult = await requestLockAsBuilt(...lockRequestArguments)
+      const [requestedLockName, requestedLockOptions] = lockRequestArguments as [string, { mode?: string } | undefined]
+      if (requestedLockName === buildPapelizVaultEncryptionChangeLockName(launchVaultId) && requestedLockOptions?.mode === 'shared' && !isOtherWindowChangeRun) {
+        isOtherWindowChangeRun = true
+        const otherWindowChange = await changePapelizVaultToEndToEnd({
+          standardVaultAdapter: createPapelizDesktopFolderVaultAdapter(launchFolderPath, fakeDesktopFileSystem),
+          papelizVaultId: launchVaultId,
+          vaultPassphrase: testVaultPassphrase,
+        })
+        expect(otherWindowChange.vaultEncryptionKindChangeOutcome).toBe('changed')
+      }
+      return lockRequestResult
+    }
+    try {
+      const meetingNotesFromDownloads = new PapelizSingleFileReadOnlyVaultAdapter({
+        singleFileName: 'meeting-notes.md',
+        singleFileWholePath: `${desktopTestHomeFolderPath}\\Downloads\\meeting-notes.md`,
+        readSingleFileText: async () => meetingNotesFileText,
+      })
+      expect(await copyPapelizSingleFileIntoRecentVault(meetingNotesFromDownloads, launchRecentVault)).toEqual({
+        openVaultOutcome: 'failed',
+        openVaultFailureMessage: 'Couldn’t copy into “Launch”. Unlock it from Recent Vaults first, then try again.',
+      })
+    } finally {
+      browserLockManager.request = requestLockAsBuilt
+    }
+    expect(isOtherWindowChangeRun).toBe(true)
+    expect(Object.keys(fakeDesktopFileSystem.readFakeDesktopFolder(launchFolderPath))).not.toContain('meeting-notes.md')
   })
 })

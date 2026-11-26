@@ -52,7 +52,7 @@ export async function readPapelizRememberedNoteTabs(papelizVaultId: string): Pro
   }
 }
 
-// When the vault itself is deleted from this browser.
+// When the vault itself is deleted from this browser, or once it's End-to-end, as such a vault keeps none here.
 export async function deletePapelizRememberedNoteTabs(papelizVaultId: string): Promise<void> {
   if (!isPapelizBrowserDatabaseAvailable()) return
   await deletePapelizBrowserDatabaseRecord(papelizWorkspaceLayoutStoreName, papelizVaultId)
