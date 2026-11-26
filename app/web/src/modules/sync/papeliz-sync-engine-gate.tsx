@@ -1,6 +1,7 @@
-import { useEffect, useId, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useSyncExternalStore, type ReactNode } from 'react'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import type { PapelizSyncEngine, PapelizSyncEngineSnapshot } from './papeliz-sync-engine-contract'
+import { usePapelizSyncEnginePreviewStore } from './papeliz-sync-engine-preview-store'
 import { usePapelizSyncEngineSnapshot, usePapelizSyncEngineStore } from './papeliz-sync-engine-store'
 import { PapelizSyncDialogHost } from './papeliz-sync-dialog-host'
 import { PapelizSyncLoadingLine, PapelizSyncPageText, PapelizSyncTextButton } from './papeliz-sync-page-parts'
@@ -9,20 +10,45 @@ interface PapelizSyncEngineGateProps {
   renderSyncEnginePage: (papelizSyncEngine: PapelizSyncEngine, syncEngineSnapshot: PapelizSyncEngineSnapshot) => ReactNode
 }
 
+// The page on the previewer's made-up engine (development builds only, papeliz-sync-engine-preview-store.ts),
+// read as the live one is.
+function PapelizSyncPreviewEnginePage({
+  previewPapelizSyncEngine,
+  renderSyncEnginePage,
+}: { previewPapelizSyncEngine: PapelizSyncEngine } & PapelizSyncEngineGateProps) {
+  const subscribeToPreviewSnapshot = useCallback(
+    (onPreviewSnapshotChange: () => void) => previewPapelizSyncEngine.subscribeToSyncEngineSnapshot(onPreviewSnapshotChange),
+    [previewPapelizSyncEngine],
+  )
+  const previewSyncEngineSnapshot = useSyncExternalStore(subscribeToPreviewSnapshot, () => previewPapelizSyncEngine.getSyncEngineSnapshot())
+  return renderSyncEnginePage(previewPapelizSyncEngine, previewSyncEngineSnapshot)
+}
+
 // The gear's Account and Sync pages load the engine when they open. A build without it, such as the
 // free app deployed before Sync, shows a short note that Sync is coming, with nothing to press. On the
-// start page (no vault, so no status bar) Sync's dialogs are drawn from here.
+// start page (no vault, so no status bar) Sync's dialogs are drawn from here. While the previewer holds a
+// state, the pages show the made-up engine's instead.
 export function PapelizSyncEngineGate({ renderSyncEnginePage }: PapelizSyncEngineGateProps) {
   const syncEngineLoadState = usePapelizSyncEngineStore((syncEngineState) => syncEngineState.syncEngineLoadState)
   const loadPapelizSyncEngine = usePapelizSyncEngineStore((syncEngineState) => syncEngineState.loadPapelizSyncEngine)
   const syncEngineReading = usePapelizSyncEngineSnapshot()
   const isStartPage = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault === null)
   const syncComingNoteHeadingId = useId()
+  const heldSyncEnginePreview = usePapelizSyncEnginePreviewStore((syncEnginePreviewState) => syncEnginePreviewState.heldSyncEnginePreview)
 
   useEffect(() => {
     void loadPapelizSyncEngine()
   }, [loadPapelizSyncEngine])
 
+  if (heldSyncEnginePreview !== null) {
+    return (
+      <PapelizSyncPreviewEnginePage
+        key={heldSyncEnginePreview.syncEnginePreviewNumber}
+        previewPapelizSyncEngine={heldSyncEnginePreview.previewPapelizSyncEngine}
+        renderSyncEnginePage={renderSyncEnginePage}
+      />
+    )
+  }
   if (syncEngineLoadState === 'not-in-this-build') {
     return (
       <section aria-labelledby={syncComingNoteHeadingId} className="py-2">

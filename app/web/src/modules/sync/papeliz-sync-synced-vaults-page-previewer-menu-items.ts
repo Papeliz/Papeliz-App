@@ -1,4 +1,5 @@
 import {
+  BadgeCheck,
   Ban,
   CircleAlert,
   Cloud,
@@ -19,7 +20,9 @@ import {
 } from 'lucide-react'
 import type { PapelizPopoverMenuItem } from '../ui/papeliz-popover-menu'
 import type { PapelizSyncAccountReading, PapelizSyncSubscriptionState } from './papeliz-sync-engine-contract'
+import { returnPapelizSyncEnginePreviewToLive } from './papeliz-sync-engine-preview-store'
 import { listPapelizSyncFakeNewDeviceAccountVaultReadings } from './papeliz-sync-fake-engine'
+import { holdPapelizSyncPagePreview } from './papeliz-sync-page-previewer-menu-items'
 import {
   usePapelizSyncSyncedVaultsPagePreviewStore,
   type PapelizSyncSyncedVaultsPagePreview,
@@ -41,6 +44,9 @@ const papelizSyncSyncedVaultsPagePreviewerChoices: ReadonlyArray<{
   previewVaultList?: PapelizSyncSyncedVaultsPagePreviewVaultList
   // The End-to-end vault is picked at first, rather than the page's own pick.
   isPreviewEndToEndVaultChosen?: boolean
+  // The gear's Sync page shows the same signed-in account with an active plan, on the dev server's fake
+  // engine (papeliz-sync-page-previewer-menu-items.ts); every other state puts that page back to live.
+  isPreviewSyncPageSignedInWithPlan?: boolean
 }> = [
   {
     syncedVaultsPagePreviewChoiceKey: 'waiting-for-fetch',
@@ -56,10 +62,19 @@ const papelizSyncSyncedVaultsPagePreviewerChoices: ReadonlyArray<{
   { syncedVaultsPagePreviewChoiceKey: 'waiting-for-sign-in', syncedVaultsPagePreviewChoiceLabel: 'Waiting for Sign-In', SyncedVaultsPagePreviewChoiceIcon: Cloud, previewSyncedVaultsPageStep: 'waiting-for-sign-in' },
   { syncedVaultsPagePreviewChoiceKey: 'reading-account', syncedVaultsPagePreviewChoiceLabel: 'Reading the Account', SyncedVaultsPagePreviewChoiceIcon: Hourglass, previewSyncedVaultsPageStep: 'reading-account' },
   {
+    syncedVaultsPagePreviewChoiceKey: 'signed-in-with-plan',
+    syncedVaultsPagePreviewChoiceLabel: 'Signed In with a Plan',
+    SyncedVaultsPagePreviewChoiceIcon: BadgeCheck,
+    syncedVaultsPagePreviewGroupHeading: 'Synced Vaults · Account',
+    previewSyncedVaultsPageStep: 'synced-vault-list',
+    previewSyncSubscriptionState: 'active',
+    previewVaultList: 'to-download',
+    isPreviewSyncPageSignedInWithPlan: true,
+  },
+  {
     syncedVaultsPagePreviewChoiceKey: 'no-subscription',
     syncedVaultsPagePreviewChoiceLabel: 'No Subscription',
     SyncedVaultsPagePreviewChoiceIcon: ReceiptText,
-    syncedVaultsPagePreviewGroupHeading: 'Synced Vaults · Account',
     previewSyncedVaultsPageStep: 'no-subscription',
     previewSyncSubscriptionState: 'not-subscribed',
   },
@@ -209,6 +224,8 @@ export function usePapelizSyncSyncedVaultsPagePreviewerMenuItems(onSyncedVaultsP
       isMenuItemChecked: heldSyncedVaultsPagePreview?.syncedVaultsPagePreviewChoiceKey === previewerChoice.syncedVaultsPagePreviewChoiceKey,
       onMenuItemSelect: () => {
         onSyncedVaultsPagePreviewHold()
+        if (previewerChoice.isPreviewSyncPageSignedInWithPlan === true) void holdPapelizSyncPagePreview('signed-in-with-plan')
+        else returnPapelizSyncEnginePreviewToLive()
         const currentTime = Date.now()
         syncedVaultsPagePreviewCount += 1
         const previewAccountVaultsOutcome = buildPreviewAccountVaultsOutcome(previewerChoice.previewVaultList, currentTime)
