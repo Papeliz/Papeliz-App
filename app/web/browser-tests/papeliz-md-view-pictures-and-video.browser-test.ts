@@ -95,6 +95,18 @@ async function openMediaTestNote(page: Page): Promise<void> {
   )
 }
 
+// Stops the test at once when the note's font, Figtree, didn't load: the media lines' heights depend on
+// it, and in a fallback font the "Picture not found" chip's line is taller than the chip by over 2 px.
+// On Windows, Vite's dev server can't serve a file on another drive than the one it runs from (a copy of
+// the app whose node_modules link to another drive), and answers with the app's page instead.
+async function expectNoteFontLoaded(page: Page): Promise<void> {
+  const isFigtreeLoaded = await page.evaluate(async () => {
+    await document.fonts.load('16px Figtree').catch(() => [])
+    return document.fonts.check('16px Figtree')
+  })
+  expect(isFigtreeLoaded, 'The note’s font, Figtree, didn’t load. Run the tests from a dev server on the same drive as node_modules.').toBe(true)
+}
+
 // Whether a picture has loaded, and from where.
 async function readShownPicture(page: Page, pictureSelector: string) {
   const shownPicture = page.locator(pictureSelector).first()
@@ -122,6 +134,7 @@ async function expectYouTubeLoadsOnlyAfterPlay(page: Page, mediaTestNetwork: Med
 test('the editable MD View shows vault and web pictures, a picture inside a link, a video, and YouTube only after play', async ({ page }) => {
   const mediaTestNetwork = await answerMediaTestNetwork(page)
   await openMediaTestNote(page)
+  await expectNoteFontLoaded(page)
   // Every picture shows.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   const editableMdView = '.papeliz-md-view .cm-content'

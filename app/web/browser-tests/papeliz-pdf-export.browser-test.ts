@@ -24,6 +24,25 @@ async function prepareExportPage(page: Page): Promise<void> {
   await page.goto('/')
   await page.getByRole('button', { name: 'Try Sample' }).first().click()
   await expect(page.locator('.cm-content, .papeliz-md-view-article').first()).toBeVisible()
+  await expectAppFontsServed(page)
+}
+
+// Stops the test at once when the dev server doesn't serve the app's fonts, since every export would
+// then fail on them and no download would come. Checks Figtree on the page and the `.woff` file the PDF
+// embeds, read as the export reads it. On Windows, Vite's dev server can't serve a file on another drive
+// than the one it runs from (a copy of the app whose node_modules link to another drive), and answers
+// with the app's page instead.
+async function expectAppFontsServed(page: Page): Promise<void> {
+  const appFontState = await page.evaluate(async () => {
+    await document.fonts.load('16px Figtree').catch(() => [])
+    const { readPapelizPdfExportFontFile } = await import('/src/modules/pdf-export/papeliz-pdf-export-font-files.ts')
+    const pdfFontFileBytes: Uint8Array = await readPapelizPdfExportFontFile('figtree-latin-400-normal').catch(() => new Uint8Array())
+    return { isFigtreeLoaded: document.fonts.check('16px Figtree'), pdfFontFileStart: new TextDecoder('latin1').decode(pdfFontFileBytes.subarray(0, 4)) }
+  })
+  expect(
+    appFontState,
+    'The app’s fonts weren’t served: Figtree didn’t load, or its .woff file doesn’t start with “wOFF”. Run the tests from a dev server on the same drive as node_modules.',
+  ).toEqual({ isFigtreeLoaded: true, pdfFontFileStart: 'wOFF' })
 }
 
 async function openExportPageWithPdf(page: Page): Promise<void> {
