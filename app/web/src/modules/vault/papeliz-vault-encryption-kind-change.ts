@@ -3,6 +3,7 @@ import type { PapelizVaultAdapter } from './papeliz-vault-adapter'
 import type {
   PapelizVaultChangeToEndToEndRequest,
   PapelizVaultChangeToStandardRequest,
+  PapelizVaultEncryptionFailureCode,
   PapelizVaultEncryptionKindChangeProgressListener,
   PapelizVaultEncryptionKindChangeResult,
   PapelizVaultPassphraseChangeRequest,
@@ -40,6 +41,31 @@ import { isVaultRelativePathInsideFolder, joinVaultRelativePath, papelizVaultSet
 // The plain file a change to End-to-end has encrypted is removed outright, not moved into `.trash/`:
 // a copy there would leave every note readable. The vault's `.trash/` itself is encrypted with the
 // rest, so trashed notes can still be restored inside Papeliz.
+
+// One change at a time for each vault: a change of kind, a carrying on, or a passphrase change. Two at once would each
+// write their own settings over the other's, and a change to End-to-end would leave the files it encrypted under a key
+// nothing holds. Each vault is known by its stored adapter, the one every change of it reaches.
+const papelizStoredVaultAdaptersWithEncryptionChangeRunning = new WeakSet<object>()
+const papelizEncryptionChangeRunningFailureCode: PapelizVaultEncryptionFailureCode = 'Encryption Change Running'
+
+async function runOnePapelizVaultEncryptionChangeAtATime<ChangeResult>(
+  storedVaultAdapter: object,
+  refusedChangeResult: ChangeResult,
+  runEncryptionChange: () => Promise<ChangeResult>,
+): Promise<ChangeResult> {
+  if (papelizStoredVaultAdaptersWithEncryptionChangeRunning.has(storedVaultAdapter)) return refusedChangeResult
+  papelizStoredVaultAdaptersWithEncryptionChangeRunning.add(storedVaultAdapter)
+  try {
+    return await runEncryptionChange()
+  } finally {
+    papelizStoredVaultAdaptersWithEncryptionChangeRunning.delete(storedVaultAdapter)
+  }
+}
+
+const refusedPapelizVaultEncryptionKindChange: PapelizVaultEncryptionKindChangeResult = {
+  vaultEncryptionKindChangeOutcome: 'failed',
+  vaultEncryptionFailureCode: papelizEncryptionChangeRunningFailureCode,
+}
 
 // The plain files and empty folders a change to End-to-end encrypts: everything the change carries but
 // the encryption's own files.
@@ -136,6 +162,15 @@ async function finishChangeToEndToEnd(
 
 export async function changePapelizVaultToEndToEnd(vaultChangeToEndToEndRequest: PapelizVaultChangeToEndToEndRequest): Promise<PapelizVaultEncryptionKindChangeResult> {
   const storedVaultAdapter = readPapelizVaultAdapterBehindPlainWriteRefusal(vaultChangeToEndToEndRequest.standardVaultAdapter)
+  return runOnePapelizVaultEncryptionChangeAtATime(storedVaultAdapter, refusedPapelizVaultEncryptionKindChange, () =>
+    changePapelizStoredVaultToEndToEnd(storedVaultAdapter, vaultChangeToEndToEndRequest),
+  )
+}
+
+async function changePapelizStoredVaultToEndToEnd(
+  storedVaultAdapter: PapelizVaultAdapter,
+  vaultChangeToEndToEndRequest: PapelizVaultChangeToEndToEndRequest,
+): Promise<PapelizVaultEncryptionKindChangeResult> {
   if (readPapelizEndToEndEncryptingVaultAdapter(storedVaultAdapter) !== null) return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Already End-to-end' }
   if (!hasPapelizVaultStoredFileAccess(storedVaultAdapter)) return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Encryption Not Supported' }
   const vaultPassphraseProblem = findPapelizVaultPassphraseProblem(vaultChangeToEndToEndRequest.vaultPassphrase)
@@ -254,6 +289,15 @@ async function verifyPapelizVaultPassphrase(
 export async function changePapelizVaultToStandard(vaultChangeToStandardRequest: PapelizVaultChangeToStandardRequest): Promise<PapelizVaultEncryptionKindChangeResult> {
   const endToEndVaultAdapter = readPapelizEndToEndEncryptingVaultAdapter(vaultChangeToStandardRequest.endToEndVaultAdapter)
   if (endToEndVaultAdapter === null) return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Already Standard' }
+  return runOnePapelizVaultEncryptionChangeAtATime(endToEndVaultAdapter.readStoredVaultAdapterForEncryption(), refusedPapelizVaultEncryptionKindChange, () =>
+    changePapelizEndToEndVaultToStandard(endToEndVaultAdapter, vaultChangeToStandardRequest),
+  )
+}
+
+async function changePapelizEndToEndVaultToStandard(
+  endToEndVaultAdapter: PapelizEndToEndEncryptingVaultAdapter,
+  vaultChangeToStandardRequest: PapelizVaultChangeToStandardRequest,
+): Promise<PapelizVaultEncryptionKindChangeResult> {
   if (endToEndVaultAdapter.isEndToEndVaultLocked()) return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Vault Locked' }
   try {
     const storedVaultAdapter = endToEndVaultAdapter.readStoredVaultAdapterForEncryption()
@@ -281,6 +325,15 @@ export async function finishPapelizVaultEncryptionKindChange(
 ): Promise<PapelizVaultEncryptionKindChangeResult> {
   const endToEndEncryptingVaultAdapter = readPapelizEndToEndEncryptingVaultAdapter(endToEndVaultAdapter)
   if (endToEndEncryptingVaultAdapter === null) return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Already Standard' }
+  return runOnePapelizVaultEncryptionChangeAtATime(endToEndEncryptingVaultAdapter.readStoredVaultAdapterForEncryption(), refusedPapelizVaultEncryptionKindChange, () =>
+    carryOnPapelizVaultEncryptionKindChange(endToEndEncryptingVaultAdapter, onVaultEncryptionKindChangeProgress),
+  )
+}
+
+async function carryOnPapelizVaultEncryptionKindChange(
+  endToEndEncryptingVaultAdapter: PapelizEndToEndEncryptingVaultAdapter,
+  onVaultEncryptionKindChangeProgress: PapelizVaultEncryptionKindChangeProgressListener | undefined,
+): Promise<PapelizVaultEncryptionKindChangeResult> {
   if (endToEndEncryptingVaultAdapter.isEndToEndVaultLocked()) return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Vault Locked' }
   const unfinishedVaultEncryptionKindChange = endToEndEncryptingVaultAdapter.unfinishedVaultEncryptionKindChange
   if (unfinishedVaultEncryptionKindChange === null) return { vaultEncryptionKindChangeOutcome: 'changed', changedVaultAdapter: endToEndEncryptingVaultAdapter }
@@ -300,6 +353,17 @@ export async function finishPapelizVaultEncryptionKindChange(
 export async function changePapelizEndToEndVaultPassphrase(vaultPassphraseChangeRequest: PapelizVaultPassphraseChangeRequest): Promise<PapelizVaultPassphraseChangeResult> {
   const endToEndVaultAdapter = readPapelizEndToEndEncryptingVaultAdapter(vaultPassphraseChangeRequest.endToEndVaultAdapter)
   if (endToEndVaultAdapter === null) return { vaultPassphraseChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Already Standard' }
+  return runOnePapelizVaultEncryptionChangeAtATime(
+    endToEndVaultAdapter.readStoredVaultAdapterForEncryption(),
+    { vaultPassphraseChangeOutcome: 'failed', vaultEncryptionFailureCode: papelizEncryptionChangeRunningFailureCode },
+    () => changePapelizEndToEndVaultPassphraseNow(endToEndVaultAdapter, vaultPassphraseChangeRequest),
+  )
+}
+
+async function changePapelizEndToEndVaultPassphraseNow(
+  endToEndVaultAdapter: PapelizEndToEndEncryptingVaultAdapter,
+  vaultPassphraseChangeRequest: PapelizVaultPassphraseChangeRequest,
+): Promise<PapelizVaultPassphraseChangeResult> {
   if (endToEndVaultAdapter.isEndToEndVaultLocked()) return { vaultPassphraseChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Vault Locked' }
   const vaultPassphraseProblem = findPapelizVaultPassphraseProblem(vaultPassphraseChangeRequest.newVaultPassphrase)
   if (vaultPassphraseProblem !== null) return { vaultPassphraseChangeOutcome: 'failed', vaultEncryptionFailureCode: vaultPassphraseProblem }

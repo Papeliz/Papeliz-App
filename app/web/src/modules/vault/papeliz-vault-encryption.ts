@@ -96,6 +96,8 @@ export type PapelizVaultEncryptionFailureCode =
   | 'Plain Write Refused'
   // A change of kind stopped part-way. What was changed stays changed; it carries on next time.
   | 'Kind Change Stopped'
+  // Another change of this vault's encryption is still running: one at a time.
+  | 'Encryption Change Running'
 
 // The sentence for a vault encryption failure code ("That passphrase doesn’t open My Notes." is
 // `papelizWrongVaultPassphraseSentence`), or null when the code isn't one of these, so the general

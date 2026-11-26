@@ -97,18 +97,13 @@ export function PapelizWebapp() {
         if (papelizDesktopPlatform === null || !isPapelizWebappShown) return
         stopSendingExternalLinksToSystemBrowser = sendPapelizDesktopExternalLinksToSystemBrowser(papelizDesktopPlatform)
         // While a note can't be saved, the window that names it opens and Papeliz stays. Its Close Anyway, offered only
-        // for failed saves, writes the recovery copies and then closes the window, letting that close through.
-        let isDesktopWindowClosingAnyway = false
+        // for failed saves, writes the recovery copies and then closes the window, letting that close through
+        // (papeliz-workspace-store.ts).
         stopSavingBeforeDesktopWindowCloses = papelizDesktopPlatform.desktopWindow.setDesktopWindowCloseRequestHandler(async () => {
-          if (isDesktopWindowClosingAnyway) return
-          const isEveryNoteSaved = await usePapelizWorkspaceStore.getState().askBeforeVaultClose('close-desktop-window', {
-            continueVaultClose: () => undefined,
-            closeVaultAnyway: () => {
-              isDesktopWindowClosingAnyway = true
-              void papelizDesktopPlatform.desktopWindow.closeDesktopWindow()
-            },
-          })
-          if (!isEveryNoteSaved || hasUnsavedPapelizVaultNotes()) throw new Error('A note isn’t saved yet, so the window stays open.')
+          const isDesktopWindowCloseLetThrough = await usePapelizWorkspaceStore
+            .getState()
+            .askBeforeDesktopWindowCloses(() => papelizDesktopPlatform.desktopWindow.closeDesktopWindow())
+          if (!isDesktopWindowCloseLetThrough) throw new Error('A note isn’t saved yet, so the window stays open.')
         })
         // A direct download looks for a newer version once, unless that's switched off in Updates.
         const { isDesktopAppUpdateCheckAtStartOn, checkForDesktopAppUpdateNow } = usePapelizDesktopAppUpdateStore.getState()

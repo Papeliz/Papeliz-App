@@ -423,6 +423,9 @@ interface PapelizWorkspaceState {
   // Before any close: every note saved, then the close goes on, or, while a note can't be saved, the question opens and
   // nothing closes. Gives back whether the close went on.
   askBeforeVaultClose: (vaultCloseKind: PapelizVaultCloseKind, vaultCloseSteps: PapelizVaultCloseSteps) => Promise<boolean>
+  // Closing Papeliz for Windows' window: true lets the close go on. While a note can't be saved it asks, and gives back
+  // false; Close Anyway then closes the window with closeDesktopWindow, and the close request that makes is let through.
+  askBeforeDesktopWindowCloses: (closeDesktopWindow: () => Promise<void>) => Promise<boolean>
   dismissVaultCloseQuestion: () => void
   // Go to Note: the note shows, and a clash's window opens again even if Not Now put it away.
   goToUnsavedVaultNote: (loadedNoteSessionId: number) => Promise<void>
@@ -508,6 +511,9 @@ export interface PapelizVaultCloseSteps {
   continueVaultClose: () => void | Promise<void>
   // What Close Anyway does, after the recovery copies are written; continueVaultClose when not given.
   closeVaultAnyway?: () => void | Promise<void>
+  // What lets go of anything the close held ready (a vault picked to open in its place) when the question is left
+  // without closing: put away, answered with Go to Note, or replaced by another.
+  onVaultCloseQuestionLeft?: () => void
 }
 
 export interface PapelizOpenVaultInWorkspaceOptions {
@@ -1387,6 +1393,31 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     return null
   }
 
+  // Saves every note, and again while typing done during those saves still waits, so a close that follows has nothing
+  // left to save that could meet a clash or fail unasked. A few rounds at most: a note that keeps being typed in stays
+  // unsaved, and its close goes through the vault's own saves as before.
+  const saveVaultNotesUntilNoTypingWaits = async () => {
+    for (let saveRound = 0; saveRound < 4; saveRound += 1) {
+      await getWorkspaceState().saveAllVaultNotesNow()
+      const isTypingWaiting = Object.values(getWorkspaceState().loadedVaultNotesByRelativePath).some(
+        (loadedVaultNote) => loadedVaultNote.noteSaveState === 'unsaved' || loadedVaultNote.noteSaveState === 'saving',
+      )
+      if (!isTypingWaiting) return
+    }
+  }
+
+  // The open question's way to let go of what its close held ready; null when there's nothing, or no question.
+  let vaultCloseQuestionLeftCallback: (() => void) | null = null
+  const leaveVaultCloseQuestion = () => {
+    const leftCallback = vaultCloseQuestionLeftCallback
+    vaultCloseQuestionLeftCallback = null
+    if (getWorkspaceState().vaultCloseQuestion !== null) setWorkspaceState({ vaultCloseQuestion: null })
+    leftCallback?.()
+  }
+
+  // Close Anyway on Papeliz for Windows' window: its own close request is let through while that close runs.
+  let isDesktopWindowClosingAnyway = false
+
   // Every open note the vault can't close over: a clash first, as it needs a choice, then a failed save, each in the tab
   // row's order, so Go to Note goes to the first one along that needs a choice.
   const listUnsavedVaultNotesBeforeClose = (): PapelizUnsavedVaultNoteBeforeClose[] => {
@@ -1641,6 +1672,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       // A note still unsaved (a clash, a failed save) keeps its newest typing in its recovery copy, written now rather
       // than on its timer, which would find the vault gone.
       await writeEveryNoteRecoveryDraftNow()
+      leaveVaultCloseQuestion()
       closingOpenVault.papelizVaultAdapter.closeVaultAdapter?.()
       setWorkspaceState({
         openVault: null,
@@ -1690,14 +1722,16 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       return lockedEndToEndVaultForUnlock
     },
 
-    askBeforeVaultClose: async (vaultCloseKind, { continueVaultClose, closeVaultAnyway = continueVaultClose }) => {
+    askBeforeVaultClose: async (vaultCloseKind, { continueVaultClose, closeVaultAnyway = continueVaultClose, onVaultCloseQuestionLeft }) => {
       const askedOpenVault = getWorkspaceState().openVault
-      if (askedOpenVault !== null) await getWorkspaceState().saveAllVaultNotesNow()
+      if (askedOpenVault !== null) await saveVaultNotesUntilNoTypingWaits()
       const unsavedVaultNotesBeforeClose = askedOpenVault === null ? [] : listUnsavedVaultNotesBeforeClose()
       if (unsavedVaultNotesBeforeClose.length === 0) {
         await continueVaultClose()
         return true
       }
+      leaveVaultCloseQuestion()
+      vaultCloseQuestionLeftCallback = onVaultCloseQuestionLeft ?? null
       const isCloseAnywayOffered =
         vaultCloseKind !== 'change-vault-encryption' && unsavedVaultNotesBeforeClose.every((unsavedVaultNote) => unsavedVaultNote.unsavedVaultNoteReason === 'save-failed')
       setWorkspaceState({
@@ -1707,6 +1741,8 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
           isUnsavedTypingKeptOnDevice: askedOpenVault !== null && isOpenVaultRememberedInBrowserDatabase(askedOpenVault),
           closeVaultAnyway: isCloseAnywayOffered
             ? () => {
+                // Nothing is let go: the close goes on with what it held ready.
+                vaultCloseQuestionLeftCallback = null
                 setWorkspaceState({ vaultCloseQuestion: null })
                 if (getWorkspaceState().openVault !== askedOpenVault) return
                 // The newest typing goes to the recovery copies before anything closes.
@@ -1718,10 +1754,25 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       return false
     },
 
-    dismissVaultCloseQuestion: () => setWorkspaceState({ vaultCloseQuestion: null }),
+    askBeforeDesktopWindowCloses: async (closeDesktopWindow) => {
+      if (isDesktopWindowClosingAnyway) return true
+      const isEveryNoteSaved = await getWorkspaceState().askBeforeVaultClose('close-desktop-window', {
+        continueVaultClose: () => undefined,
+        closeVaultAnyway: () => {
+          isDesktopWindowClosingAnyway = true
+          // A close that fails leaves the window open: its next close asks again.
+          void closeDesktopWindow().catch(() => {
+            isDesktopWindowClosingAnyway = false
+          })
+        },
+      })
+      return isEveryNoteSaved && !hasUnsavedPapelizVaultNotes()
+    },
+
+    dismissVaultCloseQuestion: () => leaveVaultCloseQuestion(),
 
     goToUnsavedVaultNote: async (loadedNoteSessionId) => {
-      setWorkspaceState({ vaultCloseQuestion: null })
+      leaveVaultCloseQuestion()
       const unsavedVaultNoteRelativePath = findVaultNoteRelativePathForSession(getWorkspaceState().loadedVaultNotesByRelativePath, loadedNoteSessionId)
       if (unsavedVaultNoteRelativePath === null) return
       await getWorkspaceState().openVaultNote(unsavedVaultNoteRelativePath)

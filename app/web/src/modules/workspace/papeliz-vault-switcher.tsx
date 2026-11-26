@@ -244,25 +244,30 @@ export function PapelizVaultSwitcher() {
   const isSampleVaultOpen = openVault.papelizVaultAdapter.papelizVaultKind === 'sample-vault-in-memory'
   const isOpenVaultEndToEnd = isPapelizEndToEndVaultAdapter(openVault.papelizVaultAdapter)
 
-  // What a pick does, once the vault in use may go. A refusal shows the notice the start screen shows
-  // and leaves the open vault as it is.
+  // What a pick does, once the vault it picked is open. The vault in use closes only after asking about unsaved notes,
+  // checked now, at the moment of closing; if the question is left without closing, the picked vault is let go again.
+  // A refusal shows the notice the start screen shows and leaves the open vault as it is.
   const finishVaultSwitch = async (
     vaultSwitchOpenResult: PapelizExistingVaultOpenResult,
     endToEndVaultUnlockReason: 'opened-from-recent-vaults' | 'found-by-open-vault',
     lockedRecentVault: PapelizStartScreenRecentVault | undefined,
   ) => {
     if (vaultSwitchOpenResult.openVaultOutcome === 'opened') {
-      await openVaultInWorkspace(vaultSwitchOpenResult.papelizOpenVault, { firstVaultNoteRelativePathToOpen: null, firstNoteViewMode: 'md-view', expandAllTopLevelFolders: false })
+      const pickedOpenVault = vaultSwitchOpenResult.papelizOpenVault
+      await askBeforeVaultClose('close-vault', {
+        continueVaultClose: () => openVaultInWorkspace(pickedOpenVault, { firstVaultNoteRelativePathToOpen: null, firstNoteViewMode: 'md-view', expandAllTopLevelFolders: false }),
+        onVaultCloseQuestionLeft: () => pickedOpenVault.papelizVaultAdapter.closeVaultAdapter?.(),
+      })
       return
     }
     if (vaultSwitchOpenResult.openVaultOutcome === 'needs-unlock') {
-      requestPapelizStartScreenArrival({
-        startScreenArrivalKind: 'end-to-end-vault-unlock',
-        papelizLockedEndToEndVault: vaultSwitchOpenResult.papelizLockedEndToEndVault,
-        endToEndVaultUnlockReason,
-        lockedRecentVault,
+      const { papelizLockedEndToEndVault } = vaultSwitchOpenResult
+      await askBeforeVaultClose('close-vault', {
+        continueVaultClose: async () => {
+          requestPapelizStartScreenArrival({ startScreenArrivalKind: 'end-to-end-vault-unlock', papelizLockedEndToEndVault, endToEndVaultUnlockReason, lockedRecentVault })
+          await closeVaultInWorkspace()
+        },
       })
-      await closeVaultInWorkspace()
       return
     }
     const vaultSwitchIssueLog = startPapelizWorkspaceIssueLog('vaults')
@@ -325,18 +330,21 @@ export function PapelizVaultSwitcher() {
   }
 
   // Every pick closes the vault in use, so each asks first while a note can't be saved; Close Anyway goes on with it.
+  // All Vaults and New Vault… ask at once. Open Vault… and a recent vault run in the click itself, as the folder window
+  // and the browser's access question need, and ask just before the vault in use closes (finishVaultSwitch). The sample
+  // vault, in memory, can't hold a note that failed to save; it keeps its own question.
   const pickVaultSwitch = (vaultSwitch: PapelizVaultSwitch) => {
     closeVaultSwitcherMenu()
     vaultSwitcherButtonRef.current?.focus({ preventScroll: true })
-    void askBeforeVaultClose('close-vault', {
-      continueVaultClose: () => {
-        if (isSampleVaultOpen) {
-          setVaultSwitchAwaitingSampleVaultClose(vaultSwitch)
-          return
-        }
-        return runVaultSwitch(vaultSwitch)
-      },
-    })
+    if (isSampleVaultOpen) {
+      setVaultSwitchAwaitingSampleVaultClose(vaultSwitch)
+      return
+    }
+    if (vaultSwitch.vaultSwitchKind === 'all-vaults' || vaultSwitch.vaultSwitchKind === 'new-vault') {
+      void askBeforeVaultClose('close-vault', { continueVaultClose: () => runVaultSwitch(vaultSwitch) })
+      return
+    }
+    void runVaultSwitch(vaultSwitch)
   }
 
   const moveVaultSwitcherMenuFocus = (keyboardEvent: KeyboardEvent<HTMLDivElement>) => {

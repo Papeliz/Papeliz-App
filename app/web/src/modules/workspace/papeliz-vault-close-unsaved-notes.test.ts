@@ -196,3 +196,76 @@ describe('Go to Note', () => {
     expect(clashRecordAfter).not.toBe(clashRecordBefore)
   })
 })
+
+describe('the close after the ask', () => {
+  it('saves again until no note has typing waiting, so the close that follows has nothing left to save over', async () => {
+    const { folderVaultAdapter } = await openFieldNotesVault()
+    typeIntoNote('Garden.md', `${gardenNoteText}Peppers\n`)
+    // Typing lands while the ask's own save of Garden is writing.
+    const writeVaultNoteTextAsBuilt = folderVaultAdapter.writeVaultNoteText.bind(folderVaultAdapter)
+    let isTypingDuringSaveDone = false
+    vi.spyOn(folderVaultAdapter, 'writeVaultNoteText').mockImplementation(async (vaultNoteRelativePath, vaultNoteText) => {
+      if (vaultNoteRelativePath === 'Garden.md' && !isTypingDuringSaveDone) {
+        isTypingDuringSaveDone = true
+        typeIntoNote('Garden.md', `${gardenNoteText}Peppers\nChard\n`)
+      }
+      return writeVaultNoteTextAsBuilt(vaultNoteRelativePath, vaultNoteText)
+    })
+    const noteSaveStatesWhenClosing: string[] = []
+    expect(
+      await usePapelizWorkspaceStore.getState().askBeforeVaultClose('close-vault', {
+        continueVaultClose: () => {
+          for (const loadedVaultNote of Object.values(usePapelizWorkspaceStore.getState().loadedVaultNotesByRelativePath)) noteSaveStatesWhenClosing.push(loadedVaultNote.noteSaveState)
+        },
+      }),
+    ).toBe(true)
+    expect(noteSaveStatesWhenClosing).toEqual(['saved', 'saved'])
+    expect(readLoadedNote('Garden.md')?.savedVaultNoteText).toBe(`${gardenNoteText}Peppers\nChard\n`)
+  })
+})
+
+describe('closing Papeliz for Windows’ window', () => {
+  it('asks again after a Close Anyway whose close failed, and lets the close through while Close Anyway’s close runs', async () => {
+    const { folderVaultAdapter } = await openFieldNotesVault()
+    await failSeedsSave(folderVaultAdapter)
+
+    // Close Anyway's close of the window fails: the next close of the window asks again.
+    const failingCloseDesktopWindow = vi.fn(async () => {
+      throw new Error('The window didn’t close')
+    })
+    expect(await usePapelizWorkspaceStore.getState().askBeforeDesktopWindowCloses(failingCloseDesktopWindow)).toBe(false)
+    usePapelizWorkspaceStore.getState().vaultCloseQuestion!.closeVaultAnyway!()
+    await vi.waitFor(() => expect(failingCloseDesktopWindow).toHaveBeenCalledTimes(1))
+    await new Promise((resolveLater) => setTimeout(resolveLater, 0))
+    expect(await usePapelizWorkspaceStore.getState().askBeforeDesktopWindowCloses(failingCloseDesktopWindow)).toBe(false)
+    expect(usePapelizWorkspaceStore.getState().vaultCloseQuestion).toMatchObject({ vaultCloseKind: 'close-desktop-window' })
+
+    // While Close Anyway's close runs, the close request it makes is let through.
+    const runningCloseDesktopWindow = vi.fn(() => new Promise<void>(() => undefined))
+    expect(await usePapelizWorkspaceStore.getState().askBeforeDesktopWindowCloses(runningCloseDesktopWindow)).toBe(false)
+    usePapelizWorkspaceStore.getState().vaultCloseQuestion!.closeVaultAnyway!()
+    await vi.waitFor(() => expect(runningCloseDesktopWindow).toHaveBeenCalledTimes(1))
+    expect(await usePapelizWorkspaceStore.getState().askBeforeDesktopWindowCloses(runningCloseDesktopWindow)).toBe(true)
+  })
+})
+
+describe('a close that has something to let go', () => {
+  it('lets it go when the question is put away or Go to Note is pressed, and not on Close Anyway', async () => {
+    const { folderVaultAdapter } = await openFieldNotesVault()
+    await failSeedsSave(folderVaultAdapter)
+    const onVaultCloseQuestionLeft = vi.fn()
+    await usePapelizWorkspaceStore.getState().askBeforeVaultClose('close-vault', { continueVaultClose: () => undefined, onVaultCloseQuestionLeft })
+    usePapelizWorkspaceStore.getState().dismissVaultCloseQuestion()
+    expect(onVaultCloseQuestionLeft).toHaveBeenCalledTimes(1)
+
+    await usePapelizWorkspaceStore.getState().askBeforeVaultClose('close-vault', { continueVaultClose: () => undefined, onVaultCloseQuestionLeft })
+    await usePapelizWorkspaceStore.getState().goToUnsavedVaultNote(readLoadedNote('Seeds.md')!.loadedNoteSessionId)
+    expect(onVaultCloseQuestionLeft).toHaveBeenCalledTimes(2)
+
+    const closeVaultAnyway = vi.fn()
+    await usePapelizWorkspaceStore.getState().askBeforeVaultClose('close-vault', { continueVaultClose: () => undefined, closeVaultAnyway, onVaultCloseQuestionLeft })
+    usePapelizWorkspaceStore.getState().vaultCloseQuestion!.closeVaultAnyway!()
+    await vi.waitFor(() => expect(closeVaultAnyway).toHaveBeenCalledTimes(1))
+    expect(onVaultCloseQuestionLeft).toHaveBeenCalledTimes(2)
+  })
+})

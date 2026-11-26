@@ -466,6 +466,46 @@ describe.each(papelizEncryptionTestVaultMakers)('an End-to-end vault in %s', (_v
   })
 })
 
+describe('one encryption change at a time', () => {
+  const twelveNoteTexts = Object.fromEntries(Array.from({ length: 12 }, (_, noteIndex) => [`Note ${noteIndex + 1}.md`, `The note numbered ${noteIndex + 1}`]))
+
+  it('refuses a second change to End-to-end for the same vault while the first runs, so every note still opens', async () => {
+    const testVault = await createFolderOnDiskTestVault(twelveNoteTexts)
+    const standardVaultAdapter = testVault.openStoredVaultAdapter()
+    const firstKindChange = changePapelizVaultToEndToEnd({ standardVaultAdapter, vaultPassphrase: testVaultPassphrase })
+    // Started while the first is still running: each change claims its vault the moment it's called.
+    const secondKindChangeResult = await changePapelizVaultToEndToEnd({ standardVaultAdapter, vaultPassphrase: otherTestVaultPassphrase })
+    expect(secondKindChangeResult).toEqual({ vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Encryption Change Running' })
+    expect((await firstKindChange).vaultEncryptionKindChangeOutcome).toBe('changed')
+
+    const endToEndVaultAdapter = await unlockTestVault(testVault)
+    for (const [noteRelativePath, noteText] of Object.entries(twelveNoteTexts)) expect(await endToEndVaultAdapter.readVaultNoteText(noteRelativePath)).toBe(noteText)
+
+    // Once the first is done, another change can run.
+    const backToStandardResult = await changePapelizVaultToStandard({ endToEndVaultAdapter, vaultPassphrase: testVaultPassphrase })
+    expect(backToStandardResult.vaultEncryptionKindChangeOutcome).toBe('changed')
+  })
+
+  it('refuses a second change to Standard, and a passphrase change, while a change to Standard runs', async () => {
+    const testVault = await createFolderOnDiskTestVault(twelveNoteTexts)
+    const firstToEndToEndResult = await changePapelizVaultToEndToEnd({ standardVaultAdapter: testVault.openStoredVaultAdapter(), vaultPassphrase: testVaultPassphrase })
+    if (firstToEndToEndResult.vaultEncryptionKindChangeOutcome !== 'changed') throw new Error(JSON.stringify(firstToEndToEndResult))
+    const endToEndVaultAdapter = await unlockTestVault(testVault)
+    const firstKindChange = changePapelizVaultToStandard({ endToEndVaultAdapter, vaultPassphrase: testVaultPassphrase })
+    // Started while the first is still running: each change claims its vault the moment it's called.
+    expect(await changePapelizVaultToStandard({ endToEndVaultAdapter, vaultPassphrase: testVaultPassphrase })).toEqual({
+      vaultEncryptionKindChangeOutcome: 'failed',
+      vaultEncryptionFailureCode: 'Encryption Change Running',
+    })
+    expect(
+      await changePapelizEndToEndVaultPassphrase({ endToEndVaultAdapter, currentVaultPassphrase: testVaultPassphrase, newVaultPassphrase: 'a brand new passphrase' }),
+    ).toEqual({ vaultPassphraseChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Encryption Change Running' })
+    expect((await firstKindChange).vaultEncryptionKindChangeOutcome).toBe('changed')
+    const plainAgainVaultFiles = await testVault.readStoredVaultFiles()
+    for (const [noteRelativePath, noteText] of Object.entries(twelveNoteTexts)) expect(plainAgainVaultFiles[noteRelativePath]).toBe(noteText)
+  })
+})
+
 describe('making and finding End-to-end vaults', () => {
   it('needs an empty vault of its own and a long enough passphrase', async () => {
     const testVault = await createFolderOnDiskTestVault({ 'Already here.md': 'note' })
@@ -646,8 +686,10 @@ describe('the words', () => {
       'Encryption Not Supported',
       'Plain Write Refused',
       'Kind Change Stopped',
+      'Encryption Change Running',
     ]
     for (const vaultEncryptionFailureCode of vaultEncryptionFailureCodes) expect(describePapelizVaultEncryptionFailureCode(vaultEncryptionFailureCode)).toMatch(/\.$/)
+    expect(describePapelizVaultEncryptionFailureCode('Encryption Change Running')).toBe('This vault’s encryption is already being changed. Wait for that to finish.')
     expect(describePapelizVaultEncryptionFailureCode('Disk Full')).toBeNull()
     expect(describePapelizWrongVaultPassphrase('My Notes')).toBe('That passphrase doesn’t open My Notes.')
   })

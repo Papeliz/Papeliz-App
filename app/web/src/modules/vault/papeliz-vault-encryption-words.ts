@@ -18,6 +18,7 @@ const papelizVaultEncryptionFailureSentencesByCode: Readonly<Record<string, stri
   'Encryption Not Supported': 'This vault can’t be encrypted. Make a vault of your own in a folder or in Browser Storage for that.',
   'Plain Write Refused': 'This vault is End-to-end, and Papeliz won’t write plain files into it. Unlock it first.',
   'Kind Change Stopped': 'The change stopped before it finished. What was done is kept, and it carries on when you try again.',
+  'Encryption Change Running': 'This vault’s encryption is already being changed. Wait for that to finish.',
 }
 
 export function describePapelizVaultEncryptionFailureCode(vaultEncryptionFailureCode: string): string | null {
