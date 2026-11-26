@@ -349,12 +349,14 @@ export function changePapelizVaultToStandard(vaultChangeToStandardRequest: Papel
 }
 
 // Carries on a change that stopped part-way, in its own direction, once the vault is unlocked
-// (`unfinishedVaultEncryptionKindChange` on the adapter says which). No passphrase: the vault is open.
+// (`unfinishedVaultEncryptionKindChange` on the adapter says which). No passphrase: the vault is open. The vault's ID
+// (`PapelizOpenVault`) takes the vault's lock, so no other tab changes it meanwhile.
 export function finishPapelizVaultEncryptionKindChange(
   endToEndVaultAdapter: PapelizEndToEndVaultAdapter,
+  papelizVaultId: string,
   onVaultEncryptionKindChangeProgress?: PapelizVaultEncryptionKindChangeProgressListener,
 ): Promise<PapelizVaultEncryptionKindChangeResult> {
-  return papelizVaultEncryptionKindChange.finishPapelizVaultEncryptionKindChange(endToEndVaultAdapter, onVaultEncryptionKindChangeProgress)
+  return papelizVaultEncryptionKindChange.finishPapelizVaultEncryptionKindChange(endToEndVaultAdapter, papelizVaultId, onVaultEncryptionKindChangeProgress)
 }
 
 // Change Passphrase -----------------------------------------------------------------------------------------
@@ -362,6 +364,8 @@ export function finishPapelizVaultEncryptionKindChange(
 
 export interface PapelizVaultPassphraseChangeRequest {
   endToEndVaultAdapter: PapelizEndToEndVaultAdapter
+  // The open vault's ID (`PapelizOpenVault`): it takes the vault's lock, so no other tab changes it meanwhile.
+  papelizVaultId: string
   currentVaultPassphrase: string
   newVaultPassphrase: string
   onVaultPassphraseKeyProgress?: PapelizVaultPassphraseKeyProgressListener

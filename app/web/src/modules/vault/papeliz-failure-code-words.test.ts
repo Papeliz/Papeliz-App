@@ -83,3 +83,9 @@ describe('failure codes in plain words', () => {
     )
   })
 })
+
+describe('a damaged note’s sentence', () => {
+  it('names the card’s own button, Restore Note', () => {
+    expect(describePapelizFailureCode('Note Damaged')).toBe('This note was damaged and is waiting to be restored. Press Restore Note on it, then try again.')
+  })
+})

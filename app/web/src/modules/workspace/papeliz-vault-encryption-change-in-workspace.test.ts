@@ -6,7 +6,8 @@ import { isPapelizEndToEndVaultAdapter } from '../vault/papeliz-vault-encryption
 import { buildPapelizVaultEncryptionChangeLockName } from '../vault/papeliz-vault-encryption-kind-change'
 import { usePapelizVaultEncryptionDeviceStoreForTests, type PapelizRecentVaultEncryptionKindRecord } from '../vault/papeliz-vault-encryption-device-store'
 import { usePapelizVaultArgon2idSettingsForTests } from '../vault/papeliz-vault-encryption-passphrase-key'
-import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
+import { writePapelizMediaFileToVault } from '../note-editor/papeliz-note-attachment-files'
+import { buildPapelizVaultOpenInWorkspaceLockName, usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 // A change of the open vault's encryption runs in the workspace, so it finishes there whatever happens to the window
 // that started it; while it holds the vault, every write to it is refused; and a change refused after the hold gives
@@ -171,5 +172,106 @@ describe('a change of encryption runs in the workspace', () => {
     expect(workspaceStateAfterAsk.vaultCloseQuestion?.vaultCloseKind).toBe('change-vault-encryption')
     expect(workspaceStateAfterAsk.isOpenVaultEncryptionChanging).toBe(false)
     expect(isPapelizEndToEndVaultAdapter(workspaceStateAfterAsk.openVault!.papelizVaultAdapter)).toBe(false)
+  })
+})
+
+// Holds a share of the vault's open lock, as another tab with the vault open does, until the returned function is called.
+async function openVaultInAnotherTab(papelizVaultId: string): Promise<() => void> {
+  let closeVaultInOtherTab: () => void = () => undefined
+  await new Promise<void>((resolveOpenInOtherTab) => {
+    void navigator.locks.request(buildPapelizVaultOpenInWorkspaceLockName(papelizVaultId), { mode: 'shared' }, () => {
+      resolveOpenInOtherTab()
+      return new Promise<void>((resolveOtherTabClose) => {
+        closeVaultInOtherTab = resolveOtherTabClose
+      })
+    })
+  })
+  return closeVaultInOtherTab
+}
+
+async function countVaultOpenLockHolders(papelizVaultId: string): Promise<number> {
+  return ((await navigator.locks.query()).held ?? []).filter((heldLock) => heldLock.name === buildPapelizVaultOpenInWorkspaceLockName(papelizVaultId)).length
+}
+
+describe('another tab or window with the vault open', () => {
+  it('holds the vault’s open lock from the open to the close, one share for this tab', async () => {
+    await openFieldNotesVault()
+    await vi.waitFor(async () => expect(await countVaultOpenLockHolders(testVaultId)).toBe(1))
+    await usePapelizWorkspaceStore.getState().closeVaultInWorkspace()
+    await vi.waitFor(async () => expect(await countVaultOpenLockHolders(testVaultId)).toBe(0))
+  })
+
+  it('refuses a change while another tab has the vault open, with Open In Another Tab, and holds nothing', async () => {
+    const { fakeVaultRootHandle } = await openFieldNotesVault()
+    const vaultFilesBeforeChange = await readPapelizFakeVaultFolder(fakeVaultRootHandle)
+    const closeVaultInOtherTab = await openVaultInAnotherTab(testVaultId)
+    try {
+      const openVaultEncryptionKindChangeResult = await usePapelizWorkspaceStore
+        .getState()
+        .runOpenVaultEncryptionKindChange({ vaultEncryptionKindChangeDirection: 'to-end-to-end', vaultPassphrase: testVaultPassphrase })
+      expect(openVaultEncryptionKindChangeResult).toEqual({ openVaultEncryptionKindChangeOutcome: 'refused', vaultEncryptionFailureCode: 'Open In Another Tab' })
+    } finally {
+      closeVaultInOtherTab()
+    }
+    const workspaceStateAfterRefusal = usePapelizWorkspaceStore.getState()
+    expect(workspaceStateAfterRefusal.isOpenVaultEncryptionChanging).toBe(false)
+    expect(isPapelizEndToEndVaultAdapter(workspaceStateAfterRefusal.openVault!.papelizVaultAdapter)).toBe(false)
+    expect(await readPapelizFakeVaultFolder(fakeVaultRootHandle)).toEqual(vaultFilesBeforeChange)
+    expect(await readWriteOutcome(workspaceStateAfterRefusal.createVaultNoteFromAssistant('After.md', '# After\n'))).toBe('written')
+  })
+
+  it('refuses it too when another tab opens the vault while the notes are saved, and gives the vault back', async () => {
+    const { fakeVaultRootHandle } = await openFieldNotesVault()
+    const vaultFilesBeforeChange = await readPapelizFakeVaultFolder(fakeVaultRootHandle)
+    const saveAllVaultNotesNowAsBuilt = usePapelizWorkspaceStore.getState().saveAllVaultNotesNow
+    let closeVaultInOtherTab: (() => void) | null = null
+    usePapelizWorkspaceStore.setState({
+      saveAllVaultNotesNow: async () => {
+        closeVaultInOtherTab ??= await openVaultInAnotherTab(testVaultId)
+        await saveAllVaultNotesNowAsBuilt()
+      },
+    })
+    try {
+      const openVaultEncryptionKindChangeResult = await usePapelizWorkspaceStore
+        .getState()
+        .runOpenVaultEncryptionKindChange({ vaultEncryptionKindChangeDirection: 'to-end-to-end', vaultPassphrase: testVaultPassphrase })
+      expect(openVaultEncryptionKindChangeResult).toEqual({ openVaultEncryptionKindChangeOutcome: 'refused', vaultEncryptionFailureCode: 'Open In Another Tab' })
+    } finally {
+      usePapelizWorkspaceStore.setState({ saveAllVaultNotesNow: saveAllVaultNotesNowAsBuilt })
+      ;(closeVaultInOtherTab as (() => void) | null)?.()
+    }
+    const workspaceStateAfterRefusal = usePapelizWorkspaceStore.getState()
+    expect(workspaceStateAfterRefusal.isOpenVaultEncryptionChanging).toBe(false)
+    expect(await readPapelizFakeVaultFolder(fakeVaultRootHandle)).toEqual(vaultFilesBeforeChange)
+    expect(await readWriteOutcome(workspaceStateAfterRefusal.createVaultNoteFromAssistant('After.md', '# After\n'))).toBe('written')
+  })
+})
+
+describe('Change Passphrase, run in the workspace', () => {
+  it('holds the Settings panel up while it runs, and lets it go when it’s done', async () => {
+    await openFieldNotesVault()
+    expect(
+      await usePapelizWorkspaceStore.getState().runOpenVaultEncryptionKindChange({ vaultEncryptionKindChangeDirection: 'to-end-to-end', vaultPassphrase: testVaultPassphrase }),
+    ).toEqual({ openVaultEncryptionKindChangeOutcome: 'changed' })
+    const openVaultPassphraseChange = usePapelizWorkspaceStore
+      .getState()
+      .runOpenVaultPassphraseChange({ currentVaultPassphrase: testVaultPassphrase, newVaultPassphrase: 'quiet harbor paper kite' })
+    expect(usePapelizWorkspaceStore.getState().isOpenVaultEncryptionChanging).toBe(true)
+    expect(await openVaultPassphraseChange).toEqual({ vaultPassphraseChangeOutcome: 'changed' })
+    expect(usePapelizWorkspaceStore.getState().isOpenVaultEncryptionChanging).toBe(false)
+  })
+})
+
+describe('a picture’s file while the vault is held', () => {
+  it('is refused with the change’s words, and neither the picture nor its folder is written', async () => {
+    const { fakeVaultRootHandle } = await openFieldNotesVault()
+    const vaultFilesBeforeHold = await readPapelizFakeVaultFolder(fakeVaultRootHandle)
+    await usePapelizWorkspaceStore.getState().holdOpenVaultForEncryptionChange()
+    expect(await readWriteOutcome(writePapelizMediaFileToVault('Attachments/fox.png', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })))).toBe(
+      'Encryption Change Running',
+    )
+    expect(await readPapelizFakeVaultFolder(fakeVaultRootHandle)).toEqual(vaultFilesBeforeHold)
+    await usePapelizWorkspaceStore.getState().finishOpenVaultEncryptionChange(null)
+    expect(await readWriteOutcome(writePapelizMediaFileToVault('Attachments/fox.png', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })))).toBe('written')
   })
 })

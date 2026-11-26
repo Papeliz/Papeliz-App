@@ -38,6 +38,7 @@ import {
   type PapelizVaultEncryptionKindChangeProgress,
   type PapelizVaultEncryptionKindChangeResult,
 } from './papeliz-vault-encryption'
+import { buildPapelizVaultEncryptionChangeLockName } from './papeliz-vault-encryption-kind-change'
 import { papelizVaultEncryptionSettingsFileName } from './papeliz-vault-encryption-settings-file'
 import {
   readPapelizRecentVaultEncryptionKindRecords,
@@ -403,7 +404,7 @@ describe.each(papelizEncryptionTestVaultMakers)('an End-to-end vault in %s', (_v
     const lockedEndToEndVault = await findLockedTestVault(testVault)
     expect(lockedEndToEndVault.unfinishedVaultEncryptionKindChange).toBe('to-end-to-end')
     const endToEndVaultAdapter = expectUnlocked(await unlockPapelizEndToEndVault(lockedEndToEndVault, { vaultPassphrase: testVaultPassphrase, isVaultKeyRememberedOnThisDevice: false }))
-    const finishResult = await finishPapelizVaultEncryptionKindChange(endToEndVaultAdapter)
+    const finishResult = await finishPapelizVaultEncryptionKindChange(endToEndVaultAdapter, 'test-vault-row')
     expect(finishResult.vaultEncryptionKindChangeOutcome).toBe('changed')
     expect(endToEndVaultAdapter.unfinishedVaultEncryptionKindChange).toBeNull()
     expect(await listTreeEntries(endToEndVaultAdapter)).toEqual(['note:A.md', 'note:B.md', 'note:C.md'])
@@ -432,7 +433,7 @@ describe.each(papelizEncryptionTestVaultMakers)('an End-to-end vault in %s', (_v
     const lockedEndToEndVault = await findLockedTestVault(testVault)
     expect(lockedEndToEndVault.unfinishedVaultEncryptionKindChange).toBe('to-standard')
     const resumedVaultAdapter = expectUnlocked(await unlockPapelizEndToEndVault(lockedEndToEndVault, { vaultPassphrase: testVaultPassphrase, isVaultKeyRememberedOnThisDevice: false }))
-    const finishResult = await finishPapelizVaultEncryptionKindChange(resumedVaultAdapter)
+    const finishResult = await finishPapelizVaultEncryptionKindChange(resumedVaultAdapter, 'test-vault-row')
     if (finishResult.vaultEncryptionKindChangeOutcome !== 'changed') throw new Error(JSON.stringify(finishResult))
     expect(await listTreeEntries(finishResult.changedVaultAdapter)).toEqual(['note:A.md', 'note:B.md', 'note:C.md'])
     const plainVaultFiles = await testVault.readStoredVaultFiles()
@@ -447,14 +448,14 @@ describe.each(papelizEncryptionTestVaultMakers)('an End-to-end vault in %s', (_v
     expect(await rememberPapelizVaultEncryptionKeyOnThisDevice(endToEndVaultAdapter)).toEqual({ vaultEncryptionActionOutcome: 'done' })
 
     expect(
-      (await changePapelizEndToEndVaultPassphrase({ endToEndVaultAdapter, currentVaultPassphrase: otherTestVaultPassphrase, newVaultPassphrase: 'a brand new passphrase' }))
+      (await changePapelizEndToEndVaultPassphrase({ endToEndVaultAdapter, papelizVaultId: 'test-vault-row', currentVaultPassphrase: otherTestVaultPassphrase, newVaultPassphrase: 'a brand new passphrase' }))
         .vaultPassphraseChangeOutcome,
     ).toBe('wrong-passphrase')
-    expect(await changePapelizEndToEndVaultPassphrase({ endToEndVaultAdapter, currentVaultPassphrase: testVaultPassphrase, newVaultPassphrase: 'short' })).toEqual({
+    expect(await changePapelizEndToEndVaultPassphrase({ endToEndVaultAdapter, papelizVaultId: 'test-vault-row', currentVaultPassphrase: testVaultPassphrase, newVaultPassphrase: 'short' })).toEqual({
       vaultPassphraseChangeOutcome: 'failed',
       vaultEncryptionFailureCode: 'Passphrase Too Short',
     })
-    expect(await changePapelizEndToEndVaultPassphrase({ endToEndVaultAdapter, currentVaultPassphrase: testVaultPassphrase, newVaultPassphrase: 'a brand new passphrase' })).toEqual({
+    expect(await changePapelizEndToEndVaultPassphrase({ endToEndVaultAdapter, papelizVaultId: 'test-vault-row', currentVaultPassphrase: testVaultPassphrase, newVaultPassphrase: 'a brand new passphrase' })).toEqual({
       vaultPassphraseChangeOutcome: 'changed',
     })
     const encryptedFilesAfter = Object.entries(await testVault.readStoredVaultFiles()).filter(([storedPath]) => storedPath.startsWith('papeliz-encrypted-files/'))
@@ -467,6 +468,37 @@ describe.each(papelizEncryptionTestVaultMakers)('an End-to-end vault in %s', (_v
     expect(await (expectUnlocked(await unlockPapelizEndToEndVaultWithRememberedKey(await findLockedTestVault(testVault)))).readVaultNoteText('Note.md')).toBe('kept')
   })
 })
+
+// An adapter that counts its reads of the vault's encryption settings.
+function countVaultEncryptionSettingsReads(storedVaultAdapter: PapelizVaultAdapter) {
+  let settingsReadCount = 0
+  const countedVaultAdapter = new Proxy(storedVaultAdapter, {
+    get(proxiedVaultAdapter, vaultAdapterPropertyName, proxyReceiver) {
+      const vaultAdapterProperty: unknown = Reflect.get(proxiedVaultAdapter, vaultAdapterPropertyName, proxyReceiver)
+      if (typeof vaultAdapterProperty !== 'function') return vaultAdapterProperty
+      if (vaultAdapterPropertyName !== 'readPapelizVaultSettingsFile') return vaultAdapterProperty.bind(proxiedVaultAdapter)
+      return (...settingsReadArguments: unknown[]) => {
+        if (settingsReadArguments[0] === papelizVaultEncryptionSettingsFileName) settingsReadCount += 1
+        return (vaultAdapterProperty as (...readArguments: unknown[]) => Promise<string | null>).apply(proxiedVaultAdapter, settingsReadArguments)
+      }
+    },
+  })
+  return { countedVaultAdapter, readSettingsReadCount: () => settingsReadCount }
+}
+
+// Holds the vault's change lock, as another tab's running change does, until the returned function is called.
+async function holdVaultEncryptionChangeLockInAnotherTab(papelizVaultId: string): Promise<() => void> {
+  let endOtherTabChange: () => void = () => undefined
+  await new Promise<void>((resolveLockHeld) => {
+    void navigator.locks.request(buildPapelizVaultEncryptionChangeLockName(papelizVaultId), () => {
+      resolveLockHeld()
+      return new Promise<void>((resolveOtherTabChange) => {
+        endOtherTabChange = resolveOtherTabChange
+      })
+    })
+  })
+  return endOtherTabChange
+}
 
 describe('one encryption change at a time', () => {
   const twelveNoteTexts = Object.fromEntries(Array.from({ length: 12 }, (_, noteIndex) => [`Note ${noteIndex + 1}.md`, `The note numbered ${noteIndex + 1}`]))
@@ -500,14 +532,14 @@ describe('one encryption change at a time', () => {
       vaultEncryptionFailureCode: 'Encryption Change Running',
     })
     expect(
-      await changePapelizEndToEndVaultPassphrase({ endToEndVaultAdapter, currentVaultPassphrase: testVaultPassphrase, newVaultPassphrase: 'a brand new passphrase' }),
+      await changePapelizEndToEndVaultPassphrase({ endToEndVaultAdapter, papelizVaultId: 'test-vault-row', currentVaultPassphrase: testVaultPassphrase, newVaultPassphrase: 'a brand new passphrase' }),
     ).toEqual({ vaultPassphraseChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Encryption Change Running' })
     expect((await firstKindChange).vaultEncryptionKindChangeOutcome).toBe('changed')
     const plainAgainVaultFiles = await testVault.readStoredVaultFiles()
     for (const [noteRelativePath, noteText] of Object.entries(twelveNoteTexts)) expect(plainAgainVaultFiles[noteRelativePath]).toBe(noteText)
   })
 
-  it('refuses a second change from another tab of the same vault at once, by the vault’s lock, so every note still opens', async () => {
+  it('refuses a second change from another tab of the same vault at once, by the vault’s lock, before it reads anything', async () => {
     const testVault = await createFolderOnDiskTestVault(twelveNoteTexts)
     // Two tabs: each has its own adapter on the same folder, and the same vault ID.
     const firstTabKindChange = changePapelizVaultToEndToEnd({
@@ -515,12 +547,17 @@ describe('one encryption change at a time', () => {
       papelizVaultId: 'one-vault-in-two-tabs',
       vaultPassphrase: testVaultPassphrase,
     })
+    // The lock is held while the first runs.
+    expect(((await navigator.locks.query()).held ?? []).map((heldLock) => heldLock.name)).toContain(buildPapelizVaultEncryptionChangeLockName('one-vault-in-two-tabs'))
+    // Refused by the lock, not by the settings read just before the first write: the second tab reads nothing.
+    const secondTabVault = countVaultEncryptionSettingsReads(testVault.openStoredVaultAdapter())
     const secondTabKindChangeResult = await changePapelizVaultToEndToEnd({
-      standardVaultAdapter: testVault.openStoredVaultAdapter(),
+      standardVaultAdapter: secondTabVault.countedVaultAdapter,
       papelizVaultId: 'one-vault-in-two-tabs',
       vaultPassphrase: otherTestVaultPassphrase,
     })
     expect(secondTabKindChangeResult).toEqual({ vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Encryption Change Running' })
+    expect(secondTabVault.readSettingsReadCount()).toBe(0)
     expect((await firstTabKindChange).vaultEncryptionKindChangeOutcome).toBe('changed')
     const endToEndVaultAdapter = await unlockTestVault(testVault)
     for (const [noteRelativePath, noteText] of Object.entries(twelveNoteTexts)) expect(await endToEndVaultAdapter.readVaultNoteText(noteRelativePath)).toBe(noteText)
@@ -552,6 +589,97 @@ describe('one encryption change at a time', () => {
     expect((await otherTabKindChange).vaultEncryptionKindChangeOutcome).toBe('changed')
     const endToEndVaultAdapter = await unlockTestVault(testVault)
     for (const [noteRelativePath, noteText] of Object.entries(twelveNoteTexts)) expect(await endToEndVaultAdapter.readVaultNoteText(noteRelativePath)).toBe(noteText)
+  })
+})
+
+describe('Change Passphrase and the other tabs', () => {
+  const twelveNoteTexts = Object.fromEntries(Array.from({ length: 12 }, (_, noteIndex) => [`Note ${noteIndex + 1}.md`, `The note numbered ${noteIndex + 1}`]))
+
+  it('refuses Change Passphrase at once while another tab changes the same vault, by the vault’s lock', async () => {
+    const testVault = await createFolderOnDiskTestVault(twelveNoteTexts)
+    expect((await changePapelizVaultToEndToEnd({ standardVaultAdapter: testVault.openStoredVaultAdapter(), vaultPassphrase: testVaultPassphrase })).vaultEncryptionKindChangeOutcome).toBe(
+      'changed',
+    )
+    const endToEndVaultAdapter = await unlockTestVault(testVault)
+    const vaultEncryptionSettingsBefore = (await testVault.readStoredVaultFiles())[`.papeliz/${papelizVaultEncryptionSettingsFileName}`]
+    const endOtherTabChange = await holdVaultEncryptionChangeLockInAnotherTab('passphrase-vault')
+    try {
+      expect(
+        await changePapelizEndToEndVaultPassphrase({
+          endToEndVaultAdapter,
+          papelizVaultId: 'passphrase-vault',
+          currentVaultPassphrase: testVaultPassphrase,
+          newVaultPassphrase: 'a brand new passphrase',
+        }),
+      ).toEqual({ vaultPassphraseChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Encryption Change Running' })
+    } finally {
+      endOtherTabChange()
+    }
+    expect((await testVault.readStoredVaultFiles())[`.papeliz/${papelizVaultEncryptionSettingsFileName}`]).toBe(vaultEncryptionSettingsBefore)
+  })
+
+  it('refuses carrying a stopped change on at once while another tab changes the same vault, by the vault’s lock', async () => {
+    const testVault = await createFolderOnDiskTestVault(twelveNoteTexts)
+    expect((await changePapelizVaultToEndToEnd({ standardVaultAdapter: testVault.openStoredVaultAdapter(), vaultPassphrase: testVaultPassphrase })).vaultEncryptionKindChangeOutcome).toBe(
+      'changed',
+    )
+    const endToEndVaultAdapter = await unlockTestVault(testVault)
+    const endOtherTabChange = await holdVaultEncryptionChangeLockInAnotherTab('carried-on-vault')
+    try {
+      expect(await finishPapelizVaultEncryptionKindChange(endToEndVaultAdapter, 'carried-on-vault')).toEqual({
+        vaultEncryptionKindChangeOutcome: 'failed',
+        vaultEncryptionFailureCode: 'Encryption Change Running',
+      })
+    } finally {
+      endOtherTabChange()
+    }
+    // Once the other tab is done and its lock is let go, it goes on.
+    await navigator.locks.request(buildPapelizVaultEncryptionChangeLockName('carried-on-vault'), () => undefined)
+    expect((await finishPapelizVaultEncryptionKindChange(endToEndVaultAdapter, 'carried-on-vault')).vaultEncryptionKindChangeOutcome).toBe('changed')
+  })
+
+  it('refuses Change Passphrase whose vault another tab changed to Standard while its keys were made, so the vault stays Standard', async () => {
+    const testVault = await createFolderOnDiskTestVault(twelveNoteTexts)
+    expect((await changePapelizVaultToEndToEnd({ standardVaultAdapter: testVault.openStoredVaultAdapter(), vaultPassphrase: testVaultPassphrase })).vaultEncryptionKindChangeOutcome).toBe(
+      'changed',
+    )
+    // This tab reads the settings for its passphrase check; the other tab's whole change to Standard lands before this
+    // tab carries on, so what it read is out of date.
+    let otherTabKindChange: Promise<PapelizVaultEncryptionKindChangeResult> | null = null
+    let isOutOfDateReadArmed = false
+    const thisTabStoredVaultAdapter = new Proxy(testVault.openStoredVaultAdapter(), {
+      get(proxiedVaultAdapter, vaultAdapterPropertyName, proxyReceiver) {
+        const vaultAdapterProperty: unknown = Reflect.get(proxiedVaultAdapter, vaultAdapterPropertyName, proxyReceiver)
+        if (typeof vaultAdapterProperty !== 'function') return vaultAdapterProperty
+        if (vaultAdapterPropertyName !== 'readPapelizVaultSettingsFile') return vaultAdapterProperty.bind(proxiedVaultAdapter)
+        return async (...settingsReadArguments: unknown[]) => {
+          const settingsFileText = await (vaultAdapterProperty as (...readArguments: unknown[]) => Promise<string | null>).apply(proxiedVaultAdapter, settingsReadArguments)
+          if (isOutOfDateReadArmed && settingsReadArguments[0] === papelizVaultEncryptionSettingsFileName) {
+            isOutOfDateReadArmed = false
+            const otherTabEndToEndVaultAdapter = await unlockTestVault(testVault)
+            otherTabKindChange = changePapelizVaultToStandard({ endToEndVaultAdapter: otherTabEndToEndVaultAdapter, vaultPassphrase: testVaultPassphrase })
+            await otherTabKindChange
+          }
+          return settingsFileText
+        }
+      },
+    })
+    const thisTabLockedVault = await findPapelizLockedEndToEndVault({ openVaultOutcome: 'opened', papelizOpenVault: makeTestOpenVault(thisTabStoredVaultAdapter) })
+    if (thisTabLockedVault.openVaultOutcome !== 'needs-unlock') throw new Error('The vault isn’t locked.')
+    const thisTabEndToEndVaultAdapter = expectUnlocked(
+      await unlockPapelizEndToEndVault(thisTabLockedVault.papelizLockedEndToEndVault, { vaultPassphrase: testVaultPassphrase, isVaultKeyRememberedOnThisDevice: false }),
+    )
+    isOutOfDateReadArmed = true
+    expect(
+      await changePapelizEndToEndVaultPassphrase({ endToEndVaultAdapter: thisTabEndToEndVaultAdapter, papelizVaultId: 'this-tab-vault-row', currentVaultPassphrase: testVaultPassphrase, newVaultPassphrase: 'a brand new passphrase' }),
+    ).toEqual({ vaultPassphraseChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Encryption Change Running' })
+    expect((await otherTabKindChange!).vaultEncryptionKindChangeOutcome).toBe('changed')
+    // Standard, with every note plain and nothing locked.
+    expect(
+      (await findPapelizLockedEndToEndVault({ openVaultOutcome: 'opened', papelizOpenVault: makeTestOpenVault(testVault.openStoredVaultAdapter()) })).openVaultOutcome,
+    ).toBe('opened')
+    const vaultFilesAfter = await testVault.readStoredVaultFiles()
+    for (const [noteRelativePath, noteText] of Object.entries(twelveNoteTexts)) expect(vaultFilesAfter[noteRelativePath]).toBe(noteText)
   })
 })
 

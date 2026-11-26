@@ -280,6 +280,128 @@ test('a switch to a locked End-to-end vault, left at the question, lets that vau
   await expect(statusBar(page)).toContainText('Twelve Notes')
 })
 
+test('a change is refused while another tab has the vault open, and the vault isn’t held', async ({ page, context }) => {
+  await makeBrowserVaultWithTwelveNotes(page)
+  // The same vault, open in a second tab.
+  const otherTab = await context.newPage()
+  await otherTab.setViewportSize({ width: 1280, height: 800 })
+  await otherTab.goto('/')
+  await otherTab.getByRole('button', { name: /^Twelve Notes/ }).first().click()
+  await expect(statusBar(otherTab)).toContainText('Twelve Notes')
+
+  const changeWindow = await openChangeToEndToEndWindow(page)
+  await changeWindow.getByRole('button', { name: /^Encrypt \d/ }).click()
+  await expect(changeWindow.getByRole('alert')).toContainText('It’s open in another Papeliz tab. Close it there, then try again.', { timeout: 30_000 })
+  const workspaceAfterRefusal = await page.evaluate(async () => {
+    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+    const { isPapelizEndToEndVaultAdapter } = await import('/src/modules/vault/papeliz-vault-encryption.ts')
+    const { openVault, isOpenVaultEncryptionChanging } = usePapelizWorkspaceStore.getState()
+    return { isOpenVaultEncryptionChanging, isOpenVaultEndToEnd: isPapelizEndToEndVaultAdapter(openVault!.papelizVaultAdapter) }
+  })
+  expect(workspaceAfterRefusal).toEqual({ isOpenVaultEncryptionChanging: false, isOpenVaultEndToEnd: false })
+  await otherTab.close()
+})
+
+test('Change Passphrase keeps its window up through a change of window width', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+  const isBrowserStorageOn = await page.evaluate(() => navigator.storage.getDirectory().then(() => true, () => false))
+  test.skip(!isBrowserStorageOn, 'This browser refuses its private storage, so it keeps no browser vaults.')
+  await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ }).click()
+  const endToEndVaultForm = page.getByRole('region', { name: 'New Vault' })
+  const endToEndBrowserStorageChoice = endToEndVaultForm.getByRole('radio', { name: /^Browser Storage/ })
+  if (await endToEndBrowserStorageChoice.isVisible().catch(() => false)) await endToEndBrowserStorageChoice.check()
+  await endToEndVaultForm.getByLabel('Vault Name').fill('Private Notes')
+  await endToEndVaultForm.getByRole('radio', { name: /^End-to-end/ }).check()
+  await endToEndVaultForm.getByLabel('Vault passphrase').fill(testVaultPassphrase)
+  await endToEndVaultForm.getByLabel('Type it again').fill(testVaultPassphrase)
+  await endToEndVaultForm.getByRole('button', { name: 'Create Vault' }).click()
+  await expect(statusBar(page)).toContainText('End-to-end', { timeout: 20_000 })
+
+  // The change is held still just before it writes the vault's settings, until the test lets it go on.
+  await page.evaluate(async () => {
+    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+    const { papelizVaultEncryptionSettingsFileName } = await import('/src/modules/vault/papeliz-vault-encryption.ts')
+    const endToEndVaultAdapter = usePapelizWorkspaceStore.getState().openVault!.papelizVaultAdapter as unknown as {
+      readStoredVaultAdapterForEncryption(): { writePapelizVaultSettingsFile(settingsFileName: string, settingsFileText: string): Promise<void> }
+    }
+    const storedVaultAdapter = endToEndVaultAdapter.readStoredVaultAdapterForEncryption()
+    const writeSettingsFileAsBuilt = storedVaultAdapter.writePapelizVaultSettingsFile.bind(storedVaultAdapter)
+    const changeHoldControls = window as unknown as { letPapelizPassphraseChangeGoOn: () => void }
+    const passphraseChangeGoesOn = new Promise<void>((resolveGoesOn) => {
+      changeHoldControls.letPapelizPassphraseChangeGoOn = resolveGoesOn
+    })
+    storedVaultAdapter.writePapelizVaultSettingsFile = async (settingsFileName: string, settingsFileText: string) => {
+      if (settingsFileName === papelizVaultEncryptionSettingsFileName) await passphraseChangeGoesOn
+      return writeSettingsFileAsBuilt(settingsFileName, settingsFileText)
+    }
+  })
+  await page.locator('header').getByRole('button', { name: 'Settings', exact: true }).click()
+  const settingsPanel = page.getByRole('dialog', { name: 'Settings' })
+  await settingsPanel.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Settings', exact: true }).click()
+  await settingsPanel.getByRole('region', { name: 'Encryption' }).getByRole('button', { name: 'Change Passphrase' }).click()
+  const passphraseWindow = page.getByRole('dialog', { name: 'Change Passphrase' })
+  await passphraseWindow.getByLabel('Current passphrase').fill(testVaultPassphrase)
+  await passphraseWindow.getByLabel('New passphrase').fill('quiet harbor paper kite')
+  await passphraseWindow.getByLabel('Type it again').fill('quiet harbor paper kite')
+  await passphraseWindow.getByRole('button', { name: 'Change Passphrase' }).click()
+  await expect(passphraseWindow.getByRole('button', { name: 'Checking…' })).toBeVisible()
+
+  await page.setViewportSize({ width: 1000, height: 800 })
+  await expect(passphraseWindow).toBeVisible()
+  await page.evaluate(() => (window as unknown as { letPapelizPassphraseChangeGoOn: () => void }).letPapelizPassphraseChangeGoOn())
+  await expect(page.getByRole('dialog', { name: 'Passphrase Changed' })).toBeVisible({ timeout: 30_000 })
+})
+
+test('the close question’s words for a note still saving, and for a change of a vault’s encryption', async ({ page }) => {
+  await makeBrowserVaultWithTwelveNotes(page)
+  const showVaultCloseQuestion = (vaultCloseKind: string, unsavedVaultNoteReasons: string[]) =>
+    page.evaluate(
+      async ({ shownVaultCloseKind, shownUnsavedVaultNoteReasons }) => {
+        const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+        const { loadedVaultNotesByRelativePath } = usePapelizWorkspaceStore.getState()
+        const shownNotePaths = ['Ideas.md', 'Note 1.md']
+        usePapelizWorkspaceStore.setState({
+          vaultCloseQuestion: {
+            vaultCloseKind: shownVaultCloseKind as 'close-vault',
+            unsavedVaultNotesBeforeClose: shownUnsavedVaultNoteReasons.map((shownReason, shownNoteIndex) => ({
+              loadedNoteSessionId: loadedVaultNotesByRelativePath[shownNotePaths[shownNoteIndex]!]?.loadedNoteSessionId ?? 1000 + shownNoteIndex,
+              vaultNoteRelativePath: shownNotePaths[shownNoteIndex]!,
+              unsavedVaultNoteReason: shownReason as 'still-saving',
+              noteSaveErrorCode: null,
+            })),
+            closeVaultAnyway: null,
+            isUnsavedTypingKeptOnDevice: true,
+          },
+        })
+      },
+      { shownVaultCloseKind: vaultCloseKind, shownUnsavedVaultNoteReasons: unsavedVaultNoteReasons },
+    )
+  const dismissVaultCloseQuestion = () =>
+    page.evaluate(async () => {
+      const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+      usePapelizWorkspaceStore.getState().dismissVaultCloseQuestion()
+    })
+
+  // A note the saves before a close didn't catch up with: nothing failed, so it says to wait, with no Close Anyway.
+  await showVaultCloseQuestion('close-vault', ['still-saving'])
+  const stillSavingWindow = page.getByRole('dialog', { name: 'Note Still Saving' })
+  await expect(stillSavingWindow).toContainText('“Ideas” is still saving your latest changes, so wait a moment and try again.')
+  await expect(stillSavingWindow.getByRole('button', { name: 'Close Anyway' })).toHaveCount(0)
+  await dismissVaultCloseQuestion()
+
+  await showVaultCloseQuestion('close-vault', ['still-saving', 'still-saving'])
+  const severalStillSavingWindow = page.getByRole('dialog', { name: '2 Notes Still Saving' })
+  await expect(severalStillSavingWindow).toContainText('These notes are still saving your latest changes, so wait a moment and try again.')
+  await expect(severalStillSavingWindow).toContainText('Ideas: Still saving')
+  await dismissVaultCloseQuestion()
+
+  // A change of encryption names the vault, not the note.
+  await showVaultCloseQuestion('change-vault-encryption', ['changed-elsewhere'])
+  await expect(page.getByRole('dialog', { name: 'Changes Need Review' })).toContainText('so choose which version to keep before changing the encryption of “Twelve Notes”.')
+  await dismissVaultCloseQuestion()
+})
+
 test('a switch to a folder opens the folder window in its own click, before the notes are saved and checked', async ({ page }) => {
   const gardenFolderPath = 'C:\\Vaults\\Garden'
   const kitchenFolderPath = 'C:\\Vaults\\Kitchen'

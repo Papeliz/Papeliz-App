@@ -65,8 +65,10 @@ const papelizVaultCloseQuestionWords = {
   } satisfies Record<PapelizVaultCloseKind, string>,
   clashedNoteTitle: 'Changes Need Review',
   failedNoteTitle: 'Note Not Saved',
+  stillSavingNoteTitle: 'Note Still Saving',
   severalClashedNotesTitle: (unsavedVaultNoteCount: number) => `${unsavedVaultNoteCount.toLocaleString()} Notes Need Review`,
   severalFailedNotesTitle: (unsavedVaultNoteCount: number) => `${unsavedVaultNoteCount.toLocaleString()} Notes Not Saved`,
+  severalStillSavingNotesTitle: (unsavedVaultNoteCount: number) => `${unsavedVaultNoteCount.toLocaleString()} Notes Still Saving`,
   // What the close was, after "before": "… before closing “Garden”."
   describeCloseAction: (vaultCloseKind: PapelizVaultCloseKind, vaultDisplayName: string): string =>
     vaultCloseKind === 'lock-vault'
@@ -74,7 +76,7 @@ const papelizVaultCloseQuestionWords = {
       : vaultCloseKind === 'close-desktop-window'
         ? 'closing Papeliz'
         : vaultCloseKind === 'change-vault-encryption'
-          ? 'changing its encryption'
+          ? `changing the encryption of “${vaultDisplayName}”`
           : `closing “${vaultDisplayName}”`,
   changedElsewhereSentence: (vaultNoteTitle: string, elsewhereWords: string, closeActionWords: string) =>
     `“${vaultNoteTitle}” was also changed in ${elsewhereWords} while you were editing, so choose which version to keep before ${closeActionWords}.`,
@@ -83,11 +85,15 @@ const papelizVaultCloseQuestionWords = {
   // A file another program holds has its own sentence; any other failure gives its reason's sentence after the first.
   fileInUseSentence: (vaultNoteTitle: string) => `“${vaultNoteTitle}” couldn’t be saved because another program is using the file, so close it there and try again.`,
   failedSaveSentence: (vaultNoteTitle: string, noteSaveFailureAdvice: string) => `“${vaultNoteTitle}” couldn’t be saved. ${noteSaveFailureAdvice}`,
+  // Typing the saves before the close didn't catch up with: nothing failed, and a moment later it's saved.
+  stillSavingSentence: (vaultNoteTitle: string) => `“${vaultNoteTitle}” is still saving your latest changes, so wait a moment and try again.`,
   severalClashedNotesSentence: (closeActionWords: string) => `Review these notes before ${closeActionWords}.`,
   severalFailedNotesSentence: (closeActionWords: string) => `These notes couldn’t be saved. Review them before ${closeActionWords}.`,
+  severalStillSavingNotesSentence: 'These notes are still saving your latest changes, so wait a moment and try again.',
   // Why a note in the list of several isn't saved, in a few words; a failed save gives its own.
   changedElsewhereReason: (elsewhereWords: string) => `Also changed in ${elsewhereWords}`,
   movedElsewhereReason: (elsewhereWords: string) => `Moved or deleted in ${elsewhereWords}`,
+  stillSavingReason: 'Still saving',
   // Close Anyway's line, for a vault that keeps recovery copies and for one that keeps none. Locking has its own words;
   // closing Papeliz for Windows' window takes the closing ones.
   closeAnywayKeptSentence: (vaultCloseKind: PapelizVaultCloseKind, reopenedNotesWords: string) =>
@@ -102,6 +108,7 @@ function describeUnsavedVaultNoteReason(unsavedVaultNote: PapelizUnsavedVaultNot
   const vaultCloseWords = papelizVaultCloseQuestionWords
   if (unsavedVaultNote.unsavedVaultNoteReason === 'changed-elsewhere') return vaultCloseWords.changedElsewhereReason(vaultCloseWords.elsewhereWords)
   if (unsavedVaultNote.unsavedVaultNoteReason === 'moved-or-deleted-elsewhere') return vaultCloseWords.movedElsewhereReason(vaultCloseWords.elsewhereWords)
+  if (unsavedVaultNote.unsavedVaultNoteReason === 'still-saving') return vaultCloseWords.stillSavingReason
   return describePapelizNoteSaveFailure(unsavedVaultNote.noteSaveErrorCode).noteSaveFailureShortReason
 }
 
@@ -111,6 +118,7 @@ function describeOneUnsavedVaultNote(unsavedVaultNote: PapelizUnsavedVaultNoteBe
   const vaultNoteTitle = getVaultNoteTitle(unsavedVaultNote.vaultNoteRelativePath)
   if (unsavedVaultNote.unsavedVaultNoteReason === 'changed-elsewhere') return vaultCloseWords.changedElsewhereSentence(vaultNoteTitle, vaultCloseWords.elsewhereWords, closeActionWords)
   if (unsavedVaultNote.unsavedVaultNoteReason === 'moved-or-deleted-elsewhere') return vaultCloseWords.movedElsewhereSentence(vaultNoteTitle, vaultCloseWords.elsewhereWords, closeActionWords)
+  if (unsavedVaultNote.unsavedVaultNoteReason === 'still-saving') return vaultCloseWords.stillSavingSentence(vaultNoteTitle)
   if (unsavedVaultNote.noteSaveErrorCode === 'File In Use') return vaultCloseWords.fileInUseSentence(vaultNoteTitle)
   return vaultCloseWords.failedSaveSentence(vaultNoteTitle, describePapelizNoteSaveFailure(unsavedVaultNote.noteSaveErrorCode).noteSaveFailureAdvice)
 }
@@ -126,21 +134,32 @@ function PapelizVaultCloseQuestionDialog({ vaultCloseQuestion, vaultDisplayName 
   if (firstUnsavedVaultNote === undefined) return null
   const vaultCloseWords = papelizVaultCloseQuestionWords
   const isOneUnsavedVaultNote = unsavedVaultNotesBeforeClose.length === 1
-  const isEveryUnsavedVaultNoteFailed = unsavedVaultNotesBeforeClose.every((unsavedVaultNote) => unsavedVaultNote.unsavedVaultNoteReason === 'save-failed')
+  // Notes still saving take their own words; with a failed save among them, the failed ones' words; with a clash, a
+  // clash's.
+  const isEveryUnsavedVaultNoteStillSaving = unsavedVaultNotesBeforeClose.every((unsavedVaultNote) => unsavedVaultNote.unsavedVaultNoteReason === 'still-saving')
+  const isEveryUnsavedVaultNoteFailed = unsavedVaultNotesBeforeClose.every(
+    (unsavedVaultNote) => unsavedVaultNote.unsavedVaultNoteReason === 'save-failed' || unsavedVaultNote.unsavedVaultNoteReason === 'still-saving',
+  )
   const vaultCloseActionWords = vaultCloseWords.describeCloseAction(vaultCloseKind, vaultDisplayName)
 
   const vaultCloseQuestionTitle = isOneUnsavedVaultNote
-    ? isEveryUnsavedVaultNoteFailed
-      ? vaultCloseWords.failedNoteTitle
-      : vaultCloseWords.clashedNoteTitle
-    : isEveryUnsavedVaultNoteFailed
-      ? vaultCloseWords.severalFailedNotesTitle(unsavedVaultNotesBeforeClose.length)
-      : vaultCloseWords.severalClashedNotesTitle(unsavedVaultNotesBeforeClose.length)
+    ? isEveryUnsavedVaultNoteStillSaving
+      ? vaultCloseWords.stillSavingNoteTitle
+      : isEveryUnsavedVaultNoteFailed
+        ? vaultCloseWords.failedNoteTitle
+        : vaultCloseWords.clashedNoteTitle
+    : isEveryUnsavedVaultNoteStillSaving
+      ? vaultCloseWords.severalStillSavingNotesTitle(unsavedVaultNotesBeforeClose.length)
+      : isEveryUnsavedVaultNoteFailed
+        ? vaultCloseWords.severalFailedNotesTitle(unsavedVaultNotesBeforeClose.length)
+        : vaultCloseWords.severalClashedNotesTitle(unsavedVaultNotesBeforeClose.length)
   const vaultCloseQuestionSentence = isOneUnsavedVaultNote
     ? describeOneUnsavedVaultNote(firstUnsavedVaultNote, vaultCloseActionWords)
-    : isEveryUnsavedVaultNoteFailed
-      ? vaultCloseWords.severalFailedNotesSentence(vaultCloseActionWords)
-      : vaultCloseWords.severalClashedNotesSentence(vaultCloseActionWords)
+    : isEveryUnsavedVaultNoteStillSaving
+      ? vaultCloseWords.severalStillSavingNotesSentence
+      : isEveryUnsavedVaultNoteFailed
+        ? vaultCloseWords.severalFailedNotesSentence(vaultCloseActionWords)
+        : vaultCloseWords.severalClashedNotesSentence(vaultCloseActionWords)
   const vaultCloseAnywaySentence = isUnsavedTypingKeptOnDevice
     ? vaultCloseWords.closeAnywayKeptSentence(
         vaultCloseKind,

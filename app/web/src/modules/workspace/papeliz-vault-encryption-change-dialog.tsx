@@ -3,12 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { isPapelizSyncNewPassphraseReady, PapelizSyncNewPassphraseFields, PapelizSyncPassphraseField } from '../sync/papeliz-sync-passphrase-fields'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import type { PapelizOpenVault } from '../vault/papeliz-open-vault'
-import {
-  changePapelizEndToEndVaultPassphrase,
-  describePapelizWrongVaultPassphrase,
-  isPapelizEndToEndVaultAdapter,
-  type PapelizVaultEncryptionKindChangeProgress,
-} from '../vault/papeliz-vault-encryption'
+import { describePapelizWrongVaultPassphrase, type PapelizVaultEncryptionKindChangeProgress } from '../vault/papeliz-vault-encryption'
 import { describePapelizVaultEncryptionFailureMessage, PapelizVaultEncryptionChangeProgressBlock } from './papeliz-vault-encryption-parts'
 import {
   formatPapelizVaultFileCount,
@@ -174,14 +169,13 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
     )
   }
 
-  // Change Passphrase: nothing is rewritten, so the vault stays open.
+  // Change Passphrase, run by the workspace like a change of kind, so the Settings panel stays up while it runs: nothing
+  // is rewritten, so the vault stays open.
   const runVaultPassphraseChange = async () => {
-    const changedOpenVaultAdapter = changedOpenVault.papelizVaultAdapter
-    if (!isPapelizEndToEndVaultAdapter(changedOpenVaultAdapter) || isEncryptionChangeStartedRef.current) return
+    if (isEncryptionChangeStartedRef.current) return
     isEncryptionChangeStartedRef.current = true
     setEncryptionChangeStage({ encryptionChangeStageKind: 'checking-passphrase' })
-    const vaultPassphraseChangeResult = await changePapelizEndToEndVaultPassphrase({
-      endToEndVaultAdapter: changedOpenVaultAdapter,
+    const vaultPassphraseChangeResult = await usePapelizWorkspaceStore.getState().runOpenVaultPassphraseChange({
       currentVaultPassphrase: typedCurrentVaultPassphrase,
       newVaultPassphrase: typedNewVaultPassphrase,
     })

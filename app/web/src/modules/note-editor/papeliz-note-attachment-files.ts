@@ -81,7 +81,9 @@ export async function pickPapelizFreeMediaFileRelativePath(mediaFileBaseName: st
 }
 
 // Writes a file at a path inside `Attachments/` (made when it isn't there). Fails when the name was
-// taken in the meantime, so a link already shown in a diff never points at another file.
+// taken in the meantime, so a link already shown in a diff never points at another file. Both writes go in the
+// workspace's order, after the saves queued before them, and are refused while a change of the vault's encryption
+// holds it, as the change rewrites every file under the workspace.
 export async function writePapelizMediaFileToVault(mediaFileRelativePath: string, mediaFileBlob: Blob): Promise<void> {
   const openVault = readOpenVault()
   const isAttachmentsFolderListed = usePapelizWorkspaceStore
@@ -90,15 +92,17 @@ export async function writePapelizMediaFileToVault(mediaFileRelativePath: string
       (vaultTreeEntry) =>
         vaultTreeEntry.vaultEntryKind === 'folder' && vaultTreeEntry.vaultEntryRelativePath.toLowerCase() === papelizNoteAttachmentsFolderRelativePath.toLowerCase(),
     )
-  if (!isAttachmentsFolderListed) {
-    try {
-      await openVault.papelizVaultAdapter.createVaultFolder(papelizNoteAttachmentsFolderRelativePath)
-    } catch (attachmentsFolderCreateError) {
-      // Made since the list was last read: it is there, as wanted.
-      if (!(attachmentsFolderCreateError instanceof PapelizVaultOperationError && attachmentsFolderCreateError.message === 'Name Taken')) throw attachmentsFolderCreateError
+  await usePapelizWorkspaceStore.getState().runVaultWriteInWorkspaceOrder(async () => {
+    if (!isAttachmentsFolderListed) {
+      try {
+        await openVault.papelizVaultAdapter.createVaultFolder(papelizNoteAttachmentsFolderRelativePath)
+      } catch (attachmentsFolderCreateError) {
+        // Made since the list was last read: it is there, as wanted.
+        if (!(attachmentsFolderCreateError instanceof PapelizVaultOperationError && attachmentsFolderCreateError.message === 'Name Taken')) throw attachmentsFolderCreateError
+      }
     }
-  }
-  await openVault.papelizVaultAdapter.createVaultAttachmentFile(mediaFileRelativePath, mediaFileBlob)
+    await openVault.papelizVaultAdapter.createVaultAttachmentFile(mediaFileRelativePath, mediaFileBlob)
+  })
   reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, mediaFileRelativePath)
   if (!isAttachmentsFolderListed) await usePapelizWorkspaceStore.getState().refreshVaultTree()
 }

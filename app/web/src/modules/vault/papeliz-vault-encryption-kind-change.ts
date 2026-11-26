@@ -47,7 +47,8 @@ import { isVaultRelativePathInsideFolder, joinVaultRelativePath, papelizVaultSet
 // nothing holds. In this page, each vault is known by its stored adapter, the one every change of it reaches. Across
 // this browser's tabs (and Papeliz for Windows' windows, which share one browser profile), a change given the vault's
 // ID also holds an exclusive Web Lock named for it, taken only if it's free, so another tab's change is refused at
-// once. A change in another tab without that ID is still caught by the settings read just before the first write.
+// once. All four pass it: the two changes of kind, a carrying on, and Change Passphrase. A change in another tab without
+// that ID is still caught by the settings read just before its first write.
 const papelizStoredVaultAdaptersWithEncryptionChangeRunning = new WeakSet<object>()
 const papelizEncryptionChangeRunningFailureCode: PapelizVaultEncryptionFailureCode = 'Encryption Change Running'
 
@@ -348,11 +349,12 @@ async function changePapelizEndToEndVaultToStandard(
 
 export async function finishPapelizVaultEncryptionKindChange(
   endToEndVaultAdapter: PapelizVaultAdapter,
+  papelizVaultId: string,
   onVaultEncryptionKindChangeProgress?: PapelizVaultEncryptionKindChangeProgressListener,
 ): Promise<PapelizVaultEncryptionKindChangeResult> {
   const endToEndEncryptingVaultAdapter = readPapelizEndToEndEncryptingVaultAdapter(endToEndVaultAdapter)
   if (endToEndEncryptingVaultAdapter === null) return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Already Standard' }
-  return runOnePapelizVaultEncryptionChangeAtATime(endToEndEncryptingVaultAdapter.readStoredVaultAdapterForEncryption(), undefined, refusedPapelizVaultEncryptionKindChange, () =>
+  return runOnePapelizVaultEncryptionChangeAtATime(endToEndEncryptingVaultAdapter.readStoredVaultAdapterForEncryption(), papelizVaultId, refusedPapelizVaultEncryptionKindChange, () =>
     carryOnPapelizVaultEncryptionKindChange(endToEndEncryptingVaultAdapter, onVaultEncryptionKindChangeProgress),
   )
 }
@@ -382,7 +384,7 @@ export async function changePapelizEndToEndVaultPassphrase(vaultPassphraseChange
   if (endToEndVaultAdapter === null) return { vaultPassphraseChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Already Standard' }
   return runOnePapelizVaultEncryptionChangeAtATime(
     endToEndVaultAdapter.readStoredVaultAdapterForEncryption(),
-    undefined,
+    vaultPassphraseChangeRequest.papelizVaultId,
     { vaultPassphraseChangeOutcome: 'failed', vaultEncryptionFailureCode: papelizEncryptionChangeRunningFailureCode },
     () => changePapelizEndToEndVaultPassphraseNow(endToEndVaultAdapter, vaultPassphraseChangeRequest),
   )
@@ -414,6 +416,13 @@ async function changePapelizEndToEndVaultPassphraseNow(
         vaultPassphrase: vaultPassphraseChangeRequest.newVaultPassphrase,
         ...(onVaultPassphraseKeyProgress ? { onArgon2idProgress: (progressFraction: number) => onVaultPassphraseKeyProgress(0.5 + progressFraction / 2) } : {}),
       })
+      // Making the two keys takes a couple of seconds. Read again just before the write: a change from another tab that
+      // got there meanwhile (to Standard, or another passphrase) would be written over, and a vault changed to Standard
+      // would open empty, as End-to-end again.
+      const endToEndVaultEncryptionSettingsBeforeWrite = await readPapelizEndToEndVaultEncryptionSettings(storedVaultAdapter)
+      if (JSON.stringify(endToEndVaultEncryptionSettingsBeforeWrite) !== JSON.stringify(endToEndVaultEncryptionSettings)) {
+        return { vaultPassphraseChangeOutcome: 'failed', vaultEncryptionFailureCode: papelizEncryptionChangeRunningFailureCode }
+      }
       await writePapelizVaultEncryptionSettingsFile(storedVaultAdapter, { ...endToEndVaultEncryptionSettings, vaultPassphraseWrappedKey })
     } finally {
       vaultEncryptionKeyBytes.fill(0)

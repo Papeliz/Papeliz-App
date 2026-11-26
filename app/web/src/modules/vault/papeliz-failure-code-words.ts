@@ -100,7 +100,7 @@ export function describePapelizFailureCode(failureCode: string, failureCodeConte
     case 'Folder Locked':
       return 'Its folder is locked. Unlock the folder, then try again.'
     case 'Note Damaged':
-      return 'This note was damaged and is waiting to be brought back. Press Get It Back on it, then try again.'
+      return 'This note was damaged and is waiting to be restored. Press Restore Note on it, then try again.'
     case 'Not Saved':
       return 'Its changes aren’t saved yet. Press Try Again to save them first.'
     // Its save met a change made elsewhere, and waits until that clash is settled, in the status bar's words.

@@ -115,7 +115,7 @@ export function PapelizEndToEndVaultUnlockPanel({
       return
     }
     setEndToEndVaultUnlockStage({ endToEndVaultUnlockStageKind: 'finishing-kind-change', vaultEncryptionKindChangeProgress: null })
-    const vaultEncryptionKindChangeResult = await finishPapelizVaultEncryptionKindChange(unlockedOpenVault.papelizVaultAdapter, (vaultEncryptionKindChangeProgress) =>
+    const vaultEncryptionKindChangeResult = await finishPapelizVaultEncryptionKindChange(unlockedOpenVault.papelizVaultAdapter, unlockedOpenVault.papelizVaultId, (vaultEncryptionKindChangeProgress) =>
       setEndToEndVaultUnlockStage({ endToEndVaultUnlockStageKind: 'finishing-kind-change', vaultEncryptionKindChangeProgress }),
     )
     if (vaultEncryptionKindChangeResult.vaultEncryptionKindChangeOutcome === 'changed') {
