@@ -133,11 +133,20 @@ interface PapelizSettingsGearButtonProps {
 // The Settings gear in the blue top bar. It opens a panel: the list on the left, the chosen page on
 // the right, opening on Accessibility (on Sync when the status bar's Sync state or a plan in the
 // address asks). Under 490 px wide the list shows alone and each page opens over it, at the list's
-// height, with a back arrow. Esc, a click outside or a change in window width closes it.
+// height, with a back arrow. Esc, a click outside or a change in window width closes it, except while a change of the
+// open vault's encryption runs: its window is drawn inside the panel, and stays up until the change is done.
 export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettingsGearButtonProps) {
   const isWorkspaceSettingsGear = settingsGearPlace === 'workspace'
   // Side by side from 490 px wide: the 474 px panel and 8 px on each side.
-  const isSettingsGearSideBySide = usePapelizMediaQuery('(min-width: 490px)')
+  const isSettingsGearSideBySideForWindowWidth = usePapelizMediaQuery('(min-width: 490px)')
+  const isOpenVaultEncryptionChanging = usePapelizWorkspaceStore((workspaceState) => workspaceState.isOpenVaultEncryptionChanging)
+  // While a change of the open vault's encryption runs, the panel keeps the layout it had: the other one draws its page
+  // anew, and would take the change's window with it.
+  const [isSettingsGearSideBySideDuringEncryptionChange, setIsSettingsGearSideBySideDuringEncryptionChange] = useState(isSettingsGearSideBySideForWindowWidth)
+  if (!isOpenVaultEncryptionChanging && isSettingsGearSideBySideDuringEncryptionChange !== isSettingsGearSideBySideForWindowWidth) {
+    setIsSettingsGearSideBySideDuringEncryptionChange(isSettingsGearSideBySideForWindowWidth)
+  }
+  const isSettingsGearSideBySide = isOpenVaultEncryptionChanging ? isSettingsGearSideBySideDuringEncryptionChange : isSettingsGearSideBySideForWindowWidth
   const setVaultCloseConfirmationShown = usePapelizWorkspaceStore((workspaceState) => workspaceState.setVaultCloseConfirmationShown)
   const lockOpenEndToEndVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.lockOpenEndToEndVault)
   const isOpenVaultEndToEnd = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault !== null && isPapelizEndToEndVaultAdapter(workspaceState.openVault.papelizVaultAdapter))
@@ -247,7 +256,10 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
     if (!isSettingsGearPanelOpen) return
     // A menu opened from the panel (a row of Models for Transcribe and Draw) sits on the page, outside
     // it: a press there is the panel's own.
+    // A change of the open vault's encryption holds the panel up until it's done (see above).
+    const isPanelHeldForEncryptionChange = () => usePapelizWorkspaceStore.getState().isOpenVaultEncryptionChanging
     const closeOnOutsidePointer = (pointerEvent: PointerEvent) => {
+      if (isPanelHeldForEncryptionChange()) return
       const pointerTarget = pointerEvent.target as Node
       const isPointerInOpenMenu = pointerTarget instanceof Element && pointerTarget.closest('[role="menu"]') !== null
       if (!settingsGearPanelRef.current?.contains(pointerTarget) && !settingsGearButtonRef.current?.contains(pointerTarget) && !isPointerInOpenMenu) {
@@ -255,7 +267,7 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
       }
     }
     const closeOnEscape = (keyboardEvent: KeyboardEvent) => {
-      if (keyboardEvent.key !== 'Escape' || keyboardEvent.defaultPrevented) return
+      if (keyboardEvent.key !== 'Escape' || keyboardEvent.defaultPrevented || isPanelHeldForEncryptionChange()) return
       // The workspace leaves focus mode on Esc too; this Esc only closes the panel.
       keyboardEvent.preventDefault()
       // Focus goes back to the gear, or to More while the gear is folded into it and has no box. The title
@@ -270,7 +282,9 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
     document.addEventListener('keydown', closeOnEscape)
     // Only a change in width closes it: on a phone the height changes whenever the address bar
     // hides or the keyboard opens, and the panel would close under the user's finger.
-    const stopWatchingWindowWidth = subscribeToPapelizWindowWidthChange(() => setSettingsGearPanelAnchor(null))
+    const stopWatchingWindowWidth = subscribeToPapelizWindowWidthChange(() => {
+      if (!isPanelHeldForEncryptionChange()) setSettingsGearPanelAnchor(null)
+    })
     return () => {
       document.removeEventListener('pointerdown', closeOnOutsidePointer, true)
       document.removeEventListener('keydown', closeOnEscape)

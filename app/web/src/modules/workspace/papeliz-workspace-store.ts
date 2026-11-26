@@ -37,7 +37,14 @@ import {
   splitVaultRelativePath,
 } from '../vault/papeliz-vault-relative-paths'
 import { readPapelizBrowserStorageEstimate } from '../vault/papeliz-browser-vault-storage'
-import { isPapelizEndToEndVaultAdapter } from '../vault/papeliz-vault-encryption'
+import {
+  changePapelizVaultToEndToEnd,
+  changePapelizVaultToStandard,
+  isPapelizEndToEndVaultAdapter,
+  type PapelizVaultEncryptionKindChangeDirection,
+  type PapelizVaultEncryptionKindChangeProgressListener,
+  type PapelizVaultEncryptionKindChangeResult,
+} from '../vault/papeliz-vault-encryption'
 import type { PapelizVaultFolderImportOptions, PapelizVaultFolderImportPlan, PapelizVaultFolderImportResult } from '../vault/papeliz-vault-folder-import'
 import { addPapelizImportedTemplateFolder, papelizImportedTemplateFoldersFileName } from '../template-gallery/papeliz-template-gallery-imported-folders'
 import {
@@ -291,8 +298,9 @@ interface PapelizWorkspaceState {
   // The End-to-end vault Lock Now just locked: the start screen shows its Unlock, saying it's locked,
   // and takes this back.
   lockedEndToEndVaultForUnlock: PapelizLockedEndToEndVaultForUnlock | null
-  // A change of the open vault's encryption is running (Settings › Vault › Encryption): its notes are
-  // saved and closed, and nothing reads or watches the vault until the change gives it back.
+  // A change of the open vault's encryption is running (Settings › Vault › Encryption), from the press until it gives the
+  // vault back (or, when it stopped part-way, until the vault closes): its notes are saved and closed, nothing reads or
+  // watches the vault, and every write to it is refused. The Settings panel stays up meanwhile.
   isOpenVaultEncryptionChanging: boolean
   // The file list's chosen order in the open vault (see papeliz-vault-entry-order.ts).
   vaultEntryOrder: PapelizVaultEntryOrder
@@ -433,7 +441,13 @@ interface PapelizWorkspaceState {
   // and key cleared from memory, then the start screen's Unlock. While a note can't be saved, it asks first.
   lockOpenEndToEndVault: () => Promise<void>
   takeLockedEndToEndVaultForUnlock: () => PapelizLockedEndToEndVaultForUnlock | null
-  // Before a change of encryption: every note saved and closed, and the vault no longer watched.
+  // A change of the open vault to End-to-end or to Standard, run here, so it always finishes in the workspace, whatever
+  // happens to the window that started it: every note saved first (the question opens instead while one can't be), the
+  // vault held, the change, then the vault open again on what the change gave back. A change refused or a wrong
+  // passphrase gives the vault back as it was. One that stopped part-way keeps it held until it closes.
+  runOpenVaultEncryptionKindChange: (openVaultEncryptionKindChangeRequest: PapelizOpenVaultEncryptionKindChangeRequest) => Promise<PapelizOpenVaultEncryptionKindChangeRunResult>
+  // Before a change of encryption: every note saved and closed, the vault no longer watched, and every write to it
+  // refused from then on.
   holdOpenVaultForEncryptionChange: () => Promise<void>
   // After it: the vault opens again on the adapter the change gave back (or the one it had, when the
   // change didn't happen).
@@ -506,6 +520,26 @@ export interface PapelizVaultCloseQuestion {
   isUnsavedTypingKeptOnDevice: boolean
 }
 
+// A change of the open vault to End-to-end or to Standard, from Settings › Vault › Encryption.
+export interface PapelizOpenVaultEncryptionKindChangeRequest {
+  vaultEncryptionKindChangeDirection: PapelizVaultEncryptionKindChangeDirection
+  // The new passphrase for End-to-end, typed twice; the current one for Standard.
+  vaultPassphrase: string
+  onVaultEncryptionKindChangeProgress?: PapelizVaultEncryptionKindChangeProgressListener
+}
+
+export type PapelizOpenVaultEncryptionKindChangeRunResult =
+  // Nothing started: a note couldn't be saved, and the question that names it is open.
+  | { openVaultEncryptionKindChangeOutcome: 'not-started' }
+  // Done, and the vault is open again as its new kind.
+  | { openVaultEncryptionKindChangeOutcome: 'changed' }
+  // Nothing changed, and the vault is open again as it was.
+  | { openVaultEncryptionKindChangeOutcome: 'wrong-passphrase' }
+  | { openVaultEncryptionKindChangeOutcome: 'refused'; vaultEncryptionFailureCode: string }
+  // It stopped part-way: the vault stays held, every write refused, until it closes, and the change carries on the next
+  // time it opens.
+  | { openVaultEncryptionKindChangeOutcome: 'stopped'; vaultEncryptionFailureCode: string }
+
 export interface PapelizVaultCloseSteps {
   // What the close does once every note is saved.
   continueVaultClose: () => void | Promise<void>
@@ -549,8 +583,20 @@ const autosaveTimersByLoadedNoteSessionId = new Map<number, ReturnType<typeof se
 // autosave of the same note, and an autosave queued during a rename writes to the new name. A browser
 // vault also runs each under its writes lock, so this browser's other tabs wait their turn.
 let vaultOperationQueueTail: Promise<unknown> = Promise.resolve()
+
+// While a change of the open vault's encryption holds it, every save, create, rename, move, trash and Assistant write is
+// refused, with the code the change's own refusal uses. The change rewrites the vault's files under the workspace: a note
+// written now would go in plain beside the encrypted ones, or be removed with the folder the change empties. The hold
+// sets it from inside the queue, so whatever was queued before it still runs first.
+let isOpenVaultHeldForEncryptionChange = false
+const papelizVaultHeldForEncryptionChangeFailureCode = 'Encryption Change Running'
+function refuseVaultWriteWhileHeldForEncryptionChange(): Promise<never> {
+  return Promise.reject(new PapelizVaultOperationError(papelizVaultHeldForEncryptionChangeFailureCode))
+}
+
 function runVaultOperationInOrder<VaultOperationResult>(vaultOperation: () => Promise<VaultOperationResult>): Promise<VaultOperationResult> {
   const runVaultOperationExclusively = () => {
+    if (isOpenVaultHeldForEncryptionChange) return refuseVaultWriteWhileHeldForEncryptionChange()
     const openVaultAdapter = usePapelizWorkspaceStore.getState().openVault?.papelizVaultAdapter
     return openVaultAdapter?.runVaultChangeExclusively === undefined ? vaultOperation() : openVaultAdapter.runVaultChangeExclusively(vaultOperation)
   }
@@ -1216,7 +1262,11 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     const openVault = getWorkspaceState().openVault
     if (openVault === null) return
     papelizVaultSettingsFileWrites = papelizVaultSettingsFileWrites
-      .then(() => openVault.papelizVaultAdapter.writePapelizVaultSettingsFile(papelizVaultSettingsFileName, papelizVaultSettingsFileText))
+      .then(() =>
+        isOpenVaultHeldForEncryptionChange
+          ? refuseVaultWriteWhileHeldForEncryptionChange()
+          : openVault.papelizVaultAdapter.writePapelizVaultSettingsFile(papelizVaultSettingsFileName, papelizVaultSettingsFileText),
+      )
       .then(() => {
         reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, `${papelizVaultSettingsFolderName}/${papelizVaultSettingsFileName}`)
         announceVaultChangeHere(null)
@@ -1393,16 +1443,16 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     return null
   }
 
+  // A note with typing its saves haven't caught up with yet.
+  const isVaultNoteTypingWaiting = (loadedVaultNote: PapelizLoadedVaultNote) => loadedVaultNote.noteSaveState === 'unsaved' || loadedVaultNote.noteSaveState === 'saving'
+
   // Saves every note, and again while typing done during those saves still waits, so a close that follows has nothing
-  // left to save that could meet a clash or fail unasked. A few rounds at most: a note that keeps being typed in stays
-  // unsaved, and its close goes through the vault's own saves as before.
+  // left to save that could meet a clash or fail unasked. A few rounds at most: a note still being typed in after the
+  // last is listed as not saved, and the question opens instead of the close.
   const saveVaultNotesUntilNoTypingWaits = async () => {
     for (let saveRound = 0; saveRound < 4; saveRound += 1) {
       await getWorkspaceState().saveAllVaultNotesNow()
-      const isTypingWaiting = Object.values(getWorkspaceState().loadedVaultNotesByRelativePath).some(
-        (loadedVaultNote) => loadedVaultNote.noteSaveState === 'unsaved' || loadedVaultNote.noteSaveState === 'saving',
-      )
-      if (!isTypingWaiting) return
+      if (!Object.values(getWorkspaceState().loadedVaultNotesByRelativePath).some(isVaultNoteTypingWaiting)) return
     }
   }
 
@@ -1418,8 +1468,9 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
   // Close Anyway on Papeliz for Windows' window: its own close request is let through while that close runs.
   let isDesktopWindowClosingAnyway = false
 
-  // Every open note the vault can't close over: a clash first, as it needs a choice, then a failed save, each in the tab
-  // row's order, so Go to Note goes to the first one along that needs a choice.
+  // Every open note the vault can't close over: a clash first, as it needs a choice, then a failed save or typing the saves
+  // before the close didn't catch up with, each in the tab row's order, so Go to Note goes to the first one along that
+  // needs a choice.
   const listUnsavedVaultNotesBeforeClose = (): PapelizUnsavedVaultNoteBeforeClose[] => {
     const { openNoteTabRelativePaths, loadedVaultNotesByRelativePath } = getWorkspaceState()
     const orderedVaultNoteRelativePaths = [
@@ -1445,6 +1496,8 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
           unsavedVaultNoteReason: 'save-failed',
           noteSaveErrorCode: loadedVaultNote.noteSaveErrorMessage,
         })
+      } else if (isVaultNoteTypingWaiting(loadedVaultNote)) {
+        failedVaultNotes.push({ loadedNoteSessionId: loadedVaultNote.loadedNoteSessionId, vaultNoteRelativePath, unsavedVaultNoteReason: 'save-failed', noteSaveErrorCode: 'Not Saved' })
       }
     }
     return [...clashedVaultNotes, ...failedVaultNotes]
@@ -1674,7 +1727,9 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       await writeEveryNoteRecoveryDraftNow()
       leaveVaultCloseQuestion()
       closingOpenVault.papelizVaultAdapter.closeVaultAdapter?.()
+      isOpenVaultHeldForEncryptionChange = false
       setWorkspaceState({
+        isOpenVaultEncryptionChanging: false,
         openVault: null,
         vaultTreeEntries: [],
         openNoteTabRelativePaths: [],
@@ -1785,6 +1840,58 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       }))
     },
 
+    runOpenVaultEncryptionKindChange: async ({ vaultEncryptionKindChangeDirection, vaultPassphrase, onVaultEncryptionKindChangeProgress }) => {
+      const changedOpenVault = getWorkspaceState().openVault
+      if (changedOpenVault === null) return { openVaultEncryptionKindChangeOutcome: 'not-started' }
+      if (getWorkspaceState().isOpenVaultEncryptionChanging) {
+        return { openVaultEncryptionKindChangeOutcome: 'refused', vaultEncryptionFailureCode: papelizVaultHeldForEncryptionChangeFailureCode }
+      }
+      setWorkspaceState({ isOpenVaultEncryptionChanging: true })
+      const isEveryNoteSaved = await getWorkspaceState().askBeforeVaultClose('change-vault-encryption', { continueVaultClose: () => undefined })
+      if (!isEveryNoteSaved || getWorkspaceState().openVault !== changedOpenVault) {
+        if (getWorkspaceState().openVault === changedOpenVault) setWorkspaceState({ isOpenVaultEncryptionChanging: false })
+        return { openVaultEncryptionKindChangeOutcome: 'not-started' }
+      }
+      await getWorkspaceState().holdOpenVaultForEncryptionChange()
+      const changedOpenVaultAdapter = changedOpenVault.papelizVaultAdapter
+      let vaultEncryptionKindChangeResult: PapelizVaultEncryptionKindChangeResult
+      try {
+        if (vaultEncryptionKindChangeDirection === 'to-end-to-end') {
+          vaultEncryptionKindChangeResult = await changePapelizVaultToEndToEnd({
+            standardVaultAdapter: changedOpenVaultAdapter,
+            papelizVaultId: changedOpenVault.papelizVaultId,
+            vaultPassphrase,
+            onVaultEncryptionKindChangeProgress,
+          })
+        } else if (isPapelizEndToEndVaultAdapter(changedOpenVaultAdapter)) {
+          vaultEncryptionKindChangeResult = await changePapelizVaultToStandard({
+            endToEndVaultAdapter: changedOpenVaultAdapter,
+            papelizVaultId: changedOpenVault.papelizVaultId,
+            vaultPassphrase,
+            onVaultEncryptionKindChangeProgress,
+          })
+        } else {
+          vaultEncryptionKindChangeResult = { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Already Standard' }
+        }
+      } catch (unexpectedKindChangeError) {
+        // Each change gives back what happened rather than throwing; anything thrown anyway is taken as a change that
+        // stopped part-way, so the vault stays held until it closes, and is read as it is the next time it opens.
+        return { openVaultEncryptionKindChangeOutcome: 'stopped', vaultEncryptionFailureCode: describePapelizVaultError(unexpectedKindChangeError) }
+      }
+      if (vaultEncryptionKindChangeResult.vaultEncryptionKindChangeOutcome === 'changed') {
+        await getWorkspaceState().finishOpenVaultEncryptionChange(vaultEncryptionKindChangeResult.changedVaultAdapter)
+        return { openVaultEncryptionKindChangeOutcome: 'changed' }
+      }
+      if (vaultEncryptionKindChangeResult.vaultEncryptionKindChangeOutcome === 'stopped') {
+        return { openVaultEncryptionKindChangeOutcome: 'stopped', vaultEncryptionFailureCode: vaultEncryptionKindChangeResult.vaultEncryptionFailureCode }
+      }
+      // Nothing on disk changed: the vault is given back as it was, watched again.
+      await getWorkspaceState().finishOpenVaultEncryptionChange(null)
+      return vaultEncryptionKindChangeResult.vaultEncryptionKindChangeOutcome === 'wrong-passphrase'
+        ? { openVaultEncryptionKindChangeOutcome: 'wrong-passphrase' }
+        : { openVaultEncryptionKindChangeOutcome: 'refused', vaultEncryptionFailureCode: vaultEncryptionKindChangeResult.vaultEncryptionFailureCode }
+    },
+
     holdOpenVaultForEncryptionChange: async () => {
       if (getWorkspaceState().openVault === null) return
       setWorkspaceState({ isOpenVaultEncryptionChanging: true })
@@ -1792,11 +1899,15 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       stopWatchingVaultChangesElsewhere = null
       await getWorkspaceState().saveAllVaultNotesNow()
       await getWorkspaceState().closeAllVaultNoteTabs()
-      await runVaultOperationInOrder(async () => undefined).catch(() => undefined)
+      // Set in the queue, after everything queued before it: from here on every write is refused.
+      await runVaultOperationInOrder(async () => {
+        isOpenVaultHeldForEncryptionChange = true
+      }).catch(() => undefined)
     },
 
     finishOpenVaultEncryptionChange: async (changedVaultAdapter) => {
       const changedOpenVault = getWorkspaceState().openVault
+      isOpenVaultHeldForEncryptionChange = false
       setWorkspaceState({ isOpenVaultEncryptionChanging: false })
       if (changedOpenVault === null) return
       if (changedVaultAdapter === null || changedVaultAdapter === changedOpenVault.papelizVaultAdapter) {
@@ -2424,6 +2535,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     writePapelizVaultSettingsFileFromAssistant: (papelizVaultAdapter, papelizVaultSettingsFileName, papelizVaultSettingsFileText) => {
       const writtenOpenVault = findOpenVaultWithAdapter(papelizVaultAdapter)
       const vaultSettingsFileWrite = papelizVaultSettingsFileWrites.then(async () => {
+        if (isOpenVaultHeldForEncryptionChange) await refuseVaultWriteWhileHeldForEncryptionChange()
         await papelizVaultAdapter.writePapelizVaultSettingsFile(papelizVaultSettingsFileName, papelizVaultSettingsFileText)
         if (writtenOpenVault !== null) {
           reportPapelizSyncVaultFileSaved(writtenOpenVault.papelizVaultId, `${papelizVaultSettingsFolderName}/${papelizVaultSettingsFileName}`)

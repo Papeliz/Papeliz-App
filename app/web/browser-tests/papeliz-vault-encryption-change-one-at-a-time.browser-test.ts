@@ -101,6 +101,185 @@ test('Encrypt pressed twice while the notes are saved first starts one change, C
   expect(noteTextsAfterUnlock).toEqual(twelveNoteTexts)
 })
 
+async function openChangeToEndToEndWindow(page: Page) {
+  await page.locator('header').getByRole('button', { name: 'Settings', exact: true }).click()
+  const settingsPanel = page.getByRole('dialog', { name: 'Settings' })
+  await settingsPanel.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Settings', exact: true }).click()
+  await settingsPanel.getByRole('region', { name: 'Encryption' }).getByRole('button', { name: 'Change to End-to-end' }).click()
+  const changeWindow = page.getByRole('dialog', { name: 'Change Twelve Notes to End-to-end' })
+  await changeWindow.getByLabel('Vault passphrase').fill(testVaultPassphrase)
+  await changeWindow.getByLabel('Type it again').fill(testVaultPassphrase)
+  return changeWindow
+}
+
+// Holds the change still just after it has made the vault End-to-end, before it encrypts any file, until the test lets
+// it go on.
+async function holdTheChangeBeforeItsFirstFile(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+    const { readPapelizVaultAdapterBehindPlainWriteRefusal } = await import('/src/modules/vault/papeliz-vault-encryption-stored-files.ts')
+    const { papelizEncryptedVaultFilesFolderName } = await import('/src/modules/vault/papeliz-vault-encryption.ts')
+    const storedVaultAdapter = readPapelizVaultAdapterBehindPlainWriteRefusal(usePapelizWorkspaceStore.getState().openVault!.papelizVaultAdapter)
+    const makeStoredVaultFolderAsBuilt = storedVaultAdapter.makeStoredVaultFolder!.bind(storedVaultAdapter)
+    const changeHoldControls = window as unknown as { papelizEncryptionChangeHeld: Promise<void>; letPapelizEncryptionChangeGoOn: () => void }
+    let markEncryptionChangeHeld: () => void = () => undefined
+    changeHoldControls.papelizEncryptionChangeHeld = new Promise<void>((resolveChangeHeld) => {
+      markEncryptionChangeHeld = resolveChangeHeld
+    })
+    const encryptionChangeGoesOn = new Promise<void>((resolveChangeGoesOn) => {
+      changeHoldControls.letPapelizEncryptionChangeGoOn = resolveChangeGoesOn
+    })
+    storedVaultAdapter.makeStoredVaultFolder = async (storedVaultFolderRelativePath: string) => {
+      if (storedVaultFolderRelativePath === papelizEncryptedVaultFilesFolderName) {
+        markEncryptionChangeHeld()
+        await encryptionChangeGoesOn
+      }
+      return makeStoredVaultFolderAsBuilt(storedVaultFolderRelativePath)
+    }
+  })
+}
+
+test('a change of window width while a change runs keeps its window up, a note made meanwhile is refused, and the change finishes in the workspace', async ({
+  page,
+}) => {
+  await makeBrowserVaultWithTwelveNotes(page)
+  await slowTheSavesBeforeAClose(page, 1500)
+  await holdTheChangeBeforeItsFirstFile(page)
+  const changeWindow = await openChangeToEndToEndWindow(page)
+  await changeWindow.getByRole('button', { name: /^Encrypt \d/ }).click()
+  const runningWindow = page.getByRole('dialog', { name: 'Encrypting Twelve Notes' })
+  await expect(runningWindow).toBeVisible()
+
+  // Narrower, then narrower than the Settings panel's side-by-side layout.
+  await page.setViewportSize({ width: 1000, height: 800 })
+  await expect(runningWindow).toBeVisible()
+  await page.setViewportSize({ width: 460, height: 800 })
+  await expect(runningWindow).toBeVisible()
+  await page.setViewportSize({ width: 1000, height: 800 })
+  await expect(runningWindow).toBeVisible()
+
+  // The vault is End-to-end now and no file is encrypted yet: a note made now is refused, with the change's words.
+  const noteMadeDuringChangeOutcome = await page.evaluate(async () => {
+    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+    const { describePapelizVaultError } = await import('/src/modules/vault/papeliz-vault-adapter.ts')
+    await (window as unknown as { papelizEncryptionChangeHeld: Promise<void> }).papelizEncryptionChangeHeld
+    return usePapelizWorkspaceStore
+      .getState()
+      .createVaultNoteFromAssistant('Made During.md', '# Made During\n')
+      .then(
+        () => 'written',
+        (noteWriteError: unknown) => describePapelizVaultError(noteWriteError),
+      )
+  })
+  expect(noteMadeDuringChangeOutcome).toBe('Encryption Change Running')
+  await page.evaluate(() => (window as unknown as { letPapelizEncryptionChangeGoOn: () => void }).letPapelizEncryptionChangeGoOn())
+
+  // Done shows, and the workspace has already opened the vault as End-to-end, before Done is pressed.
+  const doneWindow = page.getByRole('dialog', { name: 'Twelve Notes is End-to-end' })
+  await expect(doneWindow).toBeVisible({ timeout: 60_000 })
+  const openVaultAfterChange = await page.evaluate(async (readNotePaths) => {
+    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+    const { isPapelizEndToEndVaultAdapter } = await import('/src/modules/vault/papeliz-vault-encryption.ts')
+    const { openVault, isOpenVaultEncryptionChanging } = usePapelizWorkspaceStore.getState()
+    const changedVaultAdapter = openVault!.papelizVaultAdapter
+    const readNoteTexts: Record<string, string> = {}
+    for (const readNotePath of readNotePaths) readNoteTexts[readNotePath] = await changedVaultAdapter.readVaultNoteText(readNotePath).catch((readError: unknown) => `unreadable: ${String(readError)}`)
+    const isNoteMadeDuringChangeThere = await changedVaultAdapter.readVaultNoteText('Made During.md').then(
+      () => true,
+      () => false,
+    )
+    return { isOpenVaultEndToEnd: isPapelizEndToEndVaultAdapter(changedVaultAdapter), isOpenVaultEncryptionChanging, readNoteTexts, isNoteMadeDuringChangeThere }
+  }, Object.keys(twelveNoteTexts))
+  expect(openVaultAfterChange).toEqual({ isOpenVaultEndToEnd: true, isOpenVaultEncryptionChanging: false, readNoteTexts: twelveNoteTexts, isNoteMadeDuringChangeThere: false })
+  await doneWindow.getByRole('button', { name: 'Done' }).click()
+  await expect(doneWindow).toHaveCount(0)
+})
+
+test('a change refused after the notes are saved and closed gives the vault back, watched and written to again', async ({ page }) => {
+  await makeBrowserVaultWithTwelveNotes(page)
+  // The vault's encryption file is damaged, so the change is refused once it reads it, after the vault is held.
+  await page.evaluate(async () => {
+    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+    const { papelizVaultEncryptionSettingsFileName } = await import('/src/modules/vault/papeliz-vault-encryption.ts')
+    await usePapelizWorkspaceStore.getState().openVault!.papelizVaultAdapter.writePapelizVaultSettingsFile(papelizVaultEncryptionSettingsFileName, '{ damaged')
+  })
+  const changeWindow = await openChangeToEndToEndWindow(page)
+  await changeWindow.getByRole('button', { name: /^Encrypt \d/ }).click()
+  await expect(changeWindow.getByRole('alert')).toContainText('vault-encryption.json', { timeout: 30_000 })
+  const workspaceAfterRefusal = await page.evaluate(async () => {
+    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+    const { describePapelizVaultError } = await import('/src/modules/vault/papeliz-vault-adapter.ts')
+    const noteWriteOutcome = await usePapelizWorkspaceStore
+      .getState()
+      .createVaultNoteFromAssistant('After.md', '# After\n')
+      .then(
+        () => 'written',
+        (noteWriteError: unknown) => describePapelizVaultError(noteWriteError),
+      )
+    return { isOpenVaultEncryptionChanging: usePapelizWorkspaceStore.getState().isOpenVaultEncryptionChanging, noteWriteOutcome }
+  })
+  expect(workspaceAfterRefusal).toEqual({ isOpenVaultEncryptionChanging: false, noteWriteOutcome: 'written' })
+})
+
+test('a switch to a locked End-to-end vault, left at the question, lets that vault’s lock go', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+  const isBrowserStorageOn = await page.evaluate(() => navigator.storage.getDirectory().then(() => true, () => false))
+  test.skip(!isBrowserStorageOn, 'This browser refuses its private storage, so it keeps no browser vaults.')
+
+  // A locked End-to-end browser vault in Recent Vaults.
+  await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ }).click()
+  const endToEndVaultForm = page.getByRole('region', { name: 'New Vault' })
+  const endToEndBrowserStorageChoice = endToEndVaultForm.getByRole('radio', { name: /^Browser Storage/ })
+  if (await endToEndBrowserStorageChoice.isVisible().catch(() => false)) await endToEndBrowserStorageChoice.check()
+  await endToEndVaultForm.getByLabel('Vault Name').fill('Locked Notes')
+  await endToEndVaultForm.getByRole('radio', { name: /^End-to-end/ }).check()
+  await endToEndVaultForm.getByLabel('Vault passphrase').fill(testVaultPassphrase)
+  await endToEndVaultForm.getByLabel('Type it again').fill(testVaultPassphrase)
+  await endToEndVaultForm.getByRole('button', { name: 'Create Vault' }).click()
+  await expect(statusBar(page)).toContainText('Locked Notes', { timeout: 20_000 })
+  await statusBar(page).getByRole('button', { name: 'Lock Now' }).click()
+  const unlockPanel = page.getByRole('region', { name: 'Unlock Locked Notes' })
+  await expect(unlockPanel).toBeVisible({ timeout: 10_000 })
+  await unlockPanel.getByRole('button', { name: 'Cancel' }).click()
+
+  // A second vault, open, with a note that can't be saved.
+  await makeBrowserVaultWithTwelveNotes(page)
+  await page.evaluate(async () => {
+    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+    usePapelizWorkspaceStore.setState((workspaceState) => ({
+      saveAllVaultNotesNow: async () => undefined,
+      loadedVaultNotesByRelativePath: {
+        ...workspaceState.loadedVaultNotesByRelativePath,
+        'Ideas.md': { ...workspaceState.loadedVaultNotesByRelativePath['Ideas.md']!, noteSaveState: 'save-failed', noteSaveErrorMessage: 'File In Use' },
+      },
+    }))
+  })
+  const readHeldLockNames = () => page.evaluate(async () => ((await navigator.locks.query()).held ?? []).map((heldLock) => heldLock.name ?? '').sort())
+  const heldLockNamesBeforeSwitch = await readHeldLockNames()
+
+  // The switch opens the locked vault as far as its Unlock, then asks before the open one closes.
+  await page.locator('button[title="Switch Vault"]').click()
+  await page.getByRole('menu', { name: 'Vaults' }).getByRole('menuitemradio', { name: /^Locked Notes/ }).click()
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+        return usePapelizWorkspaceStore.getState().vaultCloseQuestion?.vaultCloseKind ?? null
+      }),
+    )
+    .toBe('close-vault')
+  expect((await readHeldLockNames()).length).toBeGreaterThan(heldLockNamesBeforeSwitch.length)
+
+  // Left at the question: the locked vault's lock is let go, and only the open vault's are held.
+  await page.evaluate(async () => {
+    const { usePapelizWorkspaceStore } = await import('/src/modules/workspace/papeliz-workspace-store.ts')
+    usePapelizWorkspaceStore.getState().dismissVaultCloseQuestion()
+  })
+  await expect.poll(readHeldLockNames).toEqual(heldLockNamesBeforeSwitch)
+  await expect(statusBar(page)).toContainText('Twelve Notes')
+})
+
 test('a switch to a folder opens the folder window in its own click, before the notes are saved and checked', async ({ page }) => {
   const gardenFolderPath = 'C:\\Vaults\\Garden'
   const kitchenFolderPath = 'C:\\Vaults\\Kitchen'

@@ -269,3 +269,31 @@ describe('a close that has something to let go', () => {
     expect(onVaultCloseQuestionLeft).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('typing the saves never catch up with', () => {
+  it('opens the question and closes nothing when a note still has typing waiting after the last round of saves', async () => {
+    await openFieldNotesVault()
+    // Typing goes on through every save, as when someone types without stopping.
+    const saveAllVaultNotesNowAsBuilt = usePapelizWorkspaceStore.getState().saveAllVaultNotesNow
+    let saveRoundCount = 0
+    usePapelizWorkspaceStore.setState({
+      saveAllVaultNotesNow: async () => {
+        await saveAllVaultNotesNowAsBuilt()
+        saveRoundCount += 1
+        typeIntoNote('Garden.md', `${gardenNoteText}Line ${saveRoundCount}\n`)
+      },
+    })
+    try {
+      const continueVaultClose = vi.fn()
+      expect(await usePapelizWorkspaceStore.getState().askBeforeVaultClose('close-vault', { continueVaultClose })).toBe(false)
+      expect(continueVaultClose).not.toHaveBeenCalled()
+      expect(saveRoundCount).toBe(4)
+      expect(usePapelizWorkspaceStore.getState().vaultCloseQuestion?.unsavedVaultNotesBeforeClose).toEqual([
+        expect.objectContaining({ vaultNoteRelativePath: 'Garden.md', unsavedVaultNoteReason: 'save-failed', noteSaveErrorCode: 'Not Saved' }),
+      ])
+      expect(usePapelizWorkspaceStore.getState().openVault).not.toBeNull()
+    } finally {
+      usePapelizWorkspaceStore.setState({ saveAllVaultNotesNow: saveAllVaultNotesNowAsBuilt })
+    }
+  })
+})

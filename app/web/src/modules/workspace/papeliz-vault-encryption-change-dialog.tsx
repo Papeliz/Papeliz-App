@@ -3,15 +3,11 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { isPapelizSyncNewPassphraseReady, PapelizSyncNewPassphraseFields, PapelizSyncPassphraseField } from '../sync/papeliz-sync-passphrase-fields'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import type { PapelizOpenVault } from '../vault/papeliz-open-vault'
-import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
 import {
   changePapelizEndToEndVaultPassphrase,
-  changePapelizVaultToEndToEnd,
-  changePapelizVaultToStandard,
   describePapelizWrongVaultPassphrase,
   isPapelizEndToEndVaultAdapter,
   type PapelizVaultEncryptionKindChangeProgress,
-  type PapelizVaultEncryptionKindChangeResult,
 } from '../vault/papeliz-vault-encryption'
 import { describePapelizVaultEncryptionFailureMessage, PapelizVaultEncryptionChangeProgressBlock } from './papeliz-vault-encryption-parts'
 import {
@@ -34,9 +30,10 @@ import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 //   clicks, with the warning, then every file decrypted, then Done.
 // - Change Passphrase: the current one and the new one twice. Only the key's wrap changes, so no file is
 //   rewritten.
-// While a change rewrites the files the vault's notes are saved and closed, and nothing else reads
-// it; Done opens it again as its new kind. A change that stops part-way carries on the next time the
-// vault opens, so the vault closes then.
+// A change of kind runs in the workspace (runOpenVaultEncryptionKindChange), which finishes it whatever happens to this
+// window: while it rewrites the files the vault's notes are saved and closed, nothing else reads it and every write to
+// it is refused, and when it's done the vault opens again as its new kind. A change that stops part-way carries on the
+// next time the vault opens, so the vault closes then.
 
 export type PapelizVaultEncryptionChange = 'to-end-to-end' | 'to-standard' | 'change-passphrase'
 
@@ -46,7 +43,7 @@ type PapelizVaultEncryptionChangeStage =
   | { encryptionChangeStageKind: 'wrong-passphrase' }
   | { encryptionChangeStageKind: 'refused'; encryptionChangeFailureMessage: string }
   | { encryptionChangeStageKind: 'rewriting-files'; vaultEncryptionKindChangeProgress: PapelizVaultEncryptionKindChangeProgress | null }
-  | { encryptionChangeStageKind: 'done'; changedVaultAdapter: PapelizVaultAdapter | null; changedVaultFileCount: number | null }
+  | { encryptionChangeStageKind: 'done'; changedVaultFileCount: number | null }
   // It stopped part-way: the vault closes, and the change carries on the next time it opens.
   | { encryptionChangeStageKind: 'stopped'; encryptionChangeFailureMessage: string }
 
@@ -106,9 +103,9 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
     onVaultEncryptionChangeDialogClose()
   }
 
+  // The workspace has already opened the vault again as its new kind: Done only closes this window.
   const finishVaultEncryptionChange = () => {
     if (encryptionChangeStage.encryptionChangeStageKind !== 'done') return
-    void usePapelizWorkspaceStore.getState().finishOpenVaultEncryptionChange(encryptionChangeStage.changedVaultAdapter)
     onVaultEncryptionChangeDialogClose()
   }
 
@@ -117,66 +114,63 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
     void usePapelizWorkspaceStore.getState().closeVaultInWorkspace()
   }
 
-  // A change of kind: the vault is held (its notes saved and closed), then rewritten file by file. The window shows it
-  // running from the press, before the notes are saved and checked, so neither button can be pressed again meanwhile.
-  // While a note can't be saved, nothing starts: this window gives way to the one that names the note, which has no
-  // Close Anyway.
+  // A change that stopped part-way keeps the vault held until it closes. If this window goes some other way than its
+  // Close Vault, the vault closes with it.
+  const isStoppedChangeWaitingForCloseRef = useRef(false)
+  useEffect(() => {
+    isStoppedChangeWaitingForCloseRef.current = encryptionChangeStage.encryptionChangeStageKind === 'stopped'
+  }, [encryptionChangeStage])
+  useEffect(
+    () => () => {
+      if (isStoppedChangeWaitingForCloseRef.current) void usePapelizWorkspaceStore.getState().closeVaultInWorkspace()
+    },
+    [],
+  )
+
+  // A change of kind, run by the workspace: every note saved and checked, the vault held, then rewritten file by file.
+  // The window shows it running from the press, before the notes are saved and checked, so neither button can be pressed
+  // again meanwhile. While a note can't be saved, nothing starts: this window gives way to the one that names the note,
+  // which has no Close Anyway.
   const runVaultEncryptionKindChange = async () => {
-    if (isEncryptionChangeStartedRef.current) return
+    if (isEncryptionChangeStartedRef.current || vaultEncryptionChange === 'change-passphrase') return
     isEncryptionChangeStartedRef.current = true
-    const changedOpenVaultAdapter = changedOpenVault.papelizVaultAdapter
     setEncryptionChangeStage({ encryptionChangeStageKind: 'checking-passphrase' })
-    const isEveryNoteSaved = await usePapelizWorkspaceStore.getState().askBeforeVaultClose('change-vault-encryption', { continueVaultClose: () => undefined })
-    if (!isEveryNoteSaved) {
+    let changedVaultFileCount: number | null = null
+    const openVaultEncryptionKindChangeResult = await usePapelizWorkspaceStore.getState().runOpenVaultEncryptionKindChange({
+      vaultEncryptionKindChangeDirection: vaultEncryptionChange,
+      vaultPassphrase: vaultEncryptionChange === 'to-end-to-end' ? typedNewVaultPassphrase : typedCurrentVaultPassphrase,
+      onVaultEncryptionKindChangeProgress: (vaultEncryptionKindChangeProgress: PapelizVaultEncryptionKindChangeProgress) => {
+        changedVaultFileCount = vaultEncryptionKindChangeProgress.vaultEncryptionChangeFilesInAll
+        setEncryptionChangeStage({ encryptionChangeStageKind: 'rewriting-files', vaultEncryptionKindChangeProgress })
+      },
+    })
+    if (openVaultEncryptionKindChangeResult.openVaultEncryptionKindChangeOutcome === 'not-started') {
       isEncryptionChangeStartedRef.current = false
       setEncryptionChangeStage({ encryptionChangeStageKind: 'asking' })
       onVaultEncryptionChangeDialogClose()
       return
     }
-    await usePapelizWorkspaceStore.getState().holdOpenVaultForEncryptionChange()
-    const showVaultEncryptionKindChangeProgress = (vaultEncryptionKindChangeProgress: PapelizVaultEncryptionKindChangeProgress) =>
-      setEncryptionChangeStage({ encryptionChangeStageKind: 'rewriting-files', vaultEncryptionKindChangeProgress })
-    let vaultEncryptionKindChangeResult: PapelizVaultEncryptionKindChangeResult
-    if (vaultEncryptionChange === 'to-end-to-end') {
-      vaultEncryptionKindChangeResult = await changePapelizVaultToEndToEnd({
-        standardVaultAdapter: changedOpenVaultAdapter,
-        vaultPassphrase: typedNewVaultPassphrase,
-        onVaultEncryptionKindChangeProgress: showVaultEncryptionKindChangeProgress,
-      })
-    } else if (isPapelizEndToEndVaultAdapter(changedOpenVaultAdapter)) {
-      vaultEncryptionKindChangeResult = await changePapelizVaultToStandard({
-        endToEndVaultAdapter: changedOpenVaultAdapter,
-        vaultPassphrase: typedCurrentVaultPassphrase,
-        onVaultEncryptionKindChangeProgress: showVaultEncryptionKindChangeProgress,
-      })
-    } else {
-      vaultEncryptionKindChangeResult = { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Already Standard' }
-    }
     setTypedCurrentVaultPassphrase('')
     setTypedNewVaultPassphrase('')
     setRepeatedNewVaultPassphrase('')
-    if (vaultEncryptionKindChangeResult.vaultEncryptionKindChangeOutcome === 'changed') {
-      setEncryptionChangeStage((runningStage) => ({
-        encryptionChangeStageKind: 'done',
-        changedVaultAdapter: vaultEncryptionKindChangeResult.changedVaultAdapter,
-        changedVaultFileCount: runningStage.encryptionChangeStageKind === 'rewriting-files' ? (runningStage.vaultEncryptionKindChangeProgress?.vaultEncryptionChangeFilesInAll ?? null) : null,
-      }))
-      return
-    }
-    if (vaultEncryptionKindChangeResult.vaultEncryptionKindChangeOutcome === 'wrong-passphrase') {
-      // Nothing was changed: the vault opens again as it was, and the passphrase can be typed again.
-      await usePapelizWorkspaceStore.getState().finishOpenVaultEncryptionChange(null)
-      isEncryptionChangeStartedRef.current = false
-      setEncryptionChangeStage({ encryptionChangeStageKind: 'wrong-passphrase' })
+    if (openVaultEncryptionKindChangeResult.openVaultEncryptionKindChangeOutcome === 'changed') {
+      setEncryptionChangeStage({ encryptionChangeStageKind: 'done', changedVaultFileCount })
       return
     }
     isEncryptionChangeStartedRef.current = false
+    if (openVaultEncryptionKindChangeResult.openVaultEncryptionKindChangeOutcome === 'wrong-passphrase') {
+      // Nothing was changed: the vault is open again as it was, and the passphrase can be typed again.
+      setEncryptionChangeStage({ encryptionChangeStageKind: 'wrong-passphrase' })
+      return
+    }
     const encryptionChangeFailureMessage = describePapelizVaultEncryptionFailureMessage(
       `Couldn’t change “${papelizVaultDisplayName}” to ${vaultEncryptionChange === 'to-end-to-end' ? 'End-to-end' : 'Standard'}`,
-      vaultEncryptionKindChangeResult.vaultEncryptionFailureCode,
+      openVaultEncryptionKindChangeResult.vaultEncryptionFailureCode,
     )
-    setEncryptionChangeStage((runningStage) =>
-      runningStage.encryptionChangeStageKind === 'rewriting-files' ? { encryptionChangeStageKind: 'stopped', encryptionChangeFailureMessage } : { encryptionChangeStageKind: 'refused', encryptionChangeFailureMessage },
+    setEncryptionChangeStage(
+      openVaultEncryptionKindChangeResult.openVaultEncryptionKindChangeOutcome === 'stopped'
+        ? { encryptionChangeStageKind: 'stopped', encryptionChangeFailureMessage }
+        : { encryptionChangeStageKind: 'refused', encryptionChangeFailureMessage },
     )
   }
 
@@ -195,7 +189,7 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
       setTypedCurrentVaultPassphrase('')
       setTypedNewVaultPassphrase('')
       setRepeatedNewVaultPassphrase('')
-      setEncryptionChangeStage({ encryptionChangeStageKind: 'done', changedVaultAdapter: null, changedVaultFileCount: null })
+      setEncryptionChangeStage({ encryptionChangeStageKind: 'done', changedVaultFileCount: null })
       return
     }
     isEncryptionChangeStartedRef.current = false

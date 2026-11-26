@@ -36,7 +36,9 @@ import {
   type PapelizLockedEndToEndVault,
   type PapelizVaultEncryptionFailureCode,
   type PapelizVaultEncryptionKindChangeProgress,
+  type PapelizVaultEncryptionKindChangeResult,
 } from './papeliz-vault-encryption'
+import { papelizVaultEncryptionSettingsFileName } from './papeliz-vault-encryption-settings-file'
 import {
   readPapelizRecentVaultEncryptionKindRecords,
   rememberPapelizVaultEncryptionKeyBytes,
@@ -503,6 +505,53 @@ describe('one encryption change at a time', () => {
     expect((await firstKindChange).vaultEncryptionKindChangeOutcome).toBe('changed')
     const plainAgainVaultFiles = await testVault.readStoredVaultFiles()
     for (const [noteRelativePath, noteText] of Object.entries(twelveNoteTexts)) expect(plainAgainVaultFiles[noteRelativePath]).toBe(noteText)
+  })
+
+  it('refuses a second change from another tab of the same vault at once, by the vault’s lock, so every note still opens', async () => {
+    const testVault = await createFolderOnDiskTestVault(twelveNoteTexts)
+    // Two tabs: each has its own adapter on the same folder, and the same vault ID.
+    const firstTabKindChange = changePapelizVaultToEndToEnd({
+      standardVaultAdapter: testVault.openStoredVaultAdapter(),
+      papelizVaultId: 'one-vault-in-two-tabs',
+      vaultPassphrase: testVaultPassphrase,
+    })
+    const secondTabKindChangeResult = await changePapelizVaultToEndToEnd({
+      standardVaultAdapter: testVault.openStoredVaultAdapter(),
+      papelizVaultId: 'one-vault-in-two-tabs',
+      vaultPassphrase: otherTestVaultPassphrase,
+    })
+    expect(secondTabKindChangeResult).toEqual({ vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Encryption Change Running' })
+    expect((await firstTabKindChange).vaultEncryptionKindChangeOutcome).toBe('changed')
+    const endToEndVaultAdapter = await unlockTestVault(testVault)
+    for (const [noteRelativePath, noteText] of Object.entries(twelveNoteTexts)) expect(await endToEndVaultAdapter.readVaultNoteText(noteRelativePath)).toBe(noteText)
+  })
+
+  it('refuses a change whose vault turned End-to-end while its key was made, as a change in another tab can make it', async () => {
+    const testVault = await createFolderOnDiskTestVault(twelveNoteTexts)
+    // This tab reads the vault's settings, then makes its key. The other tab's whole change runs meanwhile, and lands
+    // before this tab's next read of the settings.
+    let otherTabKindChange: Promise<PapelizVaultEncryptionKindChangeResult> | null = null
+    let settingsFileReadCount = 0
+    const thisTabVaultAdapter = new Proxy(testVault.openStoredVaultAdapter(), {
+      get(proxiedVaultAdapter, vaultAdapterPropertyName, proxyReceiver) {
+        const vaultAdapterProperty: unknown = Reflect.get(proxiedVaultAdapter, vaultAdapterPropertyName, proxyReceiver)
+        if (typeof vaultAdapterProperty !== 'function') return vaultAdapterProperty
+        if (vaultAdapterPropertyName !== 'readPapelizVaultSettingsFile') return vaultAdapterProperty.bind(proxiedVaultAdapter)
+        return async (...settingsReadArguments: unknown[]) => {
+          if (settingsReadArguments[0] === papelizVaultEncryptionSettingsFileName) {
+            settingsFileReadCount += 1
+            if (settingsFileReadCount === 2) await otherTabKindChange
+          }
+          return (vaultAdapterProperty as (...readArguments: unknown[]) => Promise<string | null>).apply(proxiedVaultAdapter, settingsReadArguments)
+        }
+      },
+    })
+    const thisTabKindChange = changePapelizVaultToEndToEnd({ standardVaultAdapter: thisTabVaultAdapter, vaultPassphrase: otherTestVaultPassphrase })
+    otherTabKindChange = changePapelizVaultToEndToEnd({ standardVaultAdapter: testVault.openStoredVaultAdapter(), vaultPassphrase: testVaultPassphrase })
+    expect(await thisTabKindChange).toEqual({ vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Encryption Change Running' })
+    expect((await otherTabKindChange).vaultEncryptionKindChangeOutcome).toBe('changed')
+    const endToEndVaultAdapter = await unlockTestVault(testVault)
+    for (const [noteRelativePath, noteText] of Object.entries(twelveNoteTexts)) expect(await endToEndVaultAdapter.readVaultNoteText(noteRelativePath)).toBe(noteText)
   })
 })
 

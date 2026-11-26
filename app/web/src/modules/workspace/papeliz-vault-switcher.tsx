@@ -267,6 +267,9 @@ export function PapelizVaultSwitcher() {
           requestPapelizStartScreenArrival({ startScreenArrivalKind: 'end-to-end-vault-unlock', papelizLockedEndToEndVault, endToEndVaultUnlockReason, lockedRecentVault })
           await closeVaultInWorkspace()
         },
+        // Left without closing: the picked vault, opened as far as its Unlock, is let go again, so a browser vault's
+        // open lock isn't held.
+        onVaultCloseQuestionLeft: () => papelizLockedEndToEndVault.lockedStoredVaultAdapter.closeVaultAdapter?.(),
       })
       return
     }
