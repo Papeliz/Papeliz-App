@@ -1,26 +1,39 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 // The browser database's upgrade in a real browser. Version 6 adds each vault's remembered tabs
-// (`papelizWorkspaceLayout`); a browser that has version 5 from an earlier visit keeps every store
-// and every record it had.
+// (`papelizWorkspaceLayout`), version 7 the files opened on their own (`papelizRecentSingleFiles`). A
+// browser that has version 5 or 6 from an earlier visit keeps every store and every record it had, and
+// gains the stores added since, empty.
 
-const papelizBrowserDatabaseVersion5StoreKeyPaths = {
+const papelizBrowserDatabaseVersion = 7
+
+const papelizBrowserDatabaseVersion5StoreKeyPaths: Record<string, string> = {
   papelizVaultFolderHandles: 'papelizVaultId',
   papelizUserSettings: 'papelizUserSettingName',
   papelizAssistantProviderKeys: 'papelizAssistantProviderId',
   papelizNoteRecoveryDrafts: 'noteRecoveryDraftKey',
   papelizBrowserVaults: 'papelizVaultId',
 }
+const papelizBrowserDatabaseVersion6StoreKeyPaths: Record<string, string> = {
+  ...papelizBrowserDatabaseVersion5StoreKeyPaths,
+  papelizWorkspaceLayout: 'papelizVaultId',
+}
+const papelizBrowserDatabaseVersion7StoreKeyPaths: Record<string, string> = {
+  ...papelizBrowserDatabaseVersion6StoreKeyPaths,
+  papelizRecentSingleFiles: 'papelizSingleFileId',
+}
+
+const papelizUpgradeTestVaultId = 'papeliz-upgrade-test-vault'
 
 // One record in each store that holds data the app reads at start; the folder handles stay empty,
 // since a stored handle can only come from the folder picker.
-const papelizBrowserDatabaseVersion5Records = {
+const papelizBrowserDatabaseVersion5Records: Record<string, unknown[]> = {
   papelizUserSettings: [{ papelizUserSettingName: 'papelizUpgradeTestSetting', papelizUserSettingValue: 'kept' }],
   papelizAssistantProviderKeys: [{ papelizAssistantProviderId: 'papeliz-upgrade-test-provider' }],
   papelizNoteRecoveryDrafts: [
     {
-      noteRecoveryDraftKey: 'papeliz-upgrade-test-vault\nInbox.md',
-      papelizVaultId: 'papeliz-upgrade-test-vault',
+      noteRecoveryDraftKey: `${papelizUpgradeTestVaultId}\nInbox.md`,
+      papelizVaultId: papelizUpgradeTestVaultId,
       vaultNoteRelativePath: 'Inbox.md',
       recoveryDraftVaultNoteText: '# Inbox\n\ntyped before the upgrade',
       recoveryDraftBaseVaultNoteText: '# Inbox',
@@ -29,7 +42,7 @@ const papelizBrowserDatabaseVersion5Records = {
   ],
   papelizBrowserVaults: [
     {
-      papelizVaultId: 'papeliz-upgrade-test-vault',
+      papelizVaultId: papelizUpgradeTestVaultId,
       papelizVaultDisplayName: 'Kept Through The Upgrade',
       papelizBrowserVaultCreatedAt: 1793440800000,
       papelizVaultLastOpenedAt: 1793440800000,
@@ -42,10 +55,35 @@ const papelizBrowserDatabaseVersion5Records = {
     },
   ],
 }
+// Version 6 adds the vault's remembered tabs.
+const papelizBrowserDatabaseVersion6Records: Record<string, unknown[]> = {
+  ...papelizBrowserDatabaseVersion5Records,
+  papelizWorkspaceLayout: [
+    {
+      papelizVaultId: papelizUpgradeTestVaultId,
+      rememberedNoteTabRelativePaths: ['Inbox.md', 'Plans/Garden.md'],
+      rememberedActiveVaultNoteRelativePath: 'Inbox.md',
+      rememberedNoteTabsWrittenAt: '2026-11-18T09:00:00.000Z',
+    },
+  ],
+}
 
-test('upgrading the browser database from version 5 keeps every store and record', async ({ page }) => {
+interface PapelizUpgradedBrowserDatabase {
+  databaseVersion: number
+  objectStoreNames: string[]
+  recordsByStoreName: Record<string, unknown[]>
+}
+
+// Makes the browser database as the older version with these stores and records, as an earlier
+// Papeliz left it; opens the start page, which upgrades it; and reads every store back.
+async function upgradeBrowserDatabaseFrom(
+  page: Page,
+  olderDatabaseVersion: number,
+  olderStoreKeyPaths: Record<string, string>,
+  olderRecords: Record<string, unknown[]>,
+): Promise<PapelizUpgradedBrowserDatabase> {
   // A file of the same site that runs none of Papeliz, so nothing opens the database before it is
-  // made as version 5.
+  // made as the older version.
   await page.goto('/papeliz-favicon.svg')
   const isBrowserStorageOn = await page.evaluate(() => navigator.storage.getDirectory().then(() => true, () => false))
   test.skip(!isBrowserStorageOn, 'This browser refuses its private storage (Playwright’s WebKit for Windows does), so it keeps no browser vaults.')
@@ -53,44 +91,45 @@ test('upgrading the browser database from version 5 keeps every store and record
   await page.evaluate(async (browserVaultId) => {
     const browserVaultsFolder = await (await navigator.storage.getDirectory()).getDirectoryHandle('papeliz-browser-vaults', { create: true })
     await browserVaultsFolder.getDirectoryHandle(browserVaultId, { create: true })
-  }, papelizBrowserDatabaseVersion5Records.papelizBrowserVaults[0]!.papelizVaultId)
+  }, papelizUpgradeTestVaultId)
   await page.evaluate(
-    ({ version5StoreKeyPaths, version5Records }) =>
-      new Promise<void>((resolveVersion5, rejectVersion5) => {
-        const version5OpenRequest = indexedDB.open('papeliz-browser-database', 5)
-        version5OpenRequest.onupgradeneeded = () => {
-          for (const [objectStoreName, objectStoreKeyPath] of Object.entries(version5StoreKeyPaths)) {
-            version5OpenRequest.result.createObjectStore(objectStoreName, { keyPath: objectStoreKeyPath })
+    ({ olderVersion, storeKeyPaths, storedRecordsByStoreName }) =>
+      new Promise<void>((resolveOlder, rejectOlder) => {
+        const olderOpenRequest = indexedDB.open('papeliz-browser-database', olderVersion)
+        olderOpenRequest.onupgradeneeded = () => {
+          for (const [objectStoreName, objectStoreKeyPath] of Object.entries(storeKeyPaths)) {
+            olderOpenRequest.result.createObjectStore(objectStoreName, { keyPath: objectStoreKeyPath })
           }
-          const version5Transaction = version5OpenRequest.transaction!
-          for (const [objectStoreName, storedRecords] of Object.entries(version5Records)) {
-            for (const storedRecord of storedRecords) version5Transaction.objectStore(objectStoreName).put(storedRecord)
+          const olderTransaction = olderOpenRequest.transaction!
+          for (const [objectStoreName, storedRecords] of Object.entries(storedRecordsByStoreName)) {
+            for (const storedRecord of storedRecords) olderTransaction.objectStore(objectStoreName).put(storedRecord)
           }
         }
-        version5OpenRequest.onsuccess = () => {
-          version5OpenRequest.result.close()
-          resolveVersion5()
+        olderOpenRequest.onsuccess = () => {
+          olderOpenRequest.result.close()
+          resolveOlder()
         }
-        version5OpenRequest.onerror = () => rejectVersion5(version5OpenRequest.error)
+        olderOpenRequest.onerror = () => rejectOlder(olderOpenRequest.error)
       }),
-    { version5StoreKeyPaths: papelizBrowserDatabaseVersion5StoreKeyPaths, version5Records: papelizBrowserDatabaseVersion5Records },
+    { olderVersion: olderDatabaseVersion, storeKeyPaths: olderStoreKeyPaths, storedRecordsByStoreName: olderRecords },
   )
 
-  // The start page lists the browser vaults, which opens the database and so upgrades it.
+  // The start page lists the browser vaults and Recent Files, which opens the database and so
+  // upgrades it.
   await page.goto('/')
   await expect(page.getByText('Kept Through The Upgrade')).toBeVisible()
 
-  const upgradedDatabase = await page.evaluate(
-    (version5StoreNames) =>
-      new Promise<{ databaseVersion: number; objectStoreNames: string[]; recordsByStoreName: Record<string, unknown[]> }>((resolveUpgraded, rejectUpgraded) => {
+  return page.evaluate(
+    (upgradedStoreNames) =>
+      new Promise<PapelizUpgradedBrowserDatabase>((resolveUpgraded, rejectUpgraded) => {
         const upgradedOpenRequest = indexedDB.open('papeliz-browser-database')
         upgradedOpenRequest.onerror = () => rejectUpgraded(upgradedOpenRequest.error)
         upgradedOpenRequest.onsuccess = () => {
           const upgradedPapelizDatabase = upgradedOpenRequest.result
           const objectStoreNames = [...upgradedPapelizDatabase.objectStoreNames].sort()
-          const readTransaction = upgradedPapelizDatabase.transaction(version5StoreNames, 'readonly')
+          const readTransaction = upgradedPapelizDatabase.transaction(upgradedStoreNames, 'readonly')
           const recordsByStoreName: Record<string, unknown[]> = {}
-          for (const objectStoreName of version5StoreNames) {
+          for (const objectStoreName of upgradedStoreNames) {
             const readAllRequest = readTransaction.objectStore(objectStoreName).getAll()
             readAllRequest.onsuccess = () => (recordsByStoreName[objectStoreName] = readAllRequest.result)
           }
@@ -101,13 +140,26 @@ test('upgrading the browser database from version 5 keeps every store and record
           readTransaction.onerror = () => rejectUpgraded(readTransaction.error)
         }
       }),
-    Object.keys(papelizBrowserDatabaseVersion5StoreKeyPaths),
+    Object.keys(papelizBrowserDatabaseVersion7StoreKeyPaths),
   )
+}
 
-  expect(upgradedDatabase.databaseVersion).toBe(6)
-  expect(upgradedDatabase.objectStoreNames).toEqual([...Object.keys(papelizBrowserDatabaseVersion5StoreKeyPaths), 'papelizWorkspaceLayout'].sort())
-  expect(upgradedDatabase.recordsByStoreName['papelizVaultFolderHandles']).toEqual([])
-  for (const [objectStoreName, storedRecords] of Object.entries(papelizBrowserDatabaseVersion5Records)) {
-    expect(upgradedDatabase.recordsByStoreName[objectStoreName], objectStoreName).toEqual(storedRecords)
+// Every store of the current version, each record kept as it was, and the stores the older version
+// lacked empty.
+function expectEveryStoreAndRecordKept(upgradedDatabase: PapelizUpgradedBrowserDatabase, olderRecords: Record<string, unknown[]>): void {
+  expect(upgradedDatabase.databaseVersion).toBe(papelizBrowserDatabaseVersion)
+  expect(upgradedDatabase.objectStoreNames).toEqual(Object.keys(papelizBrowserDatabaseVersion7StoreKeyPaths).sort())
+  for (const objectStoreName of Object.keys(papelizBrowserDatabaseVersion7StoreKeyPaths)) {
+    expect(upgradedDatabase.recordsByStoreName[objectStoreName], objectStoreName).toEqual(olderRecords[objectStoreName] ?? [])
   }
+}
+
+test('upgrading the browser database from version 5 keeps every store and record', async ({ page }) => {
+  const upgradedDatabase = await upgradeBrowserDatabaseFrom(page, 5, papelizBrowserDatabaseVersion5StoreKeyPaths, papelizBrowserDatabaseVersion5Records)
+  expectEveryStoreAndRecordKept(upgradedDatabase, papelizBrowserDatabaseVersion5Records)
+})
+
+test('upgrading the browser database from version 6 keeps every store and record, the remembered tabs included', async ({ page }) => {
+  const upgradedDatabase = await upgradeBrowserDatabaseFrom(page, 6, papelizBrowserDatabaseVersion6StoreKeyPaths, papelizBrowserDatabaseVersion6Records)
+  expectEveryStoreAndRecordKept(upgradedDatabase, papelizBrowserDatabaseVersion6Records)
 })
