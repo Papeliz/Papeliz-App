@@ -51,7 +51,6 @@ import { usePapelizFileExplorerSearchRequestStore } from './papeliz-file-explore
 import { PapelizFileListHeaderSolidButton } from './papeliz-file-list-header-solid-button'
 import { getPapelizVaultSearchClient, usePapelizVaultKnowledgeStore } from './papeliz-vault-knowledge-store'
 import { listVaultFolderEntryNamesInOrder, sortVaultFolderEntries, type PapelizVaultEntryOrder, type PapelizVaultEntryPlacement } from './papeliz-vault-entry-order'
-import { PapelizWorkspaceEyePreviewerSlot } from './papeliz-workspace-eye-previewer-slot'
 import { PapelizVaultEntryLookPanel } from './papeliz-vault-entry-look-panel'
 import { PapelizVaultImportButton } from './papeliz-vault-import-button'
 import { PapelizVaultSwitcher } from './papeliz-vault-switcher'
@@ -580,7 +579,6 @@ export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorer
           Notes <span className="text-[12.5px] font-medium text-papeliz-ink-subtle tabular-nums">{vaultNoteCount}</span>
         </h2>
         <span className="ml-auto" />
-        <PapelizWorkspaceEyePreviewerSlot />
         {/* Show Hidden: hidden folders and notes, such as the Assistant's saved chats in `.csessions`, the
             trash and other apps' folders. Notes in a hidden folder open read-only, except Papeliz's own
             saved chats. */}

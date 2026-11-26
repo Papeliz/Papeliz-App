@@ -19,8 +19,8 @@ import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-sto
 import { describePapelizPreviewOnlyNotice } from './papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore, type PapelizLoadedVaultNote } from './papeliz-workspace-store'
 
-// The eye previewer, in development builds only (papeliz-workspace-eye-previewer-slot.tsx). It sits
-// in the start screen's Recent Vaults heading and in a vault's file list header, and holds the app
+// The eye previewer, in development builds only (papeliz-top-bar-previewer-slot.tsx). Its states are
+// listed by the previewer button in the top bar, on the start screen and in a vault, and it holds the app
 // in one of its states so every label, message and toast can be looked at without making it happen
 // for real:
 // - the start screen's states, first: the folder actions off in this browser, Open Vault failing,

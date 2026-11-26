@@ -12,6 +12,7 @@ import { usePapelizKeyBindingShortcutLabel } from './papeliz-key-bindings-store'
 import { PapelizSettingsGearButton } from './papeliz-settings-gear-button'
 import { PapelizTopbarExportButton } from './papeliz-topbar-export-button'
 import { PapelizTopbarFrostedSquareButton } from './papeliz-topbar-frosted-square-button'
+import { PapelizTopBarPreviewerSlot } from './papeliz-top-bar-previewer-slot'
 import { describePapelizTopbarWaitingCount, PapelizTopbarNotificationsBellButton, PapelizTopbarWaitingCountBadge } from './papeliz-topbar-notifications-bell'
 import { papelizTopbarBellAttributeName, papelizTopbarMoreButtonAttributeName } from './papeliz-topbar-panel-anchor'
 import { selectWorkspaceWaitingCount, usePapelizWorkspaceWaitingItemsStore } from './papeliz-workspace-waiting-items-store'
@@ -39,8 +40,10 @@ const papelizNoteViewChoices = [
 // below it), then the switch's labels (and Exit Focus's), then the switch lets go of the centre and stands beside the buttons, so the
 // left side gets the room, then the gaps tighten, then Export, Notifications and Settings fold into one More menu, and
 // last the Assistant (or Exit Focus) folds into it too. The word Papeliz is never a step: it shows at
-// every width. Each step is a data attribute on the bar, which its parts' classes read.
+// every width. Each step is a data attribute on the bar, which its parts' classes read. In development builds the
+// previewer's eye goes before all of them, so the rest gives way at the same widths as without it.
 export const papelizTopbarGiveWayAttributeNames = [
+  ...(import.meta.env.DEV ? (['data-papeliz-topbar-previewer-hidden'] as const) : []),
   'data-papeliz-topbar-note-folders-hidden',
   'data-papeliz-topbar-note-name-hidden',
   'data-papeliz-topbar-vault-name-hidden',
@@ -445,6 +448,8 @@ export function PapelizWorkspaceTopbar() {
 
       {/* The right side never shrinks below its buttons: the switch moves aside first. */}
       <div data-papeliz-topbar-side="" className="flex items-center justify-end gap-1.5 group-data-[papeliz-topbar-gaps-tight]/papeliz-topbar:gap-1">
+        {/* The previewer (development builds only), first; it is the first thing the bar gives up when short of room. */}
+        <PapelizTopBarPreviewerSlot topBarPreviewerPlace="vault" />
         {/* Each button folded into More keeps no box, and its panel opens from More: Export and Settings
             together, and the Assistant (or Exit Focus) last of all. */}
         <span data-papeliz-topbar-folded-buttons="" className="contents group-data-[papeliz-topbar-assistant-folded]/papeliz-topbar:hidden">

@@ -20,18 +20,30 @@ export interface PapelizPopoverMenuItem {
   menuItemDetailText?: string
   // A count or short value at the row's right end ("148").
   menuItemTrailingText?: string
+  // An icon at the row's very end, after any count: a chevron for a row that opens more rows.
+  MenuItemEndIcon?: LucideIcon
+  // A 7 px amber dot before the count: the row leads to what is held or shown now.
+  isMenuItemMarked?: boolean
+  // Pressing it keeps the menu open, for a row that swaps the menu's rows (opening a group, or Back).
+  isMenuItemKeepingMenuOpen?: boolean
   onMenuItemSelect: () => void
 }
 
 export interface PapelizPopoverMenuPosition {
   menuAnchorLeft: number
   menuAnchorTop: number
+  // When set, the menu's right edge goes here, once its width is measured, instead of its left edge at
+  // menuAnchorLeft.
+  menuAnchorRight?: number
 }
 
 interface PapelizPopoverMenuProps {
   menuLabel: string
   menuPosition: PapelizPopoverMenuPosition
   menuItems: readonly PapelizPopoverMenuItem[]
+  // Names the rows shown, for a menu that swaps them while it stays open: a new key places the menu again
+  // for its new size and puts focus on its first row.
+  menuContentKey?: string
   onMenuClose: () => void
 }
 
@@ -94,10 +106,11 @@ export function findPapelizPopoverMenuItemIndexAfterKey(
   return focusableMenuItemIndexes[nextFocusablePosition] ?? null
 }
 
-// A press on an item: a turned-off one does nothing; any other closes the menu, then runs the item.
+// A press on an item: a turned-off one does nothing; one that keeps the menu open just runs; any other
+// closes the menu, then runs the item.
 export function pressPapelizPopoverMenuItem(menuItem: PapelizPopoverMenuItem, closePopoverMenu: () => void) {
   if (menuItem.isMenuItemDisabled === true) return
-  closePopoverMenu()
+  if (menuItem.isMenuItemKeepingMenuOpen !== true) closePopoverMenu()
   menuItem.onMenuItemSelect()
 }
 
@@ -134,11 +147,30 @@ export function PapelizPopoverMenuItemButton({ menuItem, setMenuItemButtonElemen
           <span className="truncate text-[11.5px] font-normal text-papeliz-ink-subtle">{menuItem.menuItemDetailText}</span>
         </span>
       )}
+      {menuItem.isMenuItemMarked === true && (
+        <span aria-hidden="true" data-papeliz-popover-menu-item-mark="" className="ml-auto size-[7px] flex-none rounded-full bg-[#F2B53A]" />
+      )}
       {menuItem.menuItemTrailingText !== undefined && (
-        <span className="ml-auto flex-none pl-3 text-[12px] font-normal text-papeliz-ink-subtle tabular-nums">{menuItem.menuItemTrailingText}</span>
+        <span
+          className={joinPapelizClassNames(
+            'flex-none text-[12px] font-normal text-papeliz-ink-subtle tabular-nums',
+            menuItem.isMenuItemMarked === true ? 'pl-2' : 'ml-auto pl-3',
+          )}
+        >
+          {menuItem.menuItemTrailingText}
+        </span>
       )}
       {menuItem.isMenuItemChecked === true && (
         <Check className={joinPapelizClassNames('size-4 flex-none text-papeliz-blue', menuItem.menuItemTrailingText === undefined && 'ml-auto')} aria-hidden="true" />
+      )}
+      {menuItem.MenuItemEndIcon !== undefined && (
+        <menuItem.MenuItemEndIcon
+          className={joinPapelizClassNames(
+            'size-4 flex-none opacity-60',
+            menuItem.menuItemTrailingText === undefined && menuItem.isMenuItemMarked !== true && menuItem.isMenuItemChecked !== true ? 'ml-auto' : 'ml-1',
+          )}
+          aria-hidden="true"
+        />
       )}
     </button>
   )
@@ -146,7 +178,7 @@ export function PapelizPopoverMenuItemButton({ menuItem, setMenuItemButtonElemen
 
 // A small menu that opens at a point (a button's corner or the mouse), with arrow keys, Home, End,
 // Enter and Esc. Focus returns to whatever had it when the menu opened, or to the item right-clicked.
-export function PapelizPopoverMenu({ menuLabel, menuPosition, menuItems, onMenuClose }: PapelizPopoverMenuProps) {
+export function PapelizPopoverMenu({ menuLabel, menuPosition, menuItems, menuContentKey, onMenuClose }: PapelizPopoverMenuProps) {
   const popoverMenuRef = useRef<HTMLDivElement>(null)
   const menuItemButtonRefs = useRef<Array<HTMLButtonElement | null>>([])
   const [clampedMenuPosition, setClampedMenuPosition] = useState(menuPosition)
@@ -165,17 +197,28 @@ export function PapelizPopoverMenu({ menuLabel, menuPosition, menuItems, onMenuC
     const popoverMenuElement = popoverMenuRef.current
     if (popoverMenuElement === null) return
     const popoverMenuRect = popoverMenuElement.getBoundingClientRect()
+    // Its laid-out width, not its box on screen, which the popping-in scale still shrinks toward its top left.
+    const unclampedMenuAnchorLeft = menuPosition.menuAnchorRight === undefined ? menuPosition.menuAnchorLeft : menuPosition.menuAnchorRight - popoverMenuElement.offsetWidth
     setClampedMenuPosition({
       menuAnchorLeft: Math.max(
         papelizPopoverMenuViewportMargin,
-        Math.min(menuPosition.menuAnchorLeft, window.innerWidth - popoverMenuRect.width - papelizPopoverMenuViewportMargin),
+        Math.min(unclampedMenuAnchorLeft, window.innerWidth - popoverMenuRect.width - papelizPopoverMenuViewportMargin),
       ),
       menuAnchorTop: Math.max(
         papelizPopoverMenuViewportMargin,
         Math.min(menuPosition.menuAnchorTop, window.innerHeight - popoverMenuRect.height - papelizPopoverMenuViewportMargin),
       ),
     })
-  }, [menuPosition])
+  }, [menuPosition, menuContentKey])
+
+  // New rows in a menu that stays open: focus goes to the first, as when it opened.
+  const shownMenuContentKeyRef = useRef(menuContentKey)
+  useEffect(() => {
+    if (shownMenuContentKeyRef.current === menuContentKey) return
+    shownMenuContentKeyRef.current = menuContentKey
+    const firstFocusableMenuItemIndex = listPapelizPopoverMenuFocusableItemIndexes(menuItemsRef.current)[0]
+    if (firstFocusableMenuItemIndex !== undefined) menuItemButtonRefs.current[firstFocusableMenuItemIndex]?.focus()
+  }, [menuContentKey])
 
   useEffect(() => {
     const firstFocusableMenuItemIndex = listPapelizPopoverMenuFocusableItemIndexes(menuItemsRef.current)[0]

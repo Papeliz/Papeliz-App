@@ -95,6 +95,7 @@ import {
 } from './papeliz-vault-encryption-parts'
 import { papelizEndToEndVaultBadgeWords, papelizRememberedEndToEndVaultChipTooltipText, papelizRememberedEndToEndVaultChipWords } from './papeliz-vault-encryption-screen-words'
 import { PapelizSettingsGearButton } from './papeliz-settings-gear-button'
+import { PapelizTopBarPreviewerSlot } from './papeliz-top-bar-previewer-slot'
 import { clearPapelizStartScreenArrivalRequest, readPapelizStartScreenArrivalRequest } from './papeliz-start-screen-arrival-request'
 import { usePapelizStartScreenEyePreviewStore, type PapelizStartScreenEyePreview } from './papeliz-start-screen-eye-preview-store'
 import { PapelizWorkspaceNotice } from './papeliz-workspace-notice'
@@ -127,16 +128,6 @@ const PapelizSyncSyncedVaultsPage = lazy(() =>
 const PapelizTemplateGalleryPage = lazy(() =>
   import('../template-gallery/papeliz-template-gallery-page').then((templateGalleryPageModule) => ({ default: templateGalleryPageModule.PapelizTemplateGalleryPage })),
 )
-// The previewer of both pages, floating at the bottom right, only in development builds: in a
-// production build `import.meta.env.DEV` is false, so the button and its made-up account, vaults and
-// templates are left out.
-const PapelizStartScreenPreviewerButton = import.meta.env.DEV
-  ? lazy(() =>
-      import('./papeliz-start-screen-previewer-button').then((previewerButtonModule) => ({
-        default: previewerButtonModule.PapelizStartScreenPreviewerButton,
-      })),
-    )
-  : null
 
 // Papeliz's code, on GitHub: the foot of the blue panel links to it.
 const papelizPublicGitHubRepositoryUrl = 'https://github.com/AdamNatad/Papeliz'
@@ -1405,6 +1396,8 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
           <span className="text-[15px] font-semibold tracking-[-0.01em]">Papeliz</span>
         </button>
         <div className="ml-auto flex items-center gap-1.5">
+          {/* The previewer (development builds only), with its line, just before Settings. */}
+          <PapelizTopBarPreviewerSlot topBarPreviewerPlace="start-screen" />
           <PapelizSettingsGearButton settingsGearPlace="start-page" />
           <PapelizDesktopWindowControls />
         </div>
@@ -2132,11 +2125,6 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       </main>
 
       <PapelizWorkspaceNotice />
-      {PapelizStartScreenPreviewerButton !== null && (
-        <Suspense fallback={null}>
-          <PapelizStartScreenPreviewerButton />
-        </Suspense>
-      )}
     </div>
   )
 }

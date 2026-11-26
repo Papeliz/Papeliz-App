@@ -1,11 +1,14 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
-// The start screen's previewer (development builds only), its Sync states on the dev server's fake engine:
-// - Synced Vaults · Account › Signed In with a Plan: the Synced Vaults page and the gear's Sync page both show
-//   the account signed in on an active plan.
-// - Sync · Signing In: Free Syncs 2 Devices (the step), Remove Device? (its confirm, for Work Laptop) and Signed
-//   In · Device Removed (the line naming Work Laptop) each open the gear on Sync in that state.
+// The previewer's Sync states (development builds only), from its top-bar button on the start screen, on the dev
+// server's fake engine:
+// - Synced Vaults › Account › Signed In with a Plan: the Synced Vaults page and the gear's Sync page both show the
+//   account signed in on an active plan.
+// - Settings › Sync: Free Syncs 2 Devices (the step), Remove Device? (its confirm, for Work Laptop) and Signed In ·
+//   Device Removed (the line naming Work Laptop) each open the gear on Sync in that state.
 // - Live puts the gear's Sync page back on the live engine, which this test build doesn't have.
+
+const findPreviewStatesButton = (page: Page) => page.getByRole('button', { name: 'Preview States', exact: true })
 
 async function openTheStartScreen(page: Page) {
   await page.setViewportSize({ width: 1280, height: 800 })
@@ -13,9 +16,15 @@ async function openTheStartScreen(page: Page) {
   await expect(page.getByRole('region', { name: 'Start' })).toBeVisible()
 }
 
-async function pickPreviewerState(page: Page, previewerStateLabel: string) {
-  await page.getByRole('button', { name: 'Preview start screen states' }).click()
-  await page.getByRole('menu', { name: 'Preview start screen states' }).getByRole('menuitemradio', { name: previewerStateLabel, exact: true }).click()
+// Live, a state in a named group, or (no group named) a state in the held state's group, where the menu opens.
+async function pickPreviewerState(page: Page, previewerStateLabel: string, previewerGroupName?: string) {
+  await findPreviewStatesButton(page).click()
+  const previewStatesMenu = page.getByRole('menu', { name: 'Preview States' })
+  await expect(previewStatesMenu).toBeVisible()
+  const backMenuItem = previewStatesMenu.getByRole('menuitem', { name: 'Back', exact: true })
+  if ((previewerGroupName !== undefined || previewerStateLabel === 'Live') && (await backMenuItem.isVisible())) await backMenuItem.click()
+  if (previewerGroupName !== undefined) await previewStatesMenu.getByRole('menuitem', { name: new RegExp(`^${previewerGroupName}`) }).click()
+  await previewStatesMenu.getByRole('menuitemradio', { name: previewerStateLabel, exact: true }).click()
 }
 
 const findSettingsPanel = (page: Page) => page.getByRole('dialog', { name: 'Settings' })
@@ -29,8 +38,8 @@ async function openTheGearOnSync(page: Page): Promise<Locator> {
 
 test('Signed In with a Plan: the Synced Vaults page and the gear’s Sync page show the account signed in on an active plan', async ({ page }) => {
   await openTheStartScreen(page)
-  await pickPreviewerState(page, 'Signed In with a Plan')
-  await expect(page.getByRole('button', { name: 'Preview start screen states' })).toHaveAttribute('data-papeliz-start-screen-preview', 'signed-in-with-plan')
+  await pickPreviewerState(page, 'Signed In with a Plan', 'Account')
+  await expect(findPreviewStatesButton(page)).toHaveAttribute('data-papeliz-top-bar-previewer-held-group', 'Synced Vaults · Account')
   // The Synced Vaults page: its list of the account's vaults.
   await expect(page.getByRole('heading', { name: 'Synced Vaults' })).toBeVisible()
   await expect(page.getByText('Research notes').first()).toBeVisible()
@@ -44,12 +53,12 @@ test('Signed In with a Plan: the Synced Vaults page and the gear’s Sync page s
   await expect(settingsTab).not.toContainText('Choose a plan to start syncing.')
 })
 
-test('Sync · Signing In: the device-limit step, its Remove Device? confirm, and the line naming the device removed', async ({ page }) => {
+test('Settings › Sync: the device-limit step, its Remove Device? confirm, and the line naming the device removed', async ({ page }) => {
   await openTheStartScreen(page)
   const settingsPanel = findSettingsPanel(page)
 
   // The step: Free's two devices, each with Remove, and the gear opened on Sync to show it.
-  await pickPreviewerState(page, 'Free Syncs 2 Devices')
+  await pickPreviewerState(page, 'Free Syncs 2 Devices', 'Sync')
   const deviceLimitStep = settingsPanel.locator('[data-papeliz-sync-device-limit-step]')
   await expect(deviceLimitStep).toBeVisible()
   await expect(deviceLimitStep).toContainText('Free Syncs 2 Devices')
@@ -58,7 +67,7 @@ test('Sync · Signing In: the device-limit step, its Remove Device? confirm, and
   await page.keyboard.press('Escape')
   await expect(settingsPanel).toHaveCount(0)
 
-  // Its confirm, for Work Laptop, with Cancel taking the focus; Cancel brings the list back.
+  // Its confirm, for Work Laptop, with Cancel taking the focus; Cancel brings the list back. The menu opens on Sync.
   await pickPreviewerState(page, 'Remove Device?')
   const removeDeviceConfirm = settingsPanel.locator('[data-papeliz-sync-device-swap-confirm]')
   await expect(removeDeviceConfirm).toBeVisible()
@@ -74,19 +83,19 @@ test('Sync · Signing In: the device-limit step, its Remove Device? confirm, and
   await pickPreviewerState(page, 'Signed In · Device Removed')
   await expect(settingsPanel.getByRole('status').filter({ hasText: 'Work Laptop was removed, and this browser syncs in its place.' })).toBeVisible()
   await expect(settingsPanel.locator('[data-papeliz-sync-device-limit-step]')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Preview start screen states' })).toHaveAttribute('data-papeliz-start-screen-preview', 'device-limit-swapped-signed-in')
+  await expect(findPreviewStatesButton(page)).toHaveAttribute('data-papeliz-top-bar-previewer-held-group', 'Sync · Signing In')
 })
 
 test('Live puts the gear’s Sync page back on the live engine', async ({ page }) => {
   await openTheStartScreen(page)
-  await pickPreviewerState(page, 'Free Syncs 2 Devices')
+  await pickPreviewerState(page, 'Free Syncs 2 Devices', 'Sync')
   const settingsPanel = findSettingsPanel(page)
   await expect(settingsPanel.locator('[data-papeliz-sync-device-limit-step]')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(settingsPanel).toHaveCount(0)
 
   await pickPreviewerState(page, 'Live')
-  await expect(page.getByRole('button', { name: 'Preview start screen states' })).toHaveAttribute('data-papeliz-start-screen-preview', 'live')
+  await expect(findPreviewStatesButton(page)).toHaveAttribute('data-papeliz-top-bar-previewer-held-group', 'live')
   await openTheGearOnSync(page)
   await expect(settingsPanel.locator('[data-papeliz-sync-device-limit-step]')).toHaveCount(0)
   await expect(settingsPanel.getByText('Papeliz Sync is coming')).toBeVisible()

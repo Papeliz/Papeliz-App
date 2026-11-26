@@ -1,3 +1,4 @@
+import { ChevronRight } from 'lucide-react'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
@@ -71,6 +72,30 @@ describe('a menu with no turned-off item', () => {
     const newNoteMenuItem = { ...fileListNewMenuItems[0]!, onMenuItemSelect: () => menuEventOrder.push('item ran') }
     pressPapelizPopoverMenuItem(newNoteMenuItem, () => menuEventOrder.push('menu closed'))
     expect(menuEventOrder).toEqual(['menu closed', 'item ran'])
+  })
+})
+
+describe('a menu item that opens more rows in the menu', () => {
+  const renderMenuItemButton = (menuItem: PapelizPopoverMenuItem) =>
+    renderToStaticMarkup(createElement(PapelizPopoverMenuItemButton, { menuItem, setMenuItemButtonElement: () => undefined, onMenuItemButtonClick: () => undefined }))
+
+  it('runs without closing the menu when it keeps the menu open', () => {
+    const closePopoverMenu = vi.fn()
+    const notesGroupMenuItem = { ...makeTestPopoverMenuItem('Notes'), isMenuItemKeepingMenuOpen: true }
+    pressPapelizPopoverMenuItem(notesGroupMenuItem, closePopoverMenu)
+    expect(closePopoverMenu).not.toHaveBeenCalled()
+    expect(notesGroupMenuItem.onMenuItemSelect).toHaveBeenCalledOnce()
+  })
+
+  it('shows its count, then its end icon, and the amber mark before the count only when marked', () => {
+    const notesGroupMenuItem: PapelizPopoverMenuItem = { ...makeTestPopoverMenuItem('Notes'), menuItemTrailingText: '11', MenuItemEndIcon: ChevronRight }
+    const plainMarkup = renderMenuItemButton(notesGroupMenuItem)
+    expect(plainMarkup).toMatch(/>Notes<\/span><span class="[^"]*ml-auto[^"]*">11<\/span><svg[^>]*class="[^"]*ml-1[^"]*"/)
+    expect(plainMarkup).not.toContain('data-papeliz-popover-menu-item-mark')
+    const markedMarkup = renderMenuItemButton({ ...notesGroupMenuItem, isMenuItemMarked: true })
+    expect(markedMarkup).toMatch(/>Notes<\/span><span aria-hidden="true" data-papeliz-popover-menu-item-mark="" class="[^"]*ml-auto[^"]*"><\/span><span class="[^"]*pl-2[^"]*">11<\/span>/)
+    // A row with no count keeps its end icon at the far end.
+    expect(renderMenuItemButton({ ...makeTestPopoverMenuItem('Back'), MenuItemEndIcon: ChevronRight })).toMatch(/<svg[^>]*class="[^"]*ml-auto[^"]*"/)
   })
 })
 

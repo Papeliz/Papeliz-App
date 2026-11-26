@@ -78,8 +78,8 @@ export async function holdPapelizSyncPagePreview(syncPagePreviewChoiceKey: Papel
   await swapPapelizSyncDeviceForSignIn(previewPapelizSyncEngine, papelizSyncFakeEngineWorkLaptopSwapHandle, papelizSyncPreviewWorkLaptopDeviceName)
 }
 
-// The gear's Sync page's rows in the start screen's previewer (development builds only,
-// papeliz-start-screen-previewer-button.tsx): its device-limit states under "Sync · Signing In". A pick holds
+// The gear's Sync page's rows in the top bar's previewer on the start screen (development builds only,
+// papeliz-top-bar-previewer-button.tsx): its device-limit states under "Sync · Signing In". A pick holds
 // the page in that state after `onSyncPagePreviewHold` lets the previewer put the pages it holds back to live.
 export function usePapelizSyncPagePreviewerMenuItems(onSyncPagePreviewHold: () => void): PapelizPopoverMenuItem[] {
   const heldSyncEnginePreviewChoiceKey = usePapelizSyncEnginePreviewStore((syncEnginePreviewState) => syncEnginePreviewState.heldSyncEnginePreview?.syncEnginePreviewChoiceKey ?? null)

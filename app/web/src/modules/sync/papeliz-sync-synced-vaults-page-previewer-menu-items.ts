@@ -209,8 +209,8 @@ function readPreviewEndToEndVaultId(previewAccountVaultsOutcome: PapelizSyncSync
 
 let syncedVaultsPagePreviewCount = 0
 
-// The Synced Vaults page's rows in the start screen's previewer (development builds only,
-// papeliz-start-screen-previewer-button.tsx): each of the page's states, under its group headings. A
+// The Synced Vaults page's rows in the top bar's previewer on the start screen (development builds only,
+// papeliz-top-bar-previewer-button.tsx): each of the page's states, under its group headings. A
 // pick opens the page in that state with made-up account and vaults, after `onSyncedVaultsPagePreviewHold`
 // lets the previewer put any other page it holds back to live.
 export function usePapelizSyncSyncedVaultsPagePreviewerMenuItems(onSyncedVaultsPagePreviewHold: () => void): PapelizPopoverMenuItem[] {

@@ -36,8 +36,8 @@ import type { PapelizTemplateGalleryScreen } from './papeliz-template-gallery-pa
 import type { PapelizTemplateGalleryScreenModel } from './papeliz-template-gallery-page-parts'
 import { usePapelizTemplateGalleryPagePreviewStore } from './papeliz-template-gallery-page-preview-store'
 
-// The Templates pages' rows in the start screen's previewer (development builds only,
-// papeliz-start-screen-previewer-button.tsx): each state of the gallery, a template's page, Preview,
+// The Templates pages' rows in the top bar's previewer on the start screen (development builds only,
+// papeliz-top-bar-previewer-button.tsx): each state of the gallery, a template's page, Preview,
 // Use Template, Recheck and Submit, with made-up templates by made-up authors. A pick stands a made-up
 // gallery in for the gallery store; its buttons answer from it and reach no network or vault.
 
