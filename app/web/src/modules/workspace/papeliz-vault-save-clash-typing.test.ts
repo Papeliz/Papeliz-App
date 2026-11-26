@@ -176,6 +176,42 @@ describe('typing while a save clash stands', () => {
     expect(usePapelizWorkspaceStore.getState().workspaceNotices.at(-1)?.workspaceNoticeMessage).toBe('Couldn’t move “Peas.md” to the trash because its changes aren’t saved yet.')
   })
 
+  it('checks again in its own turn in the vault’s order, so a clash met by a save queued during its own saves still refuses the trash', async () => {
+    const fakeVaultRootHandle = await createPapelizFakeVaultFolder('Field Notes', { 'Beds/Kale.md': gardenNoteText, 'Beds/Peas.md': '# Peas\n' })
+    const folderVaultAdapter = new PapelizFolderOnDiskVaultAdapter(fakeVaultRootHandle as unknown as FileSystemDirectoryHandle)
+    await usePapelizWorkspaceStore.getState().openVaultInWorkspace(
+      { papelizVaultId: 'save-clash-queued-vault', papelizVaultDisplayName: 'Field Notes', papelizVaultAdapter: folderVaultAdapter },
+      { firstVaultNoteRelativePathToOpen: 'Beds/Kale.md', firstNoteViewMode: 'md-code', expandAllTopLevelFolders: true },
+    )
+    await usePapelizWorkspaceStore.getState().openVaultNote('Beds/Peas.md')
+    const kaleSessionId = usePapelizWorkspaceStore.getState().loadedVaultNotesByRelativePath['Beds/Kale.md']!.loadedNoteSessionId
+    const peasSessionId = usePapelizWorkspaceStore.getState().loadedVaultNotesByRelativePath['Beds/Peas.md']!.loadedNoteSessionId
+    // While the trash saves Peas, Kale is typed in, another app saves Kale's same line, and Kale's save is queued, ahead
+    // of the trash's own turn.
+    const writeVaultNoteTextAsBefore = folderVaultAdapter.writeVaultNoteText.bind(folderVaultAdapter)
+    let isKaleChangedDuringTrashSaves = false
+    folderVaultAdapter.writeVaultNoteText = async (vaultNoteRelativePath, vaultNoteText) => {
+      if (vaultNoteRelativePath === 'Beds/Peas.md' && !isKaleChangedDuringTrashSaves) {
+        isKaleChangedDuringTrashSaves = true
+        usePapelizWorkspaceStore.getState().updateVaultNoteDraftText(kaleSessionId, gardenNoteTextTypedHere)
+        await writeVaultNoteTextAsBefore('Beds/Kale.md', gardenNoteTextSavedElsewhere)
+        void usePapelizWorkspaceStore.getState().saveVaultNoteNow('Beds/Kale.md')
+      }
+      return writeVaultNoteTextAsBefore(vaultNoteRelativePath, vaultNoteText)
+    }
+    usePapelizWorkspaceStore.getState().updateVaultNoteDraftText(peasSessionId, '# Peas\n\nSugar snap\n')
+    await usePapelizWorkspaceStore.getState().moveVaultEntryToTrash('Beds')
+
+    expect(usePapelizWorkspaceStore.getState().loadedVaultNotesByRelativePath['Beds/Kale.md']).toMatchObject({
+      noteSaveState: 'save-conflict',
+      draftVaultNoteText: gardenNoteTextTypedHere,
+    })
+    expect(usePapelizWorkspaceStore.getState().openNoteTabRelativePaths).toContain('Beds/Kale.md')
+    const vaultFilesAfterTrash = await readPapelizFakeVaultFolder(fakeVaultRootHandle)
+    expect(vaultFilesAfterTrash['Beds/Kale.md']).toBe(gardenNoteTextSavedElsewhere)
+    expect(Object.keys(vaultFilesAfterTrash).filter((vaultFilePath) => vaultFilePath.startsWith('.trash/'))).toEqual([])
+  })
+
   it('refuses an Assistant change, or a picture put in, before it touches a clashed note, with the clash’s reason', async () => {
     await openGardenWithSaveClash()
     typeIntoGardenNote(`${gardenNoteTextTypedHere}Peppers\n`)

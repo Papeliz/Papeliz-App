@@ -240,6 +240,15 @@ function PapelizSettingsGearVaultEncryptionCard() {
   )
   const [openVaultEncryptionChange, setOpenVaultEncryptionChange] = useState<PapelizVaultEncryptionChange | null>(null)
   const vaultEncryptionHeadingId = useId()
+  // While its window is up, the Settings panel it's drawn in holds: a change of width would close it, or redraw it in its
+  // other layout, and take the window with it, Done's included. Cleared when the window closes, however it closes, and
+  // when this card goes.
+  const isVaultEncryptionChangeWindowShown = openVaultEncryptionChange !== null
+  useEffect(() => {
+    if (!isVaultEncryptionChangeWindowShown) return
+    usePapelizWorkspaceStore.getState().setVaultEncryptionChangeWindowShown(true)
+    return () => usePapelizWorkspaceStore.getState().setVaultEncryptionChangeWindowShown(false)
+  }, [isVaultEncryptionChangeWindowShown])
   if (openVault === null) return null
   const openVaultAdapter = openVault.papelizVaultAdapter
   const isOpenVaultEndToEnd = isPapelizEndToEndVaultAdapter(openVaultAdapter)

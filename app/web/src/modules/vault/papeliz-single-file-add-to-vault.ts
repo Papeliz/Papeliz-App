@@ -7,12 +7,14 @@ import {
   openPapelizDesktopVaultFolderPath,
   openPapelizVaultFolderHandle,
   readPapelizNewVaultDefaultParentFolder,
+  type PapelizExistingVaultOpenResult,
   type PapelizOpenVault,
   type PapelizOpenVaultRefusal,
   type PapelizOpenVaultResult,
 } from './papeliz-open-vault'
 import { reopenPapelizRecentVault, type PapelizStartScreenRecentVault } from './papeliz-recent-vaults'
 import { readDesktopVaultFolderName, waitForPapelizDesktopPlatform } from './papeliz-remembered-vault-folders'
+import { findPapelizLockedEndToEndVault } from './papeliz-vault-encryption'
 import type { PapelizSingleFileReadOnlyVaultAdapter } from './papeliz-single-file-read-only-vault-adapter'
 import { pickFreeVaultEntryName } from './papeliz-vault-relative-paths'
 
@@ -58,6 +60,26 @@ function describeNotInPickedFolder(singleFileName: string): PapelizOpenVaultRefu
   return { openVaultOutcome: 'failed', openVaultFailureMessage: `That folder doesn’t hold “${singleFileName}”. Choose the folder it’s in.` }
 }
 
+// Edit It Where It Is opens the picked folder as every open does: it waits while a change of the vault's encryption runs
+// in another tab or window, and an End-to-end folder isn't opened as plain, half-changed or not. It asks for an Unlock
+// first, as Add a Copy does.
+function finishFolderOpenedForEditWhereItIs(
+  folderVaultOpenResult: PapelizExistingVaultOpenResult,
+  singleFileName: string,
+  vaultNoteRelativePath: string,
+  addedToVaultWords: (papelizOpenVault: PapelizOpenVault) => string,
+): PapelizSingleFileAddToVaultResult {
+  if (folderVaultOpenResult.openVaultOutcome === 'needs-unlock') {
+    const { papelizLockedEndToEndVault } = folderVaultOpenResult
+    papelizLockedEndToEndVault.lockedStoredVaultAdapter.closeVaultAdapter?.()
+    return {
+      openVaultOutcome: 'failed',
+      openVaultFailureMessage: `Couldn’t edit ${singleFileName} in “${papelizLockedEndToEndVault.papelizVaultDisplayName}”. Unlock it from Recent Vaults first, then try again.`,
+    }
+  }
+  return finishOpenedVault(folderVaultOpenResult, vaultNoteRelativePath, addedToVaultWords)
+}
+
 function finishOpenedVault(vaultOpenResult: PapelizOpenVaultResult, vaultNoteRelativePath: string, addedToVaultWords: (papelizOpenVault: PapelizOpenVault) => string): PapelizSingleFileAddToVaultResult {
   if (vaultOpenResult.openVaultOutcome !== 'opened') return vaultOpenResult
   return { singleFileAddToVaultOutcome: 'opened', papelizOpenVault: vaultOpenResult.papelizOpenVault, vaultNoteRelativePath, addedToVaultWords: addedToVaultWords(vaultOpenResult.papelizOpenVault) }
@@ -84,8 +106,11 @@ export async function editPapelizSingleFileWhereItIs(singleFileAdapter: PapelizS
     const normalizedSingleFilePath = singleFileWholePath.replace(/\//g, '\\')
     if (!normalizedSingleFilePath.toLowerCase().startsWith(pickedFolderPrefix.toLowerCase())) return describeNotInPickedFolder(singleFileName)
     const vaultNoteRelativePath = normalizedSingleFilePath.slice(pickedFolderPrefix.length).replace(/\\/g, '/')
-    return finishOpenedVault(
-      await openPapelizDesktopVaultFolderPath(desktopFolderPickAnswer.pickedDesktopFolderPath, papelizDesktopPlatform, { isDesktopVaultFolderJustPicked: true }),
+    return finishFolderOpenedForEditWhereItIs(
+      await findPapelizLockedEndToEndVault(
+        await openPapelizDesktopVaultFolderPath(desktopFolderPickAnswer.pickedDesktopFolderPath, papelizDesktopPlatform, { isDesktopVaultFolderJustPicked: true }),
+      ),
+      singleFileName,
       vaultNoteRelativePath,
       describeEditedWhereItIs,
     )
@@ -102,7 +127,12 @@ export async function editPapelizSingleFileWhereItIs(singleFileAdapter: PapelizS
   }
   const vaultEntryPathNames = await pickedVaultFolderHandle.resolve(singleFileHandle).catch(() => null)
   if (vaultEntryPathNames === null || vaultEntryPathNames.length === 0) return describeNotInPickedFolder(singleFileName)
-  return finishOpenedVault(await openPapelizVaultFolderHandle(pickedVaultFolderHandle), vaultEntryPathNames.join('/'), describeEditedWhereItIs)
+  return finishFolderOpenedForEditWhereItIs(
+    await findPapelizLockedEndToEndVault(await openPapelizVaultFolderHandle(pickedVaultFolderHandle)),
+    singleFileName,
+    vaultEntryPathNames.join('/'),
+    describeEditedWhereItIs,
+  )
 }
 
 // The copy's name in a folder of the vault: the note's own name, or the next free one ("meeting-notes 2.md").

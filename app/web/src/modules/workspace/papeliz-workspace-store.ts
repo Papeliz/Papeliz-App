@@ -42,6 +42,8 @@ import {
   changePapelizVaultToEndToEnd,
   changePapelizVaultToStandard,
   isPapelizEndToEndVaultAdapter,
+  readPapelizEndToEndVaultStoredAdapter,
+  readPapelizOpenVaultEncryptionStateOnceNoChangeRuns,
   type PapelizVaultEncryptionKindChangeDirection,
   type PapelizVaultEncryptionKindChangeProgressListener,
   type PapelizVaultEncryptionKindChangeResult,
@@ -99,6 +101,7 @@ import {
 import { mergePapelizVaultNoteText, resolvePapelizVaultNoteMerge, type PapelizVaultNoteMergeChoice, type PapelizVaultNoteMergeResult } from '../vault/papeliz-vault-note-merge'
 import {
   deletePapelizNoteRecoveryDraft,
+  listPapelizNoteRecoveryDraftsOfVault,
   papelizNoteRecoveryDraftAfterTypingStopsMilliseconds,
   papelizNoteRecoveryDraftWhileTypingMilliseconds,
   readPapelizNoteRecoveryDraft,
@@ -304,6 +307,10 @@ interface PapelizWorkspaceState {
   // vault back (or, when it stopped part-way, until the vault closes): its notes are saved and closed, nothing reads or
   // watches the vault, and every write to it is refused. The Settings panel stays up meanwhile.
   isOpenVaultEncryptionChanging: boolean
+  // A window of Settings › Vault › Encryption is up (a change of kind, or Change Passphrase), whatever it shows: running,
+  // Done or a failure. The Settings panel it's drawn in stays up meanwhile, so Done's window can't be taken away. Set by
+  // the window's card while it shows, and cleared on every way it goes.
+  isVaultEncryptionChangeWindowShown: boolean
   // The file list's chosen order in the open vault (see papeliz-vault-entry-order.ts).
   vaultEntryOrder: PapelizVaultEntryOrder
   // The notices showing, oldest first, each counting down on its own. They stack, newest on top, at most three at once:
@@ -454,6 +461,7 @@ interface PapelizWorkspaceState {
   // A write of the vault's own that isn't one of the store's, such as a picture's file: run in the store's order, after
   // every write queued before it, and refused while a change of encryption holds the vault.
   runVaultWriteInWorkspaceOrder: <VaultWriteResult>(vaultWrite: () => Promise<VaultWriteResult>) => Promise<VaultWriteResult>
+  setVaultEncryptionChangeWindowShown: (isVaultEncryptionChangeWindowShown: boolean) => void
   // Before a change of encryption: every note saved and closed, the vault no longer watched, and every write to it
   // refused from then on.
   holdOpenVaultForEncryptionChange: () => Promise<void>
@@ -622,25 +630,33 @@ interface PapelizHeldVaultOpenInWorkspaceLock {
   papelizVaultId: string
   // Set once the browser grants it: until then, this tab isn't among its holders.
   isVaultOpenInWorkspaceLockGranted: boolean
+  // Settles once it's granted, or let go before that.
+  vaultOpenInWorkspaceLockGrant: Promise<void>
   releaseVaultOpenInWorkspaceLock: () => void
 }
 
 let heldVaultOpenInWorkspaceLock: PapelizHeldVaultOpenInWorkspaceLock | null = null
 
-function holdVaultOpenInWorkspaceLock(papelizVaultId: string): void {
-  if (heldVaultOpenInWorkspaceLock?.papelizVaultId === papelizVaultId) return
+// Gives back once this tab's share is granted (at once when it's held already, or with no Web Locks).
+function holdVaultOpenInWorkspaceLock(papelizVaultId: string): Promise<void> {
+  if (heldVaultOpenInWorkspaceLock?.papelizVaultId === papelizVaultId) return heldVaultOpenInWorkspaceLock.vaultOpenInWorkspaceLockGrant
   letGoOfVaultOpenInWorkspaceLock()
   const browserLockManager = typeof navigator === 'undefined' ? undefined : navigator.locks
-  if (browserLockManager === undefined) return
+  if (browserLockManager === undefined) return Promise.resolve()
   let isReleaseAsked = false
   let resolveHeldVaultOpenLock: (() => void) | null = null
+  let settleVaultOpenLockGrant: () => void = () => undefined
   const newlyHeldVaultOpenLock: PapelizHeldVaultOpenInWorkspaceLock = {
     papelizVaultId,
     isVaultOpenInWorkspaceLockGranted: false,
+    vaultOpenInWorkspaceLockGrant: new Promise<void>((resolveGrant) => {
+      settleVaultOpenLockGrant = resolveGrant
+    }),
     releaseVaultOpenInWorkspaceLock: () => {
       isReleaseAsked = true
       newlyHeldVaultOpenLock.isVaultOpenInWorkspaceLockGranted = false
       resolveHeldVaultOpenLock?.()
+      settleVaultOpenLockGrant()
     },
   }
   heldVaultOpenInWorkspaceLock = newlyHeldVaultOpenLock
@@ -653,9 +669,11 @@ function holdVaultOpenInWorkspaceLock(papelizVaultId: string): void {
           resolveHeldVaultOpenLock = resolveHeldLock
           if (isReleaseAsked) resolveHeldLock()
           else newlyHeldVaultOpenLock.isVaultOpenInWorkspaceLockGranted = true
+          settleVaultOpenLockGrant()
         }),
     )
-    .catch(() => undefined)
+    .catch(() => settleVaultOpenLockGrant())
+  return newlyHeldVaultOpenLock.vaultOpenInWorkspaceLockGrant
 }
 
 function letGoOfVaultOpenInWorkspaceLock(): void {
@@ -837,7 +855,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
   // copy goes in as unsaved changes made on its own base, so saving merges it with anything saved
   // since rather than writing over it.
   const offerNoteRecoveryDraft = async (openVault: PapelizOpenVault, vaultNoteRelativePath: string, loadedNoteSessionId: number, vaultNoteTextOnDisk: string) => {
-    if (!isOpenVaultRememberedInBrowserDatabase(openVault)) return
+    if (!isOpenVaultRememberedInBrowserDatabase(openVault) || vaultNoteRelativePathsTakingInRecoveryDraft.has(vaultNoteRelativePath)) return
     const noteRecoveryDraft = await readPapelizNoteRecoveryDraft(openVault.papelizVaultId, vaultNoteRelativePath)
     if (noteRecoveryDraft === null || getWorkspaceState().openVault !== openVault) return
     if (noteRecoveryDraft.recoveryDraftVaultNoteText === vaultNoteTextOnDisk) {
@@ -860,6 +878,54 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         scheduleAutosave(loadedNoteSessionId)
       },
     })
+  }
+
+  // Before a change to End-to-end: every recovery copy this device keeps for the vault is taken into its note. The vault
+  // keeps none once it's End-to-end, so a copy left behind would stay in this browser in plain, never offered again.
+  // - A copy its note already holds is dropped.
+  // - Any other goes in as the note's unsaved typing, on the version it was typed on, as Restore does. The saves before
+  //   the change then merge it with anything saved since, and a clash opens the question instead, keeping the copy.
+  // - A copy whose note is gone makes the note again, so its typing isn't lost.
+  // - A note open now with typing of its own keeps that typing: it's newer, its copy is that typing, and it's saved first.
+  const vaultNoteRelativePathsTakingInRecoveryDraft = new Set<string>()
+  const takeInVaultNoteRecoveryDraftsBeforeEndToEnd = async (changedOpenVault: PapelizOpenVault) => {
+    if (!isOpenVaultRememberedInBrowserDatabase(changedOpenVault)) return
+    const noteRecoveryDrafts = await listPapelizNoteRecoveryDraftsOfVault(changedOpenVault.papelizVaultId).catch(() => [])
+    for (const noteRecoveryDraft of noteRecoveryDrafts) {
+      if (getWorkspaceState().openVault !== changedOpenVault) return
+      const { vaultNoteRelativePath } = noteRecoveryDraft
+      const openVaultNote = getWorkspaceState().loadedVaultNotesByRelativePath[vaultNoteRelativePath]
+      if (openVaultNote?.noteLoadState === 'loaded' && openVaultNote.draftVaultNoteText !== openVaultNote.savedVaultNoteText) continue
+      vaultNoteRelativePathsTakingInRecoveryDraft.add(vaultNoteRelativePath)
+      try {
+        await getWorkspaceState().openVaultNote(vaultNoteRelativePath)
+        const takenInVaultNote = getWorkspaceState().loadedVaultNotesByRelativePath[vaultNoteRelativePath]
+        if (takenInVaultNote?.noteLoadState === 'loaded') {
+          if (takenInVaultNote.savedVaultNoteText === noteRecoveryDraft.recoveryDraftVaultNoteText) {
+            await deletePapelizNoteRecoveryDraft(changedOpenVault.papelizVaultId, vaultNoteRelativePath).catch(() => undefined)
+          } else {
+            updateLoadedVaultNoteForSession(takenInVaultNote.loadedNoteSessionId, (note) => ({
+              ...note,
+              savedVaultNoteText: noteRecoveryDraft.recoveryDraftBaseVaultNoteText,
+              draftVaultNoteText: noteRecoveryDraft.recoveryDraftVaultNoteText,
+              noteSaveState: 'unsaved',
+            }))
+          }
+          continue
+        }
+        const isVaultNoteGone = await changedOpenVault.papelizVaultAdapter.readVaultNoteText(vaultNoteRelativePath).then(
+          () => false,
+          (vaultNoteReadError: unknown) => isPapelizVaultEntryMissingError(vaultNoteReadError),
+        )
+        if (!isVaultNoteGone) continue
+        await createVaultNoteWithItsFolders(changedOpenVault, vaultNoteRelativePath, noteRecoveryDraft.recoveryDraftVaultNoteText)
+        await deletePapelizNoteRecoveryDraft(changedOpenVault.papelizVaultId, vaultNoteRelativePath).catch(() => undefined)
+      } catch {
+        // Left as it is: the copy stays, and the note opens as it was.
+      } finally {
+        vaultNoteRelativePathsTakingInRecoveryDraft.delete(vaultNoteRelativePath)
+      }
+    }
   }
 
   // The failure code of the clash a note's save waits on, by its kind, as the status bar names it; null with none.
@@ -1595,6 +1661,10 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     const unsavedVaultNoteCode = readUnsavedVaultNoteCodeInside(vaultEntryRelativePath)
     if (unsavedVaultNoteCode !== null) throw new PapelizVaultOperationError(unsavedVaultNoteCode)
     return runVaultOperationInOrder(async () => {
+      // Again in its own turn: a save queued during the trash's own saves (typing's autosave) runs first, and may meet a
+      // clash or fail there.
+      const unsavedVaultNoteCodeInTurn = readUnsavedVaultNoteCodeInside(vaultEntryRelativePath)
+      if (unsavedVaultNoteCodeInTurn !== null) throw new PapelizVaultOperationError(unsavedVaultNoteCodeInTurn)
       const vaultTrashRelativePath = await openVault.papelizVaultAdapter.moveVaultEntryToTrash(vaultEntryRelativePath)
       reportPapelizSyncVaultEntryMovedToTrash(openVault.papelizVaultId, vaultEntryRelativePath, vaultTrashRelativePath)
       const { lockedVaultEntryRelativePaths: lockedPathsWhenTrashed, vaultEntryLooks: looksWhenTrashed } = getWorkspaceState()
@@ -1704,8 +1774,37 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
   // Opens a vault into the workspace once nothing is open there: its file list, its settings from its
   // own `.papeliz/` folder, and its tabs. A change of encryption reopens the vault on its new adapter
   // this way too, without closing the old one, which stands on the same storage.
+  // Opening a vault: this tab's share of the vault's open lock is held first, then the vault's kind is read again, once no
+  // change of it runs. The open read the vault before, and a change in another tab that started after that read, but
+  // before this share was held, couldn't count this tab: it may have changed the vault since.
+  // - The same kind as it was opened: it opens as it is.
+  // - Changed to Standard, from End-to-end: it opens on its plain storage.
+  // - Anything else (changed to End-to-end, a change left unfinished, or unreadable): nothing opens, so nothing is
+  //   written as the vault's old kind. Opened again, it shows Unlock, or what's wrong.
+  const readVaultToOpenAsItIsNow = async (papelizOpenVault: PapelizOpenVault): Promise<PapelizOpenVault | null> => {
+    await holdVaultOpenInWorkspaceLock(papelizOpenVault.papelizVaultId)
+    const vaultEncryptionStateNow = await readPapelizOpenVaultEncryptionStateOnceNoChangeRuns(papelizOpenVault)
+    if (vaultEncryptionStateNow === null) return papelizOpenVault
+    const openedVaultAdapter = papelizOpenVault.papelizVaultAdapter
+    if (vaultEncryptionStateNow.vaultEncryptionStateReadOutcome === 'read') {
+      const { vaultEncryptionKind, unfinishedVaultEncryptionKindChange } = vaultEncryptionStateNow.papelizVaultEncryptionState
+      if (!isPapelizEndToEndVaultAdapter(openedVaultAdapter) && vaultEncryptionKind === 'standard') return papelizOpenVault
+      if (isPapelizEndToEndVaultAdapter(openedVaultAdapter)) {
+        if (vaultEncryptionKind === 'end-to-end' && unfinishedVaultEncryptionKindChange === openedVaultAdapter.unfinishedVaultEncryptionKindChange) return papelizOpenVault
+        const plainStoredVaultAdapter = readPapelizEndToEndVaultStoredAdapter(openedVaultAdapter)
+        if (vaultEncryptionKind === 'standard' && plainStoredVaultAdapter !== null) {
+          openedVaultAdapter.lockEndToEndVault()
+          return { ...papelizOpenVault, papelizVaultAdapter: plainStoredVaultAdapter }
+        }
+      }
+    }
+    letGoOfVaultOpenInWorkspaceLock()
+    openedVaultAdapter.closeVaultAdapter?.()
+    return null
+  }
+
   const openVaultIntoEmptyWorkspace = async (papelizOpenVault: PapelizOpenVault, openVaultOptions: PapelizOpenVaultInWorkspaceOptions) => {
-    holdVaultOpenInWorkspaceLock(papelizOpenVault.papelizVaultId)
+    void holdVaultOpenInWorkspaceLock(papelizOpenVault.papelizVaultId)
     setWorkspaceState({
       openVault: papelizOpenVault,
       vaultTreeEntries: [],
@@ -1787,11 +1886,14 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     vaultNoteSaveConflictsByLoadedNoteSessionId: {},
     lockedEndToEndVaultForUnlock: null,
     isOpenVaultEncryptionChanging: false,
+    isVaultEncryptionChangeWindowShown: false,
     vaultCloseQuestion: null,
 
     openVaultInWorkspace: async (papelizOpenVault, openVaultOptions) => {
       await getWorkspaceState().closeVaultInWorkspace()
-      await openVaultIntoEmptyWorkspace(papelizOpenVault, openVaultOptions)
+      const vaultToOpenAsItIsNow = await readVaultToOpenAsItIsNow(papelizOpenVault)
+      if (vaultToOpenAsItIsNow === null) return
+      await openVaultIntoEmptyWorkspace(vaultToOpenAsItIsNow, openVaultOptions)
     },
 
     closeVaultInWorkspace: async () => {
@@ -1936,6 +2038,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         if (getWorkspaceState().openVault === changedOpenVault) setWorkspaceState({ isOpenVaultEncryptionChanging: false })
         return { openVaultEncryptionKindChangeOutcome: 'refused', vaultEncryptionFailureCode: papelizVaultOpenInAnotherTabFailureCode }
       }
+      if (vaultEncryptionKindChangeDirection === 'to-end-to-end') await takeInVaultNoteRecoveryDraftsBeforeEndToEnd(changedOpenVault)
       const isEveryNoteSaved = await getWorkspaceState().askBeforeVaultClose('change-vault-encryption', { continueVaultClose: () => undefined })
       if (!isEveryNoteSaved || getWorkspaceState().openVault !== changedOpenVault) {
         if (getWorkspaceState().openVault === changedOpenVault) setWorkspaceState({ isOpenVaultEncryptionChanging: false })
@@ -2007,6 +2110,8 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     },
 
     runVaultWriteInWorkspaceOrder: (vaultWrite) => runVaultOperationInOrder(vaultWrite),
+
+    setVaultEncryptionChangeWindowShown: (isVaultEncryptionChangeWindowShown) => setWorkspaceState({ isVaultEncryptionChangeWindowShown }),
 
     holdOpenVaultForEncryptionChange: async () => {
       if (getWorkspaceState().openVault === null) return

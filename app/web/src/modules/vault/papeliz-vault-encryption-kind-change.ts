@@ -45,10 +45,10 @@ import { isVaultRelativePathInsideFolder, joinVaultRelativePath, papelizVaultSet
 // One change at a time for each vault: a change of kind, a carrying on, or a passphrase change. Two at once would each
 // write their own settings over the other's, and a change to End-to-end would leave the files it encrypted under a key
 // nothing holds. In this page, each vault is known by its stored adapter, the one every change of it reaches. Across
-// this browser's tabs (and Papeliz for Windows' windows, which share one browser profile), a change given the vault's
-// ID also holds an exclusive Web Lock named for it, taken only if it's free, so another tab's change is refused at
-// once. All four pass it: the two changes of kind, a carrying on, and Change Passphrase. A change in another tab without
-// that ID is still caught by the settings read just before its first write.
+// this browser's tabs (and Papeliz for Windows' windows, which share one browser profile), every change takes the
+// vault's ID and holds an exclusive Web Lock named for it, taken only if it's free, so another tab's change is refused
+// at once. A change from somewhere that shares no locks with this page, such as another browser on the same folder, is
+// still caught by the settings read just before its first write.
 const papelizStoredVaultAdaptersWithEncryptionChangeRunning = new WeakSet<object>()
 const papelizEncryptionChangeRunningFailureCode: PapelizVaultEncryptionFailureCode = 'Encryption Change Running'
 
@@ -58,7 +58,7 @@ export function buildPapelizVaultEncryptionChangeLockName(papelizVaultId: string
 
 async function runOnePapelizVaultEncryptionChangeAtATime<ChangeResult>(
   storedVaultAdapter: object,
-  papelizVaultId: string | undefined,
+  papelizVaultId: string,
   refusedChangeResult: ChangeResult,
   runEncryptionChange: () => Promise<ChangeResult>,
 ): Promise<ChangeResult> {
@@ -66,7 +66,7 @@ async function runOnePapelizVaultEncryptionChangeAtATime<ChangeResult>(
   papelizStoredVaultAdaptersWithEncryptionChangeRunning.add(storedVaultAdapter)
   try {
     const browserLockManager = typeof navigator === 'undefined' ? undefined : navigator.locks
-    if (papelizVaultId === undefined || browserLockManager === undefined) return await runEncryptionChange()
+    if (browserLockManager === undefined) return await runEncryptionChange()
     return await browserLockManager.request(buildPapelizVaultEncryptionChangeLockName(papelizVaultId), { mode: 'exclusive', ifAvailable: true }, (heldChangeLock) =>
       heldChangeLock === null ? refusedChangeResult : runEncryptionChange(),
     )
@@ -223,13 +223,11 @@ async function changePapelizStoredVaultToEndToEnd(
     await writePapelizEncryptedVaultAboutFile(storedVaultAdapter)
     await storedVaultAdapter.makeStoredVaultFolder(papelizEncryptedVaultFilesFolderName)
     endToEndVaultAdapter = await PapelizEndToEndEncryptingVaultAdapter.wrapStoredVaultAdapter(storedVaultAdapter, madeVaultKey.unlockedVaultEncryptionKeyHolder, 'to-end-to-end')
-    if (vaultChangeToEndToEndRequest.papelizVaultId !== undefined) {
-      await recordPapelizRecentVaultEncryptionKind({
-        papelizVaultId: vaultChangeToEndToEndRequest.papelizVaultId,
-        papelizVaultEncryptionKind: 'end-to-end',
-        papelizEncryptedVaultId: endToEndVaultAdapter.papelizEncryptedVaultId,
-      })
-    }
+    await recordPapelizRecentVaultEncryptionKind({
+      papelizVaultId: vaultChangeToEndToEndRequest.papelizVaultId,
+      papelizVaultEncryptionKind: 'end-to-end',
+      papelizEncryptedVaultId: endToEndVaultAdapter.papelizEncryptedVaultId,
+    })
   } catch (kindChangeStartError) {
     return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: describePapelizVaultEncryptionCaughtError(kindChangeStartError) }
   }
@@ -345,7 +343,7 @@ async function changePapelizEndToEndVaultToStandard(
     return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: describePapelizVaultEncryptionCaughtError(kindChangeStartError) }
   }
   const kindChangeResult = await finishChangeToStandard(endToEndVaultAdapter, vaultChangeToStandardRequest.onVaultEncryptionKindChangeProgress)
-  if (kindChangeResult.vaultEncryptionKindChangeOutcome === 'changed' && vaultChangeToStandardRequest.papelizVaultId !== undefined) {
+  if (kindChangeResult.vaultEncryptionKindChangeOutcome === 'changed') {
     await recordPapelizRecentVaultEncryptionKind({ papelizVaultId: vaultChangeToStandardRequest.papelizVaultId, papelizVaultEncryptionKind: 'standard', papelizEncryptedVaultId: null })
   }
   return kindChangeResult

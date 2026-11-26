@@ -134,19 +134,22 @@ interface PapelizSettingsGearButtonProps {
 // the right, opening on Accessibility (on Sync when the status bar's Sync state or a plan in the
 // address asks). Under 490 px wide the list shows alone and each page opens over it, at the list's
 // height, with a back arrow. Esc, a click outside or a change in window width closes it, except while a change of the
-// open vault's encryption runs: its window is drawn inside the panel, and stays up until the change is done.
+// open vault's encryption runs or its window is up: that window is drawn inside the panel, and stays up until it's
+// closed, Done's included.
 export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettingsGearButtonProps) {
   const isWorkspaceSettingsGear = settingsGearPlace === 'workspace'
   // Side by side from 490 px wide: the 474 px panel and 8 px on each side.
   const isSettingsGearSideBySideForWindowWidth = usePapelizMediaQuery('(min-width: 490px)')
-  const isOpenVaultEncryptionChanging = usePapelizWorkspaceStore((workspaceState) => workspaceState.isOpenVaultEncryptionChanging)
-  // While a change of the open vault's encryption runs, the panel keeps the layout it had: the other one draws its page
-  // anew, and would take the change's window with it.
+  const isPanelHeldForEncryptionChangeWindow = usePapelizWorkspaceStore(
+    (workspaceState) => workspaceState.isOpenVaultEncryptionChanging || workspaceState.isVaultEncryptionChangeWindowShown,
+  )
+  // While a change of the open vault's encryption runs, or its window is up (Done's included), the panel keeps the layout
+  // it had: the other one draws its page anew, and would take the change's window with it.
   const [isSettingsGearSideBySideDuringEncryptionChange, setIsSettingsGearSideBySideDuringEncryptionChange] = useState(isSettingsGearSideBySideForWindowWidth)
-  if (!isOpenVaultEncryptionChanging && isSettingsGearSideBySideDuringEncryptionChange !== isSettingsGearSideBySideForWindowWidth) {
+  if (!isPanelHeldForEncryptionChangeWindow && isSettingsGearSideBySideDuringEncryptionChange !== isSettingsGearSideBySideForWindowWidth) {
     setIsSettingsGearSideBySideDuringEncryptionChange(isSettingsGearSideBySideForWindowWidth)
   }
-  const isSettingsGearSideBySide = isOpenVaultEncryptionChanging ? isSettingsGearSideBySideDuringEncryptionChange : isSettingsGearSideBySideForWindowWidth
+  const isSettingsGearSideBySide = isPanelHeldForEncryptionChangeWindow ? isSettingsGearSideBySideDuringEncryptionChange : isSettingsGearSideBySideForWindowWidth
   const setVaultCloseConfirmationShown = usePapelizWorkspaceStore((workspaceState) => workspaceState.setVaultCloseConfirmationShown)
   const lockOpenEndToEndVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.lockOpenEndToEndVault)
   const isOpenVaultEndToEnd = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault !== null && isPapelizEndToEndVaultAdapter(workspaceState.openVault.papelizVaultAdapter))
@@ -256,8 +259,11 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
     if (!isSettingsGearPanelOpen) return
     // A menu opened from the panel (a row of Models for Transcribe and Draw) sits on the page, outside
     // it: a press there is the panel's own.
-    // A change of the open vault's encryption holds the panel up until it's done (see above).
-    const isPanelHeldForEncryptionChange = () => usePapelizWorkspaceStore.getState().isOpenVaultEncryptionChanging
+    // A change of the open vault's encryption, or its window, holds the panel up (see above).
+    const isPanelHeldForEncryptionChange = () => {
+      const { isOpenVaultEncryptionChanging, isVaultEncryptionChangeWindowShown } = usePapelizWorkspaceStore.getState()
+      return isOpenVaultEncryptionChanging || isVaultEncryptionChangeWindowShown
+    }
     const closeOnOutsidePointer = (pointerEvent: PointerEvent) => {
       if (isPanelHeldForEncryptionChange()) return
       const pointerTarget = pointerEvent.target as Node

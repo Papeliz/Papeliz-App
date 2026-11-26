@@ -3,6 +3,7 @@ import {
   isPapelizBrowserDatabaseAvailable,
   papelizNoteRecoveryDraftsStoreName,
   putPapelizBrowserDatabaseRecord,
+  readAllPapelizBrowserDatabaseRecords,
   readPapelizBrowserDatabaseRecord,
 } from '../browser-database/papeliz-browser-database'
 
@@ -55,6 +56,14 @@ export async function readPapelizNoteRecoveryDraft(papelizVaultId: string, vault
       buildPapelizNoteRecoveryDraftKey(papelizVaultId, vaultNoteRelativePath),
     ).catch(() => undefined)) ?? null
   )
+}
+
+// Every copy this browser keeps for one vault: a change to End-to-end takes them all in first, as the vault keeps none
+// once it's End-to-end.
+export async function listPapelizNoteRecoveryDraftsOfVault(papelizVaultId: string): Promise<PapelizNoteRecoveryDraft[]> {
+  if (!isPapelizBrowserDatabaseAvailable()) return []
+  const noteRecoveryDrafts = await readAllPapelizBrowserDatabaseRecords<PapelizNoteRecoveryDraft>(papelizNoteRecoveryDraftsStoreName)
+  return noteRecoveryDrafts.filter((noteRecoveryDraft) => noteRecoveryDraft.papelizVaultId === papelizVaultId)
 }
 
 export async function deletePapelizNoteRecoveryDraft(papelizVaultId: string, vaultNoteRelativePath: string): Promise<void> {

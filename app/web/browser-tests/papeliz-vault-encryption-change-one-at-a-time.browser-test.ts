@@ -195,6 +195,28 @@ test('a change of window width while a change runs keeps its window up, a note m
   await expect(doneWindow).toHaveCount(0)
 })
 
+test('Done’s window stays through a change of width until it’s pressed, then the Settings panel closes on Escape again', async ({ page }) => {
+  await makeBrowserVaultWithTwelveNotes(page)
+  const changeWindow = await openChangeToEndToEndWindow(page)
+  await changeWindow.getByRole('button', { name: /^Encrypt \d/ }).click()
+  const doneWindow = page.getByRole('dialog', { name: 'Twelve Notes is End-to-end' })
+  await expect(doneWindow).toBeVisible({ timeout: 60_000 })
+
+  // Narrower than the panel's side-by-side layout, then wider again: Done's window stays.
+  await page.setViewportSize({ width: 460, height: 800 })
+  await expect(doneWindow).toBeVisible()
+  await page.setViewportSize({ width: 1000, height: 800 })
+  await expect(doneWindow).toBeVisible()
+
+  // Done closes it, and the panel no longer holds: Escape closes it as before.
+  await doneWindow.getByRole('button', { name: 'Done' }).click()
+  await expect(doneWindow).toHaveCount(0)
+  const settingsPanel = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settingsPanel).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(settingsPanel).toHaveCount(0)
+})
+
 test('a change refused after the notes are saved and closed gives the vault back, watched and written to again', async ({ page }) => {
   await makeBrowserVaultWithTwelveNotes(page)
   // The vault's encryption file is damaged, so the change is refused once it reads it, after the vault is held.

@@ -1,6 +1,6 @@
 import { PapelizEndToEndEncryptingVaultAdapter } from './papeliz-end-to-end-vault-adapter'
 import type { PapelizExistingVaultOpenResult, PapelizOpenVault, PapelizOpenVaultResult } from './papeliz-open-vault'
-import { PapelizVaultOperationError, type PapelizVaultAdapter } from './papeliz-vault-adapter'
+import { describePapelizVaultError, PapelizVaultOperationError, type PapelizVaultAdapter } from './papeliz-vault-adapter'
 import { isPapelizVaultEncryptionKeyRemembered } from './papeliz-vault-encryption-device-store'
 import * as papelizVaultEncryptionKindChange from './papeliz-vault-encryption-kind-change'
 import * as papelizVaultEncryptionOperations from './papeliz-vault-encryption-operations'
@@ -187,6 +187,40 @@ export async function findPapelizLockedEndToEndVault(openVaultResult: PapelizOpe
   )
 }
 
+// The kind an open vault's storage has now, read once no change of its encryption runs in another tab or window (it
+// waits on the vault's change lock, shared, as an open does). Null for a vault with no stored files of its own (the
+// sample vault, a file opened on its own). The workspace reads it again as it opens a vault, once its own share of the
+// vault's open lock is held: a change that started after the open first read the vault couldn't see this tab, and may
+// have changed the vault since.
+export async function readPapelizOpenVaultEncryptionStateOnceNoChangeRuns(papelizOpenVault: PapelizOpenVault): Promise<PapelizVaultEncryptionStateReadResult | null> {
+  const { papelizVaultAdapter } = papelizOpenVault
+  const storedVaultAdapter =
+    papelizVaultAdapter instanceof PapelizEndToEndEncryptingVaultAdapter
+      ? papelizVaultAdapter.readStoredVaultAdapterForEncryption()
+      : readPapelizVaultAdapterBehindPlainWriteRefusal(papelizVaultAdapter)
+  if (!hasPapelizVaultStoredFileAccess(storedVaultAdapter)) return null
+  const readVaultEncryptionStateNow = () =>
+    papelizVaultEncryptionOperations.readPapelizVaultEncryptionState(storedVaultAdapter).catch(
+      (vaultEncryptionStateReadError: unknown): PapelizVaultEncryptionStateReadResult => ({
+        vaultEncryptionStateReadOutcome: 'failed',
+        vaultEncryptionFailureCode: describePapelizVaultError(vaultEncryptionStateReadError),
+      }),
+    )
+  const browserLockManager = typeof navigator === 'undefined' ? undefined : navigator.locks
+  if (browserLockManager === undefined) return readVaultEncryptionStateNow()
+  return browserLockManager.request(
+    papelizVaultEncryptionKindChange.buildPapelizVaultEncryptionChangeLockName(papelizOpenVault.papelizVaultId),
+    { mode: 'shared' },
+    readVaultEncryptionStateNow,
+  )
+}
+
+// The stored adapter an open End-to-end vault's adapter reads and writes through, to open the vault on it as Standard
+// once it's been changed to Standard. Null for any other adapter.
+export function readPapelizEndToEndVaultStoredAdapter(papelizVaultAdapter: PapelizVaultAdapter): PapelizVaultAdapter | null {
+  return papelizVaultAdapter instanceof PapelizEndToEndEncryptingVaultAdapter ? papelizVaultAdapter.readStoredVaultAdapterForEncryption() : null
+}
+
 export function isPapelizEndToEndVaultAdapter(papelizVaultAdapter: PapelizVaultAdapter): papelizVaultAdapter is PapelizEndToEndVaultAdapter {
   return papelizVaultAdapter instanceof PapelizEndToEndEncryptingVaultAdapter
 }
@@ -335,8 +369,9 @@ export type PapelizVaultEncryptionKindChangeResult =
 export interface PapelizVaultChangeToEndToEndRequest {
   // The open Standard vault's adapter.
   standardVaultAdapter: PapelizVaultAdapter
-  // The open vault's ID (`PapelizOpenVault`), so its Recent Vaults row shows the new kind at once.
-  papelizVaultId?: string
+  // The open vault's ID (`PapelizOpenVault`): it takes the vault's lock, so no other tab changes it meanwhile, and its
+  // Recent Vaults row shows the new kind at once.
+  papelizVaultId: string
   // Typed twice by the person; the screens check the two match.
   vaultPassphrase: string
   onVaultPassphraseKeyProgress?: PapelizVaultPassphraseKeyProgressListener
@@ -355,7 +390,8 @@ export function changePapelizVaultToEndToEnd(vaultChangeToEndToEndRequest: Papel
 
 export interface PapelizVaultChangeToStandardRequest {
   endToEndVaultAdapter: PapelizEndToEndVaultAdapter
-  papelizVaultId?: string
+  // As for a change to End-to-end.
+  papelizVaultId: string
   // Asked again, so nobody at an unlocked vault can undo it in two clicks.
   vaultPassphrase: string
   onVaultPassphraseKeyProgress?: PapelizVaultPassphraseKeyProgressListener
