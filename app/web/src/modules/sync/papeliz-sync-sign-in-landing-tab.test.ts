@@ -75,6 +75,13 @@ describe('Passing the sign-in on', () => {
     expect(isPapelizSyncSignInLandingTabClosedAfter('sign-in-not-finished')).toBe(true)
   })
 
+  it('sends the person back to Papeliz when the sign-in goes on in the waiting tab, and closes itself after', async () => {
+    const { signInLandingModule } = createTestLandingModule({ papelizSyncSignInState: testSignInState, papelizSyncSignInHandOverCode: testHandOverCode }, 'continues-in-app')
+    expect(await handOverPapelizSyncSignInLanding('#landing', signInLandingModule)).toBe('continues-in-papeliz')
+    expect(usePapelizSyncSignInLandingStore.getState().signInLandingStep).toBe('continues-in-papeliz')
+    expect(isPapelizSyncSignInLandingTabClosedAfter('continues-in-papeliz')).toBe(true)
+  })
+
   it('says to sign in again when no tab answered, or when the fields aren’t a sign-in, and stays open', async () => {
     const { signInLandingModule } = createTestLandingModule({ papelizSyncSignInState: testSignInState, papelizSyncSignInHandOverCode: testHandOverCode }, 'not-acknowledged')
     expect(await handOverPapelizSyncSignInLanding('#landing', signInLandingModule)).toBe('not-acknowledged')
@@ -105,7 +112,13 @@ describe('The landing tab’s screen', () => {
     expect(renderLandingCard('sign-in-not-finished')).toContain('Signing In Didn’t Finish')
     expect(renderLandingCard('not-acknowledged')).toContain('No Papeliz tab took this sign-in, so it didn’t finish.')
     expect(renderLandingCard('not-usable')).toContain('This sign-in can’t be used here.')
-    for (const signInLandingStep of ['handing-over', 'signed-in', 'sign-in-not-finished'] as const) expect(renderLandingCard(signInLandingStep)).not.toContain('Open Papeliz')
+    // Not a failure: no "sign in again", and the sign-in finishes in the Papeliz tab.
+    const continuesInPapelizCard = renderLandingCard('continues-in-papeliz')
+    expect(continuesInPapelizCard).toContain('Finish in Papeliz')
+    expect(continuesInPapelizCard).toContain('Your Papeliz tab has one more step to sign you in. You can close this tab.')
+    expect(continuesInPapelizCard).not.toContain('Sign In Again')
+    expect(continuesInPapelizCard).not.toContain('sign in again')
+    for (const signInLandingStep of ['handing-over', 'signed-in', 'sign-in-not-finished', 'continues-in-papeliz'] as const) expect(renderLandingCard(signInLandingStep)).not.toContain('Open Papeliz')
     for (const signInLandingStep of ['not-acknowledged', 'not-usable'] as const) expect(renderLandingCard(signInLandingStep)).toContain('Open Papeliz')
   })
 })

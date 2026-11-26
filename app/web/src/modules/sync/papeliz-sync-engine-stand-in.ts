@@ -14,7 +14,7 @@ export type PapelizSyncSignInLandingFailureReason = 'cancelled' | 'refused' | 's
 export type PapelizSyncSignInLandingFields =
   | { papelizSyncSignInState: string; papelizSyncSignInHandOverCode: string }
   | { papelizSyncSignInState: string; syncSignInFailureReason: PapelizSyncSignInLandingFailureReason }
-export type PapelizSyncSignInLandingOutcome = 'acknowledged' | 'not-acknowledged'
+export type PapelizSyncSignInLandingOutcome = 'acknowledged' | 'continues-in-app' | 'not-acknowledged'
 
 // `virtual:papeliz-sync-engine` in a build without the Sync engine: the screens then say Sync isn't
 // part of this build, and nothing is sent to any Papeliz server.

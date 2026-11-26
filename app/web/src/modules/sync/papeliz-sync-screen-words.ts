@@ -552,6 +552,7 @@ export const papelizSyncSignInLandingWords = {
   'handing-over': { signInLandingTitle: 'Finishing Your Sign-In', signInLandingLine: 'Passing it to your Papeliz tab…' },
   'signed-in': { signInLandingTitle: 'You’re Signed In', signInLandingLine: 'Your Papeliz tab is signed in to Papeliz Sync. You can close this tab.' },
   'sign-in-not-finished': { signInLandingTitle: 'Signing In Didn’t Finish', signInLandingLine: 'Your Papeliz tab says why. You can close this tab.' },
+  'continues-in-papeliz': { signInLandingTitle: 'Finish in Papeliz', signInLandingLine: 'Your Papeliz tab has one more step to sign you in. You can close this tab.' },
   'not-acknowledged': {
     signInLandingTitle: 'Sign In Again',
     signInLandingLine: 'No Papeliz tab took this sign-in, so it didn’t finish. Go back to Papeliz and sign in again from there.',

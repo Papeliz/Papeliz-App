@@ -43,9 +43,11 @@ export function givePapelizSyncSignInLandingHashBack(
 // - `handing-over`: passing the sign-in to the waiting app tab;
 // - `signed-in`: that tab took the code and is signed in;
 // - `sign-in-not-finished`: that tab took word that the sign-in didn't finish;
+// - `continues-in-papeliz`: that tab took the code, and the sign-in goes on there (the plan's devices are all
+//   signed in, and it asks which one to remove);
 // - `not-acknowledged`: no Papeliz tab answered within 30 seconds;
 // - `not-usable`: the fields aren't a sign-in this app can take (malformed, or no Sync in this build).
-export type PapelizSyncSignInLandingStep = 'handing-over' | 'signed-in' | 'sign-in-not-finished' | 'not-acknowledged' | 'not-usable'
+export type PapelizSyncSignInLandingStep = 'handing-over' | 'signed-in' | 'sign-in-not-finished' | 'continues-in-papeliz' | 'not-acknowledged' | 'not-usable'
 
 // What the landing tab needs from Sync: `virtual:papeliz-sync-engine`, or a test's stand-in.
 export interface PapelizSyncSignInLandingModule {
@@ -70,10 +72,11 @@ export async function handOverPapelizSyncSignInLanding(landingHash: string, sign
   usePapelizSyncSignInLandingStore.setState({ signInLandingStep: 'handing-over' })
   const signInLandingOutcome = await signInLandingModule.handOverPapelizSyncSignInFromLandingTab(signInLandingFields)
   if (signInLandingOutcome === 'not-acknowledged') return finishSignInLanding('not-acknowledged')
+  if (signInLandingOutcome === 'continues-in-app') return finishSignInLanding('continues-in-papeliz')
   return finishSignInLanding('papelizSyncSignInHandOverCode' in signInLandingFields ? 'signed-in' : 'sign-in-not-finished')
 }
 
 // The steps after which the tab has nothing left to do and closes itself, where the browser allows it.
 export function isPapelizSyncSignInLandingTabClosedAfter(signInLandingStep: PapelizSyncSignInLandingStep): boolean {
-  return signInLandingStep === 'signed-in' || signInLandingStep === 'sign-in-not-finished'
+  return signInLandingStep === 'signed-in' || signInLandingStep === 'sign-in-not-finished' || signInLandingStep === 'continues-in-papeliz'
 }

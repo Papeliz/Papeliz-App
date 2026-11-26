@@ -11,25 +11,30 @@ import { expect, test, type Page } from '@playwright/test'
 const testSignInState = `landingTabTestState_${'s'.repeat(23)}`
 const testHandOverCode = `landingTabTestCode_${'c'.repeat(24)}`
 
-// The waiting tab's side: it records every hand-over message and acknowledges one whose state is its own.
-async function openWaitingTabStandIn(page: Page) {
+// The waiting tab's side: it records every hand-over message and acknowledges one whose state is its own. A
+// code is answered with `codeAnswerKind`: `sign-in-code-received` once signed in, or `sign-in-continues-in-app`
+// when the sign-in goes on there (the plan's devices are all signed in).
+async function openWaitingTabStandIn(page: Page, codeAnswerKind: 'sign-in-code-received' | 'sign-in-continues-in-app' = 'sign-in-code-received') {
   const waitingPage = await page.context().newPage()
   await waitingPage.goto('/')
-  await waitingPage.evaluate((waitingSignInState) => {
-    const recordedHandOverMessages: unknown[] = []
-    Object.assign(window, { recordedHandOverMessages })
-    const handOverChannel = new BroadcastChannel('papeliz-sync-sign-in-hand-over-v2')
-    handOverChannel.addEventListener('message', (handOverMessageEvent: MessageEvent) => {
-      const handOverMessage = handOverMessageEvent.data as { papelizSyncHandOverMessageKind?: string; papelizSyncSignInState?: string }
-      recordedHandOverMessages.push(handOverMessage)
-      if (handOverMessage.papelizSyncSignInState !== waitingSignInState) return
-      const acknowledgementKind =
-        handOverMessage.papelizSyncHandOverMessageKind === 'sign-in-code' ? 'sign-in-code-received' : handOverMessage.papelizSyncHandOverMessageKind === 'sign-in-failed' ? 'sign-in-failure-received' : null
-      if (acknowledgementKind !== null) {
-        handOverChannel.postMessage({ papelizSyncHandOverMessageKind: acknowledgementKind, papelizSyncHandOverVersion: 2, papelizSyncSignInState: waitingSignInState })
-      }
-    })
-  }, testSignInState)
+  await waitingPage.evaluate(
+    ({ waitingSignInState, waitingCodeAnswerKind }) => {
+      const recordedHandOverMessages: unknown[] = []
+      Object.assign(window, { recordedHandOverMessages })
+      const handOverChannel = new BroadcastChannel('papeliz-sync-sign-in-hand-over-v2')
+      handOverChannel.addEventListener('message', (handOverMessageEvent: MessageEvent) => {
+        const handOverMessage = handOverMessageEvent.data as { papelizSyncHandOverMessageKind?: string; papelizSyncSignInState?: string }
+        recordedHandOverMessages.push(handOverMessage)
+        if (handOverMessage.papelizSyncSignInState !== waitingSignInState) return
+        const acknowledgementKind =
+          handOverMessage.papelizSyncHandOverMessageKind === 'sign-in-code' ? waitingCodeAnswerKind : handOverMessage.papelizSyncHandOverMessageKind === 'sign-in-failed' ? 'sign-in-failure-received' : null
+        if (acknowledgementKind !== null) {
+          handOverChannel.postMessage({ papelizSyncHandOverMessageKind: acknowledgementKind, papelizSyncHandOverVersion: 2, papelizSyncSignInState: waitingSignInState })
+        }
+      })
+    },
+    { waitingSignInState: testSignInState, waitingCodeAnswerKind: codeAnswerKind },
+  )
   return waitingPage
 }
 
@@ -59,6 +64,19 @@ test('a landing tab with a code clears its address, opens no vault, hands the co
     papelizSyncSignInState: testSignInState,
     papelizSyncSignInHandOverCode: testHandOverCode,
   })
+  await expect.poll(() => readLandingTabCloseCallCount(page)).toBe(1)
+})
+
+test('a landing tab whose code the waiting tab took for one more step says to finish in Papeliz, and closes', async ({ page }) => {
+  await openWaitingTabStandIn(page, 'sign-in-continues-in-app')
+  await openLandingTab(page, `#papeliz-sync-sign-in-state=${testSignInState}&papeliz-sync-sign-in-code=${testHandOverCode}`)
+
+  await expect(page.getByRole('heading', { name: 'Finish in Papeliz' })).toBeVisible()
+  await expect(page.getByText('Your Papeliz tab has one more step to sign you in. You can close this tab.')).toBeVisible()
+  expect(new URL(page.url()).hash).toBe('')
+  // Not a failure: nothing says to sign in again, and there's no Open Papeliz.
+  await expect(page.getByText(/sign in again/i)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Open Papeliz' })).toHaveCount(0)
   await expect.poll(() => readLandingTabCloseCallCount(page)).toBe(1)
 })
 
