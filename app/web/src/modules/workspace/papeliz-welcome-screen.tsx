@@ -123,6 +123,7 @@ import {
   type PapelizDeletedVault,
 } from './papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
+import { describePapelizStartCardDownloadBarPageUrl, PapelizStartCardDownloadBar } from './papeliz-start-card-download-bar'
 import {
   describePapelizStartCardErrorPlatform,
   PapelizStartCardPanelError,
@@ -1913,6 +1914,8 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       </div>
     ))
   const isStartCardPanelInPlaceMessageShown = startCardPanelErrorRequest === null && startCardPanelInPlaceMessage !== null
+  // The web app's download bar at the panel's foot, where an app can be downloaded and the panel's error doesn't offer it.
+  const startCardDownloadBarPageUrl = describePapelizStartCardDownloadBarPageUrl(startCardErrorPlatform, startCardPanelErrorRequest)
 
   return (
     // The blue bar stays put and only the card's place scrolls on a short window (under 600 px, where
@@ -2648,6 +2651,10 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
               </>
             )}
             </div>
+
+            {startCardDownloadBarPageUrl !== null && (
+              <PapelizStartCardDownloadBar startCardDownloadBarPageUrl={startCardDownloadBarPageUrl} />
+            )}
 
             {keyboardFocusedVaultRowWords !== null && (
               <PapelizTooltipBubble
