@@ -34,10 +34,14 @@ export const papelizEyePreviewerSubscriptionCheckFailureText = 'The checks didnâ
 const papelizEyePreviewerFoundProgramFilePaths: Readonly<Record<PapelizSubscriptionProgramId, string>> = {
   codex: 'C:\\Users\\Preview\\AppData\\Roaming\\npm\\codex.cmd',
   muse: 'C:\\Users\\Preview\\AppData\\Roaming\\npm\\muse.cmd',
+  grok: 'C:\\Users\\Preview\\AppData\\Roaming\\npm\\grok.cmd',
+  opencode: 'C:\\Users\\Preview\\AppData\\Roaming\\npm\\opencode.cmd',
 }
 export const papelizEyePreviewerChosenProgramFilePaths: Readonly<Record<PapelizSubscriptionProgramId, string>> = {
   codex: 'D:\\Tools\\Codex\\codex.exe',
   muse: 'D:\\Tools\\Muse Code\\muse.exe',
+  grok: 'D:\\Tools\\Grok Build\\grok.exe',
+  opencode: 'D:\\Tools\\OpenCode\\opencode.exe',
 }
 
 // Each program's own words: its version, its plan, and its sign-in and update commands.
@@ -46,6 +50,8 @@ const papelizEyePreviewerSubscriptionProgramWords: Readonly<
 > = {
   codex: { programName: 'Codex', programVersion: '0.162.1', testedVersion: '0.162', signedInPlanName: 'Plus', signInCommandText: 'codex login', updateCommandText: 'npm install -g @openai/codex@latest' },
   muse: { programName: 'Muse Code', programVersion: '1.4.25', testedVersion: '1.4', signedInPlanName: 'Pro', signInCommandText: 'muse login', updateCommandText: 'muse update' },
+  grok: { programName: 'Grok Build', programVersion: '1.0.52', testedVersion: '1.0', signedInPlanName: 'SuperGrok', signInCommandText: 'grok login', updateCommandText: 'grok update' },
+  opencode: { programName: 'OpenCode', programVersion: '1.18.31', testedVersion: '1.18', signedInPlanName: 'Configured provider', signInCommandText: 'opencode auth login', updateCommandText: 'opencode upgrade' },
 }
 
 let subscriptionProgramLookByProgramId: Partial<Record<PapelizSubscriptionProgramId, PapelizEyePreviewerSubscriptionProgramLook>> = {}

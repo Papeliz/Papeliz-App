@@ -1,6 +1,10 @@
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { create } from 'zustand'
-import type { PapelizSubscriptionProgramId, PapelizSubscriptionProgramSettings } from '../desktop/papeliz-desktop-subscriptions-contract'
+import {
+  papelizSubscriptionProgramIdsInOrder,
+  type PapelizSubscriptionProgramId,
+  type PapelizSubscriptionProgramSettings,
+} from '../desktop/papeliz-desktop-subscriptions-contract'
 import {
   deletePapelizBrowserDatabaseRecord,
   isPapelizBrowserDatabaseAvailable,
@@ -86,10 +90,8 @@ interface PapelizAssistantProviderSettingsState {
 // Where the first-use cards' times are kept, beside the other user settings.
 const papelizSubscriptionFirstUseNoticeSeenAtSettingName = 'papelizSubscriptionFirstUseNoticeSeenAtByProgramId'
 
-const papelizSubscriptionProgramIds: readonly PapelizSubscriptionProgramId[] = ['codex', 'muse']
-
 export function isPapelizSubscriptionProgramId(storedProgramId: unknown): storedProgramId is PapelizSubscriptionProgramId {
-  return typeof storedProgramId === 'string' && (papelizSubscriptionProgramIds as readonly string[]).includes(storedProgramId)
+  return typeof storedProgramId === 'string' && (papelizSubscriptionProgramIdsInOrder as readonly string[]).includes(storedProgramId)
 }
 
 // A row's kind; rows saved before subscriptions are API keys.

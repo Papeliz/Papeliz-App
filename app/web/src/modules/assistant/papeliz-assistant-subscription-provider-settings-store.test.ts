@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { papelizAssistantProviderKeysStoreName, papelizUserSettingsStoreName } from '../browser-database/papeliz-browser-database'
 import { findPapelizAssistantProviderPreset } from './papeliz-assistant-provider-presets'
+import { papelizAssistantSubscriptionProviderPresets } from './papeliz-assistant-subscription-providers'
 import {
   createDefaultPapelizAssistantSubscriptionProviderSettings,
   getActivePapelizAssistantProviderConnection,
@@ -89,6 +90,8 @@ describe('subscriptions in AI Provider settings, in the desktop app', () => {
     expect(testBrowserDatabaseStores.get(papelizAssistantProviderKeysStoreName)?.get('codex-subscription')).toEqual(savedSubscriptionSettings)
     expect(findPapelizAssistantProviderPreset('codex-subscription').providerPresetDisplayName).toBe('Codex')
     expect(findPapelizAssistantProviderPreset('muse-code-subscription').providerPresetDisplayName).toBe('Muse Code')
+    expect(findPapelizAssistantProviderPreset('grok-build-subscription').providerPresetDisplayName).toBe('Grok Build')
+    expect(findPapelizAssistantProviderPreset('opencode-subscription').providerPresetDisplayName).toBe('OpenCode')
   })
 
   it('answers with the subscription picked on the model chip: its program, its settings and no model of its own choosing', async () => {
@@ -124,22 +127,47 @@ describe('subscriptions in AI Provider settings, in the desktop app', () => {
     expect(selectActivePapelizAssistantProviderContextWindowTokenCount(usePapelizAssistantProviderSettingsStore.getState())).toBe(200000)
   })
 
-  it('lists the API keys first, then the subscriptions, and never offers a subscription the desktop app has no driver for', async () => {
+  it('lists the API keys first, then the supported subscriptions, and never offers an unknown subscription or disallowed providers', async () => {
+    expect(papelizAssistantSubscriptionProviderPresets.map((subscriptionProviderPreset) => subscriptionProviderPreset.papelizAssistantProviderId)).toEqual([
+      'codex-subscription',
+      'muse-code-subscription',
+      'grok-build-subscription',
+      'opencode-subscription',
+    ])
+    for (const subscriptionProviderPreset of papelizAssistantSubscriptionProviderPresets) {
+      expect(subscriptionProviderPreset.subscriptionProviderSupport.subscriptionProviderSupportKind).toBe('supported')
+    }
+
     await usePapelizAssistantProviderSettingsStore.getState().saveAssistantProviderSettings([
-      createDefaultPapelizAssistantSubscriptionProviderSettings('muse-code-subscription'),
+      createDefaultPapelizAssistantSubscriptionProviderSettings('opencode-subscription'),
       createDefaultPapelizAssistantSubscriptionProviderSettings('grok-build-subscription'),
+      createDefaultPapelizAssistantSubscriptionProviderSettings('muse-code-subscription'),
+      createDefaultPapelizAssistantSubscriptionProviderSettings('unknown-cli-subscription'),
       metaProviderSettings,
     ])
     const { providerSettingsByProviderId } = usePapelizAssistantProviderSettingsStore.getState()
-    expect(providerSettingsByProviderId['grok-build-subscription']?.subscriptionProgramId).toBeUndefined()
-    expect(listPapelizSavedAssistantProviderIds(providerSettingsByProviderId)).toEqual(['meta-model-api', 'muse-code-subscription'])
+    expect(providerSettingsByProviderId['grok-build-subscription']?.subscriptionProgramId).toBe('grok')
+    expect(providerSettingsByProviderId['opencode-subscription']?.subscriptionProgramId).toBe('opencode')
+    expect(providerSettingsByProviderId['unknown-cli-subscription']?.subscriptionProgramId).toBeUndefined()
+    expect(listPapelizSavedAssistantProviderIds(providerSettingsByProviderId)).toEqual([
+      'meta-model-api',
+      'muse-code-subscription',
+      'grok-build-subscription',
+      'opencode-subscription',
+    ])
   })
 
   it('keeps when each first-use card was put away, across a reload, and only for known programs', async () => {
     const markedBefore = Date.now()
     await markPapelizSubscriptionFirstUseNoticeSeen('muse')
+    await markPapelizSubscriptionFirstUseNoticeSeen('grok')
+    await markPapelizSubscriptionFirstUseNoticeSeen('opencode')
     const museSeenAt = usePapelizAssistantProviderSettingsStore.getState().subscriptionFirstUseNoticeSeenAtByProgramId.muse
+    const grokSeenAt = usePapelizAssistantProviderSettingsStore.getState().subscriptionFirstUseNoticeSeenAtByProgramId.grok
+    const opencodeSeenAt = usePapelizAssistantProviderSettingsStore.getState().subscriptionFirstUseNoticeSeenAtByProgramId.opencode
     expect(museSeenAt).toBeGreaterThanOrEqual(markedBefore)
+    expect(grokSeenAt).toBeGreaterThanOrEqual(markedBefore)
+    expect(opencodeSeenAt).toBeGreaterThanOrEqual(markedBefore)
     // Put away once: a second time keeps the first time.
     await markPapelizSubscriptionFirstUseNoticeSeen('muse')
     expect(usePapelizAssistantProviderSettingsStore.getState().subscriptionFirstUseNoticeSeenAtByProgramId.muse).toBe(museSeenAt)
@@ -147,10 +175,14 @@ describe('subscriptions in AI Provider settings, in the desktop app', () => {
     const storedSeenAtSetting = testBrowserDatabaseStores.get(papelizUserSettingsStoreName)?.get('papelizSubscriptionFirstUseNoticeSeenAtByProgramId') as {
       papelizUserSettingValue: Record<string, unknown>
     }
-    storedSeenAtSetting.papelizUserSettingValue = { ...storedSeenAtSetting.papelizUserSettingValue, grok: 5, codex: 'yesterday' }
+    storedSeenAtSetting.papelizUserSettingValue = { ...storedSeenAtSetting.papelizUserSettingValue, unknownProgram: 5, codex: 'yesterday' }
     usePapelizAssistantProviderSettingsStore.setState({ providerSettingsLoadState: 'not-loaded', subscriptionFirstUseNoticeSeenAtByProgramId: {} })
     await usePapelizAssistantProviderSettingsStore.getState().loadAssistantProviderSettings()
-    expect(usePapelizAssistantProviderSettingsStore.getState().subscriptionFirstUseNoticeSeenAtByProgramId).toEqual({ muse: museSeenAt })
+    expect(usePapelizAssistantProviderSettingsStore.getState().subscriptionFirstUseNoticeSeenAtByProgramId).toEqual({
+      muse: museSeenAt,
+      grok: grokSeenAt,
+      opencode: opencodeSeenAt,
+    })
   })
 
   it('carries a subscription row across a reload, and falls back to an API key model once it is removed', async () => {

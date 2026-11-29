@@ -69,8 +69,15 @@ export function isPapelizEyePreviewerSubscriptionSettingsLook(subscriptionLook: 
 const papelizEyePreviewerSubscriptionProviderIds: Readonly<Record<PapelizSubscriptionProgramId, string>> = {
   codex: 'codex-subscription',
   muse: 'muse-code-subscription',
+  grok: 'grok-build-subscription',
+  opencode: 'opencode-subscription',
 }
-const papelizEyePreviewerSubscriptionProgramNames: Readonly<Record<PapelizSubscriptionProgramId, string>> = { codex: 'Codex', muse: 'Muse Code' }
+const papelizEyePreviewerSubscriptionProgramNames: Readonly<Record<PapelizSubscriptionProgramId, string>> = {
+  codex: 'Codex',
+  muse: 'Muse Code',
+  grok: 'Grok Build',
+  opencode: 'OpenCode',
+}
 const papelizEyePreviewerQuestionText = 'How often should I water the tomatoes?'
 // The context window Codex reports, so the ring has a size to fill.
 const papelizEyePreviewerSubscriptionContextWindowTokenCount = 272_000
@@ -224,7 +231,8 @@ export async function holdPapelizEyePreviewerSubscription(subscriptionLook: Pape
     // The chat's looks answer through the program; Settings' keep the made-up API key provider picked.
     activeAssistantProviderId: isSettingsLook ? madeUpApiKeyProviderId : papelizEyePreviewerSubscriptionProviderIds[answeringProgramId],
     // The first-use card shows only where it's the look.
-    subscriptionFirstUseNoticeSeenAtByProgramId: subscriptionLook === 'first-use' || isMuseCodeAnswering ? {} : { codex: previewNow, muse: previewNow },
+    subscriptionFirstUseNoticeSeenAtByProgramId:
+      subscriptionLook === 'first-use' || isMuseCodeAnswering ? {} : { codex: previewNow, muse: previewNow, grok: previewNow, opencode: previewNow },
   })
 
   if (isSettingsLook) {

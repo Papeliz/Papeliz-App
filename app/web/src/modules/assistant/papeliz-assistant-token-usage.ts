@@ -39,7 +39,7 @@ export const papelizUnknownProviderModelName = 'unknown'
 // the program picks its own model. The name travels in the chat's note like any other, and marks the
 // requests as on the plan, so Usage says "On your plan" for them and never prices them.
 export const papelizSubscriptionDefaultModelTallyName = 'default model'
-const papelizSubscriptionModelTallyNamePattern = /^(.+) \((codex|muse) plan\)$/
+const papelizSubscriptionModelTallyNamePattern = /^(.+) \((codex|muse|grok|opencode) plan\)$/
 
 export function buildPapelizSubscriptionModelTallyName(subscriptionProgramId: PapelizSubscriptionProgramId, subscriptionModelName: string | null): string {
   return `${subscriptionModelName?.trim() || papelizSubscriptionDefaultModelTallyName} (${subscriptionProgramId} plan)`

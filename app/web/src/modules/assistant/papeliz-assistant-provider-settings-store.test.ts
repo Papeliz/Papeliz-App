@@ -234,6 +234,22 @@ describe('AI Provider settings with several providers', () => {
       enabledProviderModelNames: ['Codex'],
       subscriptionProgramId: 'codex',
     })
+    storeTestBrowserDatabaseRecord(papelizAssistantProviderKeysStoreName, 'grok-build-subscription', {
+      papelizAssistantProviderId: 'grok-build-subscription',
+      papelizAssistantProviderKind: 'subscription',
+      providerBaseUrl: '',
+      providerApiKey: '',
+      enabledProviderModelNames: ['Grok Build'],
+      subscriptionProgramId: 'grok',
+    })
+    storeTestBrowserDatabaseRecord(papelizAssistantProviderKeysStoreName, 'opencode-subscription', {
+      papelizAssistantProviderId: 'opencode-subscription',
+      papelizAssistantProviderKind: 'subscription',
+      providerBaseUrl: '',
+      providerApiKey: '',
+      enabledProviderModelNames: ['OpenCode'],
+      subscriptionProgramId: 'opencode',
+    })
     storeTestBrowserDatabaseRecord(papelizAssistantProviderKeysStoreName, 'meta-model-api', metaProviderSettings)
     storeTestUserSetting(papelizActiveAssistantProviderSettingName, 'codex-subscription')
     storeTestUserSetting(papelizActiveAssistantProviderModelNameSettingName, 'Codex')

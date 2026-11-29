@@ -58,7 +58,7 @@ export const papelizAssistantSubscriptionProviderPresets: readonly PapelizAssist
     subscriptionProviderTileLetters: 'GB',
     subscriptionProgramCommandName: 'grok',
     subscriptionProgramInstallUrl: 'https://docs.x.ai/build/overview',
-    subscriptionProviderSupport: { subscriptionProviderSupportKind: 'not-supported-yet' },
+    subscriptionProviderSupport: { subscriptionProviderSupportKind: 'supported', subscriptionProgramId: 'grok' },
   },
   {
     papelizAssistantProviderId: 'opencode-subscription',
@@ -69,7 +69,7 @@ export const papelizAssistantSubscriptionProviderPresets: readonly PapelizAssist
     subscriptionProviderTileLetters: 'OC',
     subscriptionProgramCommandName: 'opencode',
     subscriptionProgramInstallUrl: 'https://opencode.ai/docs',
-    subscriptionProviderSupport: { subscriptionProviderSupportKind: 'not-supported-yet' },
+    subscriptionProviderSupport: { subscriptionProviderSupportKind: 'supported', subscriptionProgramId: 'opencode' },
   },
 ]
 

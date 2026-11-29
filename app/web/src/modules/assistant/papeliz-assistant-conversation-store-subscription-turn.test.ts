@@ -262,4 +262,46 @@ describe('the assistant on a subscription', () => {
       chatEntryText: 'A subscription answers in the Papeliz desktop app only. Pick a model with an API key.',
     })
   })
+
+  it('routes Grok Build and OpenCode turns with their own instructions and plan tally names', async () => {
+    const { startedSubscriptionTurnRequests } = useScriptedCodexOnThisComputer([
+      async ({ emitTurnEvent }) => {
+        emitTurnEvent({ subscriptionTurnEventKind: 'answer-text-delta', answerTextDelta: 'Answered via Grok Build.' })
+        emitTurnEvent({ subscriptionTurnEventKind: 'token-usage', inputTokenCount: 400, outputTokenCount: 25, contextWindowTokenCount: 131_072 })
+        emitTurnEvent({ subscriptionTurnEventKind: 'turn-finished' })
+      },
+      async ({ emitTurnEvent }) => {
+        emitTurnEvent({ subscriptionTurnEventKind: 'answer-text-delta', answerTextDelta: 'Answered via OpenCode.' })
+        emitTurnEvent({ subscriptionTurnEventKind: 'token-usage', inputTokenCount: 500, outputTokenCount: 30, contextWindowTokenCount: 200_000 })
+        emitTurnEvent({ subscriptionTurnEventKind: 'turn-finished' })
+      },
+    ])
+
+    usePapelizAssistantProviderSettingsStore.setState({
+      activeAssistantProviderId: 'grok-build-subscription',
+      activeAssistantProviderModelName: 'Grok Build',
+      providerSettingsByProviderId: {
+        'grok-build-subscription': createDefaultPapelizAssistantSubscriptionProviderSettings('grok-build-subscription'),
+        'opencode-subscription': createDefaultPapelizAssistantSubscriptionProviderSettings('opencode-subscription'),
+      },
+    })
+    await usePapelizAssistantConversationStore.getState().sendAssistantMessage('Check garden')
+    expect(startedSubscriptionTurnRequests[0]?.subscriptionProgramId).toBe('grok')
+    expect(startedSubscriptionTurnRequests[0]?.papelizAssistantInstructionsText).toContain(
+      'You run inside Grok Build, on the user’s own xAI plan, with the model Grok Build picks.',
+    )
+    expect(usePapelizAssistantConversationStore.getState().chatSessionTokenUsage.chatSessionModelTokenUsageTallies[0]?.providerModelName).toBe('Grok Build (grok plan)')
+
+    usePapelizAssistantConversationStore.getState().startNewAssistantChat()
+    usePapelizAssistantProviderSettingsStore.setState({
+      activeAssistantProviderId: 'opencode-subscription',
+      activeAssistantProviderModelName: 'OpenCode',
+    })
+    await usePapelizAssistantConversationStore.getState().sendAssistantMessage('Check garden again')
+    expect(startedSubscriptionTurnRequests[1]?.subscriptionProgramId).toBe('opencode')
+    expect(startedSubscriptionTurnRequests[1]?.papelizAssistantInstructionsText).toContain(
+      'You run inside OpenCode, using whichever AI provider the user configured inside OpenCode, with the model OpenCode picks.',
+    )
+    expect(usePapelizAssistantConversationStore.getState().chatSessionTokenUsage.chatSessionModelTokenUsageTallies[0]?.providerModelName).toBe('OpenCode (opencode plan)')
+  })
 })

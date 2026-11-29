@@ -12,15 +12,15 @@ import type { PapelizSubscriptionTurnTokenUsage } from './papeliz-assistant-toke
 import { estimatePapelizChatCompletionTokenUsage, type PapelizChatMessage, type PapelizChatToolCall } from './papeliz-openai-compatible-client'
 
 // The subscription turn: in Papeliz for Windows, the assistant can answer through the person's own AI
-// program (Codex, Muse Code), installed and signed in there, on the plan they already pay for. The
-// desktop app's native side starts the program for each turn (papeliz-desktop-subscriptions-contract.ts);
-// this file sends the turn, streams the answer back into the conversation
-// (papeliz-assistant-conversation-store.ts), runs each note tool the program calls, and keeps what the
-// program reports about the plan's limit windows. It also holds the words the chat shows for a
-// subscription: the plan line above the box, the first-use card, "On your plan" and a failed answer that
-// names its program and its check.
+// program (Codex, Muse Code, Grok Build, OpenCode), installed and signed in there, on the plan they
+// already pay for. The desktop app's native side starts the program for each turn
+// (papeliz-desktop-subscriptions-contract.ts); this file sends the turn, streams the answer back into
+// the conversation (papeliz-assistant-conversation-store.ts), runs each note tool the program calls,
+// and keeps what the program reports about the plan's limit windows. It also holds the words the chat
+// shows for a subscription: the plan line above the box, the first-use card, "On your plan" and a
+// failed answer that names its program and its check.
 
-// The program's name as the chat shows it ("Codex", "Muse Code").
+// The program's name as the chat shows it ("Codex", "Muse Code", "Grok Build", "OpenCode").
 export function describePapelizSubscriptionProgramName(subscriptionProgramId: PapelizSubscriptionProgramId): string {
   return findPapelizAssistantSubscriptionProviderPresetByProgramId(subscriptionProgramId)?.subscriptionProviderDisplayName ?? subscriptionProgramId
 }
@@ -31,6 +31,8 @@ const papelizSubscriptionProgramPlanWords: Readonly<
 > = {
   codex: { subscriptionPlanLineLeadText: 'On your ChatGPT plan, through Codex', subscriptionPlanName: 'ChatGPT plan', subscriptionProgramMakerName: 'OpenAI' },
   muse: { subscriptionPlanLineLeadText: 'On your Muse Code plan', subscriptionPlanName: 'Meta plan', subscriptionProgramMakerName: 'Meta' },
+  grok: { subscriptionPlanLineLeadText: 'On your xAI plan, through Grok Build', subscriptionPlanName: 'xAI plan', subscriptionProgramMakerName: 'xAI' },
+  opencode: { subscriptionPlanLineLeadText: 'Through OpenCode on this computer', subscriptionPlanName: 'OpenCode provider', subscriptionProgramMakerName: 'OpenCode' },
 }
 
 // Each named check as Settings › AI Provider's Checks view lists it, so a failed answer names the same one.
@@ -205,13 +207,32 @@ export function describePapelizSubscriptionPlanLine(
 
 // ---------- the first-use card and the chat-copy line ----------
 
-// The card the chat shows once for each program (4D), until "Got It".
+// The card the chat shows once for each program, until "Got It".
 export function describePapelizSubscriptionFirstUseNotice(subscriptionProgramId: PapelizSubscriptionProgramId): {
   firstUseNoticeTitle: string
   firstUseNoticeParagraphs: string[]
 } {
   const subscriptionProgramName = describePapelizSubscriptionProgramName(subscriptionProgramId)
   const { subscriptionPlanName, subscriptionProgramMakerName } = papelizSubscriptionProgramPlanWords[subscriptionProgramId]
+  if (subscriptionProgramId === 'grok') {
+    return {
+      firstUseNoticeTitle: `${subscriptionProgramName} answers this chat`,
+      firstUseNoticeParagraphs: [
+        `Your messages and the notes the assistant reads go to ${subscriptionProgramMakerName} through ${subscriptionProgramName} on this computer, on your ${subscriptionPlanName}.`,
+        'Grok Build’s own /privacy setting controls model-training consent on consumer plans.',
+        describePapelizSubscriptionChatCopyLine(subscriptionProgramId),
+      ],
+    }
+  }
+  if (subscriptionProgramId === 'opencode') {
+    return {
+      firstUseNoticeTitle: `${subscriptionProgramName} answers this chat`,
+      firstUseNoticeParagraphs: [
+        'Your messages and the notes the assistant reads go to whichever AI provider you configured inside OpenCode on this computer, under that provider’s own terms.',
+        describePapelizSubscriptionChatCopyLine(subscriptionProgramId),
+      ],
+    }
+  }
   const isMuse = subscriptionProgramId === 'muse'
   return {
     firstUseNoticeTitle: `${subscriptionProgramName} answers this chat`,
@@ -385,8 +406,12 @@ function formatPapelizSubscriptionEarlierMessagesText(earlierProviderChatMessage
 // the assistant is after it, as for an API key.
 export function describePapelizSubscriptionRunningProgram(subscriptionProgramId: PapelizSubscriptionProgramId, chosenModelName: string | null): string {
   const subscriptionProgramName = describePapelizSubscriptionProgramName(subscriptionProgramId)
+  const chosenModelPhrase = chosenModelName === null ? `with the model ${subscriptionProgramName} picks` : `with the model “${chosenModelName}”`
+  if (subscriptionProgramId === 'opencode') {
+    return `You run inside ${subscriptionProgramName}, using whichever AI provider the user configured inside ${subscriptionProgramName}, ${chosenModelPhrase}. When asked which model or provider you are, say that, and never guess beyond it.`
+  }
   const { subscriptionPlanName } = papelizSubscriptionProgramPlanWords[subscriptionProgramId]
-  return `You run inside ${subscriptionProgramName}, on the user’s own ${subscriptionPlanName}, ${chosenModelName === null ? `with the model ${subscriptionProgramName} picks` : `with the model “${chosenModelName}”`}. When asked which model or provider you are, say that, and never guess beyond it.`
+  return `You run inside ${subscriptionProgramName}, on the user’s own ${subscriptionPlanName}, ${chosenModelPhrase}. When asked which model or provider you are, say that, and never guess beyond it.`
 }
 
 // ---------- one turn ----------

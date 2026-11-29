@@ -56,10 +56,16 @@ describe('what the assistant’s tokens cost', () => {
 
   it('never prices a subscription’s requests, which are on the person’s plan, even when the model has a listed price', () => {
     const subscriptionTallyName = buildPapelizSubscriptionModelTallyName('codex', 'gpt-5')
+    const grokSubscriptionTallyName = buildPapelizSubscriptionModelTallyName('grok', 'Grok Build')
+    const opencodeSubscriptionTallyName = buildPapelizSubscriptionModelTallyName('opencode', 'OpenCode')
     expect(findPapelizAssistantModelPrice('gpt-5', {})).not.toBeNull()
     expect(findPapelizAssistantModelPrice(subscriptionTallyName, {})).toBeNull()
+    expect(findPapelizAssistantModelPrice(grokSubscriptionTallyName, {})).toBeNull()
+    expect(findPapelizAssistantModelPrice(opencodeSubscriptionTallyName, {})).toBeNull()
     expect(findPapelizAssistantModelPrice(subscriptionTallyName, { [subscriptionTallyName]: { inputUsdPerMillionTokens: 1, outputUsdPerMillionTokens: 1 } })).toBeNull()
     expect(isPapelizAssistantModelTallyOnSubscriptionPlan(subscriptionTallyName)).toBe(true)
+    expect(isPapelizAssistantModelTallyOnSubscriptionPlan(grokSubscriptionTallyName)).toBe(true)
+    expect(isPapelizAssistantModelTallyOnSubscriptionPlan(opencodeSubscriptionTallyName)).toBe(true)
     const pricedTally = { providerModelName: 'gpt-5', assistantInputTokenCount: 1, assistantOutputTokenCount: 1, assistantRequestCount: 1, isAssistantTokenCountEstimated: false }
     const subscriptionTally = { ...pricedTally, providerModelName: subscriptionTallyName }
     expect(splitPapelizAssistantModelTalliesBySubscriptionPlan([pricedTally, subscriptionTally])).toEqual({

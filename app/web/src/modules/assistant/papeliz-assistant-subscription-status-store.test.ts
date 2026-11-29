@@ -136,4 +136,23 @@ describe('subscription status in Settings', () => {
     clearPapelizSubscriptionChecksOpenRequest()
     expect(usePapelizAssistantSubscriptionStatusStore.getState().subscriptionChecksOpenRequest).toBeNull()
   })
+
+  it('reads status and opens native pickers for Grok Build and OpenCode', async () => {
+    const { testDesktopSubscriptions, answerStatusReads } = standInDesktopSubscriptions()
+    usePapelizDesktopPlatformStore.setState({ papelizDesktopPlatform: { desktopSubscriptions: testDesktopSubscriptions } as unknown as PapelizDesktopPlatform })
+
+    const grokStatusRead = readPapelizSubscriptionProgramStatus('grok', defaultProgramSettings)
+    const opencodeStatusRead = readPapelizSubscriptionProgramStatus('opencode', defaultProgramSettings)
+    await vi.waitFor(() => expect(answerStatusReads).toHaveLength(2))
+    answerStatusReads[0]!({ ...buildTestProgramStatus('1.0.52'), subscriptionProgramId: 'grok', signInCommandText: 'grok login', updateCommandText: 'grok update' })
+    answerStatusReads[1]!({ ...buildTestProgramStatus('1.18.31'), subscriptionProgramId: 'opencode', signInCommandText: 'opencode auth login', updateCommandText: 'opencode upgrade' })
+    await Promise.all([grokStatusRead, opencodeStatusRead])
+
+    expect(usePapelizAssistantSubscriptionStatusStore.getState().subscriptionProgramStatusByProgramId.grok?.subscriptionProgramStatus?.programVersion).toBe('1.0.52')
+    expect(usePapelizAssistantSubscriptionStatusStore.getState().subscriptionProgramStatusByProgramId.opencode?.subscriptionProgramStatus?.programVersion).toBe('1.18.31')
+    expect(await choosePapelizSubscriptionProgramFilePath('grok')).toBe('D:/Test Tools/codex.exe')
+    expect(await choosePapelizSubscriptionProfileFolderPath('opencode')).toBe('D:/Test Profiles/codex-second')
+    expect(testDesktopSubscriptions.chooseSubscriptionProgramFilePath).toHaveBeenCalledWith('grok')
+    expect(testDesktopSubscriptions.chooseSubscriptionProfileFolderPath).toHaveBeenCalledWith('opencode')
+  })
 })

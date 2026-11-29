@@ -550,7 +550,7 @@ export function PapelizAssistantSubscriptionProviderForm({
                 </span>
               </p>
               <p className={papelizSubscriptionFieldHelpClassName}>
-                For a second account: the folder {subscriptionProviderName} keeps its sign-in and settings in.
+                Optional custom settings folder (for example, a separate work profile) where {subscriptionProviderName} keeps its sign-in and settings.
                 {signInCommandText !== null && (
                   <>
                     {' '}

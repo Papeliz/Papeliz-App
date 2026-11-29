@@ -9,6 +9,7 @@ import {
   describePapelizSubscriptionFirstUseNotice,
   describePapelizSubscriptionPlanLine,
   describePapelizSubscriptionPlanWindowResetsAtShort,
+  describePapelizSubscriptionRunningProgram,
   describePapelizSubscriptionTurnFailure,
   formatPapelizSubscriptionEarlierConversationText,
   papelizSubscriptionEarlierConversationCharacterLimit,
@@ -102,6 +103,16 @@ describe('the plan line above the chat box', () => {
       planLineWindowText: '38% of the 5-hour window',
       isPlanLimitReached: false,
     })
+    expect(describePapelizSubscriptionPlanLine('grok', undefined)).toEqual({
+      planLineLeadText: 'On your xAI plan, through Grok Build',
+      planLineWindowText: null,
+      isPlanLimitReached: false,
+    })
+    expect(describePapelizSubscriptionPlanLine('opencode', undefined)).toEqual({
+      planLineLeadText: 'Through OpenCode on this computer',
+      planLineWindowText: null,
+      isPlanLimitReached: false,
+    })
   })
 
   it('says the limit is reached when a window is used up', () => {
@@ -125,6 +136,29 @@ describe('the first-use card', () => {
     expect(museFirstUseText).toMatch(/to Meta through Muse Code on this computer, on your Meta plan\. Contributor mode stays off\./)
     expect(museFirstUseText).toMatch(/Your own instructions and skills for Muse Code go with each message too/)
     expect(museFirstUseText).toMatch(/uses much more of your plan/)
+  })
+
+  it('discloses xAI plan, /privacy training consent and local chat copy for Grok Build', () => {
+    const { firstUseNoticeTitle, firstUseNoticeParagraphs } = describePapelizSubscriptionFirstUseNotice('grok')
+    expect(firstUseNoticeTitle).toBe('Grok Build answers this chat')
+    expect(firstUseNoticeParagraphs).toEqual([
+      'Your messages and the notes the assistant reads go to xAI through Grok Build on this computer, on your xAI plan.',
+      'Grok Build’s own /privacy setting controls model-training consent on consumer plans.',
+      'Grok Build also keeps its own copy of each chat on this computer.',
+    ])
+    expect(describePapelizSubscriptionRunningProgram('grok', null)).toContain('You run inside Grok Build, on the user’s own xAI plan, with the model Grok Build picks.')
+  })
+
+  it('discloses user-configured provider terms and local chat copy for OpenCode', () => {
+    const { firstUseNoticeTitle, firstUseNoticeParagraphs } = describePapelizSubscriptionFirstUseNotice('opencode')
+    expect(firstUseNoticeTitle).toBe('OpenCode answers this chat')
+    expect(firstUseNoticeParagraphs).toEqual([
+      'Your messages and the notes the assistant reads go to whichever AI provider you configured inside OpenCode on this computer, under that provider’s own terms.',
+      'OpenCode also keeps its own copy of each chat on this computer.',
+    ])
+    expect(describePapelizSubscriptionRunningProgram('opencode', null)).toContain(
+      'You run inside OpenCode, using whichever AI provider the user configured inside OpenCode, with the model OpenCode picks.',
+    )
   })
 })
 

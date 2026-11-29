@@ -1,13 +1,16 @@
 // Subscriptions in Papeliz for Windows: the assistant through the person's own AI program (Codex, Muse
-// Code), installed and signed in there by the person. The desktop app's native side starts the program,
-// sends each message and streams the answer back. The names match the Rust side
-// (app/desktop/src/papeliz_desktop_subscription_driver_contract.rs) in camelCase.
+// Code, Grok Build, OpenCode), installed and signed in there by the person. The desktop app's native
+// side starts the program, sends each message and streams the answer back. The names match the Rust
+// side (app/desktop/src/papeliz_desktop_subscription_driver_contract.rs) in camelCase.
 //
 // The web app and the mobile app have none of this: `desktopSubscriptions` is only on the desktop
 // platform, and the stand-in platform has no desktop at all.
 
 // The known programs. The native side refuses any other.
-export type PapelizSubscriptionProgramId = 'codex' | 'muse'
+export type PapelizSubscriptionProgramId = 'codex' | 'muse' | 'grok' | 'opencode'
+
+// The known programs in the order Settings lists them.
+export const papelizSubscriptionProgramIdsInOrder: readonly PapelizSubscriptionProgramId[] = ['codex', 'muse', 'grok', 'opencode']
 
 // One note tool the program may call: the same shape as a PapelizChatToolDefinition, so the existing
 // papelizAssistantVaultToolDefinitions pass as they are. Kept here, apart from the assistant's client,
@@ -50,11 +53,12 @@ export interface PapelizSubscriptionProgramSettings {
   // A location picked with Choose Location (chooseSubscriptionProgramFilePath). The native side accepts
   // only a path its own file dialog gave back for this program; any other fails the find-program check.
   chosenProgramFilePath: string | null
-  // The program's own settings folder for a second account, never a token (Codex: CODEX_HOME). Papeliz
-  // never switches it by itself, and never offers another one when a plan's limit is reached. Null: no
-  // profile folder, which always works. Otherwise the native side accepts only the folder its own dialog
-  // gave back for this program (chooseSubscriptionProfileFolderPath); any other fails the start check,
-  // since the program would load whatever settings that folder holds.
+  // Optional custom settings folder (for example, a separate work profile), never a token (Codex:
+  // CODEX_HOME, Grok Build: GROK_HOME). Papeliz never switches it by itself, and never offers another
+  // one when a plan's limit is reached. Null: no profile folder, which always works. Otherwise the
+  // native side accepts only the folder its own dialog gave back for this program
+  // (chooseSubscriptionProfileFolderPath); any other fails the start check, since the program would
+  // load whatever settings that folder holds.
   programProfileFolderPath: string | null
   // The longest the native side waits for any message from the program during a turn.
   answerTimeLimitSeconds: number | null

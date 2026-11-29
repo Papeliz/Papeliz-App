@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { papelizSubscriptionProgramIdsInOrder } from '../desktop/papeliz-desktop-subscriptions-contract'
 import { findPapelizAssistantModelContextWindowTokenCount } from './papeliz-assistant-provider-presets'
 import {
   addPapelizChatCompletionToChatSessionTokenUsage,
@@ -91,9 +92,17 @@ describe('assistant token usage', () => {
   it('keeps a subscription’s requests under a name that marks its program’s plan, and reads it back', () => {
     expect(buildPapelizSubscriptionModelTallyName('codex', 'Codex')).toBe('Codex (codex plan)')
     expect(buildPapelizSubscriptionModelTallyName('muse', null)).toBe('default model (muse plan)')
+    expect(buildPapelizSubscriptionModelTallyName('grok', 'Grok Build')).toBe('Grok Build (grok plan)')
+    expect(buildPapelizSubscriptionModelTallyName('opencode', 'OpenCode')).toBe('OpenCode (opencode plan)')
     expect(readPapelizSubscriptionModelTallyName('Muse Code (muse plan)')).toEqual({ subscriptionProgramId: 'muse', subscriptionModelName: 'Muse Code' })
+    expect(readPapelizSubscriptionModelTallyName('Grok Build (grok plan)')).toEqual({ subscriptionProgramId: 'grok', subscriptionModelName: 'Grok Build' })
+    expect(readPapelizSubscriptionModelTallyName('OpenCode (opencode plan)')).toEqual({ subscriptionProgramId: 'opencode', subscriptionModelName: 'OpenCode' })
+    for (const subscriptionProgramId of papelizSubscriptionProgramIdsInOrder) {
+      const roundTripTallyName = buildPapelizSubscriptionModelTallyName(subscriptionProgramId, 'Model X')
+      expect(readPapelizSubscriptionModelTallyName(roundTripTallyName)).toEqual({ subscriptionProgramId, subscriptionModelName: 'Model X' })
+    }
     expect(readPapelizSubscriptionModelTallyName('gpt-5')).toBeNull()
-    expect(readPapelizSubscriptionModelTallyName('gpt-5 (grok plan)')).toBeNull()
+    expect(readPapelizSubscriptionModelTallyName('gpt-5 (unknown plan)')).toBeNull()
   })
 
   it('adds a subscription turn’s model calls as requests, with the last call’s context, and no cost', () => {

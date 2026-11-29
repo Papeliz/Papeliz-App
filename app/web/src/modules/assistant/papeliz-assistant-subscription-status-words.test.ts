@@ -19,6 +19,8 @@ import {
 
 const codexSubscriptionPreset = findPapelizAssistantSubscriptionProviderPreset('codex-subscription')!
 const museSubscriptionPreset = findPapelizAssistantSubscriptionProviderPreset('muse-code-subscription')!
+const grokSubscriptionPreset = findPapelizAssistantSubscriptionProviderPreset('grok-build-subscription')!
+const opencodeSubscriptionPreset = findPapelizAssistantSubscriptionProviderPreset('opencode-subscription')!
 
 const defaultProgramSettings: PapelizSubscriptionProgramSettings = {
   chosenProgramFilePath: null,
@@ -222,5 +224,40 @@ describe('a subscription’s status card and Checks', () => {
         'Plan usage: not run',
       ].join('\n'),
     )
+  })
+
+  it('describes Grok Build and OpenCode status cards with their own commands', () => {
+    const grokNotSignedInStatus = buildTestProgramStatus(
+      {
+        subscriptionProgramId: 'grok',
+        foundProgramFilePath: 'C:/Test Programs/grok.exe',
+        programVersion: '1.0.52',
+        signInState: 'not-signed-in',
+        signedInPlanName: null,
+        signInCommandText: 'grok login',
+        updateCommandText: 'grok update',
+      },
+      { 'sign-in': { subscriptionCheckOutcome: 'failed', subscriptionCheckDetail: 'Grok Build answered: not signed in' } },
+    )
+    expect(describePapelizSubscriptionStatusCard(grokSubscriptionPreset, defaultProgramSettings, grokNotSignedInStatus)).toMatchObject({
+      statusCardKind: 'not-signed-in',
+      statusCardTitle: 'Sign in to Grok Build',
+      statusCardCommandText: 'grok login',
+    })
+
+    const opencodeReadyStatus = buildTestProgramStatus({
+      subscriptionProgramId: 'opencode',
+      foundProgramFilePath: 'C:/Test Programs/opencode.exe',
+      programVersion: '1.18.31',
+      signInState: 'signed-in',
+      signedInPlanName: null,
+      signInCommandText: 'opencode auth login',
+      updateCommandText: 'opencode upgrade',
+    })
+    expect(describePapelizSubscriptionStatusCard(opencodeSubscriptionPreset, defaultProgramSettings, opencodeReadyStatus)).toMatchObject({
+      statusCardKind: 'ready',
+      statusCardTitle: 'OpenCode is ready',
+      statusCardText: 'Signed in · version 1.18.31',
+    })
   })
 })
