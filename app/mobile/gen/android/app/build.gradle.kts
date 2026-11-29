@@ -19,6 +19,11 @@ val tauriProperties = Properties().apply {
 // for Google Play's upload key, Nightly's for the Nightly key, each Git-ignored, from the template beside them. No other
 // file is read, so a build never signs with another channel's key. Without one, the release build stays unsigned. The
 // passwords are never printed.
+// The release channel the build command names (build_tools/mobile/papeliz-mobile-tauri-command.mjs), which the web
+// app's build reads too. Nightly installs beside Stable, with its own app ID and its own name on the phone; its version
+// and versionCode come from the build command's Tauri settings. The Kotlin package stays com.papeliz.mobile in both.
+val isPapelizAndroidNightlyBuild: Boolean = System.getenv("VITE_PAPELIZ_RELEASE_CHANNEL")?.trim() == "nightly"
+
 val papelizAndroidReleaseSigningPropertiesFile: File? =
     System.getenv("PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE")?.trim()?.takeIf { it.isNotEmpty() }?.let { file(it) }
 val papelizAndroidReleaseSigningProperties: Properties? =
@@ -51,7 +56,8 @@ android {
     namespace = "com.papeliz.mobile"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "com.papeliz.mobile"
+        manifestPlaceholders["papelizAndroidAppName"] = if (isPapelizAndroidNightlyBuild) "Papeliz Nightly" else "Papeliz"
+        applicationId = if (isPapelizAndroidNightlyBuild) "com.papeliz.mobile.nightly" else "com.papeliz.mobile"
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()

@@ -9,18 +9,19 @@
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
+    <!-- Its name on the phone: Papeliz, or Papeliz Nightly for a Nightly build (app/build.gradle.kts). -->
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${papelizAndroidAppName}"
         android:theme="@style/Theme.papeliz_mobile"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
-            android:label="@string/main_activity_title"
+            android:label="${papelizAndroidAppName}"
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>

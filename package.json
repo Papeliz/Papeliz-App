@@ -35,7 +35,7 @@
     "mobile:android:build:release": "node build_tools/mobile/papeliz-mobile-tauri-command.mjs android build --apk --aab --release-channel stable",
     "mobile:typecheck": "pnpm --filter @papeliz/mobile typecheck",
     "mobile:check-web-dist": "node build_tools/mobile/papeliz-mobile-check-web-dist.mjs",
-    "release-channel:test": "node --test build_tools/shared/release-channel/papeliz-release-channel-option.test.mjs",
+    "release-channel:test": "node --test build_tools/shared/release-channel/papeliz-release-channel-option.test.mjs build_tools/shared/release-channel/papeliz-nightly-release-version.test.mjs",
     "code-comment-chat-quotes:test-patterns": "node --test build_tools/shared/code-comment-chat-quotes/papeliz-code-comment-chat-quote-patterns.test.mjs",
     "deploy:assemble": "pnpm run site:build && pnpm run webapp:build && pnpm run help:build && node build_tools/shared/deploy-folder/papeliz-deploy-folder-assemble.mjs"
   }

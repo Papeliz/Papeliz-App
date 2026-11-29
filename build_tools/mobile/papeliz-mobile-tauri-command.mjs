@@ -6,7 +6,10 @@
 //   (ANDROID_HOME or ANDROID_SDK_ROOT, `<sdk>/ndk/<version>`);
 // - the release channel, `--release-channel stable|nightly` (or VITE_PAPELIZ_RELEASE_CHANNEL already set), which
 //   `build` needs: Stable for Google Play's App Bundle, Nightly for the downloaded APK
-//   (build_tools/shared/release-channel/papeliz-release-channel-option.mjs).
+//   (build_tools/shared/release-channel/papeliz-release-channel-option.mjs). Nightly installs beside Stable: Gradle gives
+//   it its own app ID and name (gen/android/app/build.gradle.kts), and this gives it its own version,
+//   `<major>.<minor + 1>.0-nightly.<YYYYMMDD>`, with that date as its versionCode
+//   (build_tools/shared/release-channel/papeliz-nightly-release-version.mjs).
 //
 // `build` first builds the webapp into app/mobile/papeliz-mobile-webapp-build/app/, apart from the
 // webapp's own dist/, so a mobile build never touches what the web deploy uses. Both `dev` and `build`
@@ -23,7 +26,7 @@
 //
 // Usage: node build_tools/mobile/papeliz-mobile-tauri-command.mjs android <dev|build> [--release-channel stable|nightly] [--webapp-from <repository copy>] [Tauri CLI options]
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,6 +37,7 @@ import {
   papelizReleaseChannelVariableName,
   takePapelizReleaseChannelOption,
 } from '../shared/release-channel/papeliz-release-channel-option.mjs'
+import { describePapelizNightlyReleaseVersion } from '../shared/release-channel/papeliz-nightly-release-version.mjs'
 
 const repositoryRootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const mobileAppDirectory = path.join(repositoryRootDirectory, 'app', 'mobile')
@@ -260,7 +264,23 @@ process.env[papelizMobilePlatformEntryVariableName] = mobilePlatformEntryFile
 const androidSdkDirectory = readAndroidSdkDirectory()
 ensureAndroidNdkHome(androidSdkDirectory)
 
-const mobileGeneratedTauriConfig = { app: { security: { csp: buildPapelizDesktopContentSecurityPolicy() } } }
+// Nightly's own version, over tauri.conf.json's Stable one: the app reads it (getVersion) and Android shows it.
+const mobileNightlyReleaseVersion =
+  mobileReleaseChannel === 'nightly'
+    ? describePapelizNightlyReleaseVersion(JSON.parse(readFileSync(path.join(mobileAppDirectory, 'tauri.conf.json'), 'utf8')).version, new Date())
+    : null
+const mobileGeneratedTauriConfig = {
+  app: { security: { csp: buildPapelizDesktopContentSecurityPolicy() } },
+  ...(mobileNightlyReleaseVersion === null
+    ? {}
+    : {
+        version: mobileNightlyReleaseVersion.nightlyReleaseVersion,
+        bundle: { android: { versionCode: mobileNightlyReleaseVersion.nightlyAndroidVersionCode } },
+      }),
+}
+if (mobileNightlyReleaseVersion !== null) {
+  console.log(`Nightly: ${mobileNightlyReleaseVersion.nightlyReleaseVersion}, versionCode ${mobileNightlyReleaseVersion.nightlyAndroidVersionCode}`)
+}
 writeFileSync(mobileGeneratedTauriConfigFile, `${JSON.stringify(mobileGeneratedTauriConfig, null, 2)}\n`)
 
 if (tauriCommandName === 'build') {

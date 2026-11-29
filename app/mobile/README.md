@@ -45,6 +45,10 @@ view: Android's WebView (Chrome's engine) and iOS's WKWebView.
 - The version is `tauri.conf.json`'s `version` (Android's version name), and its
   `bundle.android.versionCode`, the whole number Android and Google Play compare. It goes up by one
   with every release.
+- **Nightly installs beside Stable.** A Nightly build is the app `com.papeliz.mobile.nightly`, named Papeliz Nightly
+  on the phone (`gen/android/app/build.gradle.kts`), with the version `<major>.<minor + 1>.0-nightly.<YYYYMMDD>` and
+  that date as its versionCode, dated in UTC (`build_tools/shared/release-channel/papeliz-nightly-release-version.mjs`).
+  Stable stays `com.papeliz.mobile`, named Papeliz. The Kotlin package is `com.papeliz.mobile` in both.
 - `pnpm mobile:android:build --webapp-from <repository copy>` builds the webapp from another copy of
   the repository instead, such as a clean `git archive` of a commit, so the APK wraps a known version
   of `app/web`.
