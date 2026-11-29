@@ -15,6 +15,9 @@
 // (app/desktop/papeliz-desktop-webapp-build/app/) again before packing
 // (build_tools/shared/eye-previewer/papeliz-check-release-build-has-no-eye-previewer.mjs).
 //
+// The manifest carries Partner Center's Product identity for Papeliz; a Name, Publisher or PublisherDisplayName left
+// empty or naming a placeholder is never packed, since the Store rejects it.
+//
 // Usage: node build_tools/desktop/papeliz-desktop-msix-pack.mjs
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -71,6 +74,23 @@ function readPapelizDesktopMsixIdentity(manifestText) {
     msixIdentityPublisher: readIdentityAttribute('Publisher'),
     msixIdentityVersion: readIdentityAttribute('Version'),
     msixIdentityProcessorArchitecture: readIdentityAttribute('ProcessorArchitecture') || 'neutral',
+  }
+}
+
+// Partner Center's Product identity: each of its three parts set, and none a placeholder.
+function checkPapelizDesktopMsixStoreIdentity(desktopMsixIdentity, msixPublisherDisplayName) {
+  const unfinishedIdentityPartNames = [
+    ['Identity Name', desktopMsixIdentity.msixIdentityName],
+    ['Identity Publisher', desktopMsixIdentity.msixIdentityPublisher],
+    ['PublisherDisplayName', msixPublisherDisplayName],
+  ]
+    .filter(([, identityPartValue]) => identityPartValue.trim() === '' || /placeholder/i.test(identityPartValue))
+    .map(([identityPartName]) => identityPartName)
+  if (unfinishedIdentityPartNames.length > 0) {
+    stopPapelizDesktopMsixPack(
+      `${unfinishedIdentityPartNames.join(', ')} in app/desktop/msix/Package.appxmanifest ${unfinishedIdentityPartNames.length === 1 ? 'is' : 'are'} empty or a placeholder. ` +
+        'Copy them from Partner Center (Product identity).',
+    )
   }
 }
 
@@ -131,6 +151,8 @@ stopReleaseBuildUnlessEyePreviewerLeftOut(desktopWebappBuildDirectory, 'The MSIX
 
 const desktopMsixManifestText = readFileSync(desktopMsixSourceManifestFile, 'utf8')
 const desktopMsixIdentity = readPapelizDesktopMsixIdentity(desktopMsixManifestText)
+const desktopMsixPublisherDisplayName = desktopMsixManifestText.match(/<PublisherDisplayName>([^<]*)<\/PublisherDisplayName>/)?.[1] ?? ''
+checkPapelizDesktopMsixStoreIdentity(desktopMsixIdentity, desktopMsixPublisherDisplayName)
 checkPapelizDesktopMsixVersion(desktopMsixIdentity.msixIdentityVersion)
 
 const desktopMsixAssetFileNames = readdirSync(desktopMsixSourceAssetsDirectory).filter((assetFileName) =>
@@ -187,8 +209,6 @@ if (winappPackageResult.error) stopPapelizDesktopMsixPack(`winapp could not star
 if (winappPackageResult.status !== 0) stopPapelizDesktopMsixPack(`winapp package exited with ${winappPackageResult.status}.`)
 
 console.log(`\nUnsigned MSIX: ${path.relative(repositoryRootDirectory, desktopMsixOutputFile)}`)
-console.log(`Identity: ${desktopMsixIdentity.msixIdentityName}, ${desktopMsixIdentity.msixIdentityPublisher}, ${desktopMsixIdentity.msixIdentityVersion}`)
-if (/placeholder/i.test(`${desktopMsixIdentity.msixIdentityName} ${desktopMsixIdentity.msixIdentityPublisher}`)) {
-  console.log('The identity is still a placeholder: copy Name, Publisher and PublisherDisplayName from Partner Center')
-  console.log('into app/desktop/msix/Package.appxmanifest before a Store submission.')
-}
+console.log(
+  `Identity: ${desktopMsixIdentity.msixIdentityName}, ${desktopMsixIdentity.msixIdentityPublisher}, ${desktopMsixIdentity.msixIdentityVersion}; publisher shown as ${desktopMsixPublisherDisplayName}`,
+)
