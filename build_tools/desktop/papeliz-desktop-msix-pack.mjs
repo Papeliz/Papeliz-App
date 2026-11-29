@@ -10,19 +10,24 @@
 //
 // It never builds the exe (run `pnpm desktop:build` first, the Stable build), never signs and never installs anything.
 // It packs only an exe built for the Stable channel: the build writes its channel beside the exe
-// (papeliz-desktop-tauri-command.mjs), and an exe newer than that note was built some other way.
+// (papeliz-desktop-tauri-command.mjs), and an exe newer than that note was built some other way. That note also says the
+// build's web files left out the eye previewer, a developer tool, and the pack checks those files
+// (app/desktop/papeliz-desktop-webapp-build/app/) again before packing
+// (build_tools/shared/eye-previewer/papeliz-check-release-build-has-no-eye-previewer.mjs).
 //
 // Usage: node build_tools/desktop/papeliz-desktop-msix-pack.mjs
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { stopReleaseBuildUnlessEyePreviewerLeftOut } from '../shared/eye-previewer/papeliz-check-release-build-has-no-eye-previewer.mjs'
 
 const repositoryRootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const desktopAppDirectory = path.join(repositoryRootDirectory, 'app', 'desktop')
 const desktopTargetDirectory = path.join(desktopAppDirectory, 'target')
 const desktopReleaseExecutableFile = path.join(desktopTargetDirectory, 'release', 'papeliz-desktop.exe')
 const desktopReleaseChannelFile = path.join(desktopTargetDirectory, 'release', 'papeliz-desktop-release-channel.json')
+const desktopWebappBuildDirectory = path.join(desktopAppDirectory, 'papeliz-desktop-webapp-build', 'app')
 const desktopMsixSourceDirectory = path.join(desktopAppDirectory, 'msix')
 const desktopMsixSourceManifestFile = path.join(desktopMsixSourceDirectory, 'Package.appxmanifest')
 const desktopMsixSourceAssetsDirectory = path.join(desktopMsixSourceDirectory, 'Assets')
@@ -41,12 +46,16 @@ function checkPapelizDesktopStableBuild() {
   const rebuildStep = 'Build it for Stable first: pnpm desktop:build'
   if (!existsSync(desktopReleaseChannelFile)) stopPapelizDesktopMsixPack(`the exe has no release channel beside it. ${rebuildStep}`)
   let desktopBuildReleaseChannel = null
+  let isEyePreviewerLeftOutOfDesktopBuild = false
   try {
-    desktopBuildReleaseChannel = JSON.parse(readFileSync(desktopReleaseChannelFile, 'utf8')).papelizReleaseChannel ?? null
+    const desktopReleaseChannelNote = JSON.parse(readFileSync(desktopReleaseChannelFile, 'utf8'))
+    desktopBuildReleaseChannel = desktopReleaseChannelNote.papelizReleaseChannel ?? null
+    isEyePreviewerLeftOutOfDesktopBuild = desktopReleaseChannelNote.papelizEyePreviewerLeftOut === true
   } catch {
     stopPapelizDesktopMsixPack(`${path.relative(repositoryRootDirectory, desktopReleaseChannelFile)} can't be read. ${rebuildStep}`)
   }
   if (desktopBuildReleaseChannel !== 'stable') stopPapelizDesktopMsixPack(`the exe was built for ${desktopBuildReleaseChannel ?? 'no channel'}, not Stable. ${rebuildStep}`)
+  if (!isEyePreviewerLeftOutOfDesktopBuild) stopPapelizDesktopMsixPack(`the exe's note doesn't say its web files were checked for the eye previewer. ${rebuildStep}`)
   if (statSync(desktopReleaseExecutableFile).mtimeMs > statSync(desktopReleaseChannelFile).mtimeMs) {
     stopPapelizDesktopMsixPack(`the exe is newer than its release channel note, so it was built another way. ${rebuildStep}`)
   }
@@ -118,6 +127,7 @@ if (!existsSync(desktopReleaseExecutableFile)) {
   stopPapelizDesktopMsixPack(`${path.relative(repositoryRootDirectory, desktopReleaseExecutableFile)} is missing. Build it first: pnpm desktop:build`)
 }
 checkPapelizDesktopStableBuild()
+stopReleaseBuildUnlessEyePreviewerLeftOut(desktopWebappBuildDirectory, 'The MSIX pack')
 
 const desktopMsixManifestText = readFileSync(desktopMsixSourceManifestFile, 'utf8')
 const desktopMsixIdentity = readPapelizDesktopMsixIdentity(desktopMsixManifestText)

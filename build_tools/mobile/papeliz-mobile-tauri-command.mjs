@@ -9,13 +9,17 @@
 //   (build_tools/shared/release-channel/papeliz-release-channel-option.mjs). Nightly installs beside Stable: Gradle gives
 //   it its own app ID and name (gen/android/app/build.gradle.kts), and this gives it its own version,
 //   `<major>.<minor + 1>.0-nightly.<YYYYMMDD>`, with that date as its versionCode
-//   (build_tools/shared/release-channel/papeliz-nightly-release-version.mjs).
+//   (build_tools/shared/release-channel/papeliz-nightly-release-version.mjs). Stable's version name on Google Play
+//   carries the release's label, such as "1.0.0 Beta" (build_tools/shared/release-channel/papeliz-stable-release-label.mjs);
+//   its version and versionCode stay tauri.conf.json's numbers.
 //
 // `build` first builds the webapp into app/mobile/papeliz-mobile-webapp-build/app/, apart from the
 // webapp's own dist/, so a mobile build never touches what the web deploy uses. Both `dev` and `build`
 // hand the webapp the mobile app's side of its mobile seam (PAPELIZ_WEBAPP_MOBILE_PLATFORM_ENTRY): the
 // phone layout and App Storage, from the same copy of the repository as the webapp. Then Tauri builds the
-// release APK (and, with --aab, the app bundle). Each channel has its own signing key, named in its own
+// release APK (and, with --aab, the app bundle), once the built web files are checked for the eye previewer, a developer
+// tool, which stops the build if it's there (build_tools/shared/eye-previewer/papeliz-check-release-build-has-no-eye-previewer.mjs).
+// Each channel has its own signing key, named in its own
 // Git-ignored file beside the template (papeliz-mobile-android-release-signing.template.properties):
 // - Stable, Google Play's upload key: app/mobile/papeliz-mobile-android-stable-signing.properties;
 // - Nightly, the Nightly key: app/mobile/papeliz-mobile-android-nightly-signing.properties.
@@ -38,6 +42,8 @@ import {
   takePapelizReleaseChannelOption,
 } from '../shared/release-channel/papeliz-release-channel-option.mjs'
 import { describePapelizNightlyReleaseVersion } from '../shared/release-channel/papeliz-nightly-release-version.mjs'
+import { describePapelizStableReleaseVersionName, papelizStableReleaseLabel } from '../shared/release-channel/papeliz-stable-release-label.mjs'
+import { stopReleaseBuildUnlessEyePreviewerLeftOut } from '../shared/eye-previewer/papeliz-check-release-build-has-no-eye-previewer.mjs'
 
 const repositoryRootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const mobileAppDirectory = path.join(repositoryRootDirectory, 'app', 'mobile')
@@ -56,6 +62,8 @@ const mobileAndroidSigningPropertiesFilesByReleaseChannel = {
 }
 const mobileAndroidSigningKeyNamesByReleaseChannel = { stable: 'Google Play’s upload key', nightly: 'the Nightly key' }
 const releaseSigningPropertiesFileVariableName = 'PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE'
+// Stable's version name, which Gradle reads (gen/android/app/build.gradle.kts).
+const androidStableVersionNameVariableName = 'PAPELIZ_MOBILE_ANDROID_STABLE_VERSION_NAME'
 
 function quoteWindowsCommandLineArgument(commandArgument) {
   return /[\s"]/.test(commandArgument) ? `"${commandArgument.replaceAll('"', '\\"')}"` : commandArgument
@@ -264,11 +272,17 @@ process.env[papelizMobilePlatformEntryVariableName] = mobilePlatformEntryFile
 const androidSdkDirectory = readAndroidSdkDirectory()
 ensureAndroidNdkHome(androidSdkDirectory)
 
+const mobileStableTauriConfig = JSON.parse(readFileSync(path.join(mobileAppDirectory, 'tauri.conf.json'), 'utf8'))
 // Nightly's own version, over tauri.conf.json's Stable one: the app reads it (getVersion) and Android shows it.
 const mobileNightlyReleaseVersion =
-  mobileReleaseChannel === 'nightly'
-    ? describePapelizNightlyReleaseVersion(JSON.parse(readFileSync(path.join(mobileAppDirectory, 'tauri.conf.json'), 'utf8')).version, new Date())
-    : null
+  mobileReleaseChannel === 'nightly' ? describePapelizNightlyReleaseVersion(mobileStableTauriConfig.version, new Date()) : null
+// Stable's version name on Google Play and the phone's app info, such as "1.0.0 Beta". Only Android's version name
+// carries the label: the app's own version (getVersion), which the new-version notice compares, and the versionCode
+// stay tauri.conf.json's.
+const mobileStableAndroidVersionName =
+  mobileReleaseChannel === 'stable' ? describePapelizStableReleaseVersionName(mobileStableTauriConfig.version, papelizStableReleaseLabel) : null
+if (mobileStableAndroidVersionName === null) delete process.env[androidStableVersionNameVariableName]
+else process.env[androidStableVersionNameVariableName] = mobileStableAndroidVersionName
 const mobileGeneratedTauriConfig = {
   app: { security: { csp: buildPapelizDesktopContentSecurityPolicy() } },
   ...(mobileNightlyReleaseVersion === null
@@ -280,6 +294,9 @@ const mobileGeneratedTauriConfig = {
 }
 if (mobileNightlyReleaseVersion !== null) {
   console.log(`Nightly: ${mobileNightlyReleaseVersion.nightlyReleaseVersion}, versionCode ${mobileNightlyReleaseVersion.nightlyAndroidVersionCode}`)
+}
+if (mobileStableAndroidVersionName !== null) {
+  console.log(`Stable: version name ${mobileStableAndroidVersionName}, versionCode ${mobileStableTauriConfig.bundle?.android?.versionCode}`)
 }
 writeFileSync(mobileGeneratedTauriConfigFile, `${JSON.stringify(mobileGeneratedTauriConfig, null, 2)}\n`)
 
@@ -297,6 +314,7 @@ if (tauriCommandName === 'build') {
     mobileWebappBuildDirectory,
     '--emptyOutDir',
   ])
+  stopReleaseBuildUnlessEyePreviewerLeftOut(mobileWebappBuildDirectory, 'The Android build')
 }
 
 const mobileBuildStartTimeMs = Date.now()

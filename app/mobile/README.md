@@ -49,6 +49,10 @@ view: Android's WebView (Chrome's engine) and iOS's WKWebView.
   on the phone (`gen/android/app/build.gradle.kts`), with the version `<major>.<minor + 1>.0-nightly.<YYYYMMDD>` and
   that date as its versionCode, dated in UTC (`build_tools/shared/release-channel/papeliz-nightly-release-version.mjs`).
   Stable stays `com.papeliz.mobile`, named Papeliz. The Kotlin package is `com.papeliz.mobile` in both.
+- **Stable's version name carries the release's label,** such as "1.0.0 Beta"
+  (`build_tools/shared/release-channel/papeliz-stable-release-label.mjs`; empty for a release with none). Google Play and
+  the phone's app info show it. The version stays three numbers: the app reads `tauri.conf.json`'s, the new-version
+  notice compares it, and the versionCode stays the release's own.
 - `pnpm mobile:android:build --webapp-from <repository copy>` builds the webapp from another copy of
   the repository instead, such as a clean `git archive` of a commit, so the APK wraps a known version
   of `app/web`.

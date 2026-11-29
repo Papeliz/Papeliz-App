@@ -74,6 +74,18 @@ describe('the new-version check', () => {
     expect(compareTestReleaseVersions('1.0.0-preview.2', '1.0.0-preview.10')).toBe(-1)
   })
 
+  it('compares a Stable store copy labelled Beta by its numbers alone', () => {
+    // "1.0.0 Beta" is only the name people read. The copy's version is 1.0.0: the same as Stable's version file names,
+    // and older than the next release.
+    expect(parsePapelizReleaseVersion('1.0.0 Beta')).toBeNull()
+    const stableVersionFileText = JSON.stringify({ windows: '1.0.0', android: '1.0.0' })
+    expect(readPapelizPlatformVersionFromVersionFile(stableVersionFileText, 'android')).toEqual(parseTestReleaseVersion('1.0.0'))
+    expect(compareTestReleaseVersions('1.0.0', '1.0.0')).toBe(0)
+    expect(compareTestReleaseVersions('1.0.0', '1.0.1')).toBe(-1)
+    // Written into the version as a pre-release, Beta would sort below its own release.
+    expect(compareTestReleaseVersions('1.0.0-beta', '1.0.0')).toBe(-1)
+  })
+
   it('reads this platform’s version from the version file, and nothing from a file that won’t read as one', () => {
     const nightlyVersionFileText = JSON.stringify({ windows: '1.1.0-nightly.20261127', android: '1.1.0-nightly.20261126' })
     expect(readPapelizPlatformVersionFromVersionFile(nightlyVersionFileText, 'windows')).toEqual(parseTestReleaseVersion('1.1.0-nightly.20261127'))

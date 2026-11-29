@@ -9,7 +9,10 @@
 //
 // `build` first builds the webapp into app/desktop/papeliz-desktop-webapp-build/app/, apart from the
 // webapp's own dist/, so a desktop build never touches what the web deploy uses. Both `dev` and `build`
-// hand the webapp the desktop app's side of its desktop contract (PAPELIZ_WEBAPP_DESKTOP_PLATFORM_ENTRY).
+// hand the webapp the desktop app's side of its desktop contract (PAPELIZ_WEBAPP_DESKTOP_PLATFORM_ENTRY). Before Tauri
+// builds the exe, the built web files are checked for the eye previewer, a developer tool, and the build stops if it's
+// there (build_tools/shared/eye-previewer/papeliz-check-release-build-has-no-eye-previewer.mjs). The note beside the
+// exe records that check for the MSIX pack.
 //
 // `build-recording-devtools` is `build` for filming only: the app with DevTools (the Cargo feature
 // papeliz-recording-devtools), compiled apart in app/desktop/target/papeliz-recording-devtools/, with its
@@ -27,6 +30,7 @@ import {
   papelizReleaseChannelVariableName,
   takePapelizReleaseChannelOption,
 } from '../shared/release-channel/papeliz-release-channel-option.mjs'
+import { stopReleaseBuildUnlessEyePreviewerLeftOut } from '../shared/eye-previewer/papeliz-check-release-build-has-no-eye-previewer.mjs'
 
 const repositoryRootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const desktopAppDirectory = path.join(repositoryRootDirectory, 'app', 'desktop')
@@ -103,6 +107,7 @@ if (tauriCommandName === 'build') {
     desktopWebappBuildDirectory,
     '--emptyOutDir',
   ])
+  stopReleaseBuildUnlessEyePreviewerLeftOut(desktopWebappBuildDirectory, 'The desktop build')
   if (isRecordingDevtoolsBuild) console.log('Recording build: DevTools on. Never publish it.')
   if (desktopReleaseChannel !== null) console.log(`Release channel: ${desktopReleaseChannel}`)
 }
@@ -119,11 +124,12 @@ runPapelizDesktopStep('pnpm', [
   ...tauriCommandOptions,
 ])
 
-// The release build's channel, beside the exe it made, for the MSIX pack to check (papeliz-desktop-msix-pack.mjs).
+// The release build's channel, beside the exe it made, for the MSIX pack to check (papeliz-desktop-msix-pack.mjs), and
+// that its web files passed the eye previewer check above, which stops the build before here when they don't.
 if (papelizDesktopCommandName === 'build') {
   const desktopReleaseFolder = path.join(process.env.CARGO_TARGET_DIR || path.join(desktopAppDirectory, 'target'), 'release')
   mkdirSync(desktopReleaseFolder, { recursive: true })
-  writeFileSync(path.join(desktopReleaseFolder, 'papeliz-desktop-release-channel.json'), `${JSON.stringify({ papelizReleaseChannel: desktopReleaseChannel }, null, 2)}
+  writeFileSync(path.join(desktopReleaseFolder, 'papeliz-desktop-release-channel.json'), `${JSON.stringify({ papelizReleaseChannel: desktopReleaseChannel, papelizEyePreviewerLeftOut: true }, null, 2)}
 `)
 }
 

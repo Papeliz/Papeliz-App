@@ -14,16 +14,22 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// The signing key's file, alias and passwords: the file PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE names.
-// The build command names its channel's own file there (build_tools/mobile/papeliz-mobile-tauri-command.mjs): Stable's
-// for Google Play's upload key, Nightly's for the Nightly key, each Git-ignored, from the template beside them. No other
-// file is read, so a build never signs with another channel's key. Without one, the release build stays unsigned. The
-// passwords are never printed.
 // The release channel the build command names (build_tools/mobile/papeliz-mobile-tauri-command.mjs), which the web
 // app's build reads too. Nightly installs beside Stable, with its own app ID and its own name on the phone; its version
 // and versionCode come from the build command's Tauri settings. The Kotlin package stays com.papeliz.mobile in both.
 val isPapelizAndroidNightlyBuild: Boolean = System.getenv("VITE_PAPELIZ_RELEASE_CHANNEL")?.trim() == "nightly"
 
+// Stable's version name, such as "1.0.0 Beta": its numbers and the release's label, which the build command names. Only
+// the version name people read carries the label; the versionCode, and the version the app reads and compares, stay
+// numbers. A Nightly or dev build takes Tauri's own version name.
+val papelizAndroidStableVersionName: String? =
+    System.getenv("PAPELIZ_MOBILE_ANDROID_STABLE_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() && !isPapelizAndroidNightlyBuild }
+
+// The signing key's file, alias and passwords: the file PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE names.
+// The build command names its channel's own file there (build_tools/mobile/papeliz-mobile-tauri-command.mjs): Stable's
+// for Google Play's upload key, Nightly's for the Nightly key, each Git-ignored, from the template beside them. No other
+// file is read, so a build never signs with another channel's key. Without one, the release build stays unsigned. The
+// passwords are never printed.
 val papelizAndroidReleaseSigningPropertiesFile: File? =
     System.getenv("PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE")?.trim()?.takeIf { it.isNotEmpty() }?.let { file(it) }
 val papelizAndroidReleaseSigningProperties: Properties? =
@@ -61,7 +67,7 @@ android {
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        versionName = papelizAndroidStableVersionName ?: tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
     signingConfigs {
         if (papelizAndroidReleaseSigningProperties != null) {

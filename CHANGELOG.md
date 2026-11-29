@@ -3,7 +3,7 @@
 What changed in Papeliz, newest first, in plain words. These entries record what has been built,
 from the plan to the launch. The website's Changelog page shows the same list.
 
-## 2026-11-29 — 1.0.0
+## 2026-11-29 — 1.0.0 Beta
 
 _Version 1. Papeliz Sync is built, and opens in a later update._
 
