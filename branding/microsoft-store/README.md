@@ -1,7 +1,8 @@
 # Papeliz Microsoft Store listing
 
-The pictures for Papeliz for Windows' listing in the Microsoft Store: eight screenshots of the app's own screens, and
-the logos and poster art made from the app tile in `branding/logo/svg/`.
+The pictures for Papeliz for Windows' listing in the Microsoft Store: eight screenshots of the app's own screens, the
+logos, poster art and super hero art made from the app tile in `branding/logo/svg/`, and the trailer's thumbnail and
+captions.
 
 ```text
 branding/microsoft-store/
@@ -25,8 +26,16 @@ branding/microsoft-store/
 │   ├── papeliz-microsoft-store-app-tile-icon-300.png          1 : 1 app tile icon, 300 × 300, the same tile
 │   ├── papeliz-microsoft-store-app-tile-icon-150.png          the same at 150 × 150
 │   ├── papeliz-microsoft-store-app-tile-icon-71.png           the same at 71 × 71
-│   └── papeliz-microsoft-store-poster-art-1440x2160.png       9 : 16 poster art, 1440 × 2160: the white app tile,
-│                                                              "Papeliz" and "Making Notes Simple." on the Papeliz blue
+│   ├── papeliz-microsoft-store-poster-art-1440x2160.png       9 : 16 poster art, 1440 × 2160: the white app tile,
+│   │                                                          "Papeliz" and "Making Notes Simple." on the Papeliz blue
+│   └── papeliz-microsoft-store-super-hero-art-3840x2160.png   16 : 9 super hero art, 3840 × 2160: the white app tile
+│                                                              alone on the Papeliz blue, a little above the middle,
+│                                                              with no text and nothing in the bottom third
+├── trailer/
+│   ├── papeliz-microsoft-store-trailer-thumbnail-1920x1080.png    the trailer's thumbnail, 1920 × 1080: its opening
+│   │                                                              title card, with no caption
+│   └── papeliz-microsoft-store-trailer-captions-en-us.vtt         the trailer's ten captions as WebVTT, with the times
+│                                                                  they show
 └── source/
     ├── papeliz-microsoft-store-screenshots-render.mjs   renders the screenshots
     ├── papeliz-microsoft-store-logos-render.mjs         renders the logos and the poster art
@@ -41,6 +50,17 @@ No file carries metadata.
 - **Store logos**: the box art as the 1 : 1 box art, the 300, 150 and 71 pixel tiles as the 1 : 1 app tile icons, and
   the poster art as the 9 : 16 poster art. The store rounds or crops the square ones itself, so they fill the square,
   as the full-bleed PNGs in `branding/logo/png/` do.
+- **Super hero art**: the super hero art as the 16 : 9 Super hero art. The store shows trailers at the top of the
+  listing only when this picture is there, and shows it once they finish.
+- **Trailer**: the trailer video, with the thumbnail as its thumbnail and the captions file as its closed captions.
+
+## The trailer
+
+A narrated trailer of 52.7 seconds: the opening title card, then the screenshots above with a slow push toward what
+each line talks about, then a closing card with papeliz.com. The captions are burned into the picture and also given as
+the WebVTT file. The video itself is kept outside the repository because of its size; it is an MP4 at 1920 × 1080 and
+30 frames a second, H.264 High profile with AAC stereo sound, made to the store's trailer rules and carrying no
+metadata.
 
 ## The screenshots
 
