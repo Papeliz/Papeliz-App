@@ -34,6 +34,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import { listPapelizInlineAssistantHereMenuEntries, openPapelizInlineAssistantHere } from '../assistant/papeliz-assistant-inline-edit-extension'
 import { openPapelizMdViewDiagramEditWindow } from '../md-view/papeliz-md-view-diagram-edit-window'
 import { openPapelizMdViewTableCellFromOutside, papelizMdViewTableCellEditorHostFacet } from '../md-view/papeliz-md-view-table-cell-editor'
@@ -66,6 +67,7 @@ import {
   type PapelizLineMarkdownFormat,
 } from './papeliz-note-line-formatting'
 import { openPapelizNoteMediaWindow } from './papeliz-note-media-window'
+import { isPapelizEditorViewMatchingSessionIdentity, readPapelizEditorViewSessionIdentity } from './papeliz-note-editor-session-identity'
 import { runPapelizInlineMarkdownFormat } from './papeliz-note-formatting-commands'
 import {
   applyPapelizTextStyle,
@@ -73,6 +75,21 @@ import {
   papelizNoteTextSizes,
   type PapelizNoteTextStyle,
 } from './papeliz-note-text-style'
+
+// What Cut, Copy and Paste say when the clipboard refuses them from the menu: the browser's refusal and its keys on the
+// web; the phone's refusal in the phone app, which has no Ctrl key, where pressing and holding brings up the phone's
+// own Cut, Copy and Paste.
+const papelizNoteContextMenuClipboardBlockedWords = isPapelizMobileApp
+  ? {
+      cutBlockedWords: 'The phone blocked Cut from this menu. Press and hold the selected text to cut it instead.',
+      copyBlockedWords: 'The phone blocked Copy from this menu. Press and hold the selected text to copy it instead.',
+      pasteBlockedWords: 'The phone blocked Paste from this menu. Press and hold in the note to paste instead.',
+    }
+  : {
+      cutBlockedWords: 'The browser blocked Cut from this menu. Press Ctrl+X instead.',
+      copyBlockedWords: 'The browser blocked Copy from this menu. Press Ctrl+C instead.',
+      pasteBlockedWords: 'The browser blocked Paste from this menu. Press Ctrl+V instead.',
+    }
 
 interface PapelizNoteContextMenuProps {
   noteEditorView: EditorView
@@ -138,8 +155,15 @@ function readNoteContextMenuEditorSnapshot(noteEditorView: EditorView) {
   const mainSelection = editorState.selection.main
   const nearbyTextFrom = Math.max(0, mainSelection.from - 8)
   const nearbyText = editorState.sliceDoc(nearbyTextFrom, Math.min(editorState.doc.length, mainSelection.to + 512))
-  const lineTextFrom = editorState.doc.lineAt(mainSelection.from).from
+  const firstSelectedLine = editorState.doc.lineAt(mainSelection.from)
+  const lineTextFrom = firstSelectedLine.from
   const selectedLinesText = editorState.sliceDoc(lineTextFrom, editorState.doc.lineAt(mainSelection.to).to)
+  const activeHeadLine = editorState.doc.lineAt(mainSelection.head)
+  const currentTextStyle =
+    mainSelection.to <= firstSelectedLine.to
+      ? findPapelizTextStyleAround(firstSelectedLine.text, mainSelection.from - firstSelectedLine.from, mainSelection.to - firstSelectedLine.from)
+      : null
+  const currentCalloutCard = /^[ \t]*>/.test(activeHeadLine.text) ? findPapelizNoteCalloutCard(editorState.doc.toString(), mainSelection.head) : null
   return {
     selectedText: editorState.selection.ranges.map((selectionRange) => editorState.sliceDoc(selectionRange.from, selectionRange.to)).join('\n'),
     isNoteReadOnly: editorState.readOnly,
@@ -154,13 +178,14 @@ function readNoteContextMenuEditorSnapshot(noteEditorView: EditorView) {
     appliedLineFormat: findPapelizLineMarkdownFormatOfSelection(selectedLinesText, mainSelection.from - lineTextFrom, mainSelection.to - lineTextFrom),
     canUndo: undoDepth(editorState) > 0,
     canRedo: redoDepth(editorState) > 0,
-    currentTextStyle: findPapelizTextStyleAround(editorState.doc.toString(), mainSelection.from, mainSelection.to),
-    currentCalloutCard: findPapelizNoteCalloutCard(editorState.doc.toString(), mainSelection.head),
+    currentTextStyle,
+    currentCalloutCard,
   }
 }
 
 function runLineMarkdownFormat(noteEditorView: EditorView, lineMarkdownFormat: PapelizLineMarkdownFormat): void {
   const editorState = noteEditorView.state
+  if (editorState.readOnly) return
   const mainSelection = editorState.selection.main
   const lineFormatChanges = ChangeSet.of(
     togglePapelizLineMarkdownFormat(editorState.doc.toString(), mainSelection.from, mainSelection.to, lineMarkdownFormat).map((textChange) => ({
@@ -176,6 +201,7 @@ function runLineMarkdownFormat(noteEditorView: EditorView, lineMarkdownFormat: P
 
 function runInsertDivider(noteEditorView: EditorView): void {
   const editorState = noteEditorView.state
+  if (editorState.readOnly) return
   const { dividerTextChange, cursorPositionAfterDivider } = insertPapelizNoteDivider(editorState.doc.toString(), editorState.selection.main.to)
   noteEditorView.dispatch({
     changes: { from: dividerTextChange.changeFrom, to: dividerTextChange.changeTo, insert: dividerTextChange.insertedText },
@@ -186,8 +212,10 @@ function runInsertDivider(noteEditorView: EditorView): void {
 }
 
 function runTextStyle(noteEditorView: EditorView, textStyleChange: Partial<PapelizNoteTextStyle>): void {
-  const mainSelection = noteEditorView.state.selection.main
-  const styleResult = applyPapelizTextStyle(noteEditorView.state.doc.toString(), mainSelection.from, mainSelection.to, textStyleChange)
+  const editorState = noteEditorView.state
+  if (editorState.readOnly) return
+  const mainSelection = editorState.selection.main
+  const styleResult = applyPapelizTextStyle(editorState.doc.toString(), mainSelection.from, mainSelection.to, textStyleChange)
   if (styleResult === null) return
   noteEditorView.dispatch({
     changes: styleResult.textChanges.map((textChange) => ({ from: textChange.changeFrom, to: textChange.changeTo, insert: textChange.insertedText })),
@@ -199,8 +227,10 @@ function runTextStyle(noteEditorView: EditorView, textStyleChange: Partial<Papel
 
 // Inside a card, a card button changes that card's kind or color; elsewhere it puts a new card in.
 function runCalloutCardChoice(noteEditorView: EditorView, calloutKind: PapelizNoteCalloutKind, calloutColor: string | null = null): void {
-  const mainSelection = noteEditorView.state.selection.main
-  const noteText = noteEditorView.state.doc.toString()
+  const editorState = noteEditorView.state
+  if (editorState.readOnly) return
+  const mainSelection = editorState.selection.main
+  const noteText = editorState.doc.toString()
   const calloutResult =
     changePapelizNoteCalloutCard(noteText, mainSelection.head, calloutKind, calloutColor) ??
     insertPapelizNoteCallout(noteText, mainSelection.from, mainSelection.to, calloutKind, calloutColor)
@@ -214,7 +244,9 @@ function runCalloutCardChoice(noteEditorView: EditorView, calloutKind: PapelizNo
 
 // Turns the card the cursor is in back into plain lines.
 function runCalloutCardRemoval(noteEditorView: EditorView): void {
-  const calloutResult = removePapelizNoteCalloutCard(noteEditorView.state.doc.toString(), noteEditorView.state.selection.main.head)
+  const editorState = noteEditorView.state
+  if (editorState.readOnly) return
+  const calloutResult = removePapelizNoteCalloutCard(editorState.doc.toString(), editorState.selection.main.head)
   if (calloutResult === null) return
   noteEditorView.dispatch({
     changes: calloutResult.textChanges.map((textChange) => ({ from: textChange.changeFrom, to: textChange.changeTo, insert: textChange.insertedText })),
@@ -232,6 +264,7 @@ function toEditorTextChange(textChange: PapelizInlineMarkdownTextChange) {
 // the cursor goes into that cell.
 function runInsertTable(noteEditorView: EditorView): void {
   const editorState = noteEditorView.state
+  if (editorState.readOnly) return
   const tableInsertion = insertPapelizNoteTable(editorState.doc.toString(), editorState.selection.main.head)
   const isNoteInMdView = editorState.facet(papelizMdViewTableCellEditorHostFacet) !== null
   const insertedTableRange = EditorSelection.range(tableInsertion.insertedBlockFrom, tableInsertion.insertedBlockFrom + papelizNoteInsertedTableMarkdown.length)
@@ -246,8 +279,10 @@ function runInsertTable(noteEditorView: EditorView): void {
 }
 
 function runInsertCodeBlock(noteEditorView: EditorView): void {
-  const mainSelection = noteEditorView.state.selection.main
-  const codeBlockInsertion = insertPapelizNoteCodeBlock(noteEditorView.state.doc.toString(), mainSelection.from, mainSelection.to)
+  const editorState = noteEditorView.state
+  if (editorState.readOnly) return
+  const mainSelection = editorState.selection.main
+  const codeBlockInsertion = insertPapelizNoteCodeBlock(editorState.doc.toString(), mainSelection.from, mainSelection.to)
   noteEditorView.dispatch({
     changes: codeBlockInsertion.codeBlockTextChanges.map(toEditorTextChange),
     selection: { anchor: codeBlockInsertion.selectionAnchorAfterInsertion, head: codeBlockInsertion.selectionHeadAfterInsertion },
@@ -259,12 +294,17 @@ function runInsertCodeBlock(noteEditorView: EditorView): void {
 // The diagram window opens with a small flowchart; Add Diagram puts it in after the cursor's line,
 // Cancel adds nothing.
 function openAddDiagramWindow(noteEditorView: EditorView): void {
+  if (noteEditorView.state.readOnly) return
+  const originatingSessionIdentity = readPapelizEditorViewSessionIdentity(noteEditorView)
+  const originatingPapelizVaultId = usePapelizWorkspaceStore.getState().openVault?.papelizVaultId ?? null
   openPapelizMdViewDiagramEditWindow({
     diagramEditWindowPurpose: 'add-diagram',
     initialMermaidDiagramSource: papelizNoteStarterMermaidFlowchartSource,
     onDiagramEditDone: (mermaidDiagramSource) => {
       const editorState = noteEditorView.state
       if (editorState.readOnly) return
+      if (!isPapelizEditorViewMatchingSessionIdentity(noteEditorView, originatingSessionIdentity)) return
+      if (originatingPapelizVaultId !== null && usePapelizWorkspaceStore.getState().openVault?.papelizVaultId !== originatingPapelizVaultId) return
       const diagramInsertion = insertPapelizNoteMermaidDiagram(editorState.doc.toString(), editorState.selection.main.head, mermaidDiagramSource)
       noteEditorView.dispatch({
         changes: toEditorTextChange(diagramInsertion.blockTextChange),
@@ -279,11 +319,18 @@ function openAddDiagramWindow(noteEditorView: EditorView): void {
 
 // The Media window: what its Add button names goes in after the cursor's line, as one step for Undo.
 function openAddMediaWindow(noteEditorView: EditorView): void {
+  if (noteEditorView.state.readOnly) return
+  const workspaceStateAtOpen = usePapelizWorkspaceStore.getState()
+  const originatingPapelizVaultId = workspaceStateAtOpen.openVault?.papelizVaultId ?? null
+  const originatingSessionIdentity = readPapelizEditorViewSessionIdentity(noteEditorView)
   openPapelizNoteMediaWindow({
-    fromVaultNoteRelativePath: usePapelizWorkspaceStore.getState().activeVaultNoteRelativePath,
+    fromVaultNoteRelativePath: workspaceStateAtOpen.activeVaultNoteRelativePath,
+    expectedPapelizVaultId: originatingPapelizVaultId,
     onMediaBlockAdd: (mediaBlockMarkdown) => {
       const editorState = noteEditorView.state
       if (editorState.readOnly) return
+      if (!isPapelizEditorViewMatchingSessionIdentity(noteEditorView, originatingSessionIdentity)) return
+      if (originatingPapelizVaultId !== null && usePapelizWorkspaceStore.getState().openVault?.papelizVaultId !== originatingPapelizVaultId) return
       const mediaInsertion = insertPapelizNoteMediaBlock(editorState.doc.toString(), editorState.selection.main.head, mediaBlockMarkdown)
       noteEditorView.dispatch({
         changes: toEditorTextChange(mediaInsertion.blockTextChange),
@@ -455,29 +502,33 @@ export function PapelizNoteContextMenu({
   }
 
   const copySelectedText = async (shouldRemoveSelectedText: boolean) => {
+    const originatingSessionIdentity = readPapelizEditorViewSessionIdentity(noteEditorView)
     onNoteContextMenuClose()
     noteEditorView.focus()
     try {
       await navigator.clipboard.writeText(selectedText)
     } catch {
       onNoteContextMenuProblem(
-        shouldRemoveSelectedText ? 'The browser blocked Cut from this menu. Press Ctrl+X instead.' : 'The browser blocked Copy from this menu. Press Ctrl+C instead.',
+        shouldRemoveSelectedText ? papelizNoteContextMenuClipboardBlockedWords.cutBlockedWords : papelizNoteContextMenuClipboardBlockedWords.copyBlockedWords,
       )
       return
     }
-    if (shouldRemoveSelectedText) {
+    if (shouldRemoveSelectedText && !noteEditorView.state.readOnly && isPapelizEditorViewMatchingSessionIdentity(noteEditorView, originatingSessionIdentity)) {
       noteEditorView.dispatch(noteEditorView.state.replaceSelection(''), { userEvent: 'delete.cut' })
     }
   }
 
   const pasteClipboardText = async () => {
+    const originatingSessionIdentity = readPapelizEditorViewSessionIdentity(noteEditorView)
     onNoteContextMenuClose()
     noteEditorView.focus()
+    if (noteEditorView.state.readOnly) return
     try {
       const clipboardText = await navigator.clipboard.readText()
+      if (noteEditorView.state.readOnly || !isPapelizEditorViewMatchingSessionIdentity(noteEditorView, originatingSessionIdentity)) return
       noteEditorView.dispatch(noteEditorView.state.replaceSelection(clipboardText), { userEvent: 'input.paste', scrollIntoView: true })
     } catch {
-      onNoteContextMenuProblem('The browser blocked Paste from this menu. Press Ctrl+V instead.')
+      onNoteContextMenuProblem(papelizNoteContextMenuClipboardBlockedWords.pasteBlockedWords)
     }
   }
 

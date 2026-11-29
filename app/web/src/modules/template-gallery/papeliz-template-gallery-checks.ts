@@ -138,16 +138,16 @@ const papelizTemplateCheckLabels: Readonly<Record<PapelizTemplateCheckId, string
   'repository-public': 'Repository',
   'license-allowed': 'License',
   'manifest-valid': 'Manifest',
-  'file-list-complete': 'File list',
+  'file-list-complete': 'File List',
   'file-count-and-size': 'Size',
-  'file-paths': 'Names and folders',
-  'file-types': 'File types',
+  'file-paths': 'Names and Folders',
+  'file-types': 'File Types',
   'no-git-lfs-pointers': 'Git LFS',
-  'file-hashes': 'File contents',
-  'included-file-list-digest': 'Same files as checked',
+  'file-hashes': 'File Contents',
+  'included-file-list-digest': 'Same Files as Checked',
   'notes-safe': 'Notes',
-  'json-files-parse': 'JSON files',
-  'first-note-present': 'First note',
+  'json-files-parse': 'JSON Files',
+  'first-note-present': 'First Note',
 }
 
 const papelizTemplateFilesNotReadYetSentence = 'Checked once the files are read.'
@@ -617,20 +617,443 @@ function findTemplateFileTypeProblem(templateFileRelativePath: string, templateF
   return decodeTemplateText(templateFileBytes) === null ? 'isn’t text' : null
 }
 
-// Markdown code (fenced blocks and inline spans) shows as text, so what it holds never runs.
-function removeMarkdownCode(noteText: string): string {
-  const keptNoteLines: string[] = []
-  let openFenceMarker: string | null = null
-  for (const noteLine of noteText.split(/\r?\n/)) {
-    const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(noteLine)
-    if (openFenceMarker === null) {
-      if (fenceMatch !== null) openFenceMarker = fenceMatch[1] ?? null
-      else keptNoteLines.push(noteLine)
-    } else if (fenceMatch !== null && (fenceMatch[1] ?? '').startsWith(openFenceMarker) && /^ {0,3}[`~]+\s*$/.test(noteLine)) {
-      openFenceMarker = null
+const papelizNoteBacktickFenceOpenerPattern = /^ {0,3}(`{3,})[^`]*$/
+const papelizNoteTildeFenceOpenerPattern = /^ {0,3}(~{3,})/
+const papelizNoteFenceCloserPattern = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
+const papelizNoteAtxHeadingLinePattern = /^ {0,3}#{1,6}(?:[ \t]|$)/
+const papelizNoteThematicBreakLinePattern = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$/
+const papelizNoteSetextUnderlinePattern = /^ {0,3}(?:=+|-+)[ \t]*$/
+const papelizNoteBlockquoteLinePattern = /^ {0,3}>/
+const papelizNoteBlockquoteMarkerStripPattern = /^ {0,3}> ?/
+const papelizNoteListItemLinePattern = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/
+const papelizNoteHtmlBlockOpenerPattern =
+  /^ {0,3}<(?:\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul|pre|script|style|textarea)(?:[\s/>]|$)|!--|\?|![A-Za-z]|!\[CDATA\[)/i
+const papelizNoteHtmlLineStartPattern = /^ {0,6}</
+const papelizNoteMaxBlockquoteRecursionDepth = 8
+
+function isNoteAsciiWhitespaceCharacter(noteCharacter: string): boolean {
+  return (
+    noteCharacter === ' ' ||
+    noteCharacter === '\t' ||
+    noteCharacter === '\n' ||
+    noteCharacter === '\r' ||
+    noteCharacter === '\f' ||
+    noteCharacter === '\v'
+  )
+}
+
+function isNoteAsciiLetterCode(noteCharacterCode: number): boolean {
+  return (noteCharacterCode >= 65 && noteCharacterCode <= 90) || (noteCharacterCode >= 97 && noteCharacterCode <= 122)
+}
+
+function isNoteHtmlTagNameCharacterCode(noteCharacterCode: number): boolean {
+  return isNoteAsciiLetterCode(noteCharacterCode) || (noteCharacterCode >= 48 && noteCharacterCode <= 57) || noteCharacterCode === 45
+}
+
+function isNoteCommonMarkAttributeNameStartCode(noteCharacterCode: number): boolean {
+  return isNoteAsciiLetterCode(noteCharacterCode) || noteCharacterCode === 95 || noteCharacterCode === 58
+}
+
+function isNoteCommonMarkAttributeNameCharacterCode(noteCharacterCode: number): boolean {
+  return (
+    isNoteCommonMarkAttributeNameStartCode(noteCharacterCode) ||
+    (noteCharacterCode >= 48 && noteCharacterCode <= 57) ||
+    noteCharacterCode === 46 ||
+    noteCharacterCode === 45
+  )
+}
+
+function isNoteHtmlEventAttributeName(noteText: string, attributeNameStartIndex: number, attributeNameEndIndex: number): boolean {
+  const attributeNameLength = attributeNameEndIndex - attributeNameStartIndex
+  if (attributeNameLength < 3) return false
+  const firstCharacterCode = noteText.charCodeAt(attributeNameStartIndex)
+  const secondCharacterCode = noteText.charCodeAt(attributeNameStartIndex + 1)
+  if ((firstCharacterCode !== 79 && firstCharacterCode !== 111) || (secondCharacterCode !== 78 && secondCharacterCode !== 110)) {
+    return false
+  }
+  for (let characterIndex = attributeNameStartIndex + 2; characterIndex < attributeNameEndIndex; characterIndex += 1) {
+    if (!isNoteAsciiLetterCode(noteText.charCodeAt(characterIndex))) return false
+  }
+  return true
+}
+
+interface PapelizNoteQuoteAvailabilityState {
+  hasNoClosingDoubleQuote: boolean
+  hasNoClosingSingleQuote: boolean
+}
+
+// Finds the index right after `>` when `tagStartIndex` begins a closed CommonMark HTML open tag
+// (`<tagName ...>`), or -1 otherwise. Used so backticks inside quoted HTML attributes are never
+// mistaken for Markdown inline code spans.
+function findClosedCommonMarkHtmlOpenTagEndIndex(
+  noteParagraphText: string,
+  tagStartIndex: number,
+  quoteAvailabilityState: PapelizNoteQuoteAvailabilityState,
+): number {
+  if (tagStartIndex + 2 >= noteParagraphText.length || !isNoteAsciiLetterCode(noteParagraphText.charCodeAt(tagStartIndex + 1))) {
+    return -1
+  }
+  let cursorIndex = tagStartIndex + 2
+  while (cursorIndex < noteParagraphText.length && isNoteHtmlTagNameCharacterCode(noteParagraphText.charCodeAt(cursorIndex))) {
+    cursorIndex += 1
+  }
+  while (cursorIndex < noteParagraphText.length) {
+    const whitespaceStartIndex = cursorIndex
+    while (cursorIndex < noteParagraphText.length && isNoteAsciiWhitespaceCharacter(noteParagraphText[cursorIndex]!)) {
+      cursorIndex += 1
+    }
+    const hadLeadingWhitespace = cursorIndex > whitespaceStartIndex
+    const currentCharacter = noteParagraphText[cursorIndex]
+    if (currentCharacter === '>') return cursorIndex + 1
+    if (currentCharacter === '/' && noteParagraphText[cursorIndex + 1] === '>') return cursorIndex + 2
+    if (!hadLeadingWhitespace || currentCharacter === undefined) return -1
+    if (!isNoteCommonMarkAttributeNameStartCode(noteParagraphText.charCodeAt(cursorIndex))) return -1
+    cursorIndex += 1
+    while (cursorIndex < noteParagraphText.length && isNoteCommonMarkAttributeNameCharacterCode(noteParagraphText.charCodeAt(cursorIndex))) {
+      cursorIndex += 1
+    }
+    const afterAttributeNameIndex = cursorIndex
+    while (cursorIndex < noteParagraphText.length && isNoteAsciiWhitespaceCharacter(noteParagraphText[cursorIndex]!)) {
+      cursorIndex += 1
+    }
+    if (noteParagraphText[cursorIndex] !== '=') {
+      cursorIndex = afterAttributeNameIndex
+      continue
+    }
+    cursorIndex += 1
+    while (cursorIndex < noteParagraphText.length && isNoteAsciiWhitespaceCharacter(noteParagraphText[cursorIndex]!)) {
+      cursorIndex += 1
+    }
+    if (cursorIndex >= noteParagraphText.length) return -1
+    const valueStartCharacter = noteParagraphText[cursorIndex]!
+    if (valueStartCharacter === '"' || valueStartCharacter === "'") {
+      const isDoubleQuote = valueStartCharacter === '"'
+      const isMissingClosingQuote = isDoubleQuote ? quoteAvailabilityState.hasNoClosingDoubleQuote : quoteAvailabilityState.hasNoClosingSingleQuote
+      const closingQuoteIndex = isMissingClosingQuote ? -1 : noteParagraphText.indexOf(valueStartCharacter, cursorIndex + 1)
+      if (closingQuoteIndex === -1) {
+        if (isDoubleQuote) quoteAvailabilityState.hasNoClosingDoubleQuote = true
+        else quoteAvailabilityState.hasNoClosingSingleQuote = true
+        return -1
+      }
+      cursorIndex = closingQuoteIndex + 1
+    } else {
+      const unquotedValueStartIndex = cursorIndex
+      while (cursorIndex < noteParagraphText.length) {
+        const unquotedCharacter = noteParagraphText[cursorIndex]!
+        if (
+          isNoteAsciiWhitespaceCharacter(unquotedCharacter) ||
+          unquotedCharacter === '"' ||
+          unquotedCharacter === "'" ||
+          unquotedCharacter === '=' ||
+          unquotedCharacter === '<' ||
+          unquotedCharacter === '>' ||
+          unquotedCharacter === '`'
+        ) {
+          break
+        }
+        cursorIndex += 1
+      }
+      if (cursorIndex === unquotedValueStartIndex) return -1
     }
   }
-  return keptNoteLines.join('\n').replace(/(`+)[\s\S]*?\1/g, '')
+  return -1
+}
+
+// Removes inline code spans within one paragraph in linear time: an opening run of backticks closes
+// only on another run of the exact same length before the paragraph ends, and backticks inside a
+// closed CommonMark HTML open tag are left untouched.
+function removeInlineMarkdownCodeSpansInNoteParagraph(noteParagraphText: string): string {
+  if (!noteParagraphText.includes('`')) return noteParagraphText
+  const lastCloseAngleIndex = noteParagraphText.lastIndexOf('>')
+  const quoteAvailabilityState: PapelizNoteQuoteAvailabilityState = {
+    hasNoClosingDoubleQuote: false,
+    hasNoClosingSingleQuote: false,
+  }
+  const backtickRuns: Array<{ backtickRunStart: number; backtickRunEnd: number; backtickRunLength: number }> = []
+  const backtickRunIndicesByLength = new Map<number, number[]>()
+  let scanIndex = 0
+  let nextBacktickIndex = noteParagraphText.indexOf('`', 0)
+  let nextOpenAngleIndex = lastCloseAngleIndex > 0 ? noteParagraphText.indexOf('<', 0) : -1
+  while (scanIndex < noteParagraphText.length) {
+    if (nextBacktickIndex < scanIndex) nextBacktickIndex = noteParagraphText.indexOf('`', scanIndex)
+    if (nextBacktickIndex === -1) break
+    if (nextOpenAngleIndex !== -1 && nextOpenAngleIndex < scanIndex) {
+      nextOpenAngleIndex = scanIndex < lastCloseAngleIndex ? noteParagraphText.indexOf('<', scanIndex) : -1
+    }
+    if (nextOpenAngleIndex !== -1 && nextOpenAngleIndex < nextBacktickIndex && nextOpenAngleIndex < lastCloseAngleIndex) {
+      const closedHtmlTagEndIndex = findClosedCommonMarkHtmlOpenTagEndIndex(noteParagraphText, nextOpenAngleIndex, quoteAvailabilityState)
+      if (closedHtmlTagEndIndex !== -1) {
+        scanIndex = closedHtmlTagEndIndex
+        continue
+      }
+      scanIndex = nextOpenAngleIndex + 1
+      continue
+    }
+    const backtickRunStart = nextBacktickIndex
+    let backtickRunEnd = backtickRunStart + 1
+    while (backtickRunEnd < noteParagraphText.length && noteParagraphText[backtickRunEnd] === '`') backtickRunEnd += 1
+    const backtickRunLength = backtickRunEnd - backtickRunStart
+    const backtickRunIndex = backtickRuns.length
+    backtickRuns.push({ backtickRunStart, backtickRunEnd, backtickRunLength })
+    const sameLengthRunIndices = backtickRunIndicesByLength.get(backtickRunLength)
+    if (sameLengthRunIndices === undefined) backtickRunIndicesByLength.set(backtickRunLength, [backtickRunIndex])
+    else sameLengthRunIndices.push(backtickRunIndex)
+    scanIndex = backtickRunEnd
+  }
+  const nextRunCursorByLength = new Map<number, number>()
+  const keptParagraphPieces: string[] = []
+  let copiedUntilIndex = 0
+  let backtickRunIndex = 0
+  while (backtickRunIndex < backtickRuns.length) {
+    const openerRun = backtickRuns[backtickRunIndex]!
+    const sameLengthRunIndices = backtickRunIndicesByLength.get(openerRun.backtickRunLength)!
+    let sameLengthRunCursor = nextRunCursorByLength.get(openerRun.backtickRunLength) ?? 0
+    while (sameLengthRunCursor < sameLengthRunIndices.length && sameLengthRunIndices[sameLengthRunCursor]! <= backtickRunIndex) {
+      sameLengthRunCursor += 1
+    }
+    nextRunCursorByLength.set(openerRun.backtickRunLength, sameLengthRunCursor)
+    const closerRunIndex = sameLengthRunIndices[sameLengthRunCursor]
+    if (closerRunIndex === undefined) {
+      backtickRunIndex += 1
+      continue
+    }
+    const closerRun = backtickRuns[closerRunIndex]!
+    keptParagraphPieces.push(noteParagraphText.slice(copiedUntilIndex, openerRun.backtickRunStart))
+    copiedUntilIndex = closerRun.backtickRunEnd
+    backtickRunIndex = closerRunIndex + 1
+  }
+  keptParagraphPieces.push(noteParagraphText.slice(copiedUntilIndex))
+  return keptParagraphPieces.join('')
+}
+
+// Returns the CommonMark HTML block end-condition for a line: `undefined` when the line does not
+// start an HTML block, `null` when it ends on a blank line (type 6), or the closing marker pattern
+// for types 1-5.
+function findNoteHtmlBlockClosingPattern(noteLine: string): RegExp | null | undefined {
+  if (/^ {0,3}<(?:pre|script|style|textarea)(?:[\s>]|$)/i.test(noteLine)) return /<\/(?:pre|script|style|textarea)>/i
+  if (/^ {0,3}<!--/.test(noteLine)) return /-->/
+  if (/^ {0,3}<\?/.test(noteLine)) return /\?>/
+  if (/^ {0,3}<![A-Za-z]/.test(noteLine)) return />/
+  if (/^ {0,3}<!\[CDATA\[/.test(noteLine)) return /\]\]>/
+  if (papelizNoteHtmlBlockOpenerPattern.test(noteLine)) return null
+  return undefined
+}
+
+// Markdown code (fenced blocks and single-paragraph inline spans) shows as text, so what it holds never runs.
+function removeMarkdownCode(noteText: string, blockquoteRecursionDepth = 0): string {
+  const noteParagraphs: string[] = []
+  let currentParagraphLines: string[] = []
+  let currentHtmlBlockLines: string[] = []
+  const htmlBlockState: { isInsideHtmlBlock: boolean; closingPattern: RegExp | null } = {
+    isInsideHtmlBlock: false,
+    closingPattern: null,
+  }
+  let openFenceMarker: string | null = null
+  const flushCurrentParagraph = () => {
+    if (currentParagraphLines.length === 0) return
+    noteParagraphs.push(removeInlineMarkdownCodeSpansInNoteParagraph(currentParagraphLines.join('\n')))
+    currentParagraphLines = []
+  }
+  const flushCurrentHtmlBlock = () => {
+    if (currentHtmlBlockLines.length === 0) return
+    noteParagraphs.push(currentHtmlBlockLines.join('\n'))
+    currentHtmlBlockLines = []
+    htmlBlockState.isInsideHtmlBlock = false
+    htmlBlockState.closingPattern = null
+  }
+  const startHtmlBlockLine = (htmlStartLine: string, closingPattern: RegExp | null) => {
+    if (closingPattern !== null && closingPattern.test(htmlStartLine)) {
+      noteParagraphs.push(htmlStartLine)
+      return
+    }
+    htmlBlockState.isInsideHtmlBlock = true
+    htmlBlockState.closingPattern = closingPattern
+    currentHtmlBlockLines.push(htmlStartLine)
+  }
+  const noteLines = noteText.split(/\r?\n/)
+  for (let lineIndex = 0; lineIndex < noteLines.length; lineIndex += 1) {
+    const noteLine = noteLines[lineIndex]!
+    if (openFenceMarker !== null) {
+      const closingFenceMatch = papelizNoteFenceCloserPattern.exec(noteLine)
+      const closingFenceMarker = closingFenceMatch?.[1] ?? ''
+      if (closingFenceMarker.startsWith(openFenceMarker[0] ?? '') && closingFenceMarker.length >= openFenceMarker.length) {
+        openFenceMarker = null
+      }
+      continue
+    }
+    if (htmlBlockState.isInsideHtmlBlock) {
+      if (htmlBlockState.closingPattern === null) {
+        if (/^[ \t]*$/.test(noteLine)) {
+          flushCurrentHtmlBlock()
+        } else {
+          currentHtmlBlockLines.push(noteLine)
+        }
+      } else {
+        currentHtmlBlockLines.push(noteLine)
+        if (htmlBlockState.closingPattern.test(noteLine)) flushCurrentHtmlBlock()
+      }
+      continue
+    }
+    if (/^[ \t]*$/.test(noteLine)) {
+      flushCurrentParagraph()
+      continue
+    }
+    const fenceMatch = papelizNoteBacktickFenceOpenerPattern.exec(noteLine) ?? papelizNoteTildeFenceOpenerPattern.exec(noteLine)
+    if (fenceMatch !== null) {
+      flushCurrentParagraph()
+      openFenceMarker = fenceMatch[1] ?? null
+      continue
+    }
+    const detectedHtmlBlockClosingPattern = findNoteHtmlBlockClosingPattern(noteLine)
+    if (detectedHtmlBlockClosingPattern !== undefined) {
+      flushCurrentParagraph()
+      startHtmlBlockLine(noteLine, detectedHtmlBlockClosingPattern)
+      continue
+    }
+    if (papelizNoteAtxHeadingLinePattern.test(noteLine)) {
+      flushCurrentParagraph()
+      noteParagraphs.push(removeInlineMarkdownCodeSpansInNoteParagraph(noteLine))
+      continue
+    }
+    if (papelizNoteThematicBreakLinePattern.test(noteLine) || papelizNoteSetextUnderlinePattern.test(noteLine)) {
+      flushCurrentParagraph()
+      noteParagraphs.push(noteLine)
+      continue
+    }
+    if (papelizNoteBlockquoteLinePattern.test(noteLine)) {
+      flushCurrentParagraph()
+      const blockquoteInnerLines: string[] = []
+      let blockquoteLineIndex = lineIndex
+      while (blockquoteLineIndex < noteLines.length && papelizNoteBlockquoteLinePattern.test(noteLines[blockquoteLineIndex]!)) {
+        blockquoteInnerLines.push(noteLines[blockquoteLineIndex]!.replace(papelizNoteBlockquoteMarkerStripPattern, ''))
+        blockquoteLineIndex += 1
+      }
+      lineIndex = blockquoteLineIndex - 1
+      if (blockquoteRecursionDepth < papelizNoteMaxBlockquoteRecursionDepth) {
+        const cleanedBlockquoteText = removeMarkdownCode(blockquoteInnerLines.join('\n'), blockquoteRecursionDepth + 1)
+        if (cleanedBlockquoteText !== '') noteParagraphs.push(cleanedBlockquoteText)
+      } else {
+        for (const innerLine of blockquoteInnerLines) {
+          noteParagraphs.push(removeInlineMarkdownCodeSpansInNoteParagraph(innerLine))
+        }
+      }
+      continue
+    }
+    const listItemMatch = papelizNoteListItemLinePattern.exec(noteLine)
+    if (listItemMatch !== null) {
+      flushCurrentParagraph()
+      const listItemRemainder = noteLine.slice(listItemMatch[0].length)
+      const listItemHtmlBlockClosingPattern = findNoteHtmlBlockClosingPattern(listItemRemainder)
+      if (listItemHtmlBlockClosingPattern !== undefined) {
+        startHtmlBlockLine(listItemRemainder, listItemHtmlBlockClosingPattern)
+      } else {
+        currentParagraphLines.push(listItemRemainder)
+      }
+      continue
+    }
+    if (papelizNoteHtmlLineStartPattern.test(noteLine)) {
+      flushCurrentParagraph()
+      currentParagraphLines.push(noteLine)
+      continue
+    }
+    currentParagraphLines.push(noteLine)
+  }
+  flushCurrentHtmlBlock()
+  flushCurrentParagraph()
+  return noteParagraphs.join('\n\n')
+}
+
+// Linear HTML tag-attribute scanner that catches whitespace- and slash-separated `on...=` handlers
+// without backtracking across unclosed tags.
+function hasDangerousHtmlEventAttribute(noteProseText: string, quotedScanDepth = 0): boolean {
+  let hasNoClosingDoubleQuote = false
+  let hasNoClosingSingleQuote = false
+  let scanIndex = 0
+  while (scanIndex < noteProseText.length) {
+    const tagStartIndex = noteProseText.indexOf('<', scanIndex)
+    if (tagStartIndex === -1 || tagStartIndex + 1 >= noteProseText.length) return false
+    if (!isNoteAsciiLetterCode(noteProseText.charCodeAt(tagStartIndex + 1))) {
+      scanIndex = tagStartIndex + 1
+      continue
+    }
+    let cursorIndex = tagStartIndex + 2
+    while (cursorIndex < noteProseText.length) {
+      const tagNameCharacter = noteProseText[cursorIndex]!
+      if (isNoteAsciiWhitespaceCharacter(tagNameCharacter) || tagNameCharacter === '/' || tagNameCharacter === '>' || tagNameCharacter === '<') break
+      cursorIndex += 1
+    }
+    let isTagClosed = false
+    const quotedSubstringsWithAngle: string[] = []
+    while (cursorIndex < noteProseText.length) {
+      const currentCharacter = noteProseText[cursorIndex]!
+      if (currentCharacter === '>') {
+        isTagClosed = true
+        cursorIndex += 1
+        break
+      }
+      if (currentCharacter === '<') break
+      if (isNoteAsciiWhitespaceCharacter(currentCharacter) || currentCharacter === '/') {
+        cursorIndex += 1
+        continue
+      }
+      const attributeNameStartIndex = cursorIndex
+      // Per HTML5 before-attribute-name state, a leading `=` starts the attribute name instead of
+      // acting as a value separator.
+      if (noteProseText[cursorIndex] === '=') cursorIndex += 1
+      while (cursorIndex < noteProseText.length) {
+        const attributeNameCharacter = noteProseText[cursorIndex]!
+        if (
+          isNoteAsciiWhitespaceCharacter(attributeNameCharacter) ||
+          attributeNameCharacter === '/' ||
+          attributeNameCharacter === '=' ||
+          attributeNameCharacter === '>' ||
+          attributeNameCharacter === '<'
+        ) {
+          break
+        }
+        cursorIndex += 1
+      }
+      const attributeNameEndIndex = cursorIndex
+      while (cursorIndex < noteProseText.length && isNoteAsciiWhitespaceCharacter(noteProseText[cursorIndex]!)) {
+        cursorIndex += 1
+      }
+      if (noteProseText[cursorIndex] !== '=') continue
+      if (isNoteHtmlEventAttributeName(noteProseText, attributeNameStartIndex, attributeNameEndIndex)) return true
+      cursorIndex += 1
+      while (cursorIndex < noteProseText.length && isNoteAsciiWhitespaceCharacter(noteProseText[cursorIndex]!)) {
+        cursorIndex += 1
+      }
+      if (cursorIndex >= noteProseText.length) break
+      const valueStartCharacter = noteProseText[cursorIndex]!
+      if (valueStartCharacter === '"' || valueStartCharacter === "'") {
+        const isDoubleQuote = valueStartCharacter === '"'
+        const isMissingClosingQuote = isDoubleQuote ? hasNoClosingDoubleQuote : hasNoClosingSingleQuote
+        const closingQuoteIndex = isMissingClosingQuote ? -1 : noteProseText.indexOf(valueStartCharacter, cursorIndex + 1)
+        if (closingQuoteIndex === -1) {
+          if (isDoubleQuote) hasNoClosingDoubleQuote = true
+          else hasNoClosingSingleQuote = true
+          cursorIndex += 1
+          continue
+        }
+        const quotedAttributeValue = noteProseText.slice(cursorIndex + 1, closingQuoteIndex)
+        if (quotedAttributeValue.includes('<')) quotedSubstringsWithAngle.push(quotedAttributeValue)
+        cursorIndex = closingQuoteIndex + 1
+      } else {
+        while (cursorIndex < noteProseText.length) {
+          const unquotedCharacter = noteProseText[cursorIndex]!
+          if (isNoteAsciiWhitespaceCharacter(unquotedCharacter) || unquotedCharacter === '/' || unquotedCharacter === '>' || unquotedCharacter === '<') break
+          cursorIndex += 1
+        }
+      }
+    }
+    if (!isTagClosed && quotedScanDepth < 2) {
+      for (const quotedSubstringWithAngle of quotedSubstringsWithAngle) {
+        if (hasDangerousHtmlEventAttribute(quotedSubstringWithAngle, quotedScanDepth + 1)) return true
+      }
+    }
+    scanIndex = cursorIndex > tagStartIndex ? cursorIndex : tagStartIndex + 1
+  }
+  return false
 }
 
 // What in a note's text could run in a page, or null for none.
@@ -638,12 +1061,12 @@ function findDangerousNoteMarkup(noteText: string): string | null {
   const noteProseText = removeMarkdownCode(noteText)
   const blockedTagMatch = /<\s*(script|iframe|object|embed|form)\b/i.exec(noteProseText)
   if (blockedTagMatch !== null) return `a <${(blockedTagMatch[1] ?? '').toLowerCase()}> tag`
-  if (/<[a-z][^>]*\son[a-z]+\s*=/i.test(noteProseText)) return 'an on… attribute'
+  if (noteProseText.split('\n\n').some((noteParagraphText) => hasDangerousHtmlEventAttribute(noteParagraphText))) return 'an on… attribute'
   const runnableLinkPatterns = [
-    /\]\(\s*<?\s*(javascript|vbscript|data):/i,
-    /\b(?:href|src|action|formaction|xlink:href|poster|srcset)\s*=\s*["']?\s*(javascript|vbscript|data):/i,
+    /\]\(\s*(?:<\s*)?(javascript|vbscript|data):/i,
+    /\b(?:href|src|action|formaction|xlink:href|poster|srcset)\s*=\s*(?:["']\s*)?(javascript|vbscript|data):/i,
     /<\s*(javascript|vbscript|data):/i,
-    /^ {0,3}\[[^\]]+\]:\s*<?\s*(javascript|vbscript|data):/im,
+    /^ {0,3}\[[^\]]+\]:\s*(?:<\s*)?(javascript|vbscript|data):/im,
   ]
   for (const runnableLinkPattern of runnableLinkPatterns) {
     const runnableLinkMatch = runnableLinkPattern.exec(noteProseText)

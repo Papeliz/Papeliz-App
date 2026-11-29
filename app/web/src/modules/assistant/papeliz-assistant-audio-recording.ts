@@ -1,4 +1,5 @@
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 
 // Transcribe's audio on this device: a recording made with the browser's microphone, which the browser
 // asks permission for only when Record is pressed, and the length of any audio before it is sent. The
@@ -9,13 +10,21 @@ import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availabili
 // turned into a WAV here first: one channel at 16 kHz, which speech models work at, as 16-bit samples.
 
 // Where the microphone is allowed again once refused: the site's settings in a browser, Windows' own
-// privacy settings in the desktop app.
-const papelizMicrophoneAllowPlaceWords = isPapelizDesktopApp ? 'Windows’ microphone settings (Privacy & security › Microphone)' : 'the browser’s site settings'
+// privacy settings in the desktop app, the phone's own settings for Papeliz in the phone app, where the
+// phone asks for it once on Papeliz's behalf.
+const papelizMicrophoneAllowPlaceWords = isPapelizDesktopApp
+  ? 'Windows’ microphone settings (Privacy & security › Microphone)'
+  : isPapelizMobileApp
+    ? 'the phone’s settings for Papeliz'
+    : 'the browser’s site settings'
 const papelizAudioRecordingUnavailableSentence = isPapelizDesktopApp
   ? 'Papeliz can’t record audio on this computer. Bring in an audio file instead.'
-  : 'This browser can’t record audio. Bring in an audio file instead.'
+  : isPapelizMobileApp
+    ? 'Papeliz can’t record audio on this phone. Bring in an audio file instead.'
+    : 'This browser can’t record audio. Bring in an audio file instead.'
 // The Record button's hint: who asks for the microphone the first time.
-export const papelizMicrophoneFirstAskSentence = isPapelizDesktopApp ? 'Papeliz asks for the microphone the first time' : 'The browser asks for the microphone the first time'
+export const papelizMicrophoneFirstAskSentence =
+  isPapelizDesktopApp || isPapelizMobileApp ? 'Papeliz asks for the microphone the first time' : 'The browser asks for the microphone the first time'
 
 export interface PapelizAssistantAudioRecording {
   // When the microphone started, for the timer beside Stop.
@@ -157,14 +166,29 @@ export function getPapelizAudioFileExtension(audioMimeType: string): string {
   return '.webm'
 }
 
+export const papelizAssistantAudioDecodeByteLimit = 100 * 1024 * 1024
+export const papelizAssistantAudioDurationLimitSeconds = 2 * 60 * 60
+
 async function decodePapelizAudio(audioBlob: Blob): Promise<AudioBuffer> {
+  if (audioBlob.size > papelizAssistantAudioDecodeByteLimit) {
+    throw new PapelizAssistantAudioRecordingError('This audio file is over 100 MB. Split it into smaller parts first.')
+  }
+  const audioArrayBuffer = await audioBlob.arrayBuffer()
+  if (audioArrayBuffer.byteLength > papelizAssistantAudioDecodeByteLimit) {
+    throw new PapelizAssistantAudioRecordingError('This audio file is over 100 MB. Split it into smaller parts first.')
+  }
   // An offline context decodes without asking for the speakers, and without a click first.
   const decodingAudioContext = new OfflineAudioContext(1, 1, 16_000)
+  let decodedAudioBuffer: AudioBuffer
   try {
-    return await decodingAudioContext.decodeAudioData(await audioBlob.arrayBuffer())
+    decodedAudioBuffer = await decodingAudioContext.decodeAudioData(audioArrayBuffer)
   } catch {
     throw new PapelizAssistantAudioRecordingError('This audio can’t be read. Try MP3, WAV, M4A or WebM.')
   }
+  if (!Number.isFinite(decodedAudioBuffer.duration) || decodedAudioBuffer.duration < 0 || decodedAudioBuffer.duration > papelizAssistantAudioDurationLimitSeconds) {
+    throw new PapelizAssistantAudioRecordingError('This audio is longer than 2 hours. Split it into shorter parts first.')
+  }
+  return decodedAudioBuffer
 }
 
 // How long the audio plays, in seconds. A recording's own header often leaves the length out, so the

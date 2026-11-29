@@ -177,7 +177,7 @@ async function openPrivateGardenEndToEndVault(page: Page): Promise<void> {
   const browserStorageChoice = newVaultForm.getByRole('radio', { name: /^Browser Storage/ })
   if (await browserStorageChoice.isVisible().catch(() => false)) await browserStorageChoice.check()
   await newVaultForm.getByLabel('Vault Name').fill('Private Garden')
-  await newVaultForm.getByRole('radio', { name: /^End-to-end/ }).check()
+  await newVaultForm.getByRole('radio', { name: /^End-to-End/ }).check()
   await newVaultForm.getByLabel('Vault passphrase').fill(privateGardenPassphrase)
   await newVaultForm.getByLabel('Type it again').fill(privateGardenPassphrase)
   await newVaultForm.getByRole('button', { name: 'Create Vault' }).click()

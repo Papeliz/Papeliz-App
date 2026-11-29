@@ -13,12 +13,24 @@ import { defineConfig, devices } from '@playwright/test'
 // from a second dev server whose native side is a stand-in that reaches nothing
 // (browser-tests/papeliz-desktop-platform-browser-test-entry.ts). It runs only the tests named for it.
 //
+// `msedge-phone-layout` runs the app as Papeliz for Android, a Nightly copy, in its phone layout from app/mobile, from a
+// dev server of its own on 14254 whose native side is a stand-in (browser-tests/papeliz-mobile-platform-browser-test-entry.ts).
+// It keeps its own Vite cache, since the phone layout brings packages the other two servers don't, and runs only the
+// files named for it (*.phone-layout-browser-test.ts).
+//
 // `msedge-sync-local` runs only with PAPELIZ_BROWSER_TEST_SYNC_LOCAL_WORKERS=1: a Sync sign-in across the
 // app's and the site's local addresses (browser-tests/papeliz-sync-sign-in-across-addresses.browser-test.ts).
 // It starts the launcher's `webapp start sync-local` (the local Workers, the app on 14202 and the site on
 // 14210), which needs sync/ and its packages and those ports free, and a stand-in for the sign-in provider
 // on 14211 that the local Workers trust in that run.
 const papelizDesktopPlatformBrowserTestEntryFilePath = fileURLToPath(new URL('./browser-tests/papeliz-desktop-platform-browser-test-entry.ts', import.meta.url))
+const papelizMobilePlatformBrowserTestEntryFilePath = fileURLToPath(new URL('./browser-tests/papeliz-mobile-platform-browser-test-entry.ts', import.meta.url))
+// The phone layout's dev server, started through Vite's own API so it can keep a cache folder of its own.
+const papelizPhoneLayoutDevServerScript = [
+  "const { createServer } = await import('vite')",
+  "const phoneLayoutDevServer = await createServer({ configFile: 'vite.config.ts', cacheDir: 'node_modules/.vite-phone-layout-browser-test', server: { host: '127.0.0.1', port: 14254, strictPort: true } })",
+  'await phoneLayoutDevServer.listen()',
+].join('; ')
 const papelizLauncherFilePath = fileURLToPath(new URL('../../build_tools/shared/launcher/papeliz-launcher.mjs', import.meta.url))
 const isPapelizSyncLocalWorkersBrowserTestRun = process.env.PAPELIZ_BROWSER_TEST_SYNC_LOCAL_WORKERS === '1'
 const papelizSyncSignInAcrossAddressesTestFilePattern = '**/papeliz-sync-sign-in-across-addresses.browser-test.ts'
@@ -45,6 +57,13 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 120_000,
       env: { PAPELIZ_WEBAPP_DESKTOP_PLATFORM_ENTRY: papelizDesktopPlatformBrowserTestEntryFilePath },
+    },
+    {
+      command: `node --input-type=module -e "${papelizPhoneLayoutDevServerScript}"`,
+      url: 'http://127.0.0.1:14254/',
+      reuseExistingServer: false,
+      timeout: 120_000,
+      env: { PAPELIZ_WEBAPP_MOBILE_PLATFORM_ENTRY: papelizMobilePlatformBrowserTestEntryFilePath, VITE_PAPELIZ_RELEASE_CHANNEL: 'nightly' },
     },
     ...(isPapelizSyncLocalWorkersBrowserTestRun
       ? [
@@ -77,9 +96,20 @@ export default defineConfig({
         '**/papeliz-assistant-subscription-turn.browser-test.ts',
         '**/papeliz-settings-gear-panel-height.browser-test.ts',
         '**/papeliz-sync-sign-in-copy-link.browser-test.ts',
+        '**/papeliz-new-version-notice.browser-test.ts',
+        '**/papeliz-desktop-show-in-file-manager.browser-test.ts',
+        '**/papeliz-long-names-cut-with-tooltip.browser-test.ts',
+        '**/papeliz-top-bar-previewer-every-state.browser-test.ts',
+        '**/papeliz-top-bar-previewer-subscriptions.browser-test.ts',
+        '**/papeliz-top-bar-previewer-newer-changes.browser-test.ts',
       ],
       grep: [/topbar-widths/, /@papeliz-desktop-app/],
       use: { ...devices['Desktop Edge'], channel: 'msedge', baseURL: 'http://127.0.0.1:14253/' },
+    },
+    {
+      name: 'msedge-phone-layout',
+      testMatch: ['**/*.phone-layout-browser-test.ts', '**/papeliz-top-bar-previewer-every-state.browser-test.ts'],
+      use: { ...devices['Desktop Edge'], channel: 'msedge', baseURL: 'http://127.0.0.1:14254/', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
     },
     ...(isPapelizSyncLocalWorkersBrowserTestRun
       ? [

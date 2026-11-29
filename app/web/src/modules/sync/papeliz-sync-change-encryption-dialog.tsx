@@ -28,6 +28,7 @@ import {
   type PapelizSyncVaultEncryptionChangeOutcome,
   type PapelizSyncVaultEncryptionChangeStep,
 } from './papeliz-sync-vault-encryption-change'
+import { readPapelizHeldSyncDialogPreview } from './papeliz-sync-dialog-preview-store'
 
 // Change Encryption, from Settings › Sync for the open vault that syncs: what happens, then the
 // passphrase when it goes End-to-end, then the synced copy deleted and the vault uploaded again with
@@ -80,8 +81,27 @@ export function PapelizSyncChangeEncryptionDialog({
   const newSyncVaultEncryptionKind = readPapelizSyncVaultOtherEncryptionKind(currentSyncVaultEncryptionKind)
   const newSyncVaultEncryptionKindName = papelizSyncVaultEncryptionKindDisplayNames[newSyncVaultEncryptionKind]
   const isGoingEndToEnd = newSyncVaultEncryptionKind === 'end-to-end'
-  const [changeEncryptionDialogStep, setChangeEncryptionDialogStep] = useState<PapelizSyncChangeEncryptionDialogStep>('what-happens')
-  const [changeEncryptionRunState, setChangeEncryptionRunState] = useState<PapelizSyncChangeEncryptionRunState>({ changeEncryptionRunKind: 'not-started' })
+  // The eye previewer (development builds only) may open the dialog on a later step, its change running, done or failed.
+  const [heldSyncDialogPreview] = useState(readPapelizHeldSyncDialogPreview)
+  const [changeEncryptionDialogStep, setChangeEncryptionDialogStep] = useState<PapelizSyncChangeEncryptionDialogStep>(
+    heldSyncDialogPreview?.firstChangeEncryptionDialogStep ?? 'what-happens',
+  )
+  const [changeEncryptionRunState, setChangeEncryptionRunState] = useState<PapelizSyncChangeEncryptionRunState>(() => {
+    const firstChangeEncryptionRunLook = heldSyncDialogPreview?.firstChangeEncryptionRunLook ?? null
+    if (firstChangeEncryptionRunLook === 'deleting-synced-copy' || firstChangeEncryptionRunLook === 'turning-sync-on') {
+      return { changeEncryptionRunKind: 'running', runningSyncVaultEncryptionChangeStep: firstChangeEncryptionRunLook }
+    }
+    if (firstChangeEncryptionRunLook === 'changed' || firstChangeEncryptionRunLook === 'fresh-sign-in-needed') return { changeEncryptionRunKind: firstChangeEncryptionRunLook }
+    if (firstChangeEncryptionRunLook === 'failed') {
+      return {
+        changeEncryptionRunKind: 'failed',
+        failedSyncVaultEncryptionChangeStep: 'turning-sync-on',
+        changeEncryptionFailureKind: heldSyncDialogPreview?.firstChangeEncryptionFailureKind ?? null,
+        changeEncryptionFailureWords: heldSyncDialogPreview?.firstChangeEncryptionFailureWords ?? '',
+      }
+    }
+    return { changeEncryptionRunKind: 'not-started' }
+  })
   const [typedSyncVaultPassphrase, setTypedSyncVaultPassphrase] = useState('')
   const [repeatedSyncVaultPassphrase, setRepeatedSyncVaultPassphrase] = useState('')
   // Kept for Try Again after the synced copy was deleted, until the dialog closes.
@@ -163,8 +183,9 @@ export function PapelizSyncChangeEncryptionDialog({
     ),
     isSyncDialogDrawnOnOneSurface: true,
     isSyncDialogDrawnInPlace,
+    // A preview's dialog runs nothing, so Esc closes it whatever its step shows.
     onSyncDialogCancel: () => {
-      if (!isChangeEncryptionRunning) closePapelizSyncSetUpDialog()
+      if (!isChangeEncryptionRunning || heldSyncDialogPreview !== null) closePapelizSyncSetUpDialog()
     },
   }
   // Step 1's list says the synced copy is deleted first, so the button only names the step.

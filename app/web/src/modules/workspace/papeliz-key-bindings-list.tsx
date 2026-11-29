@@ -12,6 +12,7 @@ import {
   type PapelizKeyBinding,
   type PapelizKeyBindingActionId,
 } from './papeliz-key-bindings-store'
+import { usePapelizSettingsGearSettingsPagePreviewStore } from './papeliz-settings-gear-settings-page-preview-store'
 
 const papelizKeyBindingTypingFreeHint = isPapelizMacKeyboard ? 'Hold ⌘, ⌃ or ⌥ too, so typing still works.' : 'Hold Ctrl or Alt too, so typing still works.'
 
@@ -25,8 +26,13 @@ export function PapelizKeyBindingsList() {
   const resetKeyBindingShortcut = usePapelizKeyBindingsStore((keyBindingsState) => keyBindingsState.resetKeyBindingShortcut)
   const resetAllKeyBindingShortcuts = usePapelizKeyBindingsStore((keyBindingsState) => keyBindingsState.resetAllKeyBindingShortcuts)
   // The action waiting for its new keys, and why the last keys pressed for it were refused.
-  const [recordingKeyBindingActionId, setRecordingKeyBindingActionId] = useState<PapelizKeyBindingActionId | null>(null)
-  const [keyBindingRefusalMessage, setKeyBindingRefusalMessage] = useState<string | null>(null)
+  // The eye previewer (development builds only) may open it waiting for keys, or refusing them.
+  const [recordingKeyBindingActionId, setRecordingKeyBindingActionId] = useState<PapelizKeyBindingActionId | null>(
+    () => usePapelizSettingsGearSettingsPagePreviewStore.getState().heldSettingsGearSettingsPagePreview?.firstRecordingKeyBindingActionId ?? null,
+  )
+  const [keyBindingRefusalMessage, setKeyBindingRefusalMessage] = useState<string | null>(
+    () => usePapelizSettingsGearSettingsPagePreviewStore.getState().heldSettingsGearSettingsPagePreview?.firstKeyBindingRefusalMessage ?? null,
+  )
   // Read out by screen readers: waiting for keys, a shortcut changed, a reset.
   const [keyBindingsAnnouncement, setKeyBindingsAnnouncement] = useState('')
   const isAnyKeyBindingChanged = papelizKeyBindings.some((keyBinding) => keyBinding.papelizKeyBindingUserShortcut !== null)

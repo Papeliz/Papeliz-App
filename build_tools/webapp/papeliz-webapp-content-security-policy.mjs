@@ -49,3 +49,7 @@ export function buildPapelizDesktopContentSecurityPolicy() {
     .map((policyDirective) => (policyDirective.startsWith('connect-src ') ? `${policyDirective} ${papelizDesktopTauriIpcConnectSources.join(' ')}` : policyDirective))
     .join('; ')
 }
+
+export function buildPapelizMobileContentSecurityPolicy() {
+  return buildPapelizDesktopContentSecurityPolicy()
+}

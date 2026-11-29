@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   computePapelizVaultContentAddress,
   createPapelizEncryptedVaultEntryId,
@@ -14,19 +14,33 @@ import {
   derivePapelizEndToEndVaultKeys,
   encryptPapelizVaultFile,
   encryptPapelizVaultFolderMarker,
+  encryptPapelizVaultStoredObject,
   openPapelizEncryptedVaultFileHeader,
   openPapelizVaultSealedFilePath,
   papelizVaultEncryptionHkdfInfos,
   resealPapelizEncryptedVaultFile,
 } from './papeliz-vault-encryption-format'
 import {
+  usePapelizVaultArgon2idSettingsForTests,
+  wrapPapelizVaultKeyWithPassphrase,
+} from './papeliz-vault-encryption-passphrase-key'
+import {
+  concatenatePapelizVaultEncryptionBytes,
   decodePapelizVaultEncryptionBase64Url,
   decodePapelizVaultEncryptionHex,
   derivePapelizVaultEncryptionSubkeyBytes,
+  encodePapelizVaultEncryptionAssociatedData,
   encodePapelizVaultEncryptionHex,
+  encodePapelizVaultEncryptionUtf8,
+  encryptPapelizVaultEncryptionAesGcm,
   PapelizVaultDecryptionError,
 } from './papeliz-vault-encryption-primitives'
 import papelizVaultEncryptionSyncTestVectors from './papeliz-vault-encryption-sync-test-vectors.json'
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  usePapelizVaultArgon2idSettingsForTests(null)
+})
 
 // The End-to-end file format, byte for byte Papeliz Sync's: the subkeys, the stored objects and the
 // sealed paths are held to Sync's own test vectors, so a later Sync carries these files as they are.
@@ -145,6 +159,111 @@ describe('an encrypted vault file', () => {
     const newerContainerBytes = encryptedFileBytes.slice()
     newerContainerBytes[0] = 2
     expect(await expectDecryptionFailure(openPapelizEncryptedVaultFileHeader(vaultKeys, testEntryId, newerContainerBytes))).toBe('unsupported-format')
+  })
+
+  it('rejects a deflate-raw payload claiming an oversized inflated length without upfront 2 GiB allocation', async () => {
+    const vaultKeys = await derivePapelizEndToEndVaultKeys(testVaultId, testVaultKeyBytes)
+    const deflatedChunks: Uint8Array[] = []
+    const compressionStream = new Blob([new TextEncoder().encode('small payload')])
+      .stream()
+      .pipeThrough(new CompressionStream('deflate-raw'))
+    for await (const compressedChunk of compressionStream as unknown as AsyncIterable<Uint8Array>) {
+      deflatedChunks.push(compressedChunk)
+    }
+    const deflatedBytes = concatenatePapelizVaultEncryptionBytes(deflatedChunks)
+    const statedLengthHeader = new Uint8Array(8)
+    // Claim 1.5 GiB inflated size while only supplying a few bytes of deflated output.
+    new DataView(statedLengthHeader.buffer).setBigUint64(0, BigInt(1_500_000_000))
+    const payloadBytes = concatenatePapelizVaultEncryptionBytes([statedLengthHeader, deflatedBytes])
+    const paddedStreamBytes = new Uint8Array(1024)
+    new DataView(paddedStreamBytes.buffer, 0, 8).setBigUint64(0, BigInt(payloadBytes.length))
+    paddedStreamBytes[0] = 0x01
+    paddedStreamBytes.set(payloadBytes, 8)
+    const contentAddress = await computePapelizVaultContentAddress(vaultKeys, new TextEncoder().encode('small payload'))
+    const fileKeySaltBytes = new Uint8Array(32).fill(3)
+    const fileContentKey = await crypto.subtle.deriveKey(
+      { name: 'HKDF', hash: 'SHA-256', salt: fileKeySaltBytes, info: encodePapelizVaultEncryptionUtf8(papelizVaultEncryptionHkdfInfos.fileContentKey) },
+      vaultKeys.fileContentHkdfKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    )
+    const encryptedChunk = await encryptPapelizVaultEncryptionAesGcm(
+      fileContentKey,
+      new Uint8Array(12),
+      paddedStreamBytes,
+      encodePapelizVaultEncryptionAssociatedData(['papeliz-sync-vault-file-content-v1', testVaultId, contentAddress, '0', 'final']),
+    )
+    const craftedStoredObjectBytes = concatenatePapelizVaultEncryptionBytes([Uint8Array.of(0x01), fileKeySaltBytes, encryptedChunk])
+    expect(await expectDecryptionFailure(decryptPapelizVaultStoredObject(vaultKeys, craftedStoredObjectBytes, contentAddress))).toBe('malformed')
+  })
+
+  it('zeroes temporary passphrase key and plaintext stream buffers even when WebCrypto throws partway', async () => {
+    usePapelizVaultArgon2idSettingsForTests({ argon2idMemoryKibibytes: 64, argon2idPassCount: 1, argon2idParallelism: 1 })
+    const importedRawKeyBuffers: Uint8Array[] = []
+    const originalImportKey = crypto.subtle.importKey.bind(crypto.subtle)
+    vi.spyOn(crypto.subtle, 'importKey').mockImplementation(async (format, keyData, algorithm, extractable, keyUsages) => {
+      if (format === 'raw' && keyData instanceof Uint8Array) importedRawKeyBuffers.push(keyData)
+      return originalImportKey(format as 'raw', keyData as BufferSource, algorithm, extractable, keyUsages)
+    })
+    const originalEncrypt = crypto.subtle.encrypt.bind(crypto.subtle)
+    let failEncryptOnce = true
+    const encryptedPlaintextViews: Uint8Array[] = []
+    vi.spyOn(crypto.subtle, 'encrypt').mockImplementation(async (algorithm, key, data) => {
+      if (data instanceof Uint8Array) encryptedPlaintextViews.push(data)
+      if (failEncryptOnce) {
+        failEncryptOnce = false
+        throw new Error('Simulated encrypt failure')
+      }
+      return originalEncrypt(algorithm, key, data)
+    })
+
+    await expect(
+      wrapPapelizVaultKeyWithPassphrase({
+        papelizEncryptedVaultId: testVaultId,
+        vaultEncryptionKeyBytes: testVaultKeyBytes,
+        vaultPassphrase: 'correct horse battery staple',
+      }),
+    ).rejects.toThrow('Simulated encrypt failure')
+    expect(importedRawKeyBuffers.length).toBeGreaterThan(0)
+    for (const keyBuffer of importedRawKeyBuffers) {
+      expect(keyBuffer.every((byteValue) => byteValue === 0)).toBe(true)
+    }
+
+    const vaultKeys = await derivePapelizEndToEndVaultKeys(testVaultId, testVaultKeyBytes)
+    failEncryptOnce = true
+    encryptedPlaintextViews.length = 0
+    await expect(
+      encryptPapelizVaultStoredObject(
+        vaultKeys,
+        new TextEncoder().encode('sensitive note text'),
+        await computePapelizVaultContentAddress(vaultKeys, new TextEncoder().encode('sensitive note text')),
+      ),
+    ).rejects.toThrow('Simulated encrypt failure')
+    expect(encryptedPlaintextViews.length).toBe(1)
+    expect(encryptedPlaintextViews[0]!.every((byteValue) => byteValue === 0)).toBe(true)
+
+    const plaintextForHmacFailure = new TextEncoder().encode('decrypted secret note')
+    const expectedContentAddress = await computePapelizVaultContentAddress(vaultKeys, plaintextForHmacFailure)
+    const encryptedStoredObjectBytes = await encryptPapelizVaultStoredObject(
+      vaultKeys,
+      plaintextForHmacFailure,
+      expectedContentAddress,
+    )
+    const signInputViews: Uint8Array[] = []
+    vi.spyOn(crypto.subtle, 'sign').mockImplementation(async (_algorithm, _key, data) => {
+      if (ArrayBuffer.isView(data)) {
+        signInputViews.push(new Uint8Array(data.buffer, data.byteOffset, data.byteLength))
+      } else {
+        signInputViews.push(new Uint8Array(data))
+      }
+      throw new Error('Simulated HMAC failure')
+    })
+    await expect(
+      decryptPapelizVaultStoredObject(vaultKeys, encryptedStoredObjectBytes, expectedContentAddress),
+    ).rejects.toThrow('Simulated HMAC failure')
+    expect(signInputViews.length).toBeGreaterThan(0)
+    expect(signInputViews[0]!.every((byteValue) => byteValue === 0)).toBe(true)
   })
 })
 

@@ -1,5 +1,6 @@
-import { CopyX, Eye, ListX, Lock, LockOpen, Plus, X } from 'lucide-react'
+import { CopyX, Eye, FolderSearch, ListX, Lock, LockOpen, Plus, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { usePapelizShowInFileManager } from '../desktop/papeliz-desktop-show-in-file-manager'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizPopoverMenu, type PapelizPopoverMenuItem, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
 import { isPapelizSingleFileReadOnlyVaultAdapter } from '../vault/papeliz-single-file-read-only-vault-adapter'
@@ -114,6 +115,11 @@ export function PapelizNoteTabsBar() {
   const loadedVaultNotesByRelativePath = usePapelizWorkspaceStore((workspaceState) => workspaceState.loadedVaultNotesByRelativePath)
   const lockedVaultEntryRelativePaths = usePapelizWorkspaceStore((workspaceState) => workspaceState.lockedVaultEntryRelativePaths)
   const isWholeVaultEditingLocked = usePapelizWorkspaceStore((workspaceState) => workspaceState.isWholeVaultEditingLocked)
+  // Show in Explorer (Finder, or Folder on Linux) in a tab's menu: only in the desktop app, for a note in a folder vault
+  // or a file opened on its own.
+  const openVaultAdapter = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault?.papelizVaultAdapter ?? null)
+  const showInFileManager = usePapelizShowInFileManager(openVaultAdapter)
+  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
   // A file opened on its own: read only, and its tab carries the file's whole name.
   const openSingleFileName = usePapelizWorkspaceStore((workspaceState) => {
     const openVaultAdapter = workspaceState.openVault?.papelizVaultAdapter
@@ -210,6 +216,22 @@ export function PapelizNoteTabsBar() {
       MenuItemIcon: CopyX,
       onMenuItemSelect: () => void closeAllVaultNoteTabs(),
     },
+    ...(showInFileManager?.areVaultEntriesShownInFileManager === true
+      ? [
+          {
+            menuItemKey: 'show-note-tab-in-file-manager',
+            menuItemLabel: showInFileManager.showInFileManagerLabel,
+            MenuItemIcon: FolderSearch,
+            menuItemGroupHeading: ' ',
+            onMenuItemSelect: () => {
+              const shownNoteTabTitle = openSingleFileName ?? getVaultNoteTitle(menuVaultNoteRelativePath)
+              showInFileManager.showVaultEntryInFileManager(menuVaultNoteRelativePath).catch(() => {
+                showWorkspaceNotice('error', `Couldn’t show “${shownNoteTabTitle}” in its folder.`)
+              })
+            },
+          },
+        ]
+      : []),
   ]
   const openNoteTabMenuUnderNoteTab = (menuVaultNoteRelativePath: string, noteTabElement: Element) => {
     const noteTabRect = noteTabElement.getBoundingClientRect()

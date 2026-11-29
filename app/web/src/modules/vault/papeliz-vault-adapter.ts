@@ -53,6 +53,8 @@ export interface PapelizVaultAdapter {
   listVaultAttachmentFileRelativePaths(): Promise<string[]>
   // A file that isn't a note, whole. Fails when it isn't there.
   readVaultAttachmentFileBlob(vaultAttachmentFileRelativePath: string): Promise<Blob>
+  // A file's byte count without reading its contents into memory, or null when the adapter cannot tell ahead of time.
+  readVaultAttachmentFileByteLength?(vaultAttachmentFileRelativePath: string): Promise<number | null>
   // Renames or moves a note or a whole folder. Fails when the target name is taken.
   renameVaultEntry(fromVaultEntryRelativePath: string, toVaultEntryRelativePath: string): Promise<void>
   // Copies a note, or a folder with everything in it, to a new path. Fails when the target name is

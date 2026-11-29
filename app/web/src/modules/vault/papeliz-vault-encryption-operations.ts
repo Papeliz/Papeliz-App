@@ -376,7 +376,7 @@ export async function unlockPapelizEndToEndVaultWithRememberedKey(lockedEndToEnd
   }
 }
 
-// Remember on This Device ----------------------------------------------------------------------------------
+// Keep the Key on This Device ----------------------------------------------------------------------------------
 
 export function readPapelizEndToEndEncryptingVaultAdapter(papelizVaultAdapter: PapelizVaultAdapter): PapelizEndToEndEncryptingVaultAdapter | null {
   return papelizVaultAdapter instanceof PapelizEndToEndEncryptingVaultAdapter ? papelizVaultAdapter : null

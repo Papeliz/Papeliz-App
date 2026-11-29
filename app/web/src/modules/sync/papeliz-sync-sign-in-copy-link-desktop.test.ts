@@ -19,9 +19,9 @@ describe('the sign-in waiting step in Papeliz for Windows', () => {
 
   it('names the computer’s browser, and says a copied link works in any browser on this computer', () => {
     expect(papelizSyncSignInWaitingWords).toEqual({
-      syncedVaultsWaitingTitle: 'Finish signing in in your browser',
+      syncedVaultsWaitingTitle: 'Finish Signing In in Your Browser',
       syncPageWaitingLead: 'Finish signing in in your browser.',
-      accountWaitingTitle: 'Finish in your browser',
+      accountWaitingTitle: 'Finish in Your Browser',
       signInPageDidNotOpenLead: 'Browser didn’t open?',
       linkCopiedLine: 'Paste it into a browser on this computer to sign in. It won’t work on another device.',
     })

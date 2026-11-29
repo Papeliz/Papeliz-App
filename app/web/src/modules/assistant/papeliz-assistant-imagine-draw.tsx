@@ -1,6 +1,5 @@
 import { ChevronDown, ImagePlus, ImageUp, Paintbrush, SlidersHorizontal, TextCursorInput } from 'lucide-react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizLoadingWorkWait } from '../ui/papeliz-loading-work-header'
@@ -17,6 +16,7 @@ import {
   listPapelizAssistantImageAspectRatioChoices,
   resolvePapelizAssistantImageAspectRatioChoice,
 } from './papeliz-assistant-image-aspect-ratios'
+import { papelizAssistantCallsFromPlaceName } from './papeliz-assistant-calls-from-place-name'
 import { PapelizImaginePictureCard, PapelizImaginePictureInsertionCard, readPapelizImaginePictureColumnsClassName } from './papeliz-assistant-imagine-picture-card'
 import { usePapelizImagineSectionStore } from './papeliz-assistant-imagine-sections'
 import {
@@ -160,8 +160,8 @@ function PapelizImagineDrawBox({
   }
 
   // Automatic first (the first model offered, the Meta Model API's when it is added), then each
-  // provider's models under its name, then Other Model and Models for Each Task. The chip and Draw's row
-  // in Models for Each Task are one setting.
+  // provider's models under its name, then Other Model and Models for Transcribe and Draw. The chip
+  // and Draw's row in Models for Transcribe and Draw are one setting.
   const pictureModelMenuItems: PapelizPopoverMenuItem[] = [
     {
       menuItemKey: 'automatic',
@@ -185,7 +185,7 @@ function PapelizImagineDrawBox({
         void chooseAssistantMediaModel('image-generation', { papelizAssistantProviderId: offeredMediaModel.papelizAssistantProviderId, providerModelName: offeredMediaModel.providerModelName }),
     })),
     { menuItemKey: 'other-model', menuItemLabel: 'Other Model', MenuItemIcon: TextCursorInput, menuItemGroupHeading: 'Settings', onMenuItemSelect: () => setIsOtherImageModelFormOpen(true) },
-    // Opens Settings › AI Provider scrolled to Models for Each Task, under the saved providers.
+    // Opens Settings › AI Provider scrolled to Models for Transcribe and Draw, under the saved providers.
     {
       menuItemKey: 'models-for-each-task',
       menuItemLabel: 'Models for Transcribe and Draw',
@@ -380,7 +380,7 @@ export function PapelizImagineDrawSection({ onBringInPictureFiles, isPictureDrag
               <Paintbrush className="size-[18px]" aria-hidden="true" />
             </span>
             <p className="text-sm text-papeliz-ink-muted">
-              Describe a picture, and your provider makes it with your own key, straight from {isPapelizDesktopApp ? 'this computer' : 'this browser'}. Nothing is sent
+              Describe a picture, and your provider makes it with your own key, straight from {papelizAssistantCallsFromPlaceName}. Nothing is sent
               until Send.
             </p>
             <div className="flex flex-wrap justify-center gap-1.5">

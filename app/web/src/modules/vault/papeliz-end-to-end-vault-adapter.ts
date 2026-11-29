@@ -15,7 +15,12 @@ import {
 } from './papeliz-vault-encryption-format'
 import { PapelizVaultDecryptionError } from './papeliz-vault-encryption-primitives'
 import { papelizVaultEncryptionSettingsFileName } from './papeliz-vault-encryption-settings-file'
-import type { PapelizVaultStoredFileAccess } from './papeliz-vault-encryption-stored-files'
+import {
+  assertVaultFileRelativePathCarriedByVaultEncryption,
+  assertVaultFolderRelativePathCarriedByVaultEncryption,
+  isVaultRelativePathEncryptionControlPath,
+  type PapelizVaultStoredFileAccess,
+} from './papeliz-vault-encryption-stored-files'
 import type { PapelizUnlockedVaultEncryptionKeyHolder } from './papeliz-vault-encryption-unlocked-key'
 import {
   assertPapelizVaultSettingsFileName,
@@ -60,13 +65,45 @@ import { assertVaultTextFileOpenableAtByteLength, classifyVaultFileByName, isVau
 // a note New Note made a moment ago, as in every vault: a deleted entry is moved into the vault's own
 // encrypted `.trash/`.
 
+// Filesystem timestamp granularity margin: a recently written or recently verified encrypted file's
+// header is re-read rather than trusted from `(size, mtime)` alone because padded ciphertexts can keep
+// identical byte lengths across renames or edits within the same timestamp tick.
+const papelizEncryptedVaultMtimeGranularityMilliseconds = 2_000
+
 interface PapelizEncryptedVaultIndexEntry {
   encryptedVaultEntryId: string
   encryptedVaultEntryKind: 'file' | 'folder'
   vaultEntryRelativePath: string
-  // As last listed; null for a file this adapter wrote since, which the next listing takes as it is.
+  // As last listed from storage; null after a local write until the next refresh verifies the header.
   storedFileByteLength: number | null
   storedFileModifiedAt: number | null
+  // Wall-clock timestamp when the encrypted header was last read and verified from storage.
+  lastHeaderVerifiedAt: number | null
+}
+
+function comparePreferredEncryptedVaultIndexEntries(
+  firstIndexEntry: PapelizEncryptedVaultIndexEntry,
+  secondIndexEntry: PapelizEncryptedVaultIndexEntry,
+): number {
+  const firstModifiedAt = firstIndexEntry.storedFileModifiedAt ?? Number.POSITIVE_INFINITY
+  const secondModifiedAt = secondIndexEntry.storedFileModifiedAt ?? Number.POSITIVE_INFINITY
+  if (firstModifiedAt !== secondModifiedAt) return secondModifiedAt - firstModifiedAt
+  if (firstIndexEntry.encryptedVaultEntryId === secondIndexEntry.encryptedVaultEntryId) return 0
+  return firstIndexEntry.encryptedVaultEntryId < secondIndexEntry.encryptedVaultEntryId ? -1 : 1
+}
+
+function replaceVaultRelativePathPrefixCaseInsensitive(
+  vaultEntryRelativePath: string,
+  fromVaultEntryRelativePath: string,
+  toVaultEntryRelativePath: string,
+): string {
+  const lowerCaseEntryPath = vaultEntryRelativePath.toLowerCase()
+  const lowerCaseFromPath = fromVaultEntryRelativePath.toLowerCase()
+  if (lowerCaseEntryPath === lowerCaseFromPath) return toVaultEntryRelativePath
+  if (lowerCaseEntryPath.startsWith(`${lowerCaseFromPath}/`)) {
+    return toVaultEntryRelativePath + vaultEntryRelativePath.slice(fromVaultEntryRelativePath.length)
+  }
+  return replaceVaultRelativePathPrefix(vaultEntryRelativePath, fromVaultEntryRelativePath, toVaultEntryRelativePath)
 }
 
 type PapelizEncryptedVaultFileHeader = Extract<PapelizEncryptedVaultEntryHeader, { encryptedVaultEntryKind: 'file' }>
@@ -145,6 +182,8 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
   private readonly encryptedVaultIndexEntriesById = new Map<string, PapelizEncryptedVaultIndexEntry>()
   // Encrypted files that don't open with this vault's key, by their stored path.
   private readonly damagedEncryptedVaultFileRelativePaths = new Set<string>()
+  // Virtual paths claimed by more than one encrypted file entry at the last refresh.
+  private readonly duplicateEncryptedVaultFileRelativePaths = new Set<string>()
   // A file whose name doesn't say whether it is text, checked once until it changes.
   private readonly vaultFileByteChecksByEntryId = new Map<string, { checkedStoredFileByteLength: number | null; checkedStoredFileModifiedAt: number | null; isCheckedVaultFilePlainText: boolean }>()
   private readonly decryptedVaultFileObjectUrls = new Set<string>()
@@ -159,7 +198,13 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     this.papelizVaultKind = storedVaultAdapter.papelizVaultKind
     this.papelizEncryptedVaultId = unlockedVaultEncryptionKeyHolder.papelizEncryptedVaultId
     const storedVaultChangeRunner = storedVaultAdapter.runVaultChangeExclusively?.bind(storedVaultAdapter)
-    if (storedVaultChangeRunner) this.runVaultChangeExclusively = storedVaultChangeRunner
+    if (storedVaultChangeRunner) {
+      this.runVaultChangeExclusively = <VaultChangeResult>(vaultChange: () => Promise<VaultChangeResult>) =>
+        storedVaultChangeRunner(async () => {
+          if (!this.isLocked) await this.refreshEncryptedVaultIndex()
+          return vaultChange()
+        })
+    }
   }
 
   // Reads every encrypted file's path once, so the vault opens with its names known.
@@ -198,6 +243,11 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     return [...this.damagedEncryptedVaultFileRelativePaths]
   }
 
+  // Virtual paths claimed by more than one encrypted file entry at the last refresh.
+  listDuplicateEncryptedVaultFileRelativePaths(): string[] {
+    return [...this.duplicateEncryptedVaultFileRelativePaths].sort()
+  }
+
   // Locking -------------------------------------------------------------------------------------------
 
   isEndToEndVaultLocked(): boolean {
@@ -210,6 +260,7 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     this.unlockedVaultEncryptionKeyHolder.dropVaultEncryptionKey()
     this.encryptedVaultIndexEntriesById.clear()
     this.damagedEncryptedVaultFileRelativePaths.clear()
+    this.duplicateEncryptedVaultFileRelativePaths.clear()
     this.vaultFileByteChecksByEntryId.clear()
     for (const decryptedVaultFileObjectUrl of this.decryptedVaultFileObjectUrls) URL.revokeObjectURL(decryptedVaultFileObjectUrl)
     this.decryptedVaultFileObjectUrls.clear()
@@ -244,26 +295,29 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
 
   async refreshEncryptedVaultIndex(): Promise<void> {
     const endToEndVaultKeys = this.requireEndToEndVaultKeys()
+    const refreshStartedAt = Date.now()
     const storedVaultFileStats = await this.storedVaultAdapter.listStoredVaultFileStats()
     const listedEncryptedVaultEntryIds = new Set<string>()
+    const listedEncryptedVaultFileRelativePaths = new Set<string>()
     for (const storedVaultFileStat of storedVaultFileStats) {
       if (getVaultEntryParentFolderRelativePath(storedVaultFileStat.vaultFileRelativePath) !== papelizEncryptedVaultFilesFolderName) continue
       const encryptedVaultEntryId = readPapelizEncryptedVaultEntryIdFromFileName(getVaultEntryName(storedVaultFileStat.vaultFileRelativePath))
       if (encryptedVaultEntryId === null) continue
       listedEncryptedVaultEntryIds.add(encryptedVaultEntryId)
+      listedEncryptedVaultFileRelativePaths.add(storedVaultFileStat.vaultFileRelativePath)
       const knownIndexEntry = this.encryptedVaultIndexEntriesById.get(encryptedVaultEntryId)
-      if (knownIndexEntry !== undefined && knownIndexEntry.storedFileByteLength === null) {
-        knownIndexEntry.storedFileByteLength = storedVaultFileStat.vaultFileByteLength
-        knownIndexEntry.storedFileModifiedAt = storedVaultFileStat.vaultFileModifiedAt
-        continue
-      }
-      if (
+      const isCachedEncryptedHeaderStillTrustworthy =
         knownIndexEntry !== undefined &&
+        knownIndexEntry.storedFileByteLength !== null &&
+        knownIndexEntry.storedFileModifiedAt !== null &&
+        knownIndexEntry.lastHeaderVerifiedAt !== null &&
         knownIndexEntry.storedFileByteLength === storedVaultFileStat.vaultFileByteLength &&
-        knownIndexEntry.storedFileModifiedAt === storedVaultFileStat.vaultFileModifiedAt
-      ) {
-        continue
-      }
+        knownIndexEntry.storedFileModifiedAt === storedVaultFileStat.vaultFileModifiedAt &&
+        storedVaultFileStat.vaultFileModifiedAt > 0 &&
+        storedVaultFileStat.vaultFileModifiedAt + papelizEncryptedVaultMtimeGranularityMilliseconds < knownIndexEntry.lastHeaderVerifiedAt &&
+        Math.abs(refreshStartedAt - storedVaultFileStat.vaultFileModifiedAt) >= papelizEncryptedVaultMtimeGranularityMilliseconds &&
+        knownIndexEntry.lastHeaderVerifiedAt + papelizEncryptedVaultMtimeGranularityMilliseconds <= refreshStartedAt
+      if (isCachedEncryptedHeaderStillTrustworthy) continue
       try {
         const encryptedVaultEntryHeader = await openPapelizEncryptedVaultFileHeader(
           endToEndVaultKeys,
@@ -276,6 +330,7 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
           vaultEntryRelativePath: encryptedVaultEntryHeader.vaultEntryRelativePath,
           storedFileByteLength: storedVaultFileStat.vaultFileByteLength,
           storedFileModifiedAt: storedVaultFileStat.vaultFileModifiedAt,
+          lastHeaderVerifiedAt: refreshStartedAt,
         })
         this.damagedEncryptedVaultFileRelativePaths.delete(storedVaultFileStat.vaultFileRelativePath)
       } catch (encryptedVaultFileReadError) {
@@ -286,26 +341,59 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
       }
     }
     for (const knownEncryptedVaultEntryId of [...this.encryptedVaultIndexEntriesById.keys()]) {
-      if (!listedEncryptedVaultEntryIds.has(knownEncryptedVaultEntryId)) this.encryptedVaultIndexEntriesById.delete(knownEncryptedVaultEntryId)
+      if (!listedEncryptedVaultEntryIds.has(knownEncryptedVaultEntryId)) {
+        this.encryptedVaultIndexEntriesById.delete(knownEncryptedVaultEntryId)
+        this.vaultFileByteChecksByEntryId.delete(knownEncryptedVaultEntryId)
+      }
+    }
+    for (const damagedEncryptedVaultFilePath of [...this.damagedEncryptedVaultFileRelativePaths]) {
+      if (!listedEncryptedVaultFileRelativePaths.has(damagedEncryptedVaultFilePath)) {
+        this.damagedEncryptedVaultFileRelativePaths.delete(damagedEncryptedVaultFilePath)
+      }
+    }
+    this.recomputeDuplicateEncryptedVaultFileRelativePaths()
+  }
+
+  private recomputeDuplicateEncryptedVaultFileRelativePaths(): void {
+    this.duplicateEncryptedVaultFileRelativePaths.clear()
+    const fileIndexEntriesByLowerCasePath = new Map<string, PapelizEncryptedVaultIndexEntry[]>()
+    for (const indexEntry of this.encryptedVaultIndexEntriesById.values()) {
+      if (indexEntry.encryptedVaultEntryKind !== 'file') continue
+      const lowerCaseVaultFilePath = indexEntry.vaultEntryRelativePath.toLowerCase()
+      const entriesAtPath = fileIndexEntriesByLowerCasePath.get(lowerCaseVaultFilePath)
+      if (entriesAtPath === undefined) fileIndexEntriesByLowerCasePath.set(lowerCaseVaultFilePath, [indexEntry])
+      else entriesAtPath.push(indexEntry)
+    }
+    for (const entriesAtPath of fileIndexEntriesByLowerCasePath.values()) {
+      if (entriesAtPath.length <= 1) continue
+      entriesAtPath.sort(comparePreferredEncryptedVaultIndexEntries)
+      const winningEntry = entriesAtPath[0]
+      if (winningEntry !== undefined) this.duplicateEncryptedVaultFileRelativePaths.add(winningEntry.vaultEntryRelativePath)
     }
   }
 
   private listEncryptedVaultIndexEntries(): PapelizEncryptedVaultIndexEntry[] {
-    return [...this.encryptedVaultIndexEntriesById.values()]
+    return [...this.encryptedVaultIndexEntriesById.values()].sort(comparePreferredEncryptedVaultIndexEntries)
+  }
+
+  private findMatchingEncryptedVaultFileIndexEntries(vaultFileRelativePath: string): PapelizEncryptedVaultIndexEntry[] {
+    const lowerCaseVaultFilePath = vaultFileRelativePath.toLowerCase()
+    return this.listEncryptedVaultIndexEntries().filter(
+      (indexEntry) => indexEntry.encryptedVaultEntryKind === 'file' && indexEntry.vaultEntryRelativePath.toLowerCase() === lowerCaseVaultFilePath,
+    )
   }
 
   private findEncryptedVaultFileIndexEntry(vaultFileRelativePath: string): PapelizEncryptedVaultIndexEntry | undefined {
-    return this.listEncryptedVaultIndexEntries().find(
-      (indexEntry) => indexEntry.encryptedVaultEntryKind === 'file' && indexEntry.vaultEntryRelativePath === vaultFileRelativePath,
-    )
+    return this.findMatchingEncryptedVaultFileIndexEntries(vaultFileRelativePath)[0]
   }
 
   private isVaultFolderPresent(vaultFolderRelativePath: string): boolean {
     if (vaultFolderRelativePath === papelizVaultRootFolderRelativePath) return true
+    const lowerCaseVaultFolderPath = vaultFolderRelativePath.toLowerCase()
     return this.listEncryptedVaultIndexEntries().some(
       (indexEntry) =>
-        (indexEntry.encryptedVaultEntryKind === 'folder' && indexEntry.vaultEntryRelativePath === vaultFolderRelativePath) ||
-        indexEntry.vaultEntryRelativePath.startsWith(`${vaultFolderRelativePath}/`),
+        (indexEntry.encryptedVaultEntryKind === 'folder' && indexEntry.vaultEntryRelativePath.toLowerCase() === lowerCaseVaultFolderPath) ||
+        indexEntry.vaultEntryRelativePath.toLowerCase().startsWith(`${lowerCaseVaultFolderPath}/`),
     )
   }
 
@@ -317,14 +405,18 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
 
   // Every entry at the path or inside it: the file itself, or a folder's marker and everything in it.
   private listEncryptedVaultIndexEntriesAt(vaultEntryRelativePath: string): PapelizEncryptedVaultIndexEntry[] {
-    return this.listEncryptedVaultIndexEntries().filter((indexEntry) => isVaultRelativePathInsideFolder(indexEntry.vaultEntryRelativePath, vaultEntryRelativePath))
+    const lowerCaseVaultEntryPath = vaultEntryRelativePath.toLowerCase()
+    return this.listEncryptedVaultIndexEntries().filter((indexEntry) =>
+      isVaultRelativePathInsideFolder(indexEntry.vaultEntryRelativePath.toLowerCase(), lowerCaseVaultEntryPath),
+    )
   }
 
   private listVaultFolderChildNames(vaultFolderRelativePath: string): Set<string> {
     const vaultFolderChildNames = new Set<string>()
+    const lowerCaseVaultFolderPath = vaultFolderRelativePath.toLowerCase()
     for (const indexEntry of this.listEncryptedVaultIndexEntries()) {
       const vaultEntryRelativePath = indexEntry.vaultEntryRelativePath
-      if (vaultFolderRelativePath !== papelizVaultRootFolderRelativePath && !vaultEntryRelativePath.startsWith(`${vaultFolderRelativePath}/`)) continue
+      if (vaultFolderRelativePath !== papelizVaultRootFolderRelativePath && !vaultEntryRelativePath.toLowerCase().startsWith(`${lowerCaseVaultFolderPath}/`)) continue
       const pathInsideFolder = vaultFolderRelativePath === papelizVaultRootFolderRelativePath ? vaultEntryRelativePath : vaultEntryRelativePath.slice(vaultFolderRelativePath.length + 1)
       const vaultFolderChildName = splitVaultRelativePath(pathInsideFolder)[0]
       if (vaultFolderChildName !== undefined) vaultFolderChildNames.add(vaultFolderChildName)
@@ -376,13 +468,17 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
       vaultEntryRelativePath,
       storedFileByteLength: null,
       storedFileModifiedAt: null,
+      lastHeaderVerifiedAt: null,
     })
     this.vaultFileByteChecksByEntryId.delete(encryptedVaultEntryId)
+    this.recomputeDuplicateEncryptedVaultFileRelativePaths()
   }
 
   // Writes a file's plain bytes at its path, under its own entry when there is one, so a save keeps
-  // the file's identity.
+  // the file's identity. Enforces the same safe-path rules that converting back to Standard uses.
   async writeEncryptedVaultFileBytes(vaultFileRelativePath: string, plainBytes: Uint8Array): Promise<void> {
+    assertVaultFileRelativePathCarriedByVaultEncryption(vaultFileRelativePath)
+    if (isVaultRelativePathEncryptionControlPath(vaultFileRelativePath)) throw new PapelizVaultOperationError('Hidden Folder')
     const endToEndVaultKeys = this.requireEndToEndVaultKeys()
     const encryptedVaultEntryId = this.findEncryptedVaultFileIndexEntry(vaultFileRelativePath)?.encryptedVaultEntryId ?? createPapelizEncryptedVaultEntryId()
     await this.writeEncryptedVaultEntryFile(
@@ -394,6 +490,8 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
   }
 
   private async writeEncryptedVaultFolderMarker(vaultFolderRelativePath: string): Promise<void> {
+    assertVaultFolderRelativePathCarriedByVaultEncryption(vaultFolderRelativePath)
+    if (isVaultRelativePathEncryptionControlPath(vaultFolderRelativePath)) throw new PapelizVaultOperationError('Hidden Folder')
     const endToEndVaultKeys = this.requireEndToEndVaultKeys()
     const encryptedVaultEntryId = createPapelizEncryptedVaultEntryId()
     await this.writeEncryptedVaultEntryFile(
@@ -412,7 +510,10 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
   // An encrypted file a change back to Standard has just removed.
   forgetEncryptedVaultEntryAt(encryptedVaultFileRelativePath: string): void {
     const encryptedVaultEntryId = readPapelizEncryptedVaultEntryIdFromFileName(getVaultEntryName(encryptedVaultFileRelativePath))
-    if (encryptedVaultEntryId !== null) this.encryptedVaultIndexEntriesById.delete(encryptedVaultEntryId)
+    if (encryptedVaultEntryId !== null) {
+      this.encryptedVaultIndexEntriesById.delete(encryptedVaultEntryId)
+      this.recomputeDuplicateEncryptedVaultFileRelativePaths()
+    }
   }
 
   // A folder something was just moved or taken out of stays, as on disk: once nothing is left in it,
@@ -438,6 +539,8 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     if (encryptedVaultEntryHeader.encryptedVaultEntryKind !== 'file' || encryptedVaultEntryHeader.vaultEntryRelativePath !== indexEntry.vaultEntryRelativePath) {
       indexEntry.vaultEntryRelativePath = encryptedVaultEntryHeader.vaultEntryRelativePath
       indexEntry.encryptedVaultEntryKind = encryptedVaultEntryHeader.encryptedVaultEntryKind
+      indexEntry.lastHeaderVerifiedAt = Date.now()
+      this.recomputeDuplicateEncryptedVaultFileRelativePaths()
       throw new PapelizVaultOperationError('Not In Vault')
     }
     return encryptedVaultEntryHeader
@@ -452,12 +555,32 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     }
   }
 
-  // A file's plain bytes, whole.
+  // A file's plain bytes, whole. Refreshes the index once if the entry is missing or was moved by another tab.
   async readDecryptedVaultFileBytes(vaultFileRelativePath: string): Promise<Uint8Array<ArrayBuffer>> {
     this.requireEndToEndVaultKeys()
-    const indexEntry = this.findEncryptedVaultFileIndexEntry(this.resolveVaultPathCasing(vaultFileRelativePath))
-    if (indexEntry === undefined) throw new PapelizVaultOperationError('Not In Vault')
-    return this.decryptVaultFileContents(await this.readEncryptedVaultFileHeader(indexEntry))
+    let indexEntry = this.findEncryptedVaultFileIndexEntry(this.resolveVaultPathCasing(vaultFileRelativePath))
+    let hasRefreshedEncryptedIndex = false
+    if (indexEntry === undefined) {
+      await this.refreshEncryptedVaultIndex()
+      hasRefreshedEncryptedIndex = true
+      indexEntry = this.findEncryptedVaultFileIndexEntry(this.resolveVaultPathCasing(vaultFileRelativePath))
+      if (indexEntry === undefined) throw new PapelizVaultOperationError('Not In Vault')
+    }
+    try {
+      return await this.decryptVaultFileContents(await this.readEncryptedVaultFileHeader(indexEntry))
+    } catch (readEncryptedFileError) {
+      if (
+        !hasRefreshedEncryptedIndex &&
+        readEncryptedFileError instanceof PapelizVaultOperationError &&
+        readEncryptedFileError.message === 'Not In Vault'
+      ) {
+        await this.refreshEncryptedVaultIndex()
+        const refreshedIndexEntry = this.findEncryptedVaultFileIndexEntry(this.resolveVaultPathCasing(vaultFileRelativePath))
+        if (refreshedIndexEntry === undefined) throw readEncryptedFileError
+        return this.decryptVaultFileContents(await this.readEncryptedVaultFileHeader(refreshedIndexEntry))
+      }
+      throw readEncryptedFileError
+    }
   }
 
   // Every file and empty folder, with its decrypted path, for a change back to Standard.
@@ -470,31 +593,62 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     }))
   }
 
-  // Moves or copies every entry at a path to another, each sealed again at its new path (and, for a
-  // copy, under a new entry ID). The contents are kept as they are encrypted.
-  private async moveOrCopyEncryptedVaultEntries(fromVaultEntryRelativePath: string, toVaultEntryRelativePath: string, isCopy: boolean): Promise<void> {
+  // Reseals a specific list of entries at their new paths (and, for a copy, under fresh entry IDs).
+  // The contents stay encrypted as they are.
+  private async resealEncryptedVaultEntries(
+    entriesWithDestinationPaths: ReadonlyArray<{ sourceIndexEntry: PapelizEncryptedVaultIndexEntry; destinationVaultEntryRelativePath: string }>,
+    isCopy: boolean,
+  ): Promise<void> {
     const endToEndVaultKeys = this.requireEndToEndVaultKeys()
-    const movedIndexEntries = this.listEncryptedVaultIndexEntriesAt(fromVaultEntryRelativePath)
-    for (const movedIndexEntry of movedIndexEntries) {
-      const newVaultEntryRelativePath = replaceVaultRelativePathPrefix(movedIndexEntry.vaultEntryRelativePath, fromVaultEntryRelativePath, toVaultEntryRelativePath)
-      const newEncryptedVaultEntryId = isCopy ? createPapelizEncryptedVaultEntryId() : movedIndexEntry.encryptedVaultEntryId
-      if (movedIndexEntry.encryptedVaultEntryKind === 'folder') {
+    for (const { sourceIndexEntry, destinationVaultEntryRelativePath } of entriesWithDestinationPaths) {
+      const newEncryptedVaultEntryId = isCopy ? createPapelizEncryptedVaultEntryId() : sourceIndexEntry.encryptedVaultEntryId
+      if (sourceIndexEntry.encryptedVaultEntryKind === 'folder') {
+        assertVaultFolderRelativePathCarriedByVaultEncryption(destinationVaultEntryRelativePath)
         await this.writeEncryptedVaultEntryFile(
           newEncryptedVaultEntryId,
           'folder',
-          newVaultEntryRelativePath,
-          await encryptPapelizVaultFolderMarker(endToEndVaultKeys, newEncryptedVaultEntryId, newVaultEntryRelativePath),
+          destinationVaultEntryRelativePath,
+          await encryptPapelizVaultFolderMarker(endToEndVaultKeys, newEncryptedVaultEntryId, destinationVaultEntryRelativePath),
         )
         continue
       }
-      const encryptedVaultFileHeader = await this.readEncryptedVaultFileHeader(movedIndexEntry)
+      assertVaultFileRelativePathCarriedByVaultEncryption(destinationVaultEntryRelativePath)
+      const encryptedVaultFileHeader = await this.readEncryptedVaultFileHeader(sourceIndexEntry)
       await this.writeEncryptedVaultEntryFile(
         newEncryptedVaultEntryId,
         'file',
-        newVaultEntryRelativePath,
-        await resealPapelizEncryptedVaultFile(endToEndVaultKeys, newEncryptedVaultEntryId, newVaultEntryRelativePath, encryptedVaultFileHeader),
+        destinationVaultEntryRelativePath,
+        await resealPapelizEncryptedVaultFile(endToEndVaultKeys, newEncryptedVaultEntryId, destinationVaultEntryRelativePath, encryptedVaultFileHeader),
       )
     }
+  }
+
+  // Moves or copies every entry at a path to another, each sealed again at its new path (and, for a
+  // copy, under a new entry ID). The contents are kept as they are encrypted.
+  private async moveOrCopyEncryptedVaultEntries(
+    fromVaultEntryRelativePath: string,
+    toVaultEntryRelativePath: string,
+    isCopy: boolean,
+    sourceVaultEntryKind: 'file' | 'folder',
+  ): Promise<void> {
+    const movedIndexEntries =
+      sourceVaultEntryKind === 'file'
+        ? (() => {
+            const preferredFileEntry = this.findEncryptedVaultFileIndexEntry(fromVaultEntryRelativePath)
+            return preferredFileEntry === undefined ? [] : [preferredFileEntry]
+          })()
+        : this.listEncryptedVaultIndexEntriesAt(fromVaultEntryRelativePath)
+    await this.resealEncryptedVaultEntries(
+      movedIndexEntries.map((movedIndexEntry) => ({
+        sourceIndexEntry: movedIndexEntry,
+        destinationVaultEntryRelativePath: replaceVaultRelativePathPrefixCaseInsensitive(
+          movedIndexEntry.vaultEntryRelativePath,
+          fromVaultEntryRelativePath,
+          toVaultEntryRelativePath,
+        ),
+      })),
+      isCopy,
+    )
   }
 
   // The adapter ------------------------------------------------------------------------------------------
@@ -503,6 +657,7 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     await this.refreshEncryptedVaultIndex()
     const isEveryHiddenVaultEntryListed = vaultTreeListingOptions?.isEveryHiddenVaultEntryListed === true
     const vaultTreeEntriesByPath = new Map<string, PapelizVaultTreeEntry>()
+    const listedLowerCaseFilePaths = new Set<string>()
     for (const indexEntry of this.listEncryptedVaultIndexEntries()) {
       const vaultFolderRelativePaths = listVaultRelativePathAncestorFolders(indexEntry.vaultEntryRelativePath)
       if (indexEntry.encryptedVaultEntryKind === 'folder') vaultFolderRelativePaths.push(indexEntry.vaultEntryRelativePath)
@@ -512,6 +667,9 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
         }
       }
       if (indexEntry.encryptedVaultEntryKind !== 'file' || !isEncryptedVaultEntryListedInTree(indexEntry.vaultEntryRelativePath, isEveryHiddenVaultEntryListed)) continue
+      const lowerCaseFilePath = indexEntry.vaultEntryRelativePath.toLowerCase()
+      if (listedLowerCaseFilePaths.has(lowerCaseFilePath)) continue
+      listedLowerCaseFilePaths.add(lowerCaseFilePath)
       const vaultFileNameKind = classifyVaultFileByName(getVaultEntryName(indexEntry.vaultEntryRelativePath))
       if (vaultFileNameKind === 'vault-note') {
         vaultTreeEntriesByPath.set(indexEntry.vaultEntryRelativePath, { vaultEntryRelativePath: indexEntry.vaultEntryRelativePath, vaultEntryKind: 'note' })
@@ -557,6 +715,7 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
   async writeVaultNoteText(vaultNoteRelativePath: string, vaultNoteText: string): Promise<void> {
     assertVaultPathWritableByPapeliz(vaultNoteRelativePath)
     this.requireEndToEndVaultKeys()
+    await this.refreshEncryptedVaultIndex()
     const resolvedVaultEntryRelativePath = this.resolveVaultParentFolderCasing(vaultNoteRelativePath)
     this.assertVaultFolderPresent(getVaultEntryParentFolderRelativePath(resolvedVaultEntryRelativePath))
     await this.writeEncryptedVaultFileBytes(resolvedVaultEntryRelativePath, papelizVaultTextEncoder.encode(vaultNoteText))
@@ -565,6 +724,7 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
   async createVaultNote(vaultNoteRelativePath: string, vaultNoteText: string): Promise<void> {
     assertVaultPathWritableByPapeliz(vaultNoteRelativePath)
     this.requireEndToEndVaultKeys()
+    await this.refreshEncryptedVaultIndex()
     const resolvedVaultEntryRelativePath = this.resolveVaultParentFolderCasing(vaultNoteRelativePath)
     this.assertVaultFolderPresent(getVaultEntryParentFolderRelativePath(resolvedVaultEntryRelativePath))
     this.assertVaultEntryNameFree(resolvedVaultEntryRelativePath)
@@ -574,6 +734,7 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
   async createVaultFolder(vaultFolderRelativePath: string): Promise<void> {
     assertVaultPathWritableByPapeliz(vaultFolderRelativePath)
     this.requireEndToEndVaultKeys()
+    await this.refreshEncryptedVaultIndex()
     const resolvedVaultEntryRelativePath = this.resolveVaultParentFolderCasing(vaultFolderRelativePath)
     this.assertVaultFolderPresent(getVaultEntryParentFolderRelativePath(resolvedVaultEntryRelativePath))
     this.assertVaultEntryNameFree(resolvedVaultEntryRelativePath)
@@ -583,6 +744,7 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
   async createVaultAttachmentFile(vaultAttachmentFileRelativePath: string, vaultAttachmentFileBlob: Blob): Promise<void> {
     assertVaultPathWritableByPapeliz(vaultAttachmentFileRelativePath)
     this.requireEndToEndVaultKeys()
+    await this.refreshEncryptedVaultIndex()
     const resolvedVaultEntryRelativePath = this.resolveVaultParentFolderCasing(vaultAttachmentFileRelativePath)
     this.assertVaultFolderPresent(getVaultEntryParentFolderRelativePath(resolvedVaultEntryRelativePath))
     this.assertVaultEntryNameFree(resolvedVaultEntryRelativePath)
@@ -591,15 +753,22 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
 
   async listVaultAttachmentFileRelativePaths(): Promise<string[]> {
     this.requireEndToEndVaultKeys()
-    return this.listEncryptedVaultIndexEntries()
-      .filter(
-        (indexEntry) =>
-          indexEntry.encryptedVaultEntryKind === 'file' &&
-          !isVaultNoteFileName(getVaultEntryName(indexEntry.vaultEntryRelativePath)) &&
-          splitVaultRelativePath(indexEntry.vaultEntryRelativePath).every((vaultPathSegment) => !vaultPathSegment.startsWith('.')),
-      )
-      .map((indexEntry) => indexEntry.vaultEntryRelativePath)
-      .sort(compareVaultRelativePathsFolderFirst)
+    await this.refreshEncryptedVaultIndex()
+    const listedAttachmentPathsByLowerCase = new Map<string, string>()
+    for (const indexEntry of this.listEncryptedVaultIndexEntries()) {
+      if (
+        indexEntry.encryptedVaultEntryKind !== 'file' ||
+        isVaultNoteFileName(getVaultEntryName(indexEntry.vaultEntryRelativePath)) ||
+        !splitVaultRelativePath(indexEntry.vaultEntryRelativePath).every((vaultPathSegment) => !vaultPathSegment.startsWith('.'))
+      ) {
+        continue
+      }
+      const lowerCaseAttachmentPath = indexEntry.vaultEntryRelativePath.toLowerCase()
+      if (!listedAttachmentPathsByLowerCase.has(lowerCaseAttachmentPath)) {
+        listedAttachmentPathsByLowerCase.set(lowerCaseAttachmentPath, indexEntry.vaultEntryRelativePath)
+      }
+    }
+    return [...listedAttachmentPathsByLowerCase.values()].sort(compareVaultRelativePathsFolderFirst)
   }
 
   async readVaultAttachmentFileBlob(vaultAttachmentFileRelativePath: string): Promise<Blob> {
@@ -620,15 +789,17 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     assertVaultPathWritableByPapeliz(typedFromVaultEntryRelativePath)
     assertVaultPathWritableByPapeliz(typedToVaultEntryRelativePath)
     this.requireEndToEndVaultKeys()
+    await this.refreshEncryptedVaultIndex()
     const fromVaultEntryRelativePath = this.resolveVaultPathCasing(typedFromVaultEntryRelativePath)
     const toVaultEntryRelativePath = this.resolveVaultParentFolderCasing(typedToVaultEntryRelativePath)
-    if (this.findVaultEntryKind(fromVaultEntryRelativePath) === null) throw new PapelizVaultOperationError('File Not Found')
+    const renamedVaultEntryKind = this.findVaultEntryKind(fromVaultEntryRelativePath)
+    if (renamedVaultEntryKind === null) throw new PapelizVaultOperationError('File Not Found')
     this.assertVaultFolderPresent(getVaultEntryParentFolderRelativePath(toVaultEntryRelativePath))
     if (!isVaultRenameCaseOnly(fromVaultEntryRelativePath, toVaultEntryRelativePath)) {
       this.assertVaultEntryNameFree(toVaultEntryRelativePath)
       assertVaultCopyOutsideItsSource(fromVaultEntryRelativePath.toLowerCase(), toVaultEntryRelativePath.toLowerCase())
     }
-    await this.moveOrCopyEncryptedVaultEntries(fromVaultEntryRelativePath, toVaultEntryRelativePath, false)
+    await this.moveOrCopyEncryptedVaultEntries(fromVaultEntryRelativePath, toVaultEntryRelativePath, false, renamedVaultEntryKind)
     await this.keepVaultFolderAfterItEmpties(getVaultEntryParentFolderRelativePath(fromVaultEntryRelativePath))
   }
 
@@ -636,6 +807,7 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     assertVaultPathWritableByPapeliz(typedFromVaultEntryRelativePath)
     assertVaultPathWritableByPapeliz(typedToVaultEntryRelativePath)
     this.requireEndToEndVaultKeys()
+    await this.refreshEncryptedVaultIndex()
     const fromVaultEntryRelativePath = this.resolveVaultPathCasing(typedFromVaultEntryRelativePath)
     const toVaultEntryRelativePath = this.resolveVaultParentFolderCasing(typedToVaultEntryRelativePath)
     assertVaultCopyOutsideItsSource(fromVaultEntryRelativePath.toLowerCase(), toVaultEntryRelativePath.toLowerCase())
@@ -643,7 +815,7 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     this.assertVaultEntryNameFree(toVaultEntryRelativePath)
     const sourceVaultEntryKind = this.findVaultEntryKind(fromVaultEntryRelativePath)
     if (sourceVaultEntryKind === null) throw new PapelizVaultOperationError('File Not Found')
-    await this.moveOrCopyEncryptedVaultEntries(fromVaultEntryRelativePath, toVaultEntryRelativePath, true)
+    await this.moveOrCopyEncryptedVaultEntries(fromVaultEntryRelativePath, toVaultEntryRelativePath, true, sourceVaultEntryKind)
     // A folder with nothing in it but its folders' markers copies them; one with no marker at all
     // (made by hand) still arrives.
     if (sourceVaultEntryKind === 'folder') await this.keepVaultFolderAfterItEmpties(toVaultEntryRelativePath)
@@ -655,14 +827,25 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     vaultImportOptions: PapelizVaultImportOptions = {},
   ): Promise<string> {
     this.requireEndToEndVaultKeys()
+    await this.refreshEncryptedVaultIndex()
     const importVaultFolderName = pickFreePapelizImportVaultFolderName(suggestedVaultFolderName, this.listVaultFolderChildNames(papelizVaultRootFolderRelativePath))
-    await this.writeVaultImportFilesInto(importVaultFolderName, vaultImportFiles, vaultImportOptions)
+    await this.writeVaultImportFilesIntoAfterRefresh(importVaultFolderName, vaultImportFiles, vaultImportOptions)
     return importVaultFolderName
   }
 
   // Import's files, encrypted as they come in, into a folder of the vault ('' for its top). A stop
   // part-way keeps what was written, with its folders.
   async writeVaultImportFilesInto(
+    importVaultFolderRelativePath: string,
+    vaultImportFiles: readonly PapelizVaultImportFile[],
+    vaultImportOptions: PapelizVaultImportOptions,
+  ): Promise<void> {
+    this.requireEndToEndVaultKeys()
+    await this.refreshEncryptedVaultIndex()
+    await this.writeVaultImportFilesIntoAfterRefresh(importVaultFolderRelativePath, vaultImportFiles, vaultImportOptions)
+  }
+
+  private async writeVaultImportFilesIntoAfterRefresh(
     importVaultFolderRelativePath: string,
     vaultImportFiles: readonly PapelizVaultImportFile[],
     vaultImportOptions: PapelizVaultImportOptions,
@@ -689,18 +872,29 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
   async moveVaultEntryToTrash(typedVaultEntryRelativePath: string): Promise<string> {
     assertVaultPathWritableByPapeliz(typedVaultEntryRelativePath)
     this.requireEndToEndVaultKeys()
+    await this.refreshEncryptedVaultIndex()
     const vaultEntryRelativePath = this.resolveVaultPathCasing(typedVaultEntryRelativePath)
     const trashedVaultEntryKind = this.findVaultEntryKind(vaultEntryRelativePath)
     if (trashedVaultEntryKind === null) throw new PapelizVaultOperationError('File Not Found')
-    const vaultTrashEntryRelativePath = joinVaultRelativePath(
-      papelizVaultTrashFolderName,
-      pickFreeVaultTrashEntryName(
-        getVaultEntryName(vaultEntryRelativePath),
-        trashedVaultEntryKind === 'folder',
-        this.listVaultFolderChildNames(this.resolveVaultPathCasing(papelizVaultTrashFolderName)),
-      ),
-    )
-    await this.moveOrCopyEncryptedVaultEntries(vaultEntryRelativePath, vaultTrashEntryRelativePath, false)
+    const takenTrashChildNames = new Set(this.listVaultFolderChildNames(this.resolveVaultPathCasing(papelizVaultTrashFolderName)))
+    const pickNextTrashRelativePath = (): string => {
+      const nextTrashEntryName = pickFreeVaultTrashEntryName(getVaultEntryName(vaultEntryRelativePath), trashedVaultEntryKind === 'folder', takenTrashChildNames)
+      takenTrashChildNames.add(nextTrashEntryName)
+      return joinVaultRelativePath(papelizVaultTrashFolderName, nextTrashEntryName)
+    }
+    const vaultTrashEntryRelativePath = pickNextTrashRelativePath()
+    if (trashedVaultEntryKind === 'file') {
+      // Move the winning entry and any shadowed duplicate entries at the same path to distinct trash names
+      // so trashing never resurrects an older shadowed copy or drops data.
+      const matchingFileEntries = this.findMatchingEncryptedVaultFileIndexEntries(vaultEntryRelativePath)
+      const entriesWithTrashPaths = matchingFileEntries.map((matchingFileEntry, matchingEntryIndex) => ({
+        sourceIndexEntry: matchingFileEntry,
+        destinationVaultEntryRelativePath: matchingEntryIndex === 0 ? vaultTrashEntryRelativePath : pickNextTrashRelativePath(),
+      }))
+      await this.resealEncryptedVaultEntries(entriesWithTrashPaths, false)
+    } else {
+      await this.moveOrCopyEncryptedVaultEntries(vaultEntryRelativePath, vaultTrashEntryRelativePath, false, 'folder')
+    }
     await this.keepVaultFolderAfterItEmpties(getVaultEntryParentFolderRelativePath(vaultEntryRelativePath))
     return vaultTrashEntryRelativePath
   }
@@ -709,12 +903,14 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     assertVaultPathInsideTrash(typedVaultTrashEntryRelativePath)
     assertVaultPathWritableByPapeliz(typedToVaultEntryRelativePath)
     this.requireEndToEndVaultKeys()
+    await this.refreshEncryptedVaultIndex()
     const vaultTrashEntryRelativePath = this.resolveVaultPathCasing(typedVaultTrashEntryRelativePath)
     const toVaultEntryRelativePath = this.resolveVaultParentFolderCasing(typedToVaultEntryRelativePath)
-    if (this.findVaultEntryKind(vaultTrashEntryRelativePath) === null) throw new PapelizVaultOperationError('File Not Found')
+    const restoredVaultEntryKind = this.findVaultEntryKind(vaultTrashEntryRelativePath)
+    if (restoredVaultEntryKind === null) throw new PapelizVaultOperationError('File Not Found')
     this.assertVaultFolderPresent(getVaultEntryParentFolderRelativePath(toVaultEntryRelativePath))
     this.assertVaultEntryNameFree(toVaultEntryRelativePath)
-    await this.moveOrCopyEncryptedVaultEntries(vaultTrashEntryRelativePath, toVaultEntryRelativePath, false)
+    await this.moveOrCopyEncryptedVaultEntries(vaultTrashEntryRelativePath, toVaultEntryRelativePath, false, restoredVaultEntryKind)
     await this.keepVaultFolderAfterItEmpties(getVaultEntryParentFolderRelativePath(vaultTrashEntryRelativePath))
   }
 
@@ -722,12 +918,16 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     assertVaultPathWritableByPapeliz(typedNewVaultNoteRelativePath)
     this.requireEndToEndVaultKeys()
     if (!isVaultNoteFileName(getVaultEntryName(typedNewVaultNoteRelativePath))) return false
+    await this.refreshEncryptedVaultIndex()
     const newVaultNoteRelativePath = this.resolveVaultPathCasing(typedNewVaultNoteRelativePath)
-    const indexEntry = this.findEncryptedVaultFileIndexEntry(newVaultNoteRelativePath)
+    const matchingFileEntries = this.findMatchingEncryptedVaultFileIndexEntries(newVaultNoteRelativePath)
+    const indexEntry = matchingFileEntries[0]
     if (indexEntry === undefined) throw new PapelizVaultOperationError('Not In Vault')
+    if (matchingFileEntries.length > 1) return false
     if ((await this.decryptVaultFileContents(await this.readEncryptedVaultFileHeader(indexEntry))).length > 0) return false
     await this.storedVaultAdapter.removeStoredVaultEntry(makePapelizEncryptedVaultFileRelativePath(indexEntry.encryptedVaultEntryId))
     this.encryptedVaultIndexEntriesById.delete(indexEntry.encryptedVaultEntryId)
+    this.recomputeDuplicateEncryptedVaultFileRelativePaths()
     await this.keepVaultFolderAfterItEmpties(getVaultEntryParentFolderRelativePath(newVaultNoteRelativePath))
     return true
   }
@@ -741,8 +941,12 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
     if (papelizVaultSettingsFileName === papelizVaultEncryptionSettingsFileName || papelizVaultSettingsFileName === papelizBrowserVaultSettingsFileName) {
       return this.storedVaultAdapter.readPapelizVaultSettingsFile(papelizVaultSettingsFileName)
     }
-    const vaultSettingsFileRelativePath = this.resolveVaultPathCasing(joinVaultRelativePath(papelizVaultSettingsFolderName, papelizVaultSettingsFileName))
-    if (this.findEncryptedVaultFileIndexEntry(vaultSettingsFileRelativePath) === undefined) return null
+    let vaultSettingsFileRelativePath = this.resolveVaultPathCasing(joinVaultRelativePath(papelizVaultSettingsFolderName, papelizVaultSettingsFileName))
+    if (this.findEncryptedVaultFileIndexEntry(vaultSettingsFileRelativePath) === undefined) {
+      await this.refreshEncryptedVaultIndex()
+      vaultSettingsFileRelativePath = this.resolveVaultPathCasing(joinVaultRelativePath(papelizVaultSettingsFolderName, papelizVaultSettingsFileName))
+      if (this.findEncryptedVaultFileIndexEntry(vaultSettingsFileRelativePath) === undefined) return null
+    }
     return papelizVaultTextDecoder.decode(await this.readDecryptedVaultFileBytes(vaultSettingsFileRelativePath))
   }
 
@@ -754,6 +958,7 @@ export class PapelizEndToEndEncryptingVaultAdapter implements PapelizEndToEndVau
       await this.storedVaultAdapter.writePapelizVaultSettingsFile(papelizVaultSettingsFileName, papelizVaultSettingsFileText)
       return
     }
+    await this.refreshEncryptedVaultIndex()
     await this.writeEncryptedVaultFileBytes(joinVaultRelativePath(papelizVaultSettingsFolderName, papelizVaultSettingsFileName), papelizVaultTextEncoder.encode(papelizVaultSettingsFileText))
   }
 }

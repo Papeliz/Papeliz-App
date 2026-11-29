@@ -6,6 +6,7 @@ import { usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platf
 import type { PapelizMobilePlatform } from '../mobile/papeliz-mobile-platform-contract'
 import { describePapelizFailureCode } from '../vault/papeliz-failure-code-words'
 import { describePapelizVaultError } from '../vault/papeliz-vault-adapter'
+import { isWindowsReservedVaultEntryName } from '../vault/papeliz-vault-relative-paths'
 
 // Saving an export where the person chooses. The file is built first and the save dialog opens when
 // it is done: Chrome creates the chosen file as soon as its dialog closes, so a cancelled or failed
@@ -20,8 +21,10 @@ const papelizFileNameUnsafeCharacterPattern = /[<>:"/\\|?*\p{Cc}]/gu
 
 // A name any computer accepts as a file name, before its extension.
 export function getPapelizSafeFileNameStem(fileNameText: string, fallbackFileNameStem: string): string {
-  const safeFileNameStem = fileNameText.replace(papelizFileNameUnsafeCharacterPattern, '-').replace(/[. ]+$/, '').trim()
-  return safeFileNameStem.length > 0 ? safeFileNameStem : fallbackFileNameStem
+  const safeFileNameStem = fileNameText.replace(papelizFileNameUnsafeCharacterPattern, '-').trim().replace(/[.\s]+$/, '')
+  if (safeFileNameStem.length === 0) return fallbackFileNameStem
+  if (isWindowsReservedVaultEntryName(safeFileNameStem)) return `${fallbackFileNameStem}-${safeFileNameStem}`
+  return safeFileNameStem
 }
 
 type PapelizExportFileDestination = { exportFileDestinationKind: 'chosen-file'; exportFileHandle: FileSystemFileHandle } | { exportFileDestinationKind: 'download' }

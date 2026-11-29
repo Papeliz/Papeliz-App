@@ -14,6 +14,12 @@ export interface PapelizTemplateGalleryPagePreview {
   // The pages open on the last one; Back goes through the ones before it.
   previewTemplateGalleryScreens: readonly PapelizTemplateGalleryScreen[]
   previewTemplateGalleryModelStore: StoreApi<PapelizTemplateGalleryScreenModel>
+  // Held in an open vault's Import from Template, rather than on the start screen; each place reads only its own.
+  isPreviewInVault?: boolean
+  // Why Import into This Vault didn't import, shown at first; left out for none.
+  previewTemplateVaultImportFailureMessage?: string
+  // The page's main action pressed before its form was ready (Submit's Check, the scripts' Continue), so it says why.
+  isPreviewFormPressedBeforeReady?: boolean
 }
 
 interface PapelizTemplateGalleryPagePreviewState {

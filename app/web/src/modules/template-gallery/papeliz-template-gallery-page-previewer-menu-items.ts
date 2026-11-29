@@ -34,6 +34,7 @@ import type {
 } from './papeliz-template-gallery-contract'
 import type { PapelizTemplateGalleryScreen } from './papeliz-template-gallery-page'
 import type { PapelizTemplateGalleryScreenModel } from './papeliz-template-gallery-page-parts'
+import { closePapelizTemplateGalleryComingSoon, showPapelizTemplateGalleryComingSoon, type PapelizTemplateGalleryComingSoonFeature } from './papeliz-template-gallery-coming-soon-store'
 import { usePapelizTemplateGalleryPagePreviewStore } from './papeliz-template-gallery-page-preview-store'
 
 // The Templates pages' rows in the top bar's previewer on the start screen (development builds only,
@@ -297,18 +298,18 @@ function buildPreviewTemplateCheckReport(isNotesCheckFailed: boolean, previewTem
     passedCheckResult('repository-public', 'Repository', 'The repository is public.'),
     passedCheckResult('license-allowed', 'License', 'Its license is MIT.'),
     passedCheckResult('manifest-valid', 'Manifest', 'The manifest names “Project Starter”.'),
-    passedCheckResult('file-list-complete', 'File list', 'The file list is complete.'),
+    passedCheckResult('file-list-complete', 'File List', 'The file list is complete.'),
     passedCheckResult('file-count-and-size', 'Size', '10 files, 42.5 KB in all.'),
-    passedCheckResult('file-paths', 'Names and folders', 'Every name works on Windows, macOS and Linux.'),
-    passedCheckResult('file-types', 'File types', 'Every file is text, or a PNG, JPEG or WebP picture.'),
+    passedCheckResult('file-paths', 'Names and Folders', 'Every name works on Windows, macOS and Linux.'),
+    passedCheckResult('file-types', 'File Types', 'Every file is text, or a PNG, JPEG or WebP picture.'),
     passedCheckResult('no-git-lfs-pointers', 'Git LFS', 'No Git LFS pointers.'),
-    passedCheckResult('file-hashes', 'File contents', 'Every file matches the file list.'),
+    passedCheckResult('file-hashes', 'File Contents', 'Every file matches the file list.'),
     isNotesCheckFailed
       ? { templateCheckId: 'notes-safe', templateCheckLabel: 'Notes', templateCheckOutcome: 'failed', templateCheckSentence: 'notes/embed.md has a <script> tag. Remove it, push the change, and press Check again.' }
       : passedCheckResult('notes-safe', 'Notes', 'No note has a script, a frame, a form or a script link.'),
     isNotesCheckFailed
-      ? { templateCheckId: 'json-files-parse', templateCheckLabel: 'JSON files', templateCheckOutcome: 'not-checked', templateCheckSentence: 'Not checked, since an earlier check failed.' }
-      : passedCheckResult('json-files-parse', 'JSON files', 'Every JSON file reads correctly.'),
+      ? { templateCheckId: 'json-files-parse', templateCheckLabel: 'JSON Files', templateCheckOutcome: 'not-checked', templateCheckSentence: 'Not checked, since an earlier check failed.' }
+      : passedCheckResult('json-files-parse', 'JSON Files', 'Every JSON file reads correctly.'),
     passedCheckResult('first-note-present', 'First note', 'START.md is there.'),
   ]
   return {
@@ -338,6 +339,14 @@ interface PapelizTemplateGalleryPagePreviewerChoice {
   buildPreviewTemplateCheckRunState?: () => PapelizTemplateCheckRunState
   buildPreviewTemplateRecheckState?: (previewTemplateGalleryRow: PapelizTemplateGalleryRow, currentTime: number) => PapelizTemplateRecheckState
   buildPreviewTemplateUseState?: (previewTemplateGalleryRow: PapelizTemplateGalleryRow) => PapelizTemplateUseState
+  // A gallery with no templates in any list.
+  isPreviewTemplateGalleryEmpty?: boolean
+  // A template's files and first note never answered, or not readable; left out for the made-up files.
+  previewTemplateFileReadLook?: 'never-answered' | 'failed'
+  // A press on what waits for the Templates server, explained in the panel.
+  previewTemplateGalleryComingSoonFeature?: PapelizTemplateGalleryComingSoonFeature
+  // The page's main action pressed before its form was ready, so it says why.
+  isPreviewFormPressedBeforeReady?: boolean
 }
 
 const galleryScreens = (): PapelizTemplateGalleryScreen[] => [{ templateGalleryScreenKind: 'gallery' }]
@@ -401,6 +410,13 @@ const papelizTemplateGalleryPagePreviewerChoices: readonly PapelizTemplateGaller
     TemplateGalleryPagePreviewChoiceIcon: FileSearch,
     templateGalleryPagePreviewGroupHeading: 'Templates · A Template',
     buildPreviewTemplateGalleryScreens: templatePageScreens,
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'template-recheck-coming-soon',
+    templateGalleryPagePreviewChoiceLabel: 'Recheck Pressed Before the Server Opens',
+    TemplateGalleryPagePreviewChoiceIcon: Hourglass,
+    buildPreviewTemplateGalleryScreens: templatePageScreens,
+    previewTemplateGalleryComingSoonFeature: 'recheck',
   },
   {
     templateGalleryPagePreviewChoiceKey: 'template-preview',
@@ -479,6 +495,26 @@ const papelizTemplateGalleryPagePreviewerChoices: readonly PapelizTemplateGaller
       templateHiddenFileRelativePaths: ['.claude/settings.json', '.gitignore'],
       templateLeftOutPictureRelativePaths: [],
     }),
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'use-commands-continue-pressed',
+    templateGalleryPagePreviewChoiceLabel: 'Continue Pressed Before Ticking',
+    TemplateGalleryPagePreviewChoiceIcon: SquareTerminal,
+    previewTemplateRepositoryName: 'Agent-Hooks-Starter',
+    buildPreviewTemplateGalleryScreens: (previewPapelizTemplateGalleryId) => [
+      ...templatePageScreens(previewPapelizTemplateGalleryId),
+      { templateGalleryScreenKind: 'commands', papelizTemplateGalleryId: previewPapelizTemplateGalleryId },
+    ],
+    buildPreviewTemplateUseState: (previewTemplateGalleryRow) => ({
+      templateUseStage: 'ready',
+      templateGalleryRow: previewTemplateGalleryRow,
+      templateCheckReport: buildPreviewTemplateCheckReport(false, papelizPreviewTemplateRunCommands),
+      templateRunCommands: papelizPreviewTemplateRunCommands,
+      isTemplateRunCommandsAcknowledged: false,
+      templateHiddenFileRelativePaths: ['.claude/settings.json', '.gitignore'],
+      templateLeftOutPictureRelativePaths: [],
+    }),
+    isPreviewFormPressedBeforeReady: true,
   },
   {
     templateGalleryPagePreviewChoiceKey: 'use-preparing',
@@ -581,6 +617,13 @@ const papelizTemplateGalleryPagePreviewerChoices: readonly PapelizTemplateGaller
     buildPreviewTemplateGalleryScreens: submitScreens,
   },
   {
+    templateGalleryPagePreviewChoiceKey: 'submit-check-pressed-without-link',
+    templateGalleryPagePreviewChoiceLabel: 'Check Pressed With No Link',
+    TemplateGalleryPagePreviewChoiceIcon: Upload,
+    buildPreviewTemplateGalleryScreens: submitScreens,
+    isPreviewFormPressedBeforeReady: true,
+  },
+  {
     templateGalleryPagePreviewChoiceKey: 'submit-checking',
     templateGalleryPagePreviewChoiceLabel: 'Checking',
     TemplateGalleryPagePreviewChoiceIcon: LoaderCircle,
@@ -626,11 +669,161 @@ const papelizTemplateGalleryPagePreviewerChoices: readonly PapelizTemplateGaller
       templateCheckRunProblemSentence: 'GitHub’s limit for this network is used up for now. Try again in about 20 minutes.',
     }),
   },
+  {
+    templateGalleryPagePreviewChoiceKey: 'gallery-empty',
+    templateGalleryPagePreviewChoiceLabel: 'No Templates Yet',
+    TemplateGalleryPagePreviewChoiceIcon: Eye,
+    templateGalleryPagePreviewGroupHeading: 'Templates · Reading and Checks',
+    isPreviewTemplateGalleryEmpty: true,
+    buildPreviewTemplateGalleryScreens: galleryScreens,
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'template-files-reading',
+    templateGalleryPagePreviewChoiceLabel: 'Its Files Being Read',
+    TemplateGalleryPagePreviewChoiceIcon: LoaderCircle,
+    previewTemplateFileReadLook: 'never-answered',
+    buildPreviewTemplateGalleryScreens: templatePageScreens,
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'template-files-failed',
+    templateGalleryPagePreviewChoiceLabel: 'Its Files Couldn’t Be Read',
+    TemplateGalleryPagePreviewChoiceIcon: WifiOff,
+    previewTemplateFileReadLook: 'failed',
+    buildPreviewTemplateGalleryScreens: templatePageScreens,
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'template-not-listed',
+    templateGalleryPagePreviewChoiceLabel: 'Not Listed Now',
+    TemplateGalleryPagePreviewChoiceIcon: CircleAlert,
+    buildPreviewTemplateGalleryScreens: () => templatePageScreens('example-team/Retired-Template'),
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'recheck-running',
+    templateGalleryPagePreviewChoiceLabel: 'Recheck Running',
+    TemplateGalleryPagePreviewChoiceIcon: LoaderCircle,
+    buildPreviewTemplateGalleryScreens: templatePageScreens,
+    buildPreviewTemplateRecheckState: (previewTemplateGalleryRow) => ({
+      templateRecheckStage: 'rechecking',
+      papelizTemplateGalleryId: previewTemplateGalleryRow.papelizTemplateGalleryId,
+      templateFileReadProgress: { templateReadFileCount: 3, templateFileCount: 10 },
+    }),
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'recheck-failed-to-read',
+    templateGalleryPagePreviewChoiceLabel: 'Recheck Couldn’t Read',
+    TemplateGalleryPagePreviewChoiceIcon: WifiOff,
+    buildPreviewTemplateGalleryScreens: templatePageScreens,
+    buildPreviewTemplateRecheckState: (previewTemplateGalleryRow) => ({
+      templateRecheckStage: 'failed-to-read',
+      papelizTemplateGalleryId: previewTemplateGalleryRow.papelizTemplateGalleryId,
+      templateRecheckProblemSentence: 'GitHub’s limit for this network is used up for now. Try again in about 20 minutes.',
+    }),
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'preview-files-reading',
+    templateGalleryPagePreviewChoiceLabel: 'Preview, Files Being Read',
+    TemplateGalleryPagePreviewChoiceIcon: LoaderCircle,
+    previewTemplateFileReadLook: 'never-answered',
+    buildPreviewTemplateGalleryScreens: (previewPapelizTemplateGalleryId) => [
+      { templateGalleryScreenKind: 'gallery' },
+      { templateGalleryScreenKind: 'preview', papelizTemplateGalleryId: previewPapelizTemplateGalleryId },
+    ],
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'preview-files-failed',
+    templateGalleryPagePreviewChoiceLabel: 'Preview, Files Couldn’t Be Read',
+    TemplateGalleryPagePreviewChoiceIcon: WifiOff,
+    previewTemplateFileReadLook: 'failed',
+    buildPreviewTemplateGalleryScreens: (previewPapelizTemplateGalleryId) => [
+      { templateGalleryScreenKind: 'gallery' },
+      { templateGalleryScreenKind: 'preview', papelizTemplateGalleryId: previewPapelizTemplateGalleryId },
+    ],
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'use-commands-while-reading',
+    templateGalleryPagePreviewChoiceLabel: 'Commands While Files Read',
+    TemplateGalleryPagePreviewChoiceIcon: SquareTerminal,
+    previewTemplateRepositoryName: 'Agent-Hooks-Starter',
+    buildPreviewTemplateGalleryScreens: (previewPapelizTemplateGalleryId) => [
+      ...templatePageScreens(previewPapelizTemplateGalleryId),
+      { templateGalleryScreenKind: 'commands', papelizTemplateGalleryId: previewPapelizTemplateGalleryId },
+    ],
+    buildPreviewTemplateUseState: (previewTemplateGalleryRow) => ({
+      templateUseStage: 'preparing',
+      templateGalleryRow: previewTemplateGalleryRow,
+      templateFileReadProgress: { templateReadFileCount: 2, templateFileCount: 9 },
+    }),
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'use-commands-over-form',
+    templateGalleryPagePreviewChoiceLabel: 'Commands over New Vault',
+    TemplateGalleryPagePreviewChoiceIcon: SquareTerminal,
+    previewTemplateRepositoryName: 'Agent-Hooks-Starter',
+    buildPreviewTemplateGalleryScreens: (previewPapelizTemplateGalleryId) => [
+      ...templatePageScreens(previewPapelizTemplateGalleryId),
+      { templateGalleryScreenKind: 'new-vault', papelizTemplateGalleryId: previewPapelizTemplateGalleryId, suggestedNewVaultName: 'Agent Hooks Starter' },
+      { templateGalleryScreenKind: 'commands', papelizTemplateGalleryId: previewPapelizTemplateGalleryId },
+    ],
+    buildPreviewTemplateUseState: (previewTemplateGalleryRow) => ({
+      templateUseStage: 'ready',
+      templateGalleryRow: previewTemplateGalleryRow,
+      templateCheckReport: buildPreviewTemplateCheckReport(false, papelizPreviewTemplateRunCommands),
+      templateRunCommands: papelizPreviewTemplateRunCommands,
+      isTemplateRunCommandsAcknowledged: false,
+      templateHiddenFileRelativePaths: ['.claude/settings.json', '.gitignore'],
+      templateLeftOutPictureRelativePaths: [],
+      templateFilesChoice: 'chosen',
+      templateFilesChoices: papelizPreviewTemplateFilesChoices,
+      chosenTemplateOptionalFileRelativePaths: ['settings/agent-rules.json'],
+    }),
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'use-picture-left-out',
+    templateGalleryPagePreviewChoiceLabel: 'A Picture Left Out',
+    TemplateGalleryPagePreviewChoiceIcon: ClipboardCheck,
+    buildPreviewTemplateGalleryScreens: (previewPapelizTemplateGalleryId) => [
+      ...templatePageScreens(previewPapelizTemplateGalleryId),
+      { templateGalleryScreenKind: 'new-vault', papelizTemplateGalleryId: previewPapelizTemplateGalleryId, suggestedNewVaultName: 'Project Starter' },
+    ],
+    buildPreviewTemplateUseState: (previewTemplateGalleryRow) => ({
+      templateUseStage: 'ready',
+      templateGalleryRow: previewTemplateGalleryRow,
+      templateCheckReport: buildPreviewTemplateCheckReport(false, []),
+      templateRunCommands: [],
+      isTemplateRunCommandsAcknowledged: false,
+      templateHiddenFileRelativePaths: ['.gitignore'],
+      templateLeftOutPictureRelativePaths: ['Attachments/garden-plan-large.png'],
+    }),
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'use-made',
+    templateGalleryPagePreviewChoiceLabel: 'Vault Made, Opening It',
+    TemplateGalleryPagePreviewChoiceIcon: FolderOpen,
+    buildPreviewTemplateGalleryScreens: (previewPapelizTemplateGalleryId) => [
+      ...templatePageScreens(previewPapelizTemplateGalleryId),
+      { templateGalleryScreenKind: 'making-vault', papelizTemplateGalleryId: previewPapelizTemplateGalleryId, newVaultName: 'Project Starter', newVaultPlace: 'browser-vault-in-opfs' },
+    ],
+    buildPreviewTemplateUseState: (previewTemplateGalleryRow) => ({ templateUseStage: 'made', templateGalleryRow: previewTemplateGalleryRow, papelizVaultDisplayName: 'Project Starter' }),
+  },
+  {
+    templateGalleryPagePreviewChoiceKey: 'submit-asking-github',
+    templateGalleryPagePreviewChoiceLabel: 'Asking GitHub',
+    TemplateGalleryPagePreviewChoiceIcon: LoaderCircle,
+    buildPreviewTemplateGalleryScreens: submitScreens,
+    buildPreviewTemplateCheckRunState: () => ({ templateCheckRunStage: 'reading-github', papelizTemplateGalleryId: papelizPreviewSubmittedTemplateGalleryId }),
+  },
 ]
 
 // A made-up gallery for one pick: the gallery store's state and actions, answering from the made-up
 // templates. Tabs, the commands' tick and Cancel work; Check, Recheck and Use Template show the pick's
 // own answer, and making a vault says it's only a preview.
+// A template's file read as the pick shows it: the made-up answer, one that never comes, or GitHub refusing.
+function answerPreviewTemplateFileRead<TemplateFileReadAnswer>(previewerChoice: PapelizTemplateGalleryPagePreviewerChoice, templateFileReadAnswer: TemplateFileReadAnswer): Promise<TemplateFileReadAnswer> {
+  if (previewerChoice.previewTemplateFileReadLook === 'never-answered') return new Promise<TemplateFileReadAnswer>(() => undefined)
+  if (previewerChoice.previewTemplateFileReadLook === 'failed') return Promise.reject(new Error('GitHub’s limit for this network is used up for now. Try again in about 20 minutes.'))
+  return Promise.resolve(templateFileReadAnswer)
+}
+
 function createPreviewTemplateGalleryModelStore(previewerChoice: PapelizTemplateGalleryPagePreviewerChoice, previewTemplateGalleryRows: PapelizTemplateGalleryRow[], currentTime: number) {
   const featuredPreviewRows = previewTemplateGalleryRows.filter((templateGalleryRow) => templateGalleryRow.isTemplateFeatured)
   const newPreviewRows = [...previewTemplateGalleryRows].sort((firstRow, secondRow) => (secondRow.templateListedAt ?? 0) - (firstRow.templateListedAt ?? 0))
@@ -713,8 +906,8 @@ function createPreviewTemplateGalleryModelStore(previewerChoice: PapelizTemplate
     makePapelizTemplateVault: async () => ({ openVaultOutcome: 'failed', openVaultFailureMessage: 'Nothing changed: this is only a preview.', templateFirstNotePath: null }),
     importPapelizTemplateIntoVault: async () => ({ vaultFolderImportOutcome: 'failed', vaultFolderImportFailureMessage: 'Nothing changed: this is only a preview.', templateFirstNotePath: null }),
     cancelTemplateUse: () => set({ templateUseState: { templateUseStage: 'idle' } }),
-    listTemplateIncludedFiles: async () => papelizPreviewTemplateFileListEntries,
-    readTemplateFileText: async (_templateGalleryRow, templateFileRelativePath) => papelizPreviewTemplateFileTexts[templateFileRelativePath] ?? '',
+    listTemplateIncludedFiles: () => answerPreviewTemplateFileRead(previewerChoice, papelizPreviewTemplateFileListEntries),
+    readTemplateFileText: (_templateGalleryRow, templateFileRelativePath) => answerPreviewTemplateFileRead(previewerChoice, papelizPreviewTemplateFileTexts[templateFileRelativePath] ?? ''),
     readTemplateUseFileText: (templateFileRelativePath) => papelizPreviewTemplateFileTexts[templateFileRelativePath] ?? null,
     buildTemplatePictureUrl: () => drawPreviewTemplateThumbnail('#1f6feb', '#ffffffcc'),
     buildTemplateAuthorPictureUrl: drawPreviewAuthorPicture,
@@ -737,8 +930,9 @@ export function usePapelizTemplateGalleryPagePreviewerMenuItems(onTemplateGaller
       isMenuItemChecked: heldTemplateGalleryPagePreview?.templateGalleryPagePreviewChoiceKey === previewerChoice.templateGalleryPagePreviewChoiceKey,
       onMenuItemSelect: () => {
         onTemplateGalleryPagePreviewHold()
+        closePapelizTemplateGalleryComingSoon()
         const currentTime = Date.now()
-        const previewTemplateGalleryRows = listPreviewTemplateGalleryRows(currentTime)
+        const previewTemplateGalleryRows = previewerChoice.isPreviewTemplateGalleryEmpty === true ? [] : listPreviewTemplateGalleryRows(currentTime)
         const previewTemplateGalleryRow =
           previewTemplateGalleryRows.find((templateGalleryRow) => templateGalleryRow.templateRepositoryName === previewerChoice.previewTemplateRepositoryName) ?? previewTemplateGalleryRows[0]
         templateGalleryPagePreviewCount += 1
@@ -748,9 +942,74 @@ export function usePapelizTemplateGalleryPagePreviewerMenuItems(onTemplateGaller
             templateGalleryPagePreviewChoiceKey: previewerChoice.templateGalleryPagePreviewChoiceKey,
             previewTemplateGalleryScreens: previewerChoice.buildPreviewTemplateGalleryScreens(previewTemplateGalleryRow?.papelizTemplateGalleryId ?? ''),
             previewTemplateGalleryModelStore: createPreviewTemplateGalleryModelStore(previewerChoice, previewTemplateGalleryRows, currentTime),
+            ...(previewerChoice.isPreviewFormPressedBeforeReady === true ? { isPreviewFormPressedBeforeReady: true } : {}),
           },
         })
+        // Once the held pages are drawn, the press is shown as if it had just happened.
+        const previewTemplateGalleryComingSoonFeature = previewerChoice.previewTemplateGalleryComingSoonFeature
+        if (previewTemplateGalleryComingSoonFeature !== undefined) {
+          requestAnimationFrame(() => requestAnimationFrame(() => showPapelizTemplateGalleryComingSoon(previewTemplateGalleryComingSoonFeature)))
+        }
       },
     }),
   )
+}
+
+// Import from Template in an open vault, as the eye previewer holds it in its made-up vault (papeliz-workspace-eye-previewer.ts):
+// the gallery, Import into This Vault, its failure, the files being written, and the template imported.
+export type PapelizTemplateGalleryVaultImportPreviewLook = 'gallery' | 'import-into-vault' | 'import-failed' | 'importing' | 'imported'
+
+// Holds the window's pages at `vaultImportPreviewLook`, on the made-up gallery: nothing is read from GitHub or the
+// Templates server, and Import into This Vault only says it's a preview.
+export function holdPapelizTemplateGalleryVaultImportPreview(vaultImportPreviewLook: PapelizTemplateGalleryVaultImportPreviewLook): void {
+  const currentTime = Date.now()
+  const previewTemplateGalleryRows = listPreviewTemplateGalleryRows(currentTime)
+  const importIntoVaultScreens = (previewPapelizTemplateGalleryId: string): PapelizTemplateGalleryScreen[] => [
+    ...templatePageScreens(previewPapelizTemplateGalleryId),
+    { templateGalleryScreenKind: 'import-into-vault', papelizTemplateGalleryId: previewPapelizTemplateGalleryId },
+  ]
+  const vaultImportPreviewerChoice: PapelizTemplateGalleryPagePreviewerChoice = {
+    templateGalleryPagePreviewChoiceKey: `vault-import-${vaultImportPreviewLook}`,
+    templateGalleryPagePreviewChoiceLabel: '',
+    TemplateGalleryPagePreviewChoiceIcon: LayoutTemplate,
+    buildPreviewTemplateGalleryScreens: (previewPapelizTemplateGalleryId) =>
+      vaultImportPreviewLook === 'gallery'
+        ? galleryScreens()
+        : vaultImportPreviewLook === 'importing' || vaultImportPreviewLook === 'imported'
+          ? [...importIntoVaultScreens(previewPapelizTemplateGalleryId), { templateGalleryScreenKind: 'importing-into-vault', papelizTemplateGalleryId: previewPapelizTemplateGalleryId }]
+          : importIntoVaultScreens(previewPapelizTemplateGalleryId),
+    buildPreviewTemplateUseState: (previewTemplateGalleryRow) => {
+      switch (vaultImportPreviewLook) {
+        case 'gallery':
+          return { templateUseStage: 'idle' }
+        case 'importing':
+          return { templateUseStage: 'importing-into-vault', templateGalleryRow: previewTemplateGalleryRow, templateWrittenFileCount: 7, templateFileCount: 18 }
+        case 'imported':
+          return { templateUseStage: 'imported-into-vault', templateGalleryRow: previewTemplateGalleryRow, importedVaultFolderRelativePath: previewTemplateGalleryRow.templateName }
+        default:
+          return {
+            templateUseStage: 'ready',
+            templateGalleryRow: previewTemplateGalleryRow,
+            templateCheckReport: buildPreviewTemplateCheckReport(false, []),
+            templateRunCommands: [],
+            isTemplateRunCommandsAcknowledged: false,
+            templateHiddenFileRelativePaths: ['.gitignore'],
+            templateLeftOutPictureRelativePaths: [],
+          }
+      }
+    },
+  }
+  templateGalleryPagePreviewCount += 1
+  usePapelizTemplateGalleryPagePreviewStore.setState({
+    heldTemplateGalleryPagePreview: {
+      templateGalleryPagePreviewNumber: templateGalleryPagePreviewCount,
+      templateGalleryPagePreviewChoiceKey: vaultImportPreviewerChoice.templateGalleryPagePreviewChoiceKey,
+      previewTemplateGalleryScreens: vaultImportPreviewerChoice.buildPreviewTemplateGalleryScreens(previewTemplateGalleryRows[0]?.papelizTemplateGalleryId ?? ''),
+      previewTemplateGalleryModelStore: createPreviewTemplateGalleryModelStore(vaultImportPreviewerChoice, previewTemplateGalleryRows, currentTime),
+      isPreviewInVault: true,
+      ...(vaultImportPreviewLook === 'import-failed'
+        ? { previewTemplateVaultImportFailureMessage: 'The template isn’t ready yet. Wait for its files to be read and checked.' }
+        : {}),
+    },
+  })
 }

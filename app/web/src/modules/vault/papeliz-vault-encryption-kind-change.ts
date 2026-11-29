@@ -1,5 +1,6 @@
+import { deleteAllPapelizNoteRecoveryDraftsForVault } from '../workspace/papeliz-note-recovery-drafts'
 import { PapelizEndToEndEncryptingVaultAdapter } from './papeliz-end-to-end-vault-adapter'
-import type { PapelizVaultAdapter } from './papeliz-vault-adapter'
+import { PapelizVaultOperationError, type PapelizVaultAdapter } from './papeliz-vault-adapter'
 import type {
   PapelizVaultChangeToEndToEndRequest,
   PapelizVaultChangeToStandardRequest,
@@ -9,8 +10,12 @@ import type {
   PapelizVaultPassphraseChangeRequest,
   PapelizVaultPassphraseChangeResult,
 } from './papeliz-vault-encryption'
-import { forgetRememberedPapelizVaultEncryptionKey, recordPapelizRecentVaultEncryptionKind } from './papeliz-vault-encryption-device-store'
-import { papelizEncryptedVaultAboutFileName, papelizEncryptedVaultFilesFolderName } from './papeliz-vault-encryption-format'
+import {
+  forgetRememberedPapelizVaultEncryptionKey,
+  readPapelizRecentVaultEncryptionKindRecords,
+  recordPapelizRecentVaultEncryptionKind,
+} from './papeliz-vault-encryption-device-store'
+import { papelizEncryptedVaultAboutFileName, papelizEncryptedVaultFileExtension, papelizEncryptedVaultFilesFolderName } from './papeliz-vault-encryption-format'
 import {
   describePapelizVaultEncryptionCaughtError,
   findPapelizVaultPassphraseProblem,
@@ -29,7 +34,12 @@ import {
   writePapelizVaultEncryptionSettingsFile,
   type PapelizEndToEndVaultEncryptionSettings,
 } from './papeliz-vault-encryption-settings-file'
-import { assertVaultFolderRelativePathCarriedByVaultEncryption, hasPapelizVaultStoredFileAccess, readPapelizVaultAdapterBehindPlainWriteRefusal } from './papeliz-vault-encryption-stored-files'
+import {
+  assertVaultFolderRelativePathCarriedByVaultEncryption,
+  hasPapelizVaultStoredFileAccess,
+  isVaultRelativePathEncryptionControlPath,
+  readPapelizVaultAdapterBehindPlainWriteRefusal,
+} from './papeliz-vault-encryption-stored-files'
 import { isVaultRelativePathInsideFolder, joinVaultRelativePath, papelizVaultSettingsFolderName, splitVaultRelativePath } from './papeliz-vault-relative-paths'
 
 // Changing a vault's kind, both ways, and its passphrase. A change rewrites the files one at a time:
@@ -83,10 +93,11 @@ const refusedPapelizVaultEncryptionKindChange: PapelizVaultEncryptionKindChangeR
 // The plain files and empty folders a change to End-to-end encrypts: everything the change carries but
 // the encryption's own files.
 function isStoredVaultFileLeftPlainByEncryption(storedVaultFileRelativePath: string): boolean {
+  const lowerCaseVaultFileRelativePath = storedVaultFileRelativePath.toLowerCase()
   return (
     isVaultRelativePathInsideFolder(storedVaultFileRelativePath, papelizEncryptedVaultFilesFolderName) ||
-    storedVaultFileRelativePath === papelizEncryptedVaultAboutFileName ||
-    storedVaultFileRelativePath === joinVaultRelativePath(papelizVaultSettingsFolderName, papelizVaultEncryptionSettingsFileName)
+    lowerCaseVaultFileRelativePath === papelizEncryptedVaultAboutFileName.toLowerCase() ||
+    lowerCaseVaultFileRelativePath === joinVaultRelativePath(papelizVaultSettingsFolderName, papelizVaultEncryptionSettingsFileName).toLowerCase()
   )
 }
 
@@ -158,6 +169,7 @@ async function encryptEveryPlainVaultFile(
 async function finishChangeToEndToEnd(
   endToEndVaultAdapter: PapelizEndToEndEncryptingVaultAdapter,
   endToEndVaultEncryptionSettings: PapelizEndToEndVaultEncryptionSettings,
+  papelizVaultId: string,
   onVaultEncryptionKindChangeProgress: PapelizVaultEncryptionKindChangeProgressListener | undefined,
 ): Promise<PapelizVaultEncryptionKindChangeResult> {
   try {
@@ -167,6 +179,8 @@ async function finishChangeToEndToEnd(
       unfinishedVaultEncryptionKindChange: null,
     })
     endToEndVaultAdapter.noteVaultEncryptionKindChange(null)
+    // Remove every plaintext recovery draft for this vault now that all notes are encrypted.
+    await deleteAllPapelizNoteRecoveryDraftsForVault(papelizVaultId).catch(() => undefined)
     return { vaultEncryptionKindChangeOutcome: 'changed', changedVaultAdapter: endToEndVaultAdapter }
   } catch (kindChangeError) {
     return { vaultEncryptionKindChangeOutcome: 'stopped', vaultEncryptionFailureCode: describePapelizVaultEncryptionCaughtError(kindChangeError), changedVaultAdapter: endToEndVaultAdapter }
@@ -223,6 +237,14 @@ async function changePapelizStoredVaultToEndToEnd(
     await writePapelizEncryptedVaultAboutFile(storedVaultAdapter)
     await storedVaultAdapter.makeStoredVaultFolder(papelizEncryptedVaultFilesFolderName)
     endToEndVaultAdapter = await PapelizEndToEndEncryptingVaultAdapter.wrapStoredVaultAdapter(storedVaultAdapter, madeVaultKey.unlockedVaultEncryptionKeyHolder, 'to-end-to-end')
+    const previousRecentKindRecord = (await readPapelizRecentVaultEncryptionKindRecords()).get(vaultChangeToEndToEndRequest.papelizVaultId)
+    if (
+      previousRecentKindRecord?.papelizEncryptedVaultId !== null &&
+      previousRecentKindRecord?.papelizEncryptedVaultId !== undefined &&
+      previousRecentKindRecord.papelizEncryptedVaultId !== endToEndVaultAdapter.papelizEncryptedVaultId
+    ) {
+      await forgetRememberedPapelizVaultEncryptionKey(previousRecentKindRecord.papelizEncryptedVaultId).catch(() => undefined)
+    }
     await recordPapelizRecentVaultEncryptionKind({
       papelizVaultId: vaultChangeToEndToEndRequest.papelizVaultId,
       papelizVaultEncryptionKind: 'end-to-end',
@@ -231,10 +253,39 @@ async function changePapelizStoredVaultToEndToEnd(
   } catch (kindChangeStartError) {
     return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: describePapelizVaultEncryptionCaughtError(kindChangeStartError) }
   }
-  return finishChangeToEndToEnd(endToEndVaultAdapter, endToEndVaultEncryptionSettings, vaultChangeToEndToEndRequest.onVaultEncryptionKindChangeProgress)
+  return finishChangeToEndToEnd(
+    endToEndVaultAdapter,
+    endToEndVaultEncryptionSettings,
+    vaultChangeToEndToEndRequest.papelizVaultId,
+    vaultChangeToEndToEndRequest.onVaultEncryptionKindChangeProgress,
+  )
 }
 
 // To Standard ---------------------------------------------------------------------------------------------
+
+async function listRemainingEncryptedVaultFileRelativePaths(storedVaultAdapter: PapelizStoredVaultAdapter): Promise<string[]> {
+  const storedVaultFileStats = await storedVaultAdapter.listStoredVaultFileStats()
+  return storedVaultFileStats
+    .map((storedVaultFileStat) => storedVaultFileStat.vaultFileRelativePath)
+    .filter(
+      (storedVaultFileRelativePath) =>
+        isVaultRelativePathInsideFolder(storedVaultFileRelativePath, papelizEncryptedVaultFilesFolderName) &&
+        storedVaultFileRelativePath.toLowerCase().endsWith(papelizEncryptedVaultFileExtension),
+    )
+}
+
+function assertNoDamagedOrUnrecognizedEncryptedVaultFiles(
+  endToEndVaultAdapter: PapelizEndToEndEncryptingVaultAdapter,
+  remainingEncryptedVaultFileRelativePaths: readonly string[],
+  indexedEncryptedVaultFileRelativePaths: ReadonlySet<string>,
+): void {
+  if (endToEndVaultAdapter.listDamagedEncryptedVaultFileRelativePaths().length > 0) {
+    throw new PapelizVaultOperationError('Encrypted File Damaged')
+  }
+  if (remainingEncryptedVaultFileRelativePaths.some((encryptedVaultFilePath) => !indexedEncryptedVaultFileRelativePaths.has(encryptedVaultFilePath))) {
+    throw new PapelizVaultOperationError('Encrypted File Damaged')
+  }
+}
 
 async function decryptEveryEncryptedVaultFile(
   endToEndVaultAdapter: PapelizEndToEndEncryptingVaultAdapter,
@@ -244,7 +295,23 @@ async function decryptEveryEncryptedVaultFile(
   await endToEndVaultAdapter.refreshEncryptedVaultIndex()
   const decryptedVaultEntries = endToEndVaultAdapter
     .listDecryptedVaultEntries()
-    .sort((firstVaultEntry, secondVaultEntry) => firstVaultEntry.vaultEntryRelativePath.localeCompare(secondVaultEntry.vaultEntryRelativePath))
+    .map((decryptedVaultEntry, originalOrderIndex) => ({ decryptedVaultEntry, originalOrderIndex }))
+    .sort((firstEntry, secondEntry) => {
+      const pathComparison = firstEntry.decryptedVaultEntry.vaultEntryRelativePath.localeCompare(secondEntry.decryptedVaultEntry.vaultEntryRelativePath)
+      // Write older duplicate entries before preferred entries so the preferred copy wins deterministically.
+      return pathComparison !== 0 ? pathComparison : secondEntry.originalOrderIndex - firstEntry.originalOrderIndex
+    })
+    .map(({ decryptedVaultEntry }) => decryptedVaultEntry)
+  assertNoDamagedOrUnrecognizedEncryptedVaultFiles(
+    endToEndVaultAdapter,
+    await listRemainingEncryptedVaultFileRelativePaths(storedVaultAdapter),
+    new Set(decryptedVaultEntries.map((decryptedVaultEntry) => decryptedVaultEntry.encryptedVaultFileRelativePath)),
+  )
+  for (const decryptedVaultEntry of decryptedVaultEntries) {
+    if (isVaultRelativePathEncryptionControlPath(decryptedVaultEntry.vaultEntryRelativePath)) {
+      throw new PapelizVaultOperationError('Encrypted File Damaged')
+    }
+  }
   const vaultEncryptionChangeFilesInAll = decryptedVaultEntries.filter((decryptedVaultEntry) => decryptedVaultEntry.encryptedVaultEntryKind === 'file').length
   let vaultEncryptionChangeFilesDone = 0
   onVaultEncryptionKindChangeProgress?.({ vaultEncryptionChangeFilesDone, vaultEncryptionChangeFilesInAll })
@@ -264,10 +331,18 @@ async function decryptEveryEncryptedVaultFile(
       onVaultEncryptionKindChangeProgress?.({ vaultEncryptionChangeFilesDone, vaultEncryptionChangeFilesInAll })
     }
   }
+  // Verify no damaged or undecrypted `.papeliz-encrypted` files remain before switching the vault to Standard
+  // and forgetting the vault key.
+  await endToEndVaultAdapter.refreshEncryptedVaultIndex()
+  const remainingEncryptedVaultFileRelativePaths = await listRemainingEncryptedVaultFileRelativePaths(storedVaultAdapter)
+  if (endToEndVaultAdapter.listDamagedEncryptedVaultFileRelativePaths().length > 0 || remainingEncryptedVaultFileRelativePaths.length > 0) {
+    throw new PapelizVaultOperationError('Encrypted File Damaged')
+  }
 }
 
 async function finishChangeToStandard(
   endToEndVaultAdapter: PapelizEndToEndEncryptingVaultAdapter,
+  papelizVaultId: string,
   onVaultEncryptionKindChangeProgress: PapelizVaultEncryptionKindChangeProgressListener | undefined,
 ): Promise<PapelizVaultEncryptionKindChangeResult> {
   const storedVaultAdapter = endToEndVaultAdapter.readStoredVaultAdapterForEncryption()
@@ -285,6 +360,7 @@ async function finishChangeToStandard(
   await storedVaultAdapter.removeStoredVaultEntry(papelizEncryptedVaultFilesFolderName).catch(() => undefined)
   await storedVaultAdapter.removeStoredVaultEntry(papelizEncryptedVaultAboutFileName).catch(() => undefined)
   await forgetRememberedPapelizVaultEncryptionKey(papelizEncryptedVaultId).catch(() => undefined)
+  await recordPapelizRecentVaultEncryptionKind({ papelizVaultId, papelizVaultEncryptionKind: 'standard', papelizEncryptedVaultId: null })
   endToEndVaultAdapter.noteVaultEncryptionKindChange(null)
   endToEndVaultAdapter.lockEndToEndVault()
   return { vaultEncryptionKindChangeOutcome: 'changed', changedVaultAdapter: storedVaultAdapter }
@@ -337,16 +413,22 @@ async function changePapelizEndToEndVaultToStandard(
     if (passphraseCheck === 'wrong-passphrase') return { vaultEncryptionKindChangeOutcome: 'wrong-passphrase' }
     if (typeof passphraseCheck === 'string') return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: passphraseCheck }
     passphraseCheck.vaultEncryptionKeyBytes.fill(0)
+    await endToEndVaultAdapter.refreshEncryptedVaultIndex()
+    assertNoDamagedOrUnrecognizedEncryptedVaultFiles(
+      endToEndVaultAdapter,
+      await listRemainingEncryptedVaultFileRelativePaths(storedVaultAdapter),
+      new Set(endToEndVaultAdapter.listDecryptedVaultEntries().map((decryptedVaultEntry) => decryptedVaultEntry.encryptedVaultFileRelativePath)),
+    )
     await writePapelizVaultEncryptionSettingsFile(storedVaultAdapter, { ...passphraseCheck.endToEndVaultEncryptionSettings, unfinishedVaultEncryptionKindChange: 'to-standard' })
     endToEndVaultAdapter.noteVaultEncryptionKindChange('to-standard')
   } catch (kindChangeStartError) {
     return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: describePapelizVaultEncryptionCaughtError(kindChangeStartError) }
   }
-  const kindChangeResult = await finishChangeToStandard(endToEndVaultAdapter, vaultChangeToStandardRequest.onVaultEncryptionKindChangeProgress)
-  if (kindChangeResult.vaultEncryptionKindChangeOutcome === 'changed') {
-    await recordPapelizRecentVaultEncryptionKind({ papelizVaultId: vaultChangeToStandardRequest.papelizVaultId, papelizVaultEncryptionKind: 'standard', papelizEncryptedVaultId: null })
-  }
-  return kindChangeResult
+  return finishChangeToStandard(
+    endToEndVaultAdapter,
+    vaultChangeToStandardRequest.papelizVaultId,
+    vaultChangeToStandardRequest.onVaultEncryptionKindChangeProgress,
+  )
 }
 
 // Carrying on ------------------------------------------------------------------------------------------------
@@ -359,18 +441,21 @@ export async function finishPapelizVaultEncryptionKindChange(
   const endToEndEncryptingVaultAdapter = readPapelizEndToEndEncryptingVaultAdapter(endToEndVaultAdapter)
   if (endToEndEncryptingVaultAdapter === null) return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Already Standard' }
   return runOnePapelizVaultEncryptionChangeAtATime(endToEndEncryptingVaultAdapter.readStoredVaultAdapterForEncryption(), papelizVaultId, refusedPapelizVaultEncryptionKindChange, () =>
-    carryOnPapelizVaultEncryptionKindChange(endToEndEncryptingVaultAdapter, onVaultEncryptionKindChangeProgress),
+    carryOnPapelizVaultEncryptionKindChange(endToEndEncryptingVaultAdapter, papelizVaultId, onVaultEncryptionKindChangeProgress),
   )
 }
 
 async function carryOnPapelizVaultEncryptionKindChange(
   endToEndEncryptingVaultAdapter: PapelizEndToEndEncryptingVaultAdapter,
+  papelizVaultId: string,
   onVaultEncryptionKindChangeProgress: PapelizVaultEncryptionKindChangeProgressListener | undefined,
 ): Promise<PapelizVaultEncryptionKindChangeResult> {
   if (endToEndEncryptingVaultAdapter.isEndToEndVaultLocked()) return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: 'Vault Locked' }
   const unfinishedVaultEncryptionKindChange = endToEndEncryptingVaultAdapter.unfinishedVaultEncryptionKindChange
   if (unfinishedVaultEncryptionKindChange === null) return { vaultEncryptionKindChangeOutcome: 'changed', changedVaultAdapter: endToEndEncryptingVaultAdapter }
-  if (unfinishedVaultEncryptionKindChange === 'to-standard') return finishChangeToStandard(endToEndEncryptingVaultAdapter, onVaultEncryptionKindChangeProgress)
+  if (unfinishedVaultEncryptionKindChange === 'to-standard') {
+    return finishChangeToStandard(endToEndEncryptingVaultAdapter, papelizVaultId, onVaultEncryptionKindChangeProgress)
+  }
   let endToEndVaultEncryptionSettings: PapelizEndToEndVaultEncryptionSettings | string
   try {
     endToEndVaultEncryptionSettings = await readPapelizEndToEndVaultEncryptionSettings(endToEndEncryptingVaultAdapter.readStoredVaultAdapterForEncryption())
@@ -378,7 +463,7 @@ async function carryOnPapelizVaultEncryptionKindChange(
     return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: describePapelizVaultEncryptionCaughtError(settingsReadError) }
   }
   if (typeof endToEndVaultEncryptionSettings === 'string') return { vaultEncryptionKindChangeOutcome: 'failed', vaultEncryptionFailureCode: endToEndVaultEncryptionSettings }
-  return finishChangeToEndToEnd(endToEndEncryptingVaultAdapter, endToEndVaultEncryptionSettings, onVaultEncryptionKindChangeProgress)
+  return finishChangeToEndToEnd(endToEndEncryptingVaultAdapter, endToEndVaultEncryptionSettings, papelizVaultId, onVaultEncryptionKindChangeProgress)
 }
 
 // Change Passphrase ---------------------------------------------------------------------------------------------

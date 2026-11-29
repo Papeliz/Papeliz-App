@@ -1,6 +1,16 @@
-import { describe, expect, it } from 'vitest'
-import { editPapelizAssistantImage, generatePapelizAssistantImages, transcribePapelizAssistantAudio } from './papeliz-assistant-image-and-audio-client'
-import type { PapelizAssistantProviderConnection } from './papeliz-openai-compatible-client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { PapelizDesktopPlatform } from '../desktop/papeliz-desktop-platform-contract'
+import { usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platform-store'
+import {
+  editPapelizAssistantImage,
+  generatePapelizAssistantImages,
+  papelizMaximumGeneratedImageByteCount,
+  papelizMediaImageJsonBodyByteLimit,
+  papelizMediaTranscriptionAudioByteLimit,
+  papelizMediaTranscriptionBodyByteLimit,
+  transcribePapelizAssistantAudio,
+} from './papeliz-assistant-image-and-audio-client'
+import { PapelizAssistantProviderError, type PapelizAssistantProviderConnection } from './papeliz-openai-compatible-client'
 
 // A provider played by the test: every request is answered here, so no real key or network is used.
 
@@ -298,5 +308,296 @@ describe('Transcribe speech', () => {
         fetchFunction: testFetch,
       }),
     ).rejects.toThrow(/WAV or MP3/)
+  })
+})
+
+describe('media transport safety, SSRF blocking, size caps, and desktop routing', () => {
+  afterEach(() => {
+    usePapelizDesktopPlatformStore.setState({ papelizDesktopPlatform: null })
+    vi.unstubAllGlobals()
+  })
+
+  it('rejects invalid provider base URLs before sending and passes redirect: error on media requests', async () => {
+    const spyFetch = vi.fn(async () => Response.json({ data: [{ b64_json: testPngBase64 }] }))
+    await expect(
+      generatePapelizAssistantImages({
+        providerConnection: { ...testProviderConnection, providerBaseUrl: 'http://remote.example.com/v1' },
+        imageGenerationProviderPath: 'images/generations',
+        imageSizeFieldStyle: 'size-text',
+        imagePromptText: 'A fox',
+        imageSizeValue: null,
+        generatedImageCount: 1,
+        imageResponseFormatValue: 'b64_json',
+        fetchFunction: spyFetch,
+      }),
+    ).rejects.toBeInstanceOf(PapelizAssistantProviderError)
+    await expect(
+      editPapelizAssistantImage({
+        providerConnection: { ...testProviderConnection, providerBaseUrl: 'https://user:pass@api.example.com/v1' },
+        imageEditPromptText: 'Brighten',
+        sourceImageUrl: `data:image/png;base64,${testPngBase64}`,
+        fetchFunction: spyFetch,
+      }),
+    ).rejects.toBeInstanceOf(PapelizAssistantProviderError)
+    await expect(
+      transcribePapelizAssistantAudio({
+        providerConnection: { ...testProviderConnection, providerBaseUrl: 'https://api.example.com/v1?x=1' },
+        transcriptionApiShape: 'audio-transcriptions-endpoint',
+        transcriptionAudioBlob: new Blob([Uint8Array.from([82, 73, 70, 70])], { type: 'audio/wav' }),
+        transcriptionAudioFileName: 'recording.wav',
+        transcriptionLanguageCode: null,
+        fetchFunction: spyFetch,
+      }),
+    ).rejects.toBeInstanceOf(PapelizAssistantProviderError)
+    expect(spyFetch).not.toHaveBeenCalled()
+
+    const { testFetch, recordedTestRequests } = createTestFetch(() => new Response(null, { status: 307, headers: { location: 'https://other.example.com/images' } }))
+    await expect(
+      generatePapelizAssistantImages({
+        providerConnection: testProviderConnection,
+        imageGenerationProviderPath: 'images/generations',
+        imageSizeFieldStyle: 'size-text',
+        imagePromptText: 'A fox',
+        imageSizeValue: null,
+        generatedImageCount: 1,
+        imageResponseFormatValue: 'b64_json',
+        fetchFunction: testFetch,
+      }),
+    ).rejects.toThrow(/blocks redirects/)
+    expect(recordedTestRequests[0]?.requestInit.redirect).toBe('error')
+  })
+
+  it('blocks non-https, credentialed, loopback, and private remote image URLs without fetching them', async () => {
+    const blockedImageUrls = [
+      'http://cdn.example.com/fox.png',
+      'file:///etc/passwd',
+      'https://user:pass@cdn.example.com/fox.png',
+      'https://localhost/fox.png',
+      'https://127.0.0.1/fox.png',
+      'https://169.254.169.254/latest/meta-data/',
+      'https://10.0.0.5/fox.png',
+      'https://172.16.0.5/fox.png',
+      'https://192.168.1.5/fox.png',
+      'https://0.0.0.0/fox.png',
+      'https://[::1]/fox.png',
+      'https://[fc00::1]/fox.png',
+      'https://[fe80::1]/fox.png',
+      'https://[::ffff:127.0.0.1]/fox.png',
+    ]
+    for (const blockedImageUrl of blockedImageUrls) {
+      const imageDownloadSpy = vi.fn(async (_requestUrl: string, _requestInit: RequestInit) => new Response(testPngBytes, { status: 200 }))
+      await expect(
+        generatePapelizAssistantImages({
+          providerConnection: testProviderConnection,
+          imageGenerationProviderPath: 'images/generations',
+          imageSizeFieldStyle: 'size-text',
+          imagePromptText: 'A fox',
+          imageSizeValue: null,
+          generatedImageCount: 1,
+          imageResponseFormatValue: null,
+          fetchFunction: async (requestUrl, requestInit) =>
+            requestUrl.includes('/images/generations') ? Response.json({ data: [{ url: blockedImageUrl }] }) : imageDownloadSpy(requestUrl, requestInit),
+        }),
+      ).rejects.toBeInstanceOf(PapelizAssistantProviderError)
+      expect(imageDownloadSpy, blockedImageUrl).not.toHaveBeenCalled()
+    }
+  })
+
+  it('enforces redirect: error and the 25 MB byte cap on remote image downloads (Content-Length and streamed)', async () => {
+    const downloadRedirects: Array<RequestRedirect | undefined> = []
+    await expect(
+      generatePapelizAssistantImages({
+        providerConnection: testProviderConnection,
+        imageGenerationProviderPath: 'images/generations',
+        imageSizeFieldStyle: 'size-text',
+        imagePromptText: 'A fox',
+        imageSizeValue: null,
+        generatedImageCount: 1,
+        imageResponseFormatValue: null,
+        fetchFunction: async (requestUrl, requestInit) => {
+          if (requestUrl.includes('/images/generations')) return Response.json({ data: [{ url: 'https://cdn.example.com/fox.png?sig=1' }] })
+          downloadRedirects.push(requestInit.redirect)
+          return new Response(testPngBytes, { status: 200, headers: { 'content-length': String(papelizMaximumGeneratedImageByteCount + 1) } })
+        },
+      }),
+    ).rejects.toThrow(/over 25 MB/)
+    expect(downloadRedirects).toEqual(['error'])
+
+    // Streaming overflow without Content-Length cancels the stream reader and rejects.
+    let wasImageStreamCancelled = false
+    const oneMegabyteChunk = new Uint8Array(1024 * 1024)
+    oneMegabyteChunk.set(testPngBytes, 0)
+    let emittedChunkCount = 0
+    await expect(
+      generatePapelizAssistantImages({
+        providerConnection: testProviderConnection,
+        imageGenerationProviderPath: 'images/generations',
+        imageSizeFieldStyle: 'size-text',
+        imagePromptText: 'A fox',
+        imageSizeValue: null,
+        generatedImageCount: 1,
+        imageResponseFormatValue: null,
+        fetchFunction: async (requestUrl) => {
+          if (requestUrl.includes('/images/generations')) return Response.json({ data: [{ url: 'https://cdn.example.com/huge.png' }] })
+          return new Response(
+            new ReadableStream({
+              pull(streamController) {
+                emittedChunkCount += 1
+                if (emittedChunkCount <= 30) streamController.enqueue(oneMegabyteChunk)
+                else streamController.close()
+              },
+              cancel() {
+                wasImageStreamCancelled = true
+              },
+            }),
+            { status: 200 },
+          )
+        },
+      }),
+    ).rejects.toThrow(/over 25 MB/)
+    expect(wasImageStreamCancelled).toBe(true)
+  })
+
+  it('caps returned image count to Math.min(requestedCount, 4) and rejects oversized base64 before atob()', async () => {
+    const manyEntries = Array.from({ length: 10 }, () => ({ b64_json: testPngBase64 }))
+    const twoRequested = await generatePapelizAssistantImages({
+      providerConnection: testProviderConnection,
+      imageGenerationProviderPath: 'images/generations',
+      imageSizeFieldStyle: 'size-text',
+      imagePromptText: 'A fox',
+      imageSizeValue: null,
+      generatedImageCount: 2,
+      imageResponseFormatValue: 'b64_json',
+      fetchFunction: async () => Response.json({ data: manyEntries }),
+    })
+    expect(twoRequested).toHaveLength(2)
+
+    const tenRequested = await generatePapelizAssistantImages({
+      providerConnection: testProviderConnection,
+      imageGenerationProviderPath: 'images/generations',
+      imageSizeFieldStyle: 'size-text',
+      imagePromptText: 'A fox',
+      imageSizeValue: null,
+      generatedImageCount: 10,
+      imageResponseFormatValue: 'b64_json',
+      fetchFunction: async () => Response.json({ data: manyEntries }),
+    })
+    expect(tenRequested).toHaveLength(4)
+
+    const editedImages = await editPapelizAssistantImage({
+      providerConnection: testProviderConnection,
+      imageEditPromptText: 'Sunset',
+      sourceImageUrl: `data:image/png;base64,${testPngBase64}`,
+      fetchFunction: async () => Response.json({ data: manyEntries }),
+    })
+    expect(editedImages).toHaveLength(1)
+
+    const atobSpy = vi.spyOn(globalThis, 'atob')
+    const oversizedBase64Payload = 'A'.repeat(Math.ceil((papelizMaximumGeneratedImageByteCount + 12) / 3) * 4)
+    await expect(
+      generatePapelizAssistantImages({
+        providerConnection: testProviderConnection,
+        imageGenerationProviderPath: 'images/generations',
+        imageSizeFieldStyle: 'size-text',
+        imagePromptText: 'A fox',
+        imageSizeValue: null,
+        generatedImageCount: 1,
+        imageResponseFormatValue: 'b64_json',
+        fetchFunction: async () => Response.json({ data: [{ b64_json: oversizedBase64Payload }] }),
+      }),
+    ).rejects.toThrow(/over 25 MB/)
+    expect(atobSpy).not.toHaveBeenCalled()
+    atobSpy.mockRestore()
+  })
+
+  it('bounds image JSON, transcription response bodies, and 100 MB transcription audio uploads', async () => {
+    await expect(
+      generatePapelizAssistantImages({
+        providerConnection: testProviderConnection,
+        imageGenerationProviderPath: 'images/generations',
+        imageSizeFieldStyle: 'size-text',
+        imagePromptText: 'A fox',
+        imageSizeValue: null,
+        generatedImageCount: 1,
+        imageResponseFormatValue: 'b64_json',
+        fetchFunction: async () => new Response('{}', { status: 200, headers: { 'content-length': String(papelizMediaImageJsonBodyByteLimit + 1) } }),
+      }),
+    ).rejects.toThrow(/too large to read/)
+
+    await expect(
+      transcribePapelizAssistantAudio({
+        providerConnection: testProviderConnection,
+        transcriptionApiShape: 'audio-transcriptions-endpoint',
+        transcriptionAudioBlob: new Blob([Uint8Array.from([82, 73, 70, 70])], { type: 'audio/wav' }),
+        transcriptionAudioFileName: 'recording.wav',
+        transcriptionLanguageCode: null,
+        fetchFunction: async () => new Response('text', { status: 200, headers: { 'content-length': String(papelizMediaTranscriptionBodyByteLimit + 1) } }),
+      }),
+    ).rejects.toThrow(/too large to read/)
+
+    const hugeAudioBlob = new Blob([Uint8Array.from([82, 73, 70, 70])], { type: 'audio/wav' })
+    Object.defineProperty(hugeAudioBlob, 'size', { value: papelizMediaTranscriptionAudioByteLimit + 1 })
+    const spyFetch = vi.fn(async () => Response.json({ text: 'never' }))
+    await expect(
+      transcribePapelizAssistantAudio({
+        providerConnection: testProviderConnection,
+        transcriptionApiShape: 'audio-transcriptions-endpoint',
+        transcriptionAudioBlob: hugeAudioBlob,
+        transcriptionAudioFileName: 'huge.wav',
+        transcriptionLanguageCode: null,
+        fetchFunction: spyFetch,
+      }),
+    ).rejects.toThrow(/over 100 MB/)
+    expect(spyFetch).not.toHaveBeenCalled()
+  })
+
+  it('routes default media provider calls through fetchFromPapelizProviderAddress while keeping remote image URL downloads on browser fetch', async () => {
+    const desktopNativeFetch = vi.fn(async (requestUrl: string) => {
+      if (requestUrl.endsWith('/images/generations')) return Response.json({ data: [{ url: 'https://ollama.com/generated/fox.png' }] })
+      if (requestUrl.endsWith('/images/edits')) return Response.json({ data: [{ b64_json: testPngBase64 }] })
+      return Response.json({ text: 'Transcribed through desktop native transport.' })
+    })
+    const browserPageFetch = vi.fn(async (_requestUrl: string, _requestInit?: RequestInit) => new Response(testPngBytes, { status: 200, headers: { 'content-type': 'image/png' } }))
+    vi.stubGlobal('fetch', browserPageFetch)
+    usePapelizDesktopPlatformStore.setState({
+      papelizDesktopPlatform: { fetchFromDesktopNativeSide: desktopNativeFetch } as unknown as PapelizDesktopPlatform,
+    })
+
+    const ollamaConnection: PapelizAssistantProviderConnection = {
+      providerBaseUrl: 'https://ollama.com/v1',
+      providerApiKey: 'test-ollama-key',
+      providerModelName: 'test-model',
+    }
+    const generated = await generatePapelizAssistantImages({
+      providerConnection: ollamaConnection,
+      imageGenerationProviderPath: 'images/generations',
+      imageSizeFieldStyle: 'size-text',
+      imagePromptText: 'A fox',
+      imageSizeValue: null,
+      generatedImageCount: 1,
+      imageResponseFormatValue: null,
+    })
+    expect(generated).toHaveLength(1)
+    expect(desktopNativeFetch).toHaveBeenCalledTimes(1)
+    // Unauthenticated image download stayed on browser fetch even though its host is ollama.com.
+    expect(browserPageFetch).toHaveBeenCalledTimes(1)
+    expect(browserPageFetch.mock.calls[0]?.[0]).toBe('https://ollama.com/generated/fox.png')
+
+    await editPapelizAssistantImage({
+      providerConnection: ollamaConnection,
+      imageEditPromptText: 'Add snow',
+      sourceImageUrl: `data:image/png;base64,${testPngBase64}`,
+    })
+    expect(desktopNativeFetch).toHaveBeenCalledTimes(2)
+
+    const transcript = await transcribePapelizAssistantAudio({
+      providerConnection: ollamaConnection,
+      transcriptionApiShape: 'audio-transcriptions-endpoint',
+      transcriptionAudioBlob: new Blob([Uint8Array.from([82, 73, 70, 70])], { type: 'audio/wav' }),
+      transcriptionAudioFileName: 'recording.wav',
+      transcriptionLanguageCode: null,
+    })
+    expect(transcript).toBe('Transcribed through desktop native transport.')
+    expect(desktopNativeFetch).toHaveBeenCalledTimes(3)
   })
 })

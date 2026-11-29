@@ -268,7 +268,7 @@ export function PapelizTemplateGalleryFilesChoice({
           if (selectedFilesChoiceSwitchValue === 'all') changeChosenTemplateOptionalFiles(templateOptionalFileRelativePaths)
         }}
       />
-      <div role="group" aria-label={`${templateName}’s files`} className="max-h-[260px] overflow-y-auto rounded-[10px] border border-papeliz-line bg-papeliz-surface">
+      <div role="group" aria-label={`${templateName}’s files`} className="papeliz-start-card-panel-scroller max-h-[260px] overflow-y-auto rounded-[10px] border border-papeliz-line bg-papeliz-surface">
         {renderTemplateFileTreeRow(templateName, templateIncludedFileRelativePaths, 0, null, true)}
         {renderTemplateFileTreeNodes(templateFileTreeNodes, 0)}
       </div>

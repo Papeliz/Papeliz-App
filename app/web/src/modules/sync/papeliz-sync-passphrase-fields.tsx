@@ -70,6 +70,8 @@ interface PapelizSyncNewPassphraseFieldsProps {
   newSyncPassphraseFieldLabel?: string
   // False when a field above it (the current passphrase) takes the focus first.
   isNewSyncPassphraseFieldFocusedFirst?: boolean
+  // The form's action was pressed before the passphrase was ready: the field that isn't says why, in red.
+  newSyncPassphraseNotReadyField?: 'new-passphrase' | 'repeated-passphrase' | null
 }
 
 // A new passphrase, typed twice, with the strength meter. Each field has its own eye button, which shows only that
@@ -81,11 +83,14 @@ export function PapelizSyncNewPassphraseFields({
   onRepeatedSyncPassphraseChange,
   newSyncPassphraseFieldLabel = 'Sync passphrase',
   isNewSyncPassphraseFieldFocusedFirst = true,
+  newSyncPassphraseNotReadyField = null,
 }: PapelizSyncNewPassphraseFieldsProps) {
   const [isNewSyncPassphraseShown, setIsNewSyncPassphraseShown] = useState(false)
   const [isRepeatedSyncPassphraseShown, setIsRepeatedSyncPassphraseShown] = useState(false)
   const syncPassphraseStrength = ratePapelizSyncPassphraseStrength(newSyncPassphrase)
   const isRepeatedPassphraseDifferent = repeatedSyncPassphrase !== '' && repeatedSyncPassphrase.normalize('NFC') !== newSyncPassphrase.normalize('NFC')
+  const isNewSyncPassphraseMissingShown = newSyncPassphraseNotReadyField === 'new-passphrase' && newSyncPassphrase === ''
+  const isRepeatedSyncPassphraseMissingShown = newSyncPassphraseNotReadyField === 'repeated-passphrase' && repeatedSyncPassphrase === ''
   return (
     <div className="mt-4 flex flex-col gap-3">
       <div>
@@ -109,17 +114,25 @@ export function PapelizSyncNewPassphraseFields({
             />
           ))}
         </div>
-        {/* Empty, a hint; typed but under the minimum, the minimum in red, as the mismatch below is; then the strength. */}
+        {/* Empty, a hint (in red once the form's action was pressed); typed but under the minimum, the minimum in red, as
+            the mismatch below is; then the strength. */}
         <p
-          className={joinPapelizClassNames('mt-1 text-[11.5px]', newSyncPassphrase !== '' && syncPassphraseStrength === 0 ? 'text-papeliz-diff-removed-ink' : 'text-papeliz-ink-subtle')}
+          className={joinPapelizClassNames(
+            'mt-1 text-[11.5px]',
+            isNewSyncPassphraseMissingShown ? 'font-medium text-papeliz-diff-removed-ink' : newSyncPassphrase !== '' && syncPassphraseStrength === 0 ? 'text-papeliz-diff-removed-ink' : 'text-papeliz-ink-subtle',
+          )}
           aria-live="polite"
         >
-          {newSyncPassphrase === '' ? 'A few unrelated words make a strong passphrase.' : papelizSyncPassphraseStrengthWords[syncPassphraseStrength]}
+          {isNewSyncPassphraseMissingShown
+            ? 'Type a passphrase first.'
+            : newSyncPassphrase === ''
+              ? 'A few unrelated words make a strong passphrase.'
+              : papelizSyncPassphraseStrengthWords[syncPassphraseStrength]}
         </p>
       </div>
       <div>
         <PapelizSyncPassphraseField
-          syncPassphraseFieldLabel="Type it again"
+          syncPassphraseFieldLabel="Type It Again"
           syncPassphrase={repeatedSyncPassphrase}
           onSyncPassphraseChange={onRepeatedSyncPassphraseChange}
           isSyncPassphraseShown={isRepeatedSyncPassphraseShown}
@@ -127,6 +140,11 @@ export function PapelizSyncNewPassphraseFields({
           syncPassphraseAutoComplete="new-password"
         />
         {isRepeatedPassphraseDifferent && <p className="mt-1 text-[11.5px] text-papeliz-diff-removed-ink">The two don’t match yet.</p>}
+        {isRepeatedSyncPassphraseMissingShown && (
+          <p role="alert" className="mt-1 text-[11.5px] font-medium text-papeliz-diff-removed-ink">
+            Type it again here.
+          </p>
+        )}
       </div>
     </div>
   )

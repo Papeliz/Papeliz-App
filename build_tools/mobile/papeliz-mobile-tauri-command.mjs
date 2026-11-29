@@ -3,19 +3,25 @@
 // - the Content-Security-Policy, from the webapp's own module (the desktop's, which adds Tauri's IPC
 //   address to the web app's), so the web, desktop and mobile apps keep one policy;
 // - the Android NDK: NDK_HOME when it is set, otherwise the newest NDK in the Android SDK
-//   (ANDROID_HOME or ANDROID_SDK_ROOT, `<sdk>/ndk/<version>`).
+//   (ANDROID_HOME or ANDROID_SDK_ROOT, `<sdk>/ndk/<version>`);
+// - the release channel, `--release-channel stable|nightly` (or VITE_PAPELIZ_RELEASE_CHANNEL already set), which
+//   `build` needs: Stable for Google Play's App Bundle, Nightly for the downloaded APK
+//   (build_tools/shared/release-channel/papeliz-release-channel-option.mjs).
 //
 // `build` first builds the webapp into app/mobile/papeliz-mobile-webapp-build/app/, apart from the
 // webapp's own dist/, so a mobile build never touches what the web deploy uses. Both `dev` and `build`
 // hand the webapp the mobile app's side of its mobile seam (PAPELIZ_WEBAPP_MOBILE_PLATFORM_ENTRY): the
 // phone layout and App Storage, from the same copy of the repository as the webapp. Then Tauri builds the
-// release APK (and, with --aab, the app bundle). Gradle signs them with Papeliz's release key when
-// app/mobile/papeliz-mobile-android-release-signing.properties is there (or the file
-// PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE names); without one, the APK is left unsigned
-// and a copy is signed with this computer's Android debug key so it installs on a phone for testing
+// release APK (and, with --aab, the app bundle). Each channel has its own signing key, named in its own
+// Git-ignored file beside the template (papeliz-mobile-android-release-signing.template.properties):
+// - Stable, Google Play's upload key: app/mobile/papeliz-mobile-android-stable-signing.properties;
+// - Nightly, the Nightly key: app/mobile/papeliz-mobile-android-nightly-signing.properties.
+// PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE may name another file instead. Gradle reads only the file
+// named here, so a build never signs with another channel's key. Without that file, the APK is left unsigned and a
+// copy is signed with this computer's Android debug key so it installs on a phone for testing
 // (app-universal-release-debug-signed.apk, beside the unsigned one).
 //
-// Usage: node build_tools/mobile/papeliz-mobile-tauri-command.mjs android <dev|build> [--webapp-from <repository copy>] [Tauri CLI options]
+// Usage: node build_tools/mobile/papeliz-mobile-tauri-command.mjs android <dev|build> [--release-channel stable|nightly] [--webapp-from <repository copy>] [Tauri CLI options]
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -23,6 +29,11 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { papelizMobilePlatformEntryVariableName } from '../webapp/papeliz-mobile-platform-vite-plugin.mjs'
 import { buildPapelizDesktopContentSecurityPolicy } from '../webapp/papeliz-webapp-content-security-policy.mjs'
+import {
+  choosePapelizReleaseChannel,
+  papelizReleaseChannelVariableName,
+  takePapelizReleaseChannelOption,
+} from '../shared/release-channel/papeliz-release-channel-option.mjs'
 
 const repositoryRootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const mobileAppDirectory = path.join(repositoryRootDirectory, 'app', 'mobile')
@@ -34,14 +45,13 @@ const mobileAndroidDebugSignedApkFile = path.join(mobileAndroidApkFolder, 'app-u
 const mobileAndroidReleaseSignedApkFile = path.join(mobileAndroidApkFolder, 'app-universal-release.apk')
 const mobileAndroidReleaseAppBundleFile = path.join(mobileAppDirectory, 'gen', 'android', 'app', 'build', 'outputs', 'bundle', 'universalRelease', 'app-universal-release.aab')
 
-// The same file Gradle reads (gen/android/app/build.gradle.kts). A path in the variable is made absolute
-// here, so Gradle, which runs in another folder, finds the same file.
-const releaseSigningPropertiesFileFromEnvironment = process.env.PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE?.trim()
-if (releaseSigningPropertiesFileFromEnvironment) {
-  process.env.PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE = path.resolve(releaseSigningPropertiesFileFromEnvironment)
+// Each channel's signing file, which names its own key (Git-ignored, never printed).
+const mobileAndroidSigningPropertiesFilesByReleaseChannel = {
+  stable: path.join(mobileAppDirectory, 'papeliz-mobile-android-stable-signing.properties'),
+  nightly: path.join(mobileAppDirectory, 'papeliz-mobile-android-nightly-signing.properties'),
 }
-const mobileAndroidReleaseSigningPropertiesFile =
-  process.env.PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE || path.join(mobileAppDirectory, 'papeliz-mobile-android-release-signing.properties')
+const mobileAndroidSigningKeyNamesByReleaseChannel = { stable: 'Google Play’s upload key', nightly: 'the Nightly key' }
+const releaseSigningPropertiesFileVariableName = 'PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE'
 
 function quoteWindowsCommandLineArgument(commandArgument) {
   return /[\s"]/.test(commandArgument) ? `"${commandArgument.replaceAll('"', '\\"')}"` : commandArgument
@@ -186,17 +196,45 @@ function reportAndroidReleaseSignedOutputs(mobileBuildStartTimeMs) {
     (releaseSignedOutputFile) => existsSync(releaseSignedOutputFile) && statSync(releaseSignedOutputFile).mtimeMs >= mobileBuildStartTimeMs,
   )
   for (const releaseSignedOutputFile of releaseSignedOutputFiles) {
-    console.log(`Signed with the release key: ${path.relative(repositoryRootDirectory, releaseSignedOutputFile)}`)
+    console.log(`Signed with ${mobileAndroidSigningKeyNamesByReleaseChannel[mobileReleaseChannel] ?? 'the named key'}: ${path.relative(repositoryRootDirectory, releaseSignedOutputFile)}`)
   }
 }
 
 const papelizMobileCommandUsage =
-  'Usage: node build_tools/mobile/papeliz-mobile-tauri-command.mjs android <dev|build> [--webapp-from <repository copy>] [Tauri CLI options]'
-const [mobilePlatformName, tauriCommandName, ...mobileCommandOptions] = process.argv.slice(2)
+  'Usage: node build_tools/mobile/papeliz-mobile-tauri-command.mjs android <dev|build> [--release-channel stable|nightly] [--webapp-from <repository copy>] [Tauri CLI options]'
+const [mobilePlatformName, tauriCommandName, ...mobileCommandOptionsWithChannel] = process.argv.slice(2)
 if (mobilePlatformName !== 'android' || (tauriCommandName !== 'dev' && tauriCommandName !== 'build')) {
   console.error(papelizMobileCommandUsage)
   process.exit(1)
 }
+let mobileReleaseChannel
+let mobileCommandOptions
+try {
+  const { namedReleaseChannel, remainingCommandOptions } = takePapelizReleaseChannelOption(mobileCommandOptionsWithChannel)
+  mobileReleaseChannel = choosePapelizReleaseChannel(namedReleaseChannel, process.env)
+  mobileCommandOptions = remainingCommandOptions
+} catch (releaseChannelError) {
+  console.error(`${releaseChannelError.message}\n${papelizMobileCommandUsage}`)
+  process.exit(1)
+}
+// A copy people install is built for its channel, so a build always names one.
+if (tauriCommandName === 'build' && mobileReleaseChannel === null) {
+  console.error(`Name the release channel: --release-channel stable (Google Play's App Bundle) or nightly (the downloaded APK).\n${papelizMobileCommandUsage}`)
+  process.exit(1)
+}
+if (mobileReleaseChannel !== null) process.env[papelizReleaseChannelVariableName] = mobileReleaseChannel
+
+// The file Gradle reads (gen/android/app/build.gradle.kts): the variable's, made absolute so Gradle, which runs in
+// another folder, finds it, or else the channel's. Gradle reads no other file. A dev build names none, and Gradle signs
+// it with its own debug key.
+const releaseSigningPropertiesFileFromEnvironment = process.env[releaseSigningPropertiesFileVariableName]?.trim()
+const mobileAndroidReleaseSigningPropertiesFile = releaseSigningPropertiesFileFromEnvironment
+  ? path.resolve(releaseSigningPropertiesFileFromEnvironment)
+  : mobileReleaseChannel === null
+    ? null
+    : mobileAndroidSigningPropertiesFilesByReleaseChannel[mobileReleaseChannel]
+if (mobileAndroidReleaseSigningPropertiesFile === null) delete process.env[releaseSigningPropertiesFileVariableName]
+else process.env[releaseSigningPropertiesFileVariableName] = mobileAndroidReleaseSigningPropertiesFile
 
 // `--webapp-from` builds the web app from another copy of the repository, such as a clean export of a
 // commit, instead of this working tree, so the APK can wrap a known version of app/web.
@@ -259,6 +297,13 @@ runPapelizMobileStep('pnpm', [
 // the release key, Gradle has signed the release build itself, and an unsigned APK left from an earlier
 // build must not be signed in its place.
 if (tauriCommandName === 'build' && !tauriCommandOptions.includes('--debug')) {
-  if (existsSync(mobileAndroidReleaseSigningPropertiesFile)) reportAndroidReleaseSignedOutputs(mobileBuildStartTimeMs)
-  else signAndroidApkWithDebugKey(androidSdkDirectory)
+  if (existsSync(mobileAndroidReleaseSigningPropertiesFile)) {
+    reportAndroidReleaseSignedOutputs(mobileBuildStartTimeMs)
+  } else {
+    console.log(
+      `No signing file for ${mobileReleaseChannel} (${path.relative(repositoryRootDirectory, mobileAndroidReleaseSigningPropertiesFile)}): ` +
+        `the release build is unsigned. Copy app/mobile/papeliz-mobile-android-release-signing.template.properties there and name ${mobileAndroidSigningKeyNamesByReleaseChannel[mobileReleaseChannel]} in it.`,
+    )
+    signAndroidApkWithDebugKey(androidSdkDirectory)
+  }
 }

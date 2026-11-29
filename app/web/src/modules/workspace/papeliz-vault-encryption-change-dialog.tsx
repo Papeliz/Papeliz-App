@@ -1,9 +1,19 @@
-import { CircleCheck, TriangleAlert } from 'lucide-react'
+import { CircleCheck, CloudOff, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
+import { usePapelizSyncEngineSnapshot } from '../sync/papeliz-sync-engine-store'
 import { isPapelizSyncNewPassphraseReady, PapelizSyncNewPassphraseFields, PapelizSyncPassphraseField } from '../sync/papeliz-sync-passphrase-fields'
+import {
+  isPapelizVaultLinkedToSync,
+  papelizSyncTurnOffBeforeOnDiskEncryptionNoticeWords,
+  turnPapelizSyncOffBeforeEncryptingVaultOnDisk,
+  type PapelizSyncTurnOffBeforeOnDiskEncryptionOutcome,
+} from '../sync/papeliz-sync-vault-on-disk-encryption'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import type { PapelizOpenVault } from '../vault/papeliz-open-vault'
 import { describePapelizWrongVaultPassphrase, type PapelizVaultEncryptionKindChangeProgress } from '../vault/papeliz-vault-encryption'
+import { isPapelizEyePreviewerVaultId } from './papeliz-eye-previewer-vault-id'
+import { showPapelizEyePreviewerPreviewOnlyNotice } from './papeliz-eye-previewer-notice'
 import { describePapelizVaultEncryptionFailureMessage, PapelizVaultEncryptionChangeProgressBlock } from './papeliz-vault-encryption-parts'
 import {
   formatPapelizVaultFileCount,
@@ -17,6 +27,9 @@ import {
   papelizVaultEncryptionChangeKeepOpenLine,
 } from './papeliz-vault-encryption-screen-words'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
+
+// Where a browser vault's plain copies were removed from: this browser on the web, App Storage in the phone app.
+const papelizBrowserVaultPlainCopiesPlaceWords = isPapelizMobileApp ? 'App Storage' : 'this browser'
 
 // Settings › Vault › Encryption's three changes, each in its own dialog:
 // - Change to End-to-end: the passphrase twice, with both warnings (it can't be recovered; copies made
@@ -32,7 +45,7 @@ import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 export type PapelizVaultEncryptionChange = 'to-end-to-end' | 'to-standard' | 'change-passphrase'
 
-type PapelizVaultEncryptionChangeStage =
+export type PapelizVaultEncryptionChangeStage =
   | { encryptionChangeStageKind: 'asking' }
   | { encryptionChangeStageKind: 'checking-passphrase' }
   | { encryptionChangeStageKind: 'wrong-passphrase' }
@@ -49,17 +62,101 @@ interface PapelizVaultEncryptionChangeDialogProps {
   // The notes and files listed in the vault, for the dialog's words; the progress counts them exactly.
   listedVaultFileCount: number
   onVaultEncryptionChangeDialogClose: () => void
+  // The eye previewer's first look (development builds only): the stage the window starts in and what's typed.
+  vaultEncryptionChangePreview?: PapelizVaultEncryptionChangePreview
 }
 
-export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncryptionChange, listedVaultFileCount, onVaultEncryptionChangeDialogClose }: PapelizVaultEncryptionChangeDialogProps) {
+export interface PapelizVaultEncryptionChangePreview {
+  firstEncryptionChangeStage: PapelizVaultEncryptionChangeStage
+  firstTypedVaultPassphrase: string
+}
+
+export interface PapelizVaultEncryptionKindChangeWithSyncTurnOffDependencies {
+  turnSyncOffBeforeEncryptingVaultOnDisk: (papelizVaultId: string) => Promise<PapelizSyncTurnOffBeforeOnDiskEncryptionOutcome>
+  runOpenVaultEncryptionKindChange: ReturnType<typeof usePapelizWorkspaceStore.getState>['runOpenVaultEncryptionKindChange']
+}
+
+export type PapelizVaultEncryptionKindChangeWithSyncTurnOffResult =
+  | {
+      kindChangeFlowOutcome: 'sync-turn-off-failed'
+      encryptionChangeFailureMessage: string
+    }
+  | {
+      kindChangeFlowOutcome: 'workspace-result'
+      wasSyncTurnedOffForVault: boolean
+      openVaultEncryptionKindChangeResult: Awaited<ReturnType<ReturnType<typeof usePapelizWorkspaceStore.getState>['runOpenVaultEncryptionKindChange']>>
+    }
+
+// Turns Sync off for a synced vault before encrypting it on disk so local IndexedDB Sync state
+// is cleared first; refuses to run encryption if turning Sync off fails.
+export async function runPapelizVaultEncryptionKindChangeWithSyncTurnOff(
+  {
+    papelizVaultId,
+    papelizVaultDisplayName,
+    vaultEncryptionKindChangeDirection,
+    vaultPassphrase,
+    onVaultEncryptionKindChangeProgress,
+  }: {
+    papelizVaultId: string
+    papelizVaultDisplayName: string
+    vaultEncryptionKindChangeDirection: 'to-end-to-end' | 'to-standard'
+    vaultPassphrase: string
+    onVaultEncryptionKindChangeProgress?: (vaultEncryptionKindChangeProgress: PapelizVaultEncryptionKindChangeProgress) => void
+  },
+  kindChangeDependencies?: PapelizVaultEncryptionKindChangeWithSyncTurnOffDependencies,
+): Promise<PapelizVaultEncryptionKindChangeWithSyncTurnOffResult> {
+  const resolvedKindChangeDependencies: PapelizVaultEncryptionKindChangeWithSyncTurnOffDependencies = kindChangeDependencies ?? {
+    turnSyncOffBeforeEncryptingVaultOnDisk: turnPapelizSyncOffBeforeEncryptingVaultOnDisk,
+    runOpenVaultEncryptionKindChange: usePapelizWorkspaceStore.getState().runOpenVaultEncryptionKindChange,
+  }
+  let wasSyncTurnedOffForVault = false
+  if (vaultEncryptionKindChangeDirection === 'to-end-to-end') {
+    const syncTurnOffOutcome = await resolvedKindChangeDependencies.turnSyncOffBeforeEncryptingVaultOnDisk(papelizVaultId)
+    if (syncTurnOffOutcome.syncTurnOffOutcome === 'failed') {
+      return {
+        kindChangeFlowOutcome: 'sync-turn-off-failed',
+        encryptionChangeFailureMessage: `Couldn’t turn Sync off for “${papelizVaultDisplayName}” before encrypting. ${syncTurnOffOutcome.syncTurnOffFailureMessage}`,
+      }
+    }
+    wasSyncTurnedOffForVault = syncTurnOffOutcome.syncTurnOffOutcome === 'turned-off'
+  }
+  const openVaultEncryptionKindChangeResult = await resolvedKindChangeDependencies.runOpenVaultEncryptionKindChange({
+    vaultEncryptionKindChangeDirection,
+    vaultPassphrase,
+    onVaultEncryptionKindChangeProgress,
+  })
+  return {
+    kindChangeFlowOutcome: 'workspace-result',
+    wasSyncTurnedOffForVault,
+    openVaultEncryptionKindChangeResult,
+  }
+}
+
+export function PapelizVaultEncryptionChangeDialog({
+  changedOpenVault,
+  vaultEncryptionChange,
+  listedVaultFileCount,
+  onVaultEncryptionChangeDialogClose,
+  vaultEncryptionChangePreview,
+}: PapelizVaultEncryptionChangeDialogProps) {
   const isBrowserVault = changedOpenVault.papelizVaultAdapter.papelizVaultKind === 'browser-vault-in-opfs'
   const { papelizVaultDisplayName } = changedOpenVault
+  // The eye previewer's made-up vault (development builds only): no change runs on it and it isn't closed from here;
+  // each press only says it's a preview.
+  const isChangedVaultMadeUpForPreview = isPapelizEyePreviewerVaultId(changedOpenVault.papelizVaultId)
+  const syncEngineReading = usePapelizSyncEngineSnapshot()
+  const isChangedVaultLinkedToSync =
+    !isChangedVaultMadeUpForPreview && isPapelizVaultLinkedToSync(syncEngineReading?.syncEngineSnapshot ?? null, changedOpenVault.papelizVaultId)
+  const [wasSyncTurnedOffForVault, setWasSyncTurnedOffForVault] = useState(false)
   const vaultEncryptionChangeDialogRef = useRef<HTMLDialogElement>(null)
-  const [encryptionChangeStage, setEncryptionChangeStage] = useState<PapelizVaultEncryptionChangeStage>({ encryptionChangeStageKind: 'asking' })
-  const [typedCurrentVaultPassphrase, setTypedCurrentVaultPassphrase] = useState('')
+  const [encryptionChangeStage, setEncryptionChangeStage] = useState<PapelizVaultEncryptionChangeStage>(
+    vaultEncryptionChangePreview?.firstEncryptionChangeStage ?? { encryptionChangeStageKind: 'asking' },
+  )
+  const firstTypedVaultPassphrase = vaultEncryptionChangePreview?.firstTypedVaultPassphrase ?? ''
+  const [typedCurrentVaultPassphrase, setTypedCurrentVaultPassphrase] = useState(vaultEncryptionChange === 'to-end-to-end' ? '' : firstTypedVaultPassphrase)
   const [isCurrentVaultPassphraseShown, setIsCurrentVaultPassphraseShown] = useState(false)
-  const [typedNewVaultPassphrase, setTypedNewVaultPassphrase] = useState('')
-  const [repeatedNewVaultPassphrase, setRepeatedNewVaultPassphrase] = useState('')
+  const [typedNewVaultPassphrase, setTypedNewVaultPassphrase] = useState(vaultEncryptionChange === 'to-standard' ? '' : firstTypedVaultPassphrase)
+  const [repeatedNewVaultPassphrase, setRepeatedNewVaultPassphrase] = useState(vaultEncryptionChange === 'to-standard' ? '' : firstTypedVaultPassphrase)
   const isEncryptionChangeRunning = encryptionChangeStage.encryptionChangeStageKind === 'checking-passphrase' || encryptionChangeStage.encryptionChangeStageKind === 'rewriting-files'
   // Set in the press itself, before anything waits, so a second press in the same moment (before the window shows it
   // running) starts nothing.
@@ -74,18 +171,23 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
   }, [])
 
   // While the change runs, Esc does nothing anywhere: the Settings panel this window opens from closes on Esc and would
-  // take the window with it, leaving the change running unseen and never finished in the workspace.
+  // take the window with it, leaving the change running unseen and never finished in the workspace. A preview's window
+  // runs nothing, so Esc closes it.
   useEffect(() => {
-    if (!isEncryptionChangeRunning) return
+    if (!isEncryptionChangeRunning || isChangedVaultMadeUpForPreview) return
     const holdEscapeWhileChangeRuns = (keyboardEvent: KeyboardEvent) => {
       if (keyboardEvent.key === 'Escape') keyboardEvent.preventDefault()
     }
     document.addEventListener('keydown', holdEscapeWhileChangeRuns, true)
     return () => document.removeEventListener('keydown', holdEscapeWhileChangeRuns, true)
-  }, [isEncryptionChangeRunning])
+  }, [isEncryptionChangeRunning, isChangedVaultMadeUpForPreview])
 
-  // Esc and a click outside close it, except while it is changing the vault.
+  // Esc and a click outside close it, except while it is changing the vault. A preview's window just closes.
   const cancelVaultEncryptionChange = () => {
+    if (isChangedVaultMadeUpForPreview) {
+      onVaultEncryptionChangeDialogClose()
+      return
+    }
     if (isEncryptionChangeRunning) return
     if (encryptionChangeStage.encryptionChangeStageKind === 'done') {
       finishVaultEncryptionChange()
@@ -106,6 +208,10 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
 
   const closeVaultAfterStoppedChange = () => {
     onVaultEncryptionChangeDialogClose()
+    if (isChangedVaultMadeUpForPreview) {
+      showPapelizEyePreviewerPreviewOnlyNotice('Nothing closed: this is only a preview.')
+      return
+    }
     void usePapelizWorkspaceStore.getState().closeVaultInWorkspace()
   }
 
@@ -113,8 +219,8 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
   // Close Vault, the vault closes with it.
   const isStoppedChangeWaitingForCloseRef = useRef(false)
   useEffect(() => {
-    isStoppedChangeWaitingForCloseRef.current = encryptionChangeStage.encryptionChangeStageKind === 'stopped'
-  }, [encryptionChangeStage])
+    isStoppedChangeWaitingForCloseRef.current = encryptionChangeStage.encryptionChangeStageKind === 'stopped' && !isChangedVaultMadeUpForPreview
+  }, [encryptionChangeStage, isChangedVaultMadeUpForPreview])
   useEffect(
     () => () => {
       if (isStoppedChangeWaitingForCloseRef.current) void usePapelizWorkspaceStore.getState().closeVaultInWorkspace()
@@ -128,10 +234,16 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
   // which has no Close Anyway.
   const runVaultEncryptionKindChange = async () => {
     if (isEncryptionChangeStartedRef.current || vaultEncryptionChange === 'change-passphrase') return
+    if (isChangedVaultMadeUpForPreview) {
+      showPapelizEyePreviewerPreviewOnlyNotice('Nothing changed: this is only a preview.')
+      return
+    }
     isEncryptionChangeStartedRef.current = true
     setEncryptionChangeStage({ encryptionChangeStageKind: 'checking-passphrase' })
     let changedVaultFileCount: number | null = null
-    const openVaultEncryptionKindChangeResult = await usePapelizWorkspaceStore.getState().runOpenVaultEncryptionKindChange({
+    const kindChangeFlowResult = await runPapelizVaultEncryptionKindChangeWithSyncTurnOff({
+      papelizVaultId: changedOpenVault.papelizVaultId,
+      papelizVaultDisplayName,
       vaultEncryptionKindChangeDirection: vaultEncryptionChange,
       vaultPassphrase: vaultEncryptionChange === 'to-end-to-end' ? typedNewVaultPassphrase : typedCurrentVaultPassphrase,
       onVaultEncryptionKindChangeProgress: (vaultEncryptionKindChangeProgress: PapelizVaultEncryptionKindChangeProgress) => {
@@ -139,6 +251,12 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
         setEncryptionChangeStage({ encryptionChangeStageKind: 'rewriting-files', vaultEncryptionKindChangeProgress })
       },
     })
+    if (kindChangeFlowResult.kindChangeFlowOutcome === 'sync-turn-off-failed') {
+      isEncryptionChangeStartedRef.current = false
+      setEncryptionChangeStage({ encryptionChangeStageKind: 'refused', encryptionChangeFailureMessage: kindChangeFlowResult.encryptionChangeFailureMessage })
+      return
+    }
+    const { openVaultEncryptionKindChangeResult } = kindChangeFlowResult
     if (openVaultEncryptionKindChangeResult.openVaultEncryptionKindChangeOutcome === 'not-started') {
       isEncryptionChangeStartedRef.current = false
       setEncryptionChangeStage({ encryptionChangeStageKind: 'asking' })
@@ -149,6 +267,7 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
     setTypedNewVaultPassphrase('')
     setRepeatedNewVaultPassphrase('')
     if (openVaultEncryptionKindChangeResult.openVaultEncryptionKindChangeOutcome === 'changed') {
+      setWasSyncTurnedOffForVault(kindChangeFlowResult.wasSyncTurnedOffForVault)
       setEncryptionChangeStage({ encryptionChangeStageKind: 'done', changedVaultFileCount })
       return
     }
@@ -173,6 +292,10 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
   // is rewritten, so the vault stays open.
   const runVaultPassphraseChange = async () => {
     if (isEncryptionChangeStartedRef.current) return
+    if (isChangedVaultMadeUpForPreview) {
+      showPapelizEyePreviewerPreviewOnlyNotice('Nothing changed: this is only a preview.')
+      return
+    }
     isEncryptionChangeStartedRef.current = true
     setEncryptionChangeStage({ encryptionChangeStageKind: 'checking-passphrase' })
     const vaultPassphraseChangeResult = await usePapelizWorkspaceStore.getState().runOpenVaultPassphraseChange({
@@ -237,16 +360,21 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
         ? 'Passphrase Changed'
         : `${papelizVaultDisplayName} is ${vaultEncryptionChange === 'to-end-to-end' ? 'End-to-end' : 'Standard'}`
     vaultEncryptionChangeDialogBody = (
-      <p className="flex items-start gap-2">
-        <CircleCheck className="mt-0.5 size-4 flex-none text-papeliz-ok" aria-hidden="true" />
-        <span>
-          {vaultEncryptionChange === 'to-end-to-end'
-            ? `${changedVaultFileCountWords} encrypted, and their plain copies removed from this ${isBrowserVault ? 'browser' : 'folder'}. Papeliz asks for the passphrase the next time the vault opens.`
-            : vaultEncryptionChange === 'to-standard'
-              ? `${changedVaultFileCountWords} are plain Markdown again, and the encrypted copies are removed. No passphrase is asked now.`
-              : `Use the new passphrase the next time ${papelizVaultDisplayName} opens. No file was rewritten, and devices that remembered it keep opening it.`}
-        </span>
-      </p>
+      <div className="flex flex-col gap-2.5">
+        <p className="flex items-start gap-2">
+          <CircleCheck className="mt-0.5 size-4 flex-none text-papeliz-ok" aria-hidden="true" />
+          <span>
+            {vaultEncryptionChange === 'to-end-to-end'
+              ? `${changedVaultFileCountWords} encrypted, and their plain copies removed from ${isBrowserVault ? papelizBrowserVaultPlainCopiesPlaceWords : 'this folder'}. Papeliz asks for the passphrase the next time the vault opens.`
+              : vaultEncryptionChange === 'to-standard'
+                ? `${changedVaultFileCountWords} are plain Markdown again, and the encrypted copies are removed. No passphrase is asked now.`
+                : `Use the new passphrase the next time ${papelizVaultDisplayName} opens. No file was rewritten, and devices that remembered it keep opening it.`}
+          </span>
+        </p>
+        {vaultEncryptionChange === 'to-end-to-end' && wasSyncTurnedOffForVault && (
+          <p className="text-[13px] leading-snug text-papeliz-ink-subtle">{papelizSyncTurnOffBeforeOnDiskEncryptionNoticeWords.doneSyncTurnedOffNoteLine}</p>
+        )}
+      </div>
     )
     vaultEncryptionChangeDialogFoot = (
       <span className="ml-auto">
@@ -321,6 +449,12 @@ export function PapelizVaultEncryptionChangeDialog({ changedOpenVault, vaultEncr
             : papelizEndToEndVaultPassphraseNotRecoverableLine}
         </PapelizVaultEncryptionChangeWarning>
         {vaultEncryptionChange === 'to-end-to-end' && <PapelizVaultEncryptionChangeWarning>{papelizEarlierPlainCopiesStayReadableLine}</PapelizVaultEncryptionChangeWarning>}
+        {vaultEncryptionChange === 'to-end-to-end' && isChangedVaultLinkedToSync && (
+          <p className="flex items-start gap-2 rounded-xl border border-papeliz-blue-line bg-papeliz-blue-soft px-3 py-2.5 text-[12.5px] leading-[1.45] text-pretty text-papeliz-ink">
+            <CloudOff className="mt-0.5 size-[15px] flex-none text-papeliz-blue" aria-hidden="true" />
+            <span>{papelizSyncTurnOffBeforeOnDiskEncryptionNoticeWords.askingSyncTurnOffNoticeLine}</span>
+          </p>
+        )}
         {encryptionChangeStage.encryptionChangeStageKind === 'refused' && (
           <p role="alert" className="text-[13px] leading-snug font-medium text-papeliz-diff-removed-ink">
             {encryptionChangeStage.encryptionChangeFailureMessage}

@@ -34,7 +34,8 @@ enum PapelizDesktopMaximizeButtonPointerState {
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-const PAPELIZ_DESKTOP_MAXIMIZE_BUTTON_POINTER_STATE_EVENT_NAME: &str = "papeliz-desktop-maximize-button-pointer-state";
+const PAPELIZ_DESKTOP_MAXIMIZE_BUTTON_POINTER_STATE_EVENT_NAME: &str =
+    "papeliz-desktop-maximize-button-pointer-state";
 
 /// The button in the window's physical pixels. Each edge is rounded on its own, so the rectangle
 /// lands on the same pixels the page's button does, with no gap beside its neighbours.
@@ -47,7 +48,9 @@ struct PapelizDesktopMaximizeButtonPhysicalRect {
     bottom: i32,
 }
 
-fn are_papeliz_desktop_maximize_button_bounds_usable(bounds: &PapelizDesktopMaximizeButtonBounds) -> bool {
+fn are_papeliz_desktop_maximize_button_bounds_usable(
+    bounds: &PapelizDesktopMaximizeButtonBounds,
+) -> bool {
     let every_value_is_finite = [
         bounds.desktop_maximize_button_left,
         bounds.desktop_maximize_button_top,
@@ -56,7 +59,9 @@ fn are_papeliz_desktop_maximize_button_bounds_usable(bounds: &PapelizDesktopMaxi
     ]
     .iter()
     .all(|bounds_value| bounds_value.is_finite());
-    every_value_is_finite && bounds.desktop_maximize_button_width > 0.0 && bounds.desktop_maximize_button_height > 0.0
+    every_value_is_finite
+        && bounds.desktop_maximize_button_width > 0.0
+        && bounds.desktop_maximize_button_height > 0.0
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -79,10 +84,15 @@ fn papeliz_desktop_maximize_button_physical_rect(
     let physical_rect = PapelizDesktopMaximizeButtonPhysicalRect {
         left: to_physical_pixels(bounds.desktop_maximize_button_left),
         top: to_physical_pixels(bounds.desktop_maximize_button_top),
-        right: to_physical_pixels(bounds.desktop_maximize_button_left + bounds.desktop_maximize_button_width),
-        bottom: to_physical_pixels(bounds.desktop_maximize_button_top + bounds.desktop_maximize_button_height),
+        right: to_physical_pixels(
+            bounds.desktop_maximize_button_left + bounds.desktop_maximize_button_width,
+        ),
+        bottom: to_physical_pixels(
+            bounds.desktop_maximize_button_top + bounds.desktop_maximize_button_height,
+        ),
     };
-    (physical_rect.right > physical_rect.left && physical_rect.bottom > physical_rect.top).then_some(physical_rect)
+    (physical_rect.right > physical_rect.left && physical_rect.bottom > physical_rect.top)
+        .then_some(physical_rect)
 }
 
 #[tauri::command]
@@ -94,7 +104,10 @@ pub fn set_papeliz_desktop_maximize_button_bounds(
         .as_ref()
         .is_some_and(|bounds| !are_papeliz_desktop_maximize_button_bounds_usable(bounds))
     {
-        return Err("The maximize button's bounds need finite numbers and a width and height above 0.".into());
+        return Err(
+            "The maximize button's bounds need finite numbers and a width and height above 0."
+                .into(),
+        );
     }
 
     #[cfg(target_os = "windows")]
@@ -119,8 +132,9 @@ pub fn set_papeliz_desktop_maximize_button_bounds(
 #[cfg(target_os = "windows")]
 mod papeliz_desktop_maximize_button_hit_target {
     use super::{
-        papeliz_desktop_maximize_button_physical_rect, papeliz_desktop_window_scale_factor_from_dpi,
-        PapelizDesktopMaximizeButtonBounds, PapelizDesktopMaximizeButtonPointerState,
+        papeliz_desktop_maximize_button_physical_rect,
+        papeliz_desktop_window_scale_factor_from_dpi, PapelizDesktopMaximizeButtonBounds,
+        PapelizDesktopMaximizeButtonPointerState,
         PAPELIZ_DESKTOP_MAXIMIZE_BUTTON_POINTER_STATE_EVENT_NAME,
     };
     use tauri::{Emitter, WebviewWindow, WindowEvent};
@@ -128,12 +142,15 @@ mod papeliz_desktop_maximize_button_hit_target {
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, FindWindowExW, GetWindowLongPtrW, IsZoomed, PostMessageW, RegisterClassExW,
-        SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_USERDATA, HTMAXBUTTON, HWND_TOP, SC_MAXIMIZE, SC_RESTORE,
-        SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WINDOW_EX_STYLE, WM_ERASEBKGND, WM_NCDESTROY, WM_NCHITTEST,
-        WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCOMMAND,
+        CreateWindowExW, DefWindowProcW, FindWindowExW, GetWindowLongPtrW, IsZoomed, PostMessageW,
+        RegisterClassExW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_USERDATA, HTMAXBUTTON,
+        HWND_TOP, SC_MAXIMIZE, SC_RESTORE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
+        WINDOW_EX_STYLE, WM_ERASEBKGND, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+        WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCOMMAND,
         WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS,
     };
 
@@ -175,16 +192,22 @@ mod papeliz_desktop_maximize_button_hit_target {
         let Ok(main_window_hwnd) = main_window.hwnd() else {
             return;
         };
-        let hit_target_hwnd = match find_papeliz_desktop_maximize_button_hit_target(main_window_hwnd) {
-            Some(hit_target_hwnd) => hit_target_hwnd,
-            None if desktop_maximize_button_bounds.is_none() => return,
-            None => match create_papeliz_desktop_maximize_button_hit_target(main_window, main_window_hwnd) {
+        let hit_target_hwnd =
+            match find_papeliz_desktop_maximize_button_hit_target(main_window_hwnd) {
                 Some(hit_target_hwnd) => hit_target_hwnd,
-                None => return,
-            },
-        };
+                None if desktop_maximize_button_bounds.is_none() => return,
+                None => match create_papeliz_desktop_maximize_button_hit_target(
+                    main_window,
+                    main_window_hwnd,
+                ) {
+                    Some(hit_target_hwnd) => hit_target_hwnd,
+                    None => return,
+                },
+            };
         // SAFETY: main thread; the reference ends before the next Win32 call.
-        if let Some(hit_target_state) = unsafe { papeliz_desktop_maximize_button_hit_target_state(hit_target_hwnd) } {
+        if let Some(hit_target_state) =
+            unsafe { papeliz_desktop_maximize_button_hit_target_state(hit_target_hwnd) }
+        {
             hit_target_state.desktop_maximize_button_bounds = desktop_maximize_button_bounds;
         }
         place_papeliz_desktop_maximize_button_hit_target(hit_target_hwnd);
@@ -242,7 +265,11 @@ mod papeliz_desktop_maximize_button_hit_target {
                 desktop_maximize_button_bounds: None,
                 pointer_flags: PapelizDesktopMaximizeButtonPointerFlags::default(),
             });
-            SetWindowLongPtrW(hit_target_hwnd, GWLP_USERDATA, Box::into_raw(hit_target_state) as isize);
+            SetWindowLongPtrW(
+                hit_target_hwnd,
+                GWLP_USERDATA,
+                Box::into_raw(hit_target_state) as isize,
+            );
 
             // Windows doesn't move or scale child windows when the main window changes monitor DPI,
             // and the page's CSS bounds stay the same then, so the hit target is placed again here.
@@ -250,7 +277,9 @@ mod papeliz_desktop_maximize_button_hit_target {
             main_window.on_window_event(move |window_event| {
                 if matches!(window_event, WindowEvent::ScaleFactorChanged { .. }) {
                     let main_window_hwnd = HWND(main_window_hwnd_value as *mut core::ffi::c_void);
-                    if let Some(hit_target_hwnd) = find_papeliz_desktop_maximize_button_hit_target(main_window_hwnd) {
+                    if let Some(hit_target_hwnd) =
+                        find_papeliz_desktop_maximize_button_hit_target(main_window_hwnd)
+                    {
                         place_papeliz_desktop_maximize_button_hit_target(hit_target_hwnd);
                     }
                 }
@@ -261,7 +290,8 @@ mod papeliz_desktop_maximize_button_hit_target {
 
     fn place_papeliz_desktop_maximize_button_hit_target(hit_target_hwnd: HWND) {
         // SAFETY: main thread; the values are copied out before any Win32 call.
-        let Some(hit_target_state) = (unsafe { papeliz_desktop_maximize_button_hit_target_state(hit_target_hwnd) })
+        let Some(hit_target_state) =
+            (unsafe { papeliz_desktop_maximize_button_hit_target_state(hit_target_hwnd) })
         else {
             return;
         };
@@ -269,14 +299,18 @@ mod papeliz_desktop_maximize_button_hit_target {
         let desktop_maximize_button_bounds = hit_target_state.desktop_maximize_button_bounds;
         // SAFETY: plain Win32 calls on windows of this thread.
         unsafe {
-            let window_scale_factor = papeliz_desktop_window_scale_factor_from_dpi(GetDpiForWindow(main_window_hwnd));
-            let Some(physical_rect) = desktop_maximize_button_bounds
-                .and_then(|bounds| papeliz_desktop_maximize_button_physical_rect(&bounds, window_scale_factor))
-            else {
+            let window_scale_factor =
+                papeliz_desktop_window_scale_factor_from_dpi(GetDpiForWindow(main_window_hwnd));
+            let Some(physical_rect) = desktop_maximize_button_bounds.and_then(|bounds| {
+                papeliz_desktop_maximize_button_physical_rect(&bounds, window_scale_factor)
+            }) else {
                 let _ = ShowWindow(hit_target_hwnd, SW_HIDE);
-                change_papeliz_desktop_maximize_button_pointer_flags(hit_target_hwnd, |pointer_flags| {
-                    *pointer_flags = PapelizDesktopMaximizeButtonPointerFlags::default();
-                });
+                change_papeliz_desktop_maximize_button_pointer_flags(
+                    hit_target_hwnd,
+                    |pointer_flags| {
+                        *pointer_flags = PapelizDesktopMaximizeButtonPointerFlags::default();
+                    },
+                );
                 return;
             };
             // Just below Tauri's top-edge resize strip of a frameless window, so the top edge still
@@ -307,7 +341,8 @@ mod papeliz_desktop_maximize_button_hit_target {
         apply_pointer_change: impl FnOnce(&mut PapelizDesktopMaximizeButtonPointerFlags),
     ) -> Option<PapelizDesktopMaximizeButtonPointerFlags> {
         // SAFETY: main thread; the reference ends before the event goes out.
-        let hit_target_state = unsafe { papeliz_desktop_maximize_button_hit_target_state(hit_target_hwnd) }?;
+        let hit_target_state =
+            unsafe { papeliz_desktop_maximize_button_hit_target_state(hit_target_hwnd) }?;
         let pointer_flags_before_change = hit_target_state.pointer_flags;
         apply_pointer_change(&mut hit_target_state.pointer_flags);
         let pointer_state_after_change = hit_target_state.pointer_flags.pointer_state();
@@ -328,7 +363,8 @@ mod papeliz_desktop_maximize_button_hit_target {
         hit_target_hwnd: HWND,
     ) -> Option<&'hit_target mut PapelizDesktopMaximizeButtonHitTargetState> {
         unsafe {
-            (GetWindowLongPtrW(hit_target_hwnd, GWLP_USERDATA) as *mut PapelizDesktopMaximizeButtonHitTargetState)
+            (GetWindowLongPtrW(hit_target_hwnd, GWLP_USERDATA)
+                as *mut PapelizDesktopMaximizeButtonHitTargetState)
                 .as_mut()
         }
     }
@@ -345,10 +381,15 @@ mod papeliz_desktop_maximize_button_hit_target {
             WM_ERASEBKGND => return LRESULT(1),
             WM_NCMOUSEMOVE => {
                 let pointer_flags_before_change =
-                    change_papeliz_desktop_maximize_button_pointer_flags(hit_target_hwnd, |pointer_flags| {
-                        pointer_flags.is_maximize_button_hovered = true;
-                    });
-                if pointer_flags_before_change.is_some_and(|pointer_flags| !pointer_flags.is_maximize_button_hovered) {
+                    change_papeliz_desktop_maximize_button_pointer_flags(
+                        hit_target_hwnd,
+                        |pointer_flags| {
+                            pointer_flags.is_maximize_button_hovered = true;
+                        },
+                    );
+                if pointer_flags_before_change
+                    .is_some_and(|pointer_flags| !pointer_flags.is_maximize_button_hovered)
+                {
                     let mut pointer_leave_tracking = TRACKMOUSEEVENT {
                         cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
                         dwFlags: TME_LEAVE | TME_NONCLIENT,
@@ -360,34 +401,49 @@ mod papeliz_desktop_maximize_button_hit_target {
                 }
             }
             WM_NCMOUSELEAVE => {
-                change_papeliz_desktop_maximize_button_pointer_flags(hit_target_hwnd, |pointer_flags| {
-                    *pointer_flags = PapelizDesktopMaximizeButtonPointerFlags::default();
-                });
+                change_papeliz_desktop_maximize_button_pointer_flags(
+                    hit_target_hwnd,
+                    |pointer_flags| {
+                        *pointer_flags = PapelizDesktopMaximizeButtonPointerFlags::default();
+                    },
+                );
                 return LRESULT(0);
             }
             // Never passed on: Windows' default handling would maximize this child window inside the
             // main window rather than Papeliz's window itself.
             WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
-                change_papeliz_desktop_maximize_button_pointer_flags(hit_target_hwnd, |pointer_flags| {
-                    pointer_flags.is_maximize_button_pressed = true;
-                });
+                change_papeliz_desktop_maximize_button_pointer_flags(
+                    hit_target_hwnd,
+                    |pointer_flags| {
+                        pointer_flags.is_maximize_button_pressed = true;
+                    },
+                );
                 return LRESULT(0);
             }
             WM_NCLBUTTONUP => {
                 let pointer_flags_before_change =
-                    change_papeliz_desktop_maximize_button_pointer_flags(hit_target_hwnd, |pointer_flags| {
-                        pointer_flags.is_maximize_button_pressed = false;
-                    });
-                let was_maximize_button_pressed =
-                    pointer_flags_before_change.is_some_and(|pointer_flags| pointer_flags.is_maximize_button_pressed);
+                    change_papeliz_desktop_maximize_button_pointer_flags(
+                        hit_target_hwnd,
+                        |pointer_flags| {
+                            pointer_flags.is_maximize_button_pressed = false;
+                        },
+                    );
+                let was_maximize_button_pressed = pointer_flags_before_change
+                    .is_some_and(|pointer_flags| pointer_flags.is_maximize_button_pressed);
                 // SAFETY: main thread; the value is copied out at once.
-                let main_window_hwnd = unsafe { papeliz_desktop_maximize_button_hit_target_state(hit_target_hwnd) }
-                    .map(|hit_target_state| hit_target_state.main_window_hwnd);
-                if let (true, Some(main_window_hwnd)) = (was_maximize_button_pressed, main_window_hwnd) {
+                let main_window_hwnd =
+                    unsafe { papeliz_desktop_maximize_button_hit_target_state(hit_target_hwnd) }
+                        .map(|hit_target_state| hit_target_state.main_window_hwnd);
+                if let (true, Some(main_window_hwnd)) =
+                    (was_maximize_button_pressed, main_window_hwnd)
+                {
                     // SAFETY: posting to the main window, which handles it after this message returns.
                     unsafe {
-                        let maximize_or_restore_command =
-                            if IsZoomed(main_window_hwnd).as_bool() { SC_RESTORE } else { SC_MAXIMIZE };
+                        let maximize_or_restore_command = if IsZoomed(main_window_hwnd).as_bool() {
+                            SC_RESTORE
+                        } else {
+                            SC_MAXIMIZE
+                        };
                         let _ = PostMessageW(
                             Some(main_window_hwnd),
                             WM_SYSCOMMAND,
@@ -440,7 +496,12 @@ mod tests {
         let bounds = papeliz_desktop_maximize_button_bounds_for_test(1186.0, 0.0, 46.0, 48.0);
         assert_eq!(
             papeliz_desktop_maximize_button_physical_rect(&bounds, 1.0),
-            Some(PapelizDesktopMaximizeButtonPhysicalRect { left: 1186, top: 0, right: 1232, bottom: 48 })
+            Some(PapelizDesktopMaximizeButtonPhysicalRect {
+                left: 1186,
+                top: 0,
+                right: 1232,
+                bottom: 48
+            })
         );
     }
 
@@ -449,23 +510,44 @@ mod tests {
         let bounds = papeliz_desktop_maximize_button_bounds_for_test(1234.5, 0.0, 46.0, 48.0);
         assert_eq!(
             papeliz_desktop_maximize_button_physical_rect(&bounds, 1.25),
-            Some(PapelizDesktopMaximizeButtonPhysicalRect { left: 1543, top: 0, right: 1601, bottom: 60 })
+            Some(PapelizDesktopMaximizeButtonPhysicalRect {
+                left: 1543,
+                top: 0,
+                right: 1601,
+                bottom: 60
+            })
         );
         let bounds = papeliz_desktop_maximize_button_bounds_for_test(1186.0, 0.0, 46.0, 48.0);
         assert_eq!(
             papeliz_desktop_maximize_button_physical_rect(&bounds, 2.0),
-            Some(PapelizDesktopMaximizeButtonPhysicalRect { left: 2372, top: 0, right: 2464, bottom: 96 })
+            Some(PapelizDesktopMaximizeButtonPhysicalRect {
+                left: 2372,
+                top: 0,
+                right: 2464,
+                bottom: 96
+            })
         );
     }
 
     #[test]
     fn neighbouring_buttons_share_an_edge_without_a_gap_or_an_overlap() {
-        let minimize_button = papeliz_desktop_maximize_button_bounds_for_test(100.3, 0.0, 46.0, 48.0);
-        let maximize_button = papeliz_desktop_maximize_button_bounds_for_test(146.3, 0.0, 46.0, 48.0);
+        let minimize_button =
+            papeliz_desktop_maximize_button_bounds_for_test(100.3, 0.0, 46.0, 48.0);
+        let maximize_button =
+            papeliz_desktop_maximize_button_bounds_for_test(146.3, 0.0, 46.0, 48.0);
         for window_scale_factor in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25] {
-            let minimize_rect = papeliz_desktop_maximize_button_physical_rect(&minimize_button, window_scale_factor);
-            let maximize_rect = papeliz_desktop_maximize_button_physical_rect(&maximize_button, window_scale_factor);
-            assert_eq!(minimize_rect.map(|rect| rect.right), maximize_rect.map(|rect| rect.left));
+            let minimize_rect = papeliz_desktop_maximize_button_physical_rect(
+                &minimize_button,
+                window_scale_factor,
+            );
+            let maximize_rect = papeliz_desktop_maximize_button_physical_rect(
+                &maximize_button,
+                window_scale_factor,
+            );
+            assert_eq!(
+                minimize_rect.map(|rect| rect.right),
+                maximize_rect.map(|rect| rect.left)
+            );
         }
     }
 
@@ -478,15 +560,31 @@ mod tests {
             papeliz_desktop_maximize_button_bounds_for_test(10.0, 0.0, 0.0, 48.0),
             papeliz_desktop_maximize_button_bounds_for_test(10.0, 0.0, 46.0, -1.0),
         ] {
-            assert!(!are_papeliz_desktop_maximize_button_bounds_usable(&unusable_bounds));
-            assert_eq!(papeliz_desktop_maximize_button_physical_rect(&unusable_bounds, 1.0), None);
+            assert!(!are_papeliz_desktop_maximize_button_bounds_usable(
+                &unusable_bounds
+            ));
+            assert_eq!(
+                papeliz_desktop_maximize_button_physical_rect(&unusable_bounds, 1.0),
+                None
+            );
         }
-        assert!(are_papeliz_desktop_maximize_button_bounds_usable(&usable_bounds));
-        assert_eq!(papeliz_desktop_maximize_button_physical_rect(&usable_bounds, 0.0), None);
-        assert_eq!(papeliz_desktop_maximize_button_physical_rect(&usable_bounds, f64::NAN), None);
+        assert!(are_papeliz_desktop_maximize_button_bounds_usable(
+            &usable_bounds
+        ));
+        assert_eq!(
+            papeliz_desktop_maximize_button_physical_rect(&usable_bounds, 0.0),
+            None
+        );
+        assert_eq!(
+            papeliz_desktop_maximize_button_physical_rect(&usable_bounds, f64::NAN),
+            None
+        );
         // Thinner than half a physical pixel rounds to nothing, so nothing is placed.
         let sliver_bounds = papeliz_desktop_maximize_button_bounds_for_test(10.0, 0.0, 0.2, 48.0);
-        assert_eq!(papeliz_desktop_maximize_button_physical_rect(&sliver_bounds, 1.0), None);
+        assert_eq!(
+            papeliz_desktop_maximize_button_physical_rect(&sliver_bounds, 1.0),
+            None
+        );
     }
 
     #[test]
@@ -505,10 +603,25 @@ mod tests {
             r#"{"desktopMaximizeButtonLeft":1186,"desktopMaximizeButtonTop":0,"desktopMaximizeButtonWidth":46,"desktopMaximizeButtonHeight":48}"#,
         )
         .expect("the page's bounds object");
-        assert_eq!(bounds, papeliz_desktop_maximize_button_bounds_for_test(1186.0, 0.0, 46.0, 48.0));
-        assert_eq!(serde_json::to_string(&PapelizDesktopMaximizeButtonPointerState::Idle).unwrap(), r#""idle""#);
-        assert_eq!(serde_json::to_string(&PapelizDesktopMaximizeButtonPointerState::Hovered).unwrap(), r#""hovered""#);
-        assert_eq!(serde_json::to_string(&PapelizDesktopMaximizeButtonPointerState::Pressed).unwrap(), r#""pressed""#);
-        assert_eq!(PAPELIZ_DESKTOP_MAXIMIZE_BUTTON_POINTER_STATE_EVENT_NAME, "papeliz-desktop-maximize-button-pointer-state");
+        assert_eq!(
+            bounds,
+            papeliz_desktop_maximize_button_bounds_for_test(1186.0, 0.0, 46.0, 48.0)
+        );
+        assert_eq!(
+            serde_json::to_string(&PapelizDesktopMaximizeButtonPointerState::Idle).unwrap(),
+            r#""idle""#
+        );
+        assert_eq!(
+            serde_json::to_string(&PapelizDesktopMaximizeButtonPointerState::Hovered).unwrap(),
+            r#""hovered""#
+        );
+        assert_eq!(
+            serde_json::to_string(&PapelizDesktopMaximizeButtonPointerState::Pressed).unwrap(),
+            r#""pressed""#
+        );
+        assert_eq!(
+            PAPELIZ_DESKTOP_MAXIMIZE_BUTTON_POINTER_STATE_EVENT_NAME,
+            "papeliz-desktop-maximize-button-pointer-state"
+        );
     }
 }

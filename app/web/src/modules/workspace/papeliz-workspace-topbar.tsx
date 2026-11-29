@@ -1,7 +1,6 @@
 import { Bell, ChevronDown, Code, Eye, FilePlus2, Lock, Minimize2, Settings, Share, SquareMenu, WandSparkles, X } from 'lucide-react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { PapelizDesktopAppUpdateGearDot } from '../desktop/papeliz-desktop-app-update-parts'
 import { PapelizDesktopWindowControls, usePapelizDesktopWindowBarDragHandlers } from '../desktop/papeliz-desktop-window-controls'
 import { PapelizIconButton, PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
@@ -13,9 +12,14 @@ import { PapelizSettingsGearButton } from './papeliz-settings-gear-button'
 import { PapelizTopbarExportButton } from './papeliz-topbar-export-button'
 import { PapelizTopbarFrostedSquareButton } from './papeliz-topbar-frosted-square-button'
 import { PapelizTopBarPreviewerSlot } from './papeliz-top-bar-previewer-slot'
-import { describePapelizTopbarWaitingCount, PapelizTopbarNotificationsBellButton, PapelizTopbarWaitingCountBadge } from './papeliz-topbar-notifications-bell'
+import { PapelizNightlyBadge } from './papeliz-new-version-notice-parts'
+import {
+  describePapelizTopbarWaitingCount,
+  PapelizTopbarNotificationsBellButton,
+  PapelizTopbarWaitingCountBadge,
+  usePapelizTopbarNotificationsWaitingCount,
+} from './papeliz-topbar-notifications-bell'
 import { papelizTopbarBellAttributeName, papelizTopbarMoreButtonAttributeName } from './papeliz-topbar-panel-anchor'
-import { selectWorkspaceWaitingCount, usePapelizWorkspaceWaitingItemsStore } from './papeliz-workspace-waiting-items-store'
 import { requestPapelizSingleFileAddToVault } from './papeliz-single-file-add-to-vault-request-store'
 import { getVaultEntryName, getVaultNoteTitle, splitVaultRelativePath } from '../vault/papeliz-vault-relative-paths'
 import { describeLockedNoteTyping } from './papeliz-note-area'
@@ -101,7 +105,7 @@ function PapelizTopbarMoreButton() {
   const isAssistantPanelOpen = usePapelizWorkspaceStore((workspaceState) => workspaceState.isAssistantPanelOpen)
   const setAssistantPanelOpen = usePapelizWorkspaceStore((workspaceState) => workspaceState.setAssistantPanelOpen)
   const setFocusModeOn = usePapelizWorkspaceStore((workspaceState) => workspaceState.setFocusModeOn)
-  const workspaceWaitingCount = usePapelizWorkspaceWaitingItemsStore(selectWorkspaceWaitingCount)
+  const workspaceWaitingCount = usePapelizTopbarNotificationsWaitingCount()
   const [topbarMoreMenu, setTopbarMoreMenu] = useState<PapelizTopbarMoreMenu | null>(null)
   const topbarMoreButtonRef = useRef<HTMLButtonElement>(null)
   const pressFoldedTopbarButton = (foldedTopbarButtonSelector: string) =>
@@ -131,14 +135,7 @@ function PapelizTopbarMoreButton() {
         }}
         className="relative hidden group-data-[papeliz-topbar-export-and-settings-folded]/papeliz-topbar:grid"
       >
-        <span className="relative">
-          <SquareMenu className="size-[17px]" aria-hidden="true" />
-          {/* The dot is placed from the icon's top-right corner, which the square fills, so on More it
-              stands up and out from there: clear of the square, inside the button. */}
-          <span className="absolute inset-0 translate-x-[5px] -translate-y-[5px]">
-            <PapelizDesktopAppUpdateGearDot />
-          </span>
-        </span>
+        <SquareMenu className="size-[17px]" aria-hidden="true" />
         <PapelizTopbarWaitingCountBadge waitingCount={workspaceWaitingCount} />
       </PapelizTopbarFrostedSquareButton>
       {topbarMoreMenu !== null && (
@@ -394,6 +391,7 @@ export function PapelizWorkspaceTopbar() {
         <div className="flex flex-none items-center gap-1.5 px-1 py-1 select-none group-data-[papeliz-topbar-gaps-tight]/papeliz-topbar:gap-1">
           <PapelizMark papelizMarkSize={26} papelizMarkTone="on-blue" className="ml-0.5 flex-none group-data-[papeliz-topbar-gaps-tight]/papeliz-topbar:ml-0" />
           <span className="text-[15px] font-semibold tracking-[-0.01em]">Papeliz</span>
+          <PapelizNightlyBadge nightlyBadgePlace="top-bar" />
         </div>
         {/* Below 640 px the switch's choices are narrower, which gave the vault's name room again just under
             640 px after it had gone a little above, so it never shows there. */}

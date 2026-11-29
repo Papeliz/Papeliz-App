@@ -1,5 +1,8 @@
+import type { Element as HastElement } from 'hast'
+import { visit } from 'unist-util-visit'
 import { writePapelizExportZipFile, type PapelizExportZipEntry } from '../export-zip/papeliz-export-zip-file-writer'
 import { createPapelizHtmlExportVaultFileResolver } from '../html-export/papeliz-html-export-vault-files'
+import { renderPapelizMdViewNote } from '../md-view/papeliz-md-view-render-pipeline'
 import { PapelizVaultOperationError, type PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
 import { getVaultEntryParentFolderRelativePath } from '../vault/papeliz-vault-relative-paths'
 import { getPapelizSafeFileNameStem } from '../workspace/papeliz-export-file-save'
@@ -41,12 +44,17 @@ export function describePapelizTemplateExportFile(templateExportName: string, va
 }
 
 // The pictures and files a note points at: `![[picture.png]]` and `[[report.pdf]]`, `![alt](pictures/plan.png)`
-// and `[file](files/report.pdf)`, and `<img src="…">`. Links to notes, to web addresses and within the
-// note are left out.
+// and `[file](files/report.pdf)`. Parsed through the sanitized Markdown tree MD View uses, so code
+// blocks, inline code, HTML comments and stripped raw HTML never pull unrelated files from the vault.
+// Links to notes, to web addresses and within the note are left out.
 export function findPapelizTemplateExportFileReferences(vaultNoteText: string): string[] {
+  const { noteHastRoot } = renderPapelizMdViewNote(vaultNoteText, {
+    resolveWikilinkTarget: () => null,
+    fromVaultNoteRelativePath: null,
+  })
   const templateExportFileReferences: string[] = []
   const addFileReference = (fileReferenceText: string) => {
-    let fileReference = fileReferenceText.trim().replace(/[#?].*$/, '')
+    let fileReference = fileReferenceText.trim().replace(/[#?^].*$/, '')
     try {
       fileReference = decodeURIComponent(fileReference)
     } catch {
@@ -56,9 +64,22 @@ export function findPapelizTemplateExportFileReferences(vaultNoteText: string): 
     if (!/\.[a-z0-9]+$/i.test(fileReference) || /\.md$/i.test(fileReference)) return
     templateExportFileReferences.push(fileReference)
   }
-  for (const wikiLinkMatch of vaultNoteText.matchAll(/!?\[\[([^\]|#^]+)(?:[#^|][^\]]*)?\]\]/g)) addFileReference(wikiLinkMatch[1] ?? '')
-  for (const markdownLinkMatch of vaultNoteText.matchAll(/!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) addFileReference(markdownLinkMatch[1] ?? '')
-  for (const pictureTagMatch of vaultNoteText.matchAll(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi)) addFileReference(pictureTagMatch[1] ?? '')
+  visit(noteHastRoot, 'element', (hastElement: HastElement) => {
+    if (hastElement.tagName === 'img') {
+      const pictureSource = hastElement.properties['src']
+      if (typeof pictureSource === 'string') addFileReference(pictureSource)
+      return
+    }
+    if (hastElement.tagName === 'a') {
+      const wikilinkTargetName = hastElement.properties['dataPapelizWikilinkTarget']
+      if (typeof wikilinkTargetName === 'string') {
+        addFileReference(wikilinkTargetName)
+        return
+      }
+      const linkHref = hastElement.properties['href']
+      if (typeof linkHref === 'string') addFileReference(linkHref)
+    }
+  })
   return templateExportFileReferences
 }
 
@@ -130,6 +151,7 @@ export async function exportPapelizVaultNotesAsTemplate(templateExportRequest: P
     throw new PapelizVaultOperationError('The first note isn’t among the ticked notes. Tick it, or choose another in Template Settings.')
   }
 
+  const lowerCaseTemplateManifestFileName = papelizTemplateManifestFileName.toLowerCase()
   const vaultFileResolver = createPapelizHtmlExportVaultFileResolver(await vaultAdapter.listVaultAttachmentFileRelativePaths())
   const zipEntries: PapelizExportZipEntry[] = []
   // Each linked file, with the notes that link to it: it is optional when only optional notes do.
@@ -141,6 +163,8 @@ export async function exportPapelizVaultNotesAsTemplate(templateExportRequest: P
     for (const fileReference of findPapelizTemplateExportFileReferences(vaultNoteText)) {
       const linkedFileRelativePath = vaultFileResolver(fileReference, vaultNoteRelativePath)
       if (linkedFileRelativePath === null) continue
+      // The export writes its own root manifest, so a vault file with the same name is never bundled.
+      if (linkedFileRelativePath.toLowerCase() === lowerCaseTemplateManifestFileName) continue
       linkingNoteRelativePathsByFileRelativePath.set(linkedFileRelativePath, [...(linkingNoteRelativePathsByFileRelativePath.get(linkedFileRelativePath) ?? []), vaultNoteRelativePath])
     }
     onTemplateExportProgress?.(exportedNoteIndex + 1, templateExportVaultNoteRelativePaths.length)

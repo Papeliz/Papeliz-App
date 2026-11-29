@@ -1,7 +1,13 @@
 import type { PapelizVaultSyncableFileStat } from './papeliz-directory-handle-vault-adapter'
 import { PapelizVaultOperationError, type PapelizVaultAdapter } from './papeliz-vault-adapter'
-import { isVaultFolderSearchedForSyncableFiles } from './papeliz-vault-folder-adapter-rules'
-import { isVaultFileRelativePathSyncable, papelizVaultRootFolderRelativePath, papelizVaultTrashFolderName, splitVaultRelativePath } from './papeliz-vault-relative-paths'
+import { papelizEncryptedVaultAboutFileName, papelizEncryptedVaultFilesFolderName } from './papeliz-vault-encryption-format'
+import { papelizVaultEncryptionSettingsFileName } from './papeliz-vault-encryption-settings-file'
+import {
+  isImportedVaultPathSegmentSafeForDisk,
+  papelizBrowserVaultSettingsFileName,
+  papelizVaultRootFolderRelativePath,
+  papelizVaultSettingsFolderName,
+} from './papeliz-vault-relative-paths'
 
 // What a vault adapter adds so vault encryption can reach the files as they are stored, by their paths
 // on disk: an End-to-end vault's encrypted files, and every file a change of kind rewrites. A folder on
@@ -38,32 +44,70 @@ export function hasPapelizVaultStoredFileAccess(papelizVaultAdapter: PapelizVaul
 
 const papelizVaultGitFolderName = '.git'
 
-// A file a change of kind carries: every file Sync carries (the notes and files outside hidden folders,
-// `.papeliz/` and `.csessions/`), and everything in the vault's `.trash/` but a `.git/` folder in it.
-// Other apps' hidden folders (`.git/` and the like) and hidden files stay as they are.
-export function isVaultFileRelativePathCarriedByVaultEncryption(vaultFileRelativePath: string): boolean {
-  if (isVaultFileRelativePathSyncable(vaultFileRelativePath)) return true
-  const vaultPathSegments = splitVaultRelativePath(vaultFileRelativePath)
-  return vaultPathSegments[0] === papelizVaultTrashFolderName && vaultPathSegments.length > 1 && !vaultPathSegments.includes(papelizVaultGitFolderName)
+function splitRawStoredVaultRelativePath(storedVaultRelativePath: string): string[] | null {
+  if (storedVaultRelativePath.length === 0 || storedVaultRelativePath.includes('\\') || storedVaultRelativePath.includes('\0')) return null
+  const vaultPathSegments = storedVaultRelativePath.split('/')
+  if (vaultPathSegments.some((vaultPathSegment) => !isImportedVaultPathSegmentSafeForDisk(vaultPathSegment))) return null
+  return vaultPathSegments
 }
 
-// Where the listing above goes: Sync's folders, `.trash/` at the vault's top, and every folder inside
-// `.trash/` but a `.git/`.
+function isVaultPathSegmentGitFolder(vaultPathSegment: string): boolean {
+  return vaultPathSegment.toLowerCase() === papelizVaultGitFolderName
+}
+
+function isBrowserVaultSettingsFilePathSegments(vaultPathSegments: readonly string[]): boolean {
+  return (
+    vaultPathSegments.length >= 2 &&
+    vaultPathSegments[0]?.toLowerCase() === papelizVaultSettingsFolderName &&
+    vaultPathSegments[1]?.toLowerCase() === papelizBrowserVaultSettingsFileName
+  )
+}
+
+// Paths reserved for vault encryption's own control files on disk; no decrypted virtual entry may target them.
+export function isVaultRelativePathEncryptionControlPath(vaultRelativePath: string): boolean {
+  const vaultPathSegments = splitRawStoredVaultRelativePath(vaultRelativePath)
+  if (vaultPathSegments === null) return true
+  const firstSegmentLowerCase = vaultPathSegments[0]?.toLowerCase() ?? ''
+  if (firstSegmentLowerCase === papelizEncryptedVaultFilesFolderName) return true
+  if (vaultPathSegments.length === 1 && firstSegmentLowerCase === papelizEncryptedVaultAboutFileName.toLowerCase()) return true
+  return (
+    vaultPathSegments.length === 2 &&
+    firstSegmentLowerCase === papelizVaultSettingsFolderName &&
+    vaultPathSegments[1]?.toLowerCase() === papelizVaultEncryptionSettingsFileName
+  )
+}
+
+// A file a change of kind carries: every safe relative path inside the vault (including dot-prefixed
+// imported files, `.papeliz/`, `.csessions/`, and `.trash/`), except `.git/` at any depth and a
+// browser vault's own `.papeliz/browser-vault.json`.
+export function isVaultFileRelativePathCarriedByVaultEncryption(vaultFileRelativePath: string): boolean {
+  const vaultPathSegments = splitRawStoredVaultRelativePath(vaultFileRelativePath)
+  if (vaultPathSegments === null) return false
+  if (isBrowserVaultSettingsFilePathSegments(vaultPathSegments)) return false
+  return vaultPathSegments.every((vaultPathSegment) => !isVaultPathSegmentGitFolder(vaultPathSegment))
+}
+
+// Where the listing above goes: every safe folder inside the vault except `.git/` at any depth and
+// `.papeliz/browser-vault.json`.
 export function isVaultFolderSearchedForVaultEncryption(vaultParentFolderRelativePath: string, vaultFolderName: string): boolean {
-  if (vaultFolderName === papelizVaultGitFolderName) return false
-  if (vaultParentFolderRelativePath === papelizVaultRootFolderRelativePath && vaultFolderName === papelizVaultTrashFolderName) return true
-  if (splitVaultRelativePath(vaultParentFolderRelativePath)[0] === papelizVaultTrashFolderName) return true
-  return isVaultFolderSearchedForSyncableFiles(vaultParentFolderRelativePath, vaultFolderName)
+  if (!isImportedVaultPathSegmentSafeForDisk(vaultFolderName) || isVaultPathSegmentGitFolder(vaultFolderName)) return false
+  if (vaultParentFolderRelativePath === papelizVaultRootFolderRelativePath) return true
+  const parentVaultPathSegments = splitRawStoredVaultRelativePath(vaultParentFolderRelativePath)
+  if (parentVaultPathSegments === null) return false
+  if (isBrowserVaultSettingsFilePathSegments([...parentVaultPathSegments, vaultFolderName])) return false
+  return parentVaultPathSegments.every((vaultPathSegment) => !isVaultPathSegmentGitFolder(vaultPathSegment))
 }
 
 export function assertVaultFileRelativePathCarriedByVaultEncryption(storedVaultFileRelativePath: string): void {
+  if (splitRawStoredVaultRelativePath(storedVaultFileRelativePath) === null) throw new PapelizVaultOperationError('Outside Vault')
   if (!isVaultFileRelativePathCarriedByVaultEncryption(storedVaultFileRelativePath)) throw new PapelizVaultOperationError('Hidden Folder')
 }
 
 // A folder the stored access may make or remove: one a carried file can sit in.
 export function assertVaultFolderRelativePathCarriedByVaultEncryption(storedVaultFolderRelativePath: string): void {
-  const vaultPathSegments = splitVaultRelativePath(storedVaultFolderRelativePath)
-  if (vaultPathSegments.length === 0) throw new PapelizVaultOperationError('Outside Vault')
+  if (storedVaultFolderRelativePath === papelizVaultRootFolderRelativePath) throw new PapelizVaultOperationError('Outside Vault')
+  const vaultPathSegments = splitRawStoredVaultRelativePath(storedVaultFolderRelativePath)
+  if (vaultPathSegments === null) throw new PapelizVaultOperationError('Outside Vault')
   const isFolderSearched = vaultPathSegments.every((vaultPathSegment, vaultPathSegmentIndex) =>
     isVaultFolderSearchedForVaultEncryption(vaultPathSegments.slice(0, vaultPathSegmentIndex).join('/'), vaultPathSegment),
   )

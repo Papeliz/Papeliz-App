@@ -121,6 +121,12 @@ export class PapelizInMemoryVaultAdapter implements PapelizVaultAdapter {
     return vaultAttachmentFileBlob
   }
 
+  async readVaultAttachmentFileByteLength(vaultAttachmentFileRelativePath: string): Promise<number | null> {
+    const vaultAttachmentFileBlob = this.vaultAttachmentFileBlobsByRelativePath.get(vaultAttachmentFileRelativePath)
+    if (vaultAttachmentFileBlob === undefined) throw new PapelizVaultOperationError('Not In Vault')
+    return vaultAttachmentFileBlob.size
+  }
+
   // Text (a note, a text file) is kept as text, anything else as a file that isn't a note.
   async importVaultFilesIntoNewFolder(suggestedVaultFolderName: string, vaultImportFiles: readonly PapelizVaultImportFile[], vaultImportOptions: PapelizVaultImportOptions = {}): Promise<string> {
     const isTakenIgnoringCase = (vaultEntryRelativePath: string) =>

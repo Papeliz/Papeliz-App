@@ -36,6 +36,7 @@ use crate::papeliz_desktop_subscription_driver_contract::{
     PapelizSubscriptionSupportedVersionRange, PapelizSubscriptionTurnEvent,
     PapelizSubscriptionTurnRequest,
 };
+use crate::papeliz_desktop_subscription_note_tool_server_link::is_canonical_papeliz_note_tool_name;
 
 // ---------------------------------------------------------------------------------------------------
 // The program and its commands
@@ -63,6 +64,9 @@ const PAPELIZ_MUSE_VERSION_COMMAND_ARGUMENTS: [&str; 1] = ["--version"];
 
 // Muse's own allowance command: no model turn, and it names the plan when someone is signed in.
 const PAPELIZ_MUSE_SIGN_IN_CHECK_COMMAND_ARGUMENTS: [&str; 2] = ["usage", "--json"];
+// Muse's configured MCP server listing, read in memory by name only so every user server is
+// disabled for this run and any conflicting `papeliz` server fails closed before Muse starts.
+const PAPELIZ_MUSE_OWN_TOOL_SERVERS_COMMAND_ARGUMENTS: [&str; 3] = ["mcp", "list", "--json"];
 const PAPELIZ_MUSE_SIGN_IN_COMMAND_TEXT: &str = "muse login";
 const PAPELIZ_MUSE_NO_USAGE_YET_REASON: &str = "server_sent_no_usage";
 // Muse Code 1.4 lists no update command of its own, so the page gets none rather than a made-up one.
@@ -184,6 +188,51 @@ impl PapelizSubscriptionDriver for PapelizSubscriptionDriverMuse {
         PAPELIZ_MUSE_SIGN_IN_COMMAND_TEXT.to_string()
     }
 
+    fn own_tool_server_names_command_arguments(&self) -> Option<Vec<String>> {
+        Some(
+            PAPELIZ_MUSE_OWN_TOOL_SERVERS_COMMAND_ARGUMENTS
+                .iter()
+                .map(|argument| argument.to_string())
+                .collect(),
+        )
+    }
+
+    fn read_own_tool_server_names(
+        &self,
+        own_tool_server_names_command_output: &PapelizSubscriptionProgramCommandOutput,
+    ) -> Result<Vec<String>, String> {
+        let unreadable_server_list_error =
+            "Papeliz couldn't read the list of your own Muse Code tool servers, so it couldn't turn them off.";
+        if own_tool_server_names_command_output.program_command_exit_code != Some(0) {
+            return Err(unreadable_server_list_error.to_string());
+        }
+        let own_tool_servers_envelope = serde_json::from_str::<Value>(
+            own_tool_server_names_command_output
+                .program_command_standard_output_text
+                .trim(),
+        )
+        .map_err(|_| unreadable_server_list_error.to_string())?;
+        let own_tool_servers = own_tool_servers_envelope
+            .get("servers")
+            .and_then(Value::as_array)
+            .ok_or_else(|| unreadable_server_list_error.to_string())?;
+        let mut seen_own_tool_server_names = HashSet::new();
+        let mut own_tool_server_names = Vec::with_capacity(own_tool_servers.len());
+        for own_tool_server in own_tool_servers {
+            let own_tool_server_name = own_tool_server
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| unreadable_server_list_error.to_string())?;
+            if seen_own_tool_server_names.insert(own_tool_server_name.to_string()) {
+                own_tool_server_names.push(own_tool_server_name.to_string());
+            }
+        }
+        match muse_own_tool_server_names_problem(&own_tool_server_names) {
+            Some(own_tool_server_names_problem) => Err(own_tool_server_names_problem),
+            None => Ok(own_tool_server_names),
+        }
+    }
+
     fn profile_folder_environment_additions(
         &self,
         program_profile_folder_path: &Path,
@@ -202,18 +251,28 @@ impl PapelizSubscriptionDriver for PapelizSubscriptionDriverMuse {
             .collect()
     }
 
-    // The tool server and the instructions travel in the protocol (session/start), not on the command
-    // line, so the arguments are the same fixed ones every time. Only a profile folder adds to the
-    // environment.
+    // The tool server and instructions travel in the protocol (session/start), not on the command
+    // line. Any user-configured Muse MCP servers read before launch are explicitly disabled per
+    // process with `-c mcpServers.<name>.enabled=false`.
     fn program_launch(
         &self,
         launch_context: &PapelizSubscriptionLaunchContext,
     ) -> PapelizSubscriptionProgramLaunch {
+        let mut program_launch_arguments: Vec<String> = PAPELIZ_MUSE_SERVE_ARGUMENTS
+            .iter()
+            .map(|argument| argument.to_string())
+            .collect();
+        for own_tool_server_name in &launch_context.own_tool_server_names_to_turn_off {
+            if is_muse_bare_settings_key(own_tool_server_name)
+                && !own_tool_server_name.eq_ignore_ascii_case(PAPELIZ_MUSE_NOTE_TOOL_SERVER_NAME)
+            {
+                program_launch_arguments.push("-c".to_string());
+                program_launch_arguments
+                    .push(format!("mcpServers.{own_tool_server_name}.enabled=false"));
+            }
+        }
         PapelizSubscriptionProgramLaunch {
-            program_launch_arguments: PAPELIZ_MUSE_SERVE_ARGUMENTS
-                .iter()
-                .map(|argument| argument.to_string())
-                .collect(),
+            program_launch_arguments,
             program_environment_additions: launch_context
                 .program_profile_folder_path
                 .as_deref()
@@ -246,6 +305,66 @@ impl PapelizSubscriptionDriver for PapelizSubscriptionDriverMuse {
             }
         })
     }
+}
+
+// A settings key segment Muse's `-c mcpServers.<name>.enabled=false` accepts without dot-splitting
+// or rejecting the key.
+fn is_muse_bare_settings_key(settings_key: &str) -> bool {
+    !settings_key.is_empty()
+        && settings_key.chars().all(|settings_key_character| {
+            settings_key_character.is_ascii_alphanumeric()
+                || settings_key_character == '_'
+                || settings_key_character == '-'
+        })
+}
+
+// Why the person's own Muse MCP servers can't all be safely turned off, or None when they can.
+// Any server named "papeliz" would collide with Papeliz's session MCP server and approval prefix.
+fn muse_own_tool_server_names_problem(own_tool_server_names: &[String]) -> Option<String> {
+    if own_tool_server_names
+        .iter()
+        .any(|own_tool_server_name| !is_muse_bare_settings_key(own_tool_server_name))
+    {
+        return Some(
+            "One of your own Muse Code tool servers has a name with characters Papeliz can't pass to Muse Code, so it couldn't be turned off for this chat. Rename it in Muse Code to letters, digits, - and _ only."
+                .to_string(),
+        );
+    }
+    if own_tool_server_names.iter().any(|own_tool_server_name| {
+        own_tool_server_name.eq_ignore_ascii_case(PAPELIZ_MUSE_NOTE_TOOL_SERVER_NAME)
+    }) {
+        return Some(
+            "One of your own Muse Code tool servers is named \"papeliz\", the name Papeliz uses for its note tools. Rename it in Muse Code."
+                .to_string(),
+        );
+    }
+    None
+}
+
+// Extracts the canonical Papeliz note tool names registered for this turn when definitions are
+// provided. An empty JSON array returns None (for recorded fixtures); malformed JSON fails closed
+// with an empty set.
+fn read_allowed_papeliz_note_tool_names(
+    note_tool_definitions_json: &str,
+) -> Option<HashSet<String>> {
+    let Ok(note_tool_definitions) = serde_json::from_str::<Vec<Value>>(note_tool_definitions_json)
+    else {
+        return Some(HashSet::new());
+    };
+    if note_tool_definitions.is_empty() {
+        return None;
+    }
+    let allowed_tool_names = note_tool_definitions
+        .iter()
+        .filter_map(|note_tool_definition| {
+            note_tool_definition
+                .pointer("/function/name")
+                .and_then(Value::as_str)
+        })
+        .filter(|note_tool_name| is_canonical_papeliz_note_tool_name(note_tool_name))
+        .map(str::to_string)
+        .collect();
+    Some(allowed_tool_names)
 }
 
 // The first `major.minor.patch` in the version command's output, for example "1.4.25" in
@@ -342,6 +461,9 @@ pub struct PapelizMuseSubscriptionProtocolSession {
     protocol_session_context: PapelizSubscriptionProtocolSessionContext,
     // None for a sign-in check connection, which opens no session.
     subscription_turn_request: Option<Box<PapelizSubscriptionTurnRequest>>,
+    // When the turn provided tool definitions, only those canonical Papeliz tool names are
+    // permitted under the `mcp__papeliz__` prefix.
+    allowed_papeliz_note_tool_names: Option<HashSet<String>>,
     next_json_rpc_request_id: u64,
     json_rpc_request_purposes_by_id: HashMap<u64, PapelizMuseJsonRpcRequestPurpose>,
     muse_session_id: Option<String>,
@@ -366,9 +488,14 @@ impl PapelizMuseSubscriptionProtocolSession {
                 Some(subscription_turn_request)
             }
         };
+        let allowed_papeliz_note_tool_names =
+            subscription_turn_request.as_ref().and_then(|turn_request| {
+                read_allowed_papeliz_note_tool_names(&turn_request.note_tool_definitions_json)
+            });
         PapelizMuseSubscriptionProtocolSession {
             protocol_session_context,
             subscription_turn_request,
+            allowed_papeliz_note_tool_names,
             next_json_rpc_request_id: 1,
             json_rpc_request_purposes_by_id: HashMap::new(),
             muse_session_id: None,
@@ -379,6 +506,26 @@ impl PapelizMuseSubscriptionProtocolSession {
             latest_context_window_token_count: None,
             turn_cancel_requested: false,
             turn_ended: false,
+        }
+    }
+
+    fn is_allowed_papeliz_note_tool_name(&self, muse_tool_name: &str) -> bool {
+        if self
+            .protocol_session_context
+            .note_tool_server_launch
+            .is_none()
+        {
+            return false;
+        }
+        let Some(unprefixed_tool_name) = muse_tool_name
+            .strip_prefix(PAPELIZ_MUSE_NOTE_TOOL_NAME_PREFIX)
+            .filter(|tool_name| !tool_name.is_empty())
+        else {
+            return false;
+        };
+        match &self.allowed_papeliz_note_tool_names {
+            Some(allowed_tool_names) => allowed_tool_names.contains(unprefixed_tool_name),
+            None => true,
         }
     }
 
@@ -771,7 +918,7 @@ impl PapelizMuseSubscriptionProtocolSession {
             .pointer("/subject/kind")
             .and_then(Value::as_str)
             == Some("tool")
-            && approval_tool_name.starts_with(PAPELIZ_MUSE_NOTE_TOOL_NAME_PREFIX);
+            && self.is_allowed_papeliz_note_tool_name(&approval_tool_name);
         let chosen_muse_approval_choice_id =
             choose_papeliz_muse_approval_choice_id(muse_approval_params, is_papeliz_note_tool);
         if let Some(chosen_muse_approval_choice_id) = chosen_muse_approval_choice_id {
@@ -940,7 +1087,7 @@ impl PapelizMuseSubscriptionProtocolSession {
                     .get("tool")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                if !muse_tool_name.starts_with(PAPELIZ_MUSE_NOTE_TOOL_NAME_PREFIX) {
+                if !self.is_allowed_papeliz_note_tool_name(muse_tool_name) {
                     self.stop_turn_with_failure(
                         PapelizSubscriptionCheckName::ToolsOff,
                         format!("Muse Code started its own tool ({muse_tool_name}), which Papeliz keeps off."),
@@ -2366,6 +2513,189 @@ mod tests {
             assert!(matches!(
                 command_id_groups[3].chars().next(),
                 Some('8' | '9' | 'a' | 'b')
+            ));
+        }
+    }
+
+    #[test]
+    fn own_muse_mcp_servers_are_disabled_and_a_papeliz_collision_or_bad_name_stops_start() {
+        assert_eq!(
+            PapelizSubscriptionDriverMuse.own_tool_server_names_command_arguments(),
+            Some(vec![
+                "mcp".to_string(),
+                "list".to_string(),
+                "--json".to_string(),
+            ])
+        );
+        let command_output =
+            |exit_code: Option<i32>, stdout_text: &str| PapelizSubscriptionProgramCommandOutput {
+                program_command_exit_code: exit_code,
+                program_command_standard_output_text: stdout_text.to_string(),
+            };
+
+        // Empty server list passes with nothing to disable.
+        assert_eq!(
+            PapelizSubscriptionDriverMuse
+                .read_own_tool_server_names(&command_output(Some(0), r#"{"servers":[]}"#)),
+            Ok(Vec::new())
+        );
+
+        // User-configured servers are read by name only and deduplicated.
+        let listed_servers = PapelizSubscriptionDriverMuse
+            .read_own_tool_server_names(&command_output(
+                Some(0),
+                r#"{"servers":[{"name":"github","enabled":true},{"name":"docs-search","enabled":false},{"name":"github","enabled":true}]}"#,
+            ))
+            .expect("valid server list");
+        assert_eq!(
+            listed_servers,
+            vec!["github".to_string(), "docs-search".to_string()]
+        );
+
+        // Launch disables every user-configured server with `-c mcpServers.<name>.enabled=false`.
+        let launch_with_user_servers =
+            PapelizSubscriptionDriverMuse.program_launch(&PapelizSubscriptionLaunchContext {
+                runner_working_folder_path: PathBuf::from(r"C:\runner\muse"),
+                program_profile_folder_path: None,
+                note_tool_server_launch: Some(build_test_note_tool_server_launch()),
+                own_tool_server_names_to_turn_off: vec![
+                    "github".to_string(),
+                    "docs-search".to_string(),
+                    "papeliz".to_string(),
+                    "bad.name".to_string(),
+                ],
+            });
+        let launch_arguments = &launch_with_user_servers.program_launch_arguments;
+        assert!(launch_arguments
+            .windows(2)
+            .any(|pair| pair == ["-c", "mcpServers.github.enabled=false"]));
+        assert!(launch_arguments
+            .windows(2)
+            .any(|pair| pair == ["-c", "mcpServers.docs-search.enabled=false"]));
+        assert!(!launch_arguments
+            .iter()
+            .any(|argument| argument.contains("mcpServers.papeliz.")));
+        assert!(!launch_arguments
+            .iter()
+            .any(|argument| argument.contains("bad.name")));
+
+        // An external user-configured server named `papeliz` (any case) stops the start.
+        for colliding_name in ["papeliz", "Papeliz", "PAPELIZ"] {
+            let collision_error = PapelizSubscriptionDriverMuse
+                .read_own_tool_server_names(&command_output(
+                    Some(0),
+                    &json!({ "servers": [{ "name": colliding_name, "enabled": true }] })
+                        .to_string(),
+                ))
+                .unwrap_err();
+            assert!(
+                collision_error.contains("papeliz"),
+                "expected collision message for {colliding_name}: {collision_error}"
+            );
+        }
+
+        // Names with dots/spaces, missing name fields, non-JSON output, or non-zero exit fail closed.
+        for refused_output in [
+            command_output(Some(0), r#"{"servers":[{"name":"my.server"}]}"#),
+            command_output(Some(0), r#"{"servers":[{"name":"my server"}]}"#),
+            command_output(Some(0), r#"{"servers":[{"enabled":true}]}"#),
+            command_output(Some(0), r#"[]"#),
+            command_output(Some(0), "not json"),
+            command_output(Some(1), r#"{"servers":[]}"#),
+        ] {
+            assert!(
+                PapelizSubscriptionDriverMuse
+                    .read_own_tool_server_names(&refused_output)
+                    .is_err(),
+                "expected refusal for {refused_output:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn muse_approvals_and_tool_calls_reject_unregistered_or_unattached_papeliz_tools() {
+        // Without a session note tool server launch, even `mcp__papeliz__readVaultNote` is refused.
+        let mut session_without_note_tools = PapelizSubscriptionDriverMuse.open_protocol_session(
+            PapelizSubscriptionProtocolSessionContext {
+                runner_working_folder_path: PathBuf::from(r"C:\runner\muse"),
+                papeliz_app_version_text: "1.0.0-test".to_string(),
+                note_tool_server_launch: None,
+            },
+            PapelizSubscriptionConnectionPurpose::Turn(Box::new(build_test_turn_request())),
+        );
+        let mut lines_without_server = made_up_opening_lines();
+        lines_without_server.push(made_up_approval_request_line(
+            json!({"kind": "tool", "toolName": "mcp__papeliz__readVaultNote"}),
+            "mcp__papeliz__readVaultNote",
+        ));
+        let no_server_record =
+            play_program_lines(&mut session_without_note_tools, &lines_without_server);
+        assert_eq!(
+            no_server_record.written_line_for_method("approval/decide")["params"]["choiceId"],
+            "abort"
+        );
+        assert!(matches!(
+            no_server_record.turn_ending_events()[..],
+            [PapelizSubscriptionTurnEvent::TurnFailed {
+                subscription_check_name: PapelizSubscriptionCheckName::ToolsOff,
+                ..
+            }]
+        ));
+
+        // When a turn registers only readVaultNote, readVaultNote is allowed once while any other
+        // tool under `mcp__papeliz__` (such as a write tool or bogus tool) is rejected and stops
+        // the turn at ToolsOff.
+        let mut read_only_turn_request = build_test_turn_request();
+        read_only_turn_request.note_tool_definitions_json = json!([{
+            "type": "function",
+            "function": {
+                "name": "readVaultNote",
+                "description": "Read a note.",
+                "parameters": { "type": "object", "properties": {} }
+            }
+        }])
+        .to_string();
+
+        let mut allowed_session = open_test_session(PapelizSubscriptionConnectionPurpose::Turn(
+            Box::new(read_only_turn_request.clone()),
+        ));
+        let mut allowed_lines = made_up_opening_lines();
+        allowed_lines.push(made_up_approval_request_line(
+            json!({"kind": "tool", "toolName": "mcp__papeliz__readVaultNote"}),
+            "mcp__papeliz__readVaultNote",
+        ));
+        let allowed_record = play_program_lines(&mut allowed_session, &allowed_lines);
+        assert_eq!(
+            allowed_record.written_line_for_method("approval/decide")["params"]["choiceId"],
+            "allow_once"
+        );
+        assert!(allowed_record.turn_ending_events().is_empty());
+
+        for disallowed_tool_name in [
+            "mcp__papeliz__proposeVaultEntriesTrash",
+            "mcp__papeliz__runShellCommand",
+        ] {
+            let mut blocked_session =
+                open_test_session(PapelizSubscriptionConnectionPurpose::Turn(Box::new(
+                    read_only_turn_request.clone(),
+                )));
+            let mut blocked_lines = made_up_opening_lines();
+            blocked_lines.push(made_up_approval_request_line(
+                json!({"kind": "tool", "toolName": disallowed_tool_name}),
+                disallowed_tool_name,
+            ));
+            let blocked_record = play_program_lines(&mut blocked_session, &blocked_lines);
+            assert_eq!(
+                blocked_record.written_line_for_method("approval/decide")["params"]["choiceId"],
+                "abort",
+                "expected abort for {disallowed_tool_name}"
+            );
+            assert!(matches!(
+                blocked_record.turn_ending_events()[..],
+                [PapelizSubscriptionTurnEvent::TurnFailed {
+                    subscription_check_name: PapelizSubscriptionCheckName::ToolsOff,
+                    ..
+                }]
             ));
         }
     }

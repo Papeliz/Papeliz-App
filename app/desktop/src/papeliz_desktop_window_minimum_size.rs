@@ -25,14 +25,18 @@ fn papeliz_desktop_minimum_window_track_size(
     window_border_size: PapelizDesktopWindowPixelSize,
 ) -> PapelizDesktopWindowPixelSize {
     PapelizDesktopWindowPixelSize {
-        width: (minimum_inner_logical_width * window_scale_factor).round() as i32 + window_border_size.width.max(0),
-        height: (minimum_inner_logical_height * window_scale_factor).round() as i32 + window_border_size.height.max(0),
+        width: (minimum_inner_logical_width * window_scale_factor).round() as i32
+            + window_border_size.width.max(0),
+        height: (minimum_inner_logical_height * window_scale_factor).round() as i32
+            + window_border_size.height.max(0),
     }
 }
 
 /// Runs the answer for this window from here on. Windows only: elsewhere the window's own minimum
 /// already applies to the page.
-pub fn hold_papeliz_desktop_window_minimum_size_to_its_page(papeliz_window: &tauri::WebviewWindow) -> tauri::Result<()> {
+pub fn hold_papeliz_desktop_window_minimum_size_to_its_page(
+    papeliz_window: &tauri::WebviewWindow,
+) -> tauri::Result<()> {
     #[cfg(target_os = "windows")]
     {
         let papeliz_window_hwnd = papeliz_window.hwnd()?;
@@ -53,12 +57,15 @@ pub fn hold_papeliz_desktop_window_minimum_size_to_its_page(papeliz_window: &tau
 #[cfg(target_os = "windows")]
 mod papeliz_desktop_window_minimum_track_size_answer {
     use super::{papeliz_desktop_minimum_window_track_size, PapelizDesktopWindowPixelSize};
-    use crate::{PAPELIZ_DESKTOP_WINDOW_MINIMUM_INNER_HEIGHT, PAPELIZ_DESKTOP_WINDOW_MINIMUM_INNER_WIDTH};
+    use crate::{
+        PAPELIZ_DESKTOP_WINDOW_MINIMUM_INNER_HEIGHT, PAPELIZ_DESKTOP_WINDOW_MINIMUM_INNER_WIDTH,
+    };
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, GetWindowRect, IsIconic, IsZoomed, MINMAXINFO, WM_GETMINMAXINFO, WM_NCDESTROY,
+        GetClientRect, GetWindowRect, IsIconic, IsZoomed, MINMAXINFO, WM_GETMINMAXINFO,
+        WM_NCDESTROY,
     };
 
     // Any number of Papeliz's own that no other subclass of this window uses.
@@ -79,7 +86,9 @@ mod papeliz_desktop_window_minimum_track_size_answer {
 
     /// The borders around the page while the window is a normal, restored window. Maximized and
     /// minimized windows keep tao's answer: no drag happens then.
-    fn read_papeliz_desktop_window_border_size(papeliz_window_hwnd: HWND) -> Option<PapelizDesktopWindowPixelSize> {
+    fn read_papeliz_desktop_window_border_size(
+        papeliz_window_hwnd: HWND,
+    ) -> Option<PapelizDesktopWindowPixelSize> {
         // SAFETY: plain Win32 reads of a window of this thread.
         unsafe {
             if IsZoomed(papeliz_window_hwnd).as_bool() || IsIconic(papeliz_window_hwnd).as_bool() {
@@ -90,8 +99,10 @@ mod papeliz_desktop_window_minimum_track_size_answer {
             GetWindowRect(papeliz_window_hwnd, &mut window_rect).ok()?;
             GetClientRect(papeliz_window_hwnd, &mut client_rect).ok()?;
             Some(PapelizDesktopWindowPixelSize {
-                width: (window_rect.right - window_rect.left) - (client_rect.right - client_rect.left),
-                height: (window_rect.bottom - window_rect.top) - (client_rect.bottom - client_rect.top),
+                width: (window_rect.right - window_rect.left)
+                    - (client_rect.right - client_rect.left),
+                height: (window_rect.bottom - window_rect.top)
+                    - (client_rect.bottom - client_rect.top),
             })
         }
     }
@@ -120,9 +131,12 @@ mod papeliz_desktop_window_minimum_track_size_answer {
         // SAFETY: passes the message on unchanged.
         let tao_result = unsafe { DefSubclassProc(papeliz_window_hwnd, message, wparam, lparam) };
         if message == WM_GETMINMAXINFO && lparam.0 != 0 {
-            if let Some(window_border_size) = read_papeliz_desktop_window_border_size(papeliz_window_hwnd) {
+            if let Some(window_border_size) =
+                read_papeliz_desktop_window_border_size(papeliz_window_hwnd)
+            {
                 // SAFETY: plain Win32 read of a window of this thread.
-                let window_scale_factor = f64::from(unsafe { GetDpiForWindow(papeliz_window_hwnd) }) / 96.0;
+                let window_scale_factor =
+                    f64::from(unsafe { GetDpiForWindow(papeliz_window_hwnd) }) / 96.0;
                 if window_scale_factor > 0.0 {
                     let minimum_window_track_size = papeliz_desktop_minimum_window_track_size(
                         PAPELIZ_DESKTOP_WINDOW_MINIMUM_INNER_WIDTH,
@@ -132,8 +146,10 @@ mod papeliz_desktop_window_minimum_track_size_answer {
                     );
                     // SAFETY: for WM_GETMINMAXINFO, lparam points to the MINMAXINFO Windows reads back.
                     unsafe {
-                        (*(lparam.0 as *mut MINMAXINFO)).ptMinTrackSize =
-                            POINT { x: minimum_window_track_size.width, y: minimum_window_track_size.height };
+                        (*(lparam.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT {
+                            x: minimum_window_track_size.width,
+                            y: minimum_window_track_size.height,
+                        };
                     }
                 }
             }
@@ -146,7 +162,10 @@ mod papeliz_desktop_window_minimum_track_size_answer {
 mod tests {
     use super::*;
 
-    fn papeliz_desktop_window_pixel_size_for_test(width: i32, height: i32) -> PapelizDesktopWindowPixelSize {
+    fn papeliz_desktop_window_pixel_size_for_test(
+        width: i32,
+        height: i32,
+    ) -> PapelizDesktopWindowPixelSize {
         PapelizDesktopWindowPixelSize { width, height }
     }
 
@@ -155,11 +174,21 @@ mod tests {
         // Windows 11's frameless borders: 8 px on the left, right and bottom and 1 px at the top at 100 %,
         // 13 px and 2 px at 200 %.
         assert_eq!(
-            papeliz_desktop_minimum_window_track_size(400.0, 300.0, 1.0, papeliz_desktop_window_pixel_size_for_test(16, 9)),
+            papeliz_desktop_minimum_window_track_size(
+                400.0,
+                300.0,
+                1.0,
+                papeliz_desktop_window_pixel_size_for_test(16, 9)
+            ),
             papeliz_desktop_window_pixel_size_for_test(416, 309)
         );
         assert_eq!(
-            papeliz_desktop_minimum_window_track_size(400.0, 300.0, 2.0, papeliz_desktop_window_pixel_size_for_test(26, 15)),
+            papeliz_desktop_minimum_window_track_size(
+                400.0,
+                300.0,
+                2.0,
+                papeliz_desktop_window_pixel_size_for_test(26, 15)
+            ),
             papeliz_desktop_window_pixel_size_for_test(826, 615)
         );
     }
@@ -167,11 +196,21 @@ mod tests {
     #[test]
     fn the_page_minimum_rounds_like_a_logical_size() {
         assert_eq!(
-            papeliz_desktop_minimum_window_track_size(400.0, 300.0, 1.25, papeliz_desktop_window_pixel_size_for_test(0, 0)),
+            papeliz_desktop_minimum_window_track_size(
+                400.0,
+                300.0,
+                1.25,
+                papeliz_desktop_window_pixel_size_for_test(0, 0)
+            ),
             papeliz_desktop_window_pixel_size_for_test(500, 375)
         );
         assert_eq!(
-            papeliz_desktop_minimum_window_track_size(400.0, 300.0, 1.75, papeliz_desktop_window_pixel_size_for_test(0, 0)),
+            papeliz_desktop_minimum_window_track_size(
+                400.0,
+                300.0,
+                1.75,
+                papeliz_desktop_window_pixel_size_for_test(0, 0)
+            ),
             papeliz_desktop_window_pixel_size_for_test(700, 525)
         );
     }
@@ -180,7 +219,12 @@ mod tests {
     fn a_window_without_borders_keeps_the_page_minimum() {
         // A negative reading can't make the window smaller than the page's minimum.
         assert_eq!(
-            papeliz_desktop_minimum_window_track_size(400.0, 300.0, 1.5, papeliz_desktop_window_pixel_size_for_test(-3, -1)),
+            papeliz_desktop_minimum_window_track_size(
+                400.0,
+                300.0,
+                1.5,
+                papeliz_desktop_window_pixel_size_for_test(-3, -1)
+            ),
             papeliz_desktop_window_pixel_size_for_test(600, 450)
         );
     }

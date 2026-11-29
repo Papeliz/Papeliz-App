@@ -18,6 +18,7 @@ import {
   type PapelizNoteFontFamily,
 } from './papeliz-note-typography-store'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
+import { usePapelizSettingsGearSettingsPagePreviewStore, type PapelizSettingsGearSettingsTab } from './papeliz-settings-gear-settings-page-preview-store'
 
 // The pages the Settings gear's list opens (papeliz-settings-gear-button.tsx).
 
@@ -209,13 +210,15 @@ function PapelizSettingsGearSwitchRow({ switchRowLabel, switchRowTitle, isSwitch
   )
 }
 
-type PapelizSettingsGearSettingsTab = 'vault' | 'key-bindings' | 'reminder'
 
 // Settings: the tabs Vault (its name, and Rename for a browser vault), Key Bindings and, for a vault
 // kept in the browser, Reminder (backups). It opens on Vault.
 export function PapelizSettingsGearSettingsPage() {
   const isBrowserVaultOpen = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault?.papelizVaultAdapter.papelizVaultKind === 'browser-vault-in-opfs')
-  const [chosenSettingsGearSettingsTab, setChosenSettingsGearSettingsTab] = useState<PapelizSettingsGearSettingsTab>('vault')
+  // The eye previewer (development builds only) may open it on another tab.
+  const [chosenSettingsGearSettingsTab, setChosenSettingsGearSettingsTab] = useState<PapelizSettingsGearSettingsTab>(
+    () => usePapelizSettingsGearSettingsPagePreviewStore.getState().heldSettingsGearSettingsPagePreview?.firstSettingsGearSettingsTab ?? 'vault',
+  )
   const shownSettingsGearSettingsTab = chosenSettingsGearSettingsTab === 'reminder' && !isBrowserVaultOpen ? 'vault' : chosenSettingsGearSettingsTab
   const settingsGearSettingsTabLabels: Record<PapelizSettingsGearSettingsTab, string> = { vault: 'Vault', 'key-bindings': 'Key Bindings', reminder: 'Reminder' }
   const shownSettingsGearSettingsTabs: PapelizSettingsGearSettingsTab[] = isBrowserVaultOpen ? ['vault', 'key-bindings', 'reminder'] : ['vault', 'key-bindings']

@@ -368,7 +368,7 @@ describe('the status bar', () => {
     })
     expect(describeStatus({ syncStatusKind: 'locked' })).toMatchObject({ syncStatusWord: 'Sync locked', isSyncStatusAttention: true })
     expect(describeStatus({ syncStatusKind: 'signed-out' })).toMatchObject({ syncStatusWord: 'Sync signed out', isSyncStatusAttention: true })
-    expect(describeStatus({ syncStatusKind: 'account-banned' })).toMatchObject({ syncStatusIconKind: 'closed', syncStatusWord: 'Sync closed', isSyncStatusAttention: true })
+    expect(describeStatus({ syncStatusKind: 'account-banned' })).toMatchObject({ syncStatusIconKind: 'closed', syncStatusWord: 'Sync Closed', isSyncStatusAttention: true })
   })
 
   it('says an ended plan’s days: read until, then kept until and deleted; held, only kept until and deleted', () => {
@@ -473,7 +473,7 @@ describe('a closed (banned) account', () => {
   it('shows Sync closed in the status bar and says the notes stay', () => {
     expect(describePapelizSyncStatusForStatusBar({ syncStatusKind: 'account-banned' }, null, null, testCurrentTime)).toEqual({
       syncStatusIconKind: 'closed',
-      syncStatusWord: 'Sync closed',
+      syncStatusWord: 'Sync Closed',
       syncStatusTitle: 'This Sync account is closed. The notes on this device stay; open Sync to see why.',
       isSyncStatusAttention: true,
     })

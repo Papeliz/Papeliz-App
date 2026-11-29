@@ -1,5 +1,50 @@
+// Every Tauri app command exposed to Papeliz windows (`src/lib.rs` invoke_handler).
+// Listing them in `AppManifest` generates `allow-<command>` / `deny-<command>` permissions and
+// enforces at build and run time that every window capability allows each command explicitly.
+const PAPELIZ_DESKTOP_APP_COMMANDS: &[&str] = &[
+    "get_papeliz_desktop_app_distribution",
+    "save_papeliz_desktop_file_whole_flushed",
+    "copy_papeliz_desktop_file_flushed_command",
+    "read_papeliz_desktop_previous_run_stop",
+    "append_papeliz_desktop_device_log_line",
+    "read_papeliz_desktop_device_log_text",
+    "find_papeliz_desktop_vault_leftover_saving_files",
+    "pick_papeliz_desktop_vault_folder",
+    "remember_papeliz_desktop_vault_folder",
+    "forget_papeliz_desktop_vault_folder",
+    "read_papeliz_desktop_new_vault_default_parent_folder_path",
+    "read_papeliz_desktop_vault_folder_states",
+    "list_papeliz_desktop_folder_entries_with_stats",
+    "pick_papeliz_desktop_single_file",
+    "read_papeliz_desktop_single_file_entry",
+    "read_papeliz_desktop_single_file_text",
+    "take_papeliz_desktop_window_opened_single_file",
+    "pick_papeliz_desktop_save_file_path",
+    "set_papeliz_desktop_maximize_button_bounds",
+    "remember_papeliz_desktop_vault_encryption_key",
+    "has_remembered_papeliz_desktop_vault_encryption_key",
+    "read_remembered_papeliz_desktop_vault_encryption_key",
+    "forget_remembered_papeliz_desktop_vault_encryption_key",
+    "open_papeliz_desktop_new_window_from_page",
+    "claim_papeliz_desktop_window_vault",
+    "release_papeliz_desktop_window_vault",
+    "bring_forward_papeliz_desktop_window_with_vault",
+    "read_papeliz_desktop_subscription_program_status",
+    "choose_papeliz_desktop_subscription_program_file_path",
+    "choose_papeliz_desktop_subscription_profile_folder_path",
+    "start_papeliz_desktop_subscription_turn",
+    "cancel_papeliz_desktop_subscription_turn",
+    "answer_papeliz_desktop_subscription_note_tool_call",
+    "start_papeliz_desktop_sync_sign_in_return_listener",
+    "stop_papeliz_desktop_sync_sign_in_return_listener",
+];
+
 fn main() {
-    tauri_build::build();
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(PAPELIZ_DESKTOP_APP_COMMANDS)),
+    )
+    .expect("failed to run tauri-build");
     link_papeliz_desktop_common_controls_manifest_into_test_binaries();
 }
 

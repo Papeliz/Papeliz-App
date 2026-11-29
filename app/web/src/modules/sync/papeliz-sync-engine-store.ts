@@ -1,13 +1,18 @@
+import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { useCallback, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
+import type { PapelizDesktopPlatform, PapelizDesktopSyncSignInReturnMessage } from '../desktop/papeliz-desktop-platform-contract'
 import { writePapelizSyncEngineProblemToDeviceLog, writePapelizSyncHeldFileEventToDeviceLog } from '../device-log/papeliz-device-log-sync-lines'
 import { readPapelizOwnNoteSave } from '../device-log/papeliz-own-note-saves'
 import { startPapelizNoteChecksForSyncHeldFiles } from '../note-checks/papeliz-note-checks-sync-held-files'
 import { readPapelizPreviousRunStopOnce } from '../device-log/papeliz-previous-run-stop'
+import { waitForPapelizDesktopPlatform } from '../vault/papeliz-remembered-vault-folders'
 import type { PapelizSyncEngine, PapelizSyncEngineSnapshot } from './papeliz-sync-engine-contract'
+import { setPapelizSyncWorkspaceEncryptionHoldReader } from './papeliz-sync-local-vault-files'
 import { mergePapelizSyncNoteText } from './papeliz-sync-note-merge'
-import { readPapelizSyncSignInPageOrigin } from './papeliz-sync-sign-in-page-origin'
+import { readPapelizSyncServiceOrigin, readPapelizSyncSignInPageOrigin } from './papeliz-sync-sign-in-page-origin'
 import { describePapelizSyncWebDeviceName, nameThisPapelizSyncWebDeviceWhenUnnamed } from './papeliz-sync-web-device-name'
+import { usePapelizSyncEnginePreviewStore } from './papeliz-sync-engine-preview-store'
 
 // Loads the Papeliz Sync engine the first time the screens need it, and starts it once. Nothing of
 // Sync loads with the app: the engine's chunk (`virtual:papeliz-sync-engine`) loads when someone opens
@@ -69,6 +74,26 @@ export function readPapelizSyncDevFakeEngineScenarioText(): string | null {
   }
 }
 
+// The same switch, picked from the eye previewer, where the desktop window has no address bar: the scenario is kept for
+// this tab as the address keeps it (null turns the stand-in off), and the page loads again with it. An address that
+// still names a scenario would win over the pick, so it goes from the address first: until the page has loaded
+// again, every read of the switch then finds the pick.
+export function pickPapelizSyncDevFakeEngineScenario(fakeEngineScenarioText: string | null): void {
+  if (!import.meta.env.DEV) return
+  const pageAddress = new URL(window.location.href)
+  if (pageAddress.searchParams.has('papeliz-sync-fake-engine')) {
+    pageAddress.searchParams.delete('papeliz-sync-fake-engine')
+    window.history.replaceState(window.history.state, '', pageAddress.href)
+  }
+  try {
+    if (fakeEngineScenarioText === null) sessionStorage.removeItem(papelizSyncDevFakeEngineScenarioStorageKey)
+    else sessionStorage.setItem(papelizSyncDevFakeEngineScenarioStorageKey, fakeEngineScenarioText)
+  } catch {
+    return
+  }
+  window.location.reload()
+}
+
 async function loadPapelizSyncEngineFromBuild(): Promise<PapelizSyncEngine | null> {
   if (import.meta.env.DEV) {
     const devFakeEngineScenarioText = readPapelizSyncDevFakeEngineScenarioText()
@@ -82,6 +107,64 @@ async function loadPapelizSyncEngineFromBuild(): Promise<PapelizSyncEngine | nul
   const { loadPapelizSyncEngine } = await import('virtual:papeliz-sync-engine')
   const syncEngineLoadResult = await loadPapelizSyncEngine()
   return syncEngineLoadResult.papelizSyncEngineAvailability === 'in-this-build' ? syncEngineLoadResult.papelizSyncEngine : null
+}
+
+const papelizSyncSignInHandOverChannelName = 'papeliz-sync-sign-in-hand-over-v2'
+const papelizSyncSignInHandOverVersion = 2
+
+let bridgedDesktopSyncSignInReturnPlatform: PapelizDesktopPlatform | null = null
+
+function postPapelizDesktopSyncSignInReturnOnHandOverChannel(desktopSignInReturnMessage: PapelizDesktopSyncSignInReturnMessage): void {
+  if (typeof BroadcastChannel !== 'function') return
+  const handOverChannel = new BroadcastChannel(papelizSyncSignInHandOverChannelName)
+  try {
+    if (desktopSignInReturnMessage.desktopSyncSignInReturnKind === 'sign-in-code') {
+      handOverChannel.postMessage({
+        papelizSyncHandOverMessageKind: 'sign-in-code',
+        papelizSyncHandOverVersion: papelizSyncSignInHandOverVersion,
+        papelizSyncSignInState: desktopSignInReturnMessage.papelizSyncSignInState,
+        papelizSyncSignInHandOverCode: desktopSignInReturnMessage.papelizSyncSignInHandOverCode,
+      })
+    } else {
+      handOverChannel.postMessage({
+        papelizSyncHandOverMessageKind: 'sign-in-failed',
+        papelizSyncHandOverVersion: papelizSyncSignInHandOverVersion,
+        papelizSyncSignInState: desktopSignInReturnMessage.papelizSyncSignInState,
+        syncSignInFailureReason: desktopSignInReturnMessage.syncSignInFailureReason,
+      })
+    }
+  } finally {
+    handOverChannel.close()
+  }
+}
+
+async function subscribeToDesktopSyncSignInReturnOnce(papelizDesktopPlatform: PapelizDesktopPlatform): Promise<void> {
+  if (bridgedDesktopSyncSignInReturnPlatform === papelizDesktopPlatform) return
+  bridgedDesktopSyncSignInReturnPlatform = papelizDesktopPlatform
+  try {
+    await papelizDesktopPlatform.subscribeToDesktopSyncSignInReturn((desktopSignInReturnMessage) => {
+      postPapelizDesktopSyncSignInReturnOnHandOverChannel(desktopSignInReturnMessage)
+    })
+  } catch (desktopSignInReturnSubscribeError) {
+    if (bridgedDesktopSyncSignInReturnPlatform === papelizDesktopPlatform) bridgedDesktopSyncSignInReturnPlatform = null
+    console.warn('Papeliz desktop Sync sign-in return subscription failed:', desktopSignInReturnSubscribeError)
+  }
+}
+
+async function wirePapelizSyncWorkspaceEncryptionHoldReaderOnce(): Promise<void> {
+  try {
+    const { isPapelizOpenVaultHeldForEncryptionChange, usePapelizWorkspaceStore } = await import('../workspace/papeliz-workspace-store')
+    setPapelizSyncWorkspaceEncryptionHoldReader(() => {
+      const openWorkspaceVault = usePapelizWorkspaceStore.getState().openVault
+      return {
+        openWorkspaceVaultId: openWorkspaceVault?.papelizVaultId ?? null,
+        openWorkspaceVaultAdapter: openWorkspaceVault?.papelizVaultAdapter ?? null,
+        isOpenWorkspaceVaultHeldForEncryptionChange: isPapelizOpenVaultHeldForEncryptionChange(),
+      }
+    })
+  } catch {
+    // Isolated environments without the workspace store rely on explicit options and Web Locks.
+  }
 }
 
 let papelizSyncEngineLoad: Promise<PapelizSyncEngine | null> | null = null
@@ -100,12 +183,18 @@ export const usePapelizSyncEngineStore = create<PapelizSyncEngineStoreState>()((
           setSyncEngineState({ syncEngineLoadState: 'not-in-this-build' })
           return null
         }
+        await wirePapelizSyncWorkspaceEncryptionHoldReaderOnce()
+        const papelizDesktopPlatform = await waitForPapelizDesktopPlatform()
+        const isDesktopSyncApp = isPapelizDesktopApp || papelizDesktopPlatform !== null
+        if (papelizDesktopPlatform !== null) {
+          await subscribeToDesktopSyncSignInReturnOnce(papelizDesktopPlatform)
+        }
         await papelizSyncEngine.startSyncEngine({
-          // `/api/account/v1/` and `/api/sync/v1/` sit beside the app, on its own address. The sign-in
-          // page is on the website's.
-          papelizSyncServiceOrigin: window.location.origin,
+          // On the web, `/api/account/v1/` and `/api/sync/v1/` sit beside the app on its own origin;
+          // on desktop, they live on the configured Sync service origin (or the website origin).
+          papelizSyncServiceOrigin: isDesktopSyncApp ? readPapelizSyncServiceOrigin() : window.location.origin,
           papelizSyncSignInPageOrigin: readPapelizSyncSignInPageOrigin(),
-          syncDevicePlatform: 'web',
+          syncDevicePlatform: isDesktopSyncApp ? 'desktop' : 'web',
           mergeSyncNoteText: mergePapelizSyncNoteText,
           // An emptied file found after an unclean stop is held, not uploaded; and the engine's problems
           // go to the device log as well as the console (papeliz-device-log-sync-lines.ts).
@@ -144,13 +233,24 @@ export const usePapelizSyncEngineStore = create<PapelizSyncEngineStoreState>()((
   },
 }))
 
-// The engine's snapshot, for the screens; null until the engine is loaded (and in a build without it).
+// The engine's snapshot, for the screens; null until the engine is loaded (and in a build without it). While the eye
+// previewer holds a made-up engine (development builds only, papeliz-sync-engine-preview-store.ts), the screens read that
+// one instead.
 export function usePapelizSyncEngineSnapshot(): { papelizSyncEngine: PapelizSyncEngine; syncEngineSnapshot: PapelizSyncEngineSnapshot } | null {
-  const papelizSyncEngine = usePapelizSyncEngineStore((syncEngineState) => syncEngineState.papelizSyncEngine)
+  const readLivePapelizSyncEngine = () => usePapelizSyncEngineStore.getState().papelizSyncEngine
+  const livePapelizSyncEngine = useSyncExternalStore(usePapelizSyncEngineStore.subscribe, readLivePapelizSyncEngine, readLivePapelizSyncEngine)
+  const readPreviewPapelizSyncEngine = () => usePapelizSyncEnginePreviewStore.getState().heldSyncEnginePreview?.previewPapelizSyncEngine ?? null
+  const previewPapelizSyncEngine = useSyncExternalStore(
+    usePapelizSyncEnginePreviewStore.subscribe,
+    readPreviewPapelizSyncEngine,
+    readPreviewPapelizSyncEngine,
+  )
+  const papelizSyncEngine = previewPapelizSyncEngine ?? livePapelizSyncEngine
   const subscribeToSnapshot = useCallback(
     (onSnapshotChange: () => void) => (papelizSyncEngine === null ? () => undefined : papelizSyncEngine.subscribeToSyncEngineSnapshot(onSnapshotChange)),
     [papelizSyncEngine],
   )
-  const syncEngineSnapshot = useSyncExternalStore(subscribeToSnapshot, () => papelizSyncEngine?.getSyncEngineSnapshot() ?? null)
+  const readSyncEngineSnapshot = () => papelizSyncEngine?.getSyncEngineSnapshot() ?? null
+  const syncEngineSnapshot = useSyncExternalStore(subscribeToSnapshot, readSyncEngineSnapshot, readSyncEngineSnapshot)
   return papelizSyncEngine === null || syncEngineSnapshot === null ? null : { papelizSyncEngine, syncEngineSnapshot }
 }

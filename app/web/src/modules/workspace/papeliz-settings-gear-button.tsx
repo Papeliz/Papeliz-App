@@ -1,12 +1,6 @@
-import { Accessibility, AppWindow, ChevronLeft, ChevronRight, CircleArrowDown, FolderX, Lock, RefreshCw, ScrollText, Settings, User, WandSparkles, type LucideIcon } from 'lucide-react'
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { Accessibility, AppWindow, ChevronLeft, ChevronRight, FolderX, Lock, RefreshCw, ScrollText, Settings, User, WandSparkles, type LucideIcon } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import {
-  PapelizDesktopAppUpdateGearDot,
-  PapelizDesktopAppUpdatesPage,
-  useIsPapelizDesktopAppSelfUpdating,
-  usePapelizReadyDesktopAppUpdateVersion,
-} from '../desktop/papeliz-desktop-app-update-parts'
 import { papelizDesktopNewWindowShortcutLabel } from '../desktop/papeliz-desktop-new-window-shortcut'
 import { usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platform-store'
 import { usePapelizAssistantPanelUiStore } from '../assistant/papeliz-assistant-panel-ui-store'
@@ -24,13 +18,15 @@ import {
 } from './papeliz-settings-gear-pages'
 import { PapelizSettingsGearLogsPage } from './papeliz-settings-gear-logs-page'
 import { usePapelizSettingsGearLogsPageRequestStore } from './papeliz-settings-gear-logs-page-request-store'
+import { requestPapelizSettingsGearPage, usePapelizSettingsGearPageRequestStore, type PapelizSettingsGearPage } from './papeliz-settings-gear-page-request-store'
 import { PapelizTopbarFrostedSquareButton } from './papeliz-topbar-frosted-square-button'
 import { isPapelizEndToEndVaultAdapter } from '../vault/papeliz-vault-encryption'
+import { PapelizSettingsGearPanelContext } from './papeliz-settings-gear-panel-context'
+import { usePapelizStartCardSettingsPanelHostStore } from './papeliz-start-card-settings-panel-host'
 import { findPapelizTopbarPanelAnchorElement } from './papeliz-topbar-panel-anchor'
 import { papelizLockEndToEndVaultNowLabel, papelizLockEndToEndVaultNowTooltipText } from './papeliz-vault-encryption-screen-words'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
-type PapelizSettingsGearPage = 'account' | 'sync' | 'settings' | 'accessibility' | 'ai-assistant' | 'logs' | 'desktop-updates'
 
 // Settings › AI Provider, loaded when it is opened, so the start page's gear carries none of it.
 const PapelizAssistantProviderSettingsPage = lazy(() =>
@@ -46,7 +42,6 @@ const papelizSettingsGearPageChoices: Record<PapelizSettingsGearPage, { settings
   accessibility: { settingsGearPageLabel: 'Accessibility', SettingsGearPageIcon: Accessibility },
   'ai-assistant': { settingsGearPageLabel: 'AI Provider', SettingsGearPageIcon: WandSparkles },
   logs: { settingsGearPageLabel: 'Logs', SettingsGearPageIcon: ScrollText },
-  'desktop-updates': { settingsGearPageLabel: 'Updates', SettingsGearPageIcon: CircleArrowDown },
 }
 
 // The list's groups, split by lines: Account | Sync, Settings | Accessibility, AI Provider, Logs. Under one more
@@ -59,13 +54,6 @@ const papelizSettingsGearWorkspacePageGroups: ReadonlyArray<ReadonlyArray<Papeli
   ['accessibility', 'ai-assistant', 'logs'],
 ]
 const papelizSettingsGearStartPagePageGroups: ReadonlyArray<ReadonlyArray<PapelizSettingsGearPage>> = [['account'], ['sync'], ['accessibility', 'logs']]
-
-// A direct download of Papeliz for Windows also lists Updates, after the last group's rows.
-function addPapelizDesktopAppUpdatesPage(settingsGearPageGroups: ReadonlyArray<ReadonlyArray<PapelizSettingsGearPage>>): ReadonlyArray<ReadonlyArray<PapelizSettingsGearPage>> {
-  return settingsGearPageGroups.map((settingsGearPageGroup, settingsGearPageGroupIndex) =>
-    settingsGearPageGroupIndex === settingsGearPageGroups.length - 1 ? [...settingsGearPageGroup, 'desktop-updates'] : settingsGearPageGroup,
-  )
-}
 
 // A row's hover, press, chosen look and keyboard ring live in papeliz-webapp.css (.papeliz-settings-gear-row). Each
 // row adds its own width: the whole list's, a share of a row it splits, or a square.
@@ -132,12 +120,16 @@ interface PapelizSettingsGearButtonProps {
 
 // The Settings gear in the blue top bar. It opens a panel: the list on the left, the chosen page on
 // the right, opening on Accessibility (on Sync when the status bar's Sync state or a plan in the
-// address asks). Under 490 px wide the list shows alone and each page opens over it, at the list's
+// address asks). On the start page the panel takes the start card's right-hand panel, in place of what it shows
+// (papeliz-start-card-settings-panel-host.tsx); in the workspace it hangs under the gear. Under 490 px wide the list shows alone and each page opens over it, at the list's
 // height, with a back arrow. Esc, a click outside or a change in window width closes it, except while a change of the
 // open vault's encryption runs or its window is up: that window is drawn inside the panel, and stays up until it's
 // closed, Done's included.
 export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettingsGearButtonProps) {
   const isWorkspaceSettingsGear = settingsGearPlace === 'workspace'
+  const startCardSettingsPanelHostElement = usePapelizStartCardSettingsPanelHostStore((startCardSettingsPanelHostState) => startCardSettingsPanelHostState.startCardSettingsPanelHostElement)
+  const settingsGearStartCardPanelHost = isWorkspaceSettingsGear ? null : startCardSettingsPanelHostElement
+  const isSettingsGearInStartCardPanel = settingsGearStartCardPanelHost !== null
   // Side by side from 490 px wide: the 474 px panel and 8 px on each side.
   const isSettingsGearSideBySideForWindowWidth = usePapelizMediaQuery('(min-width: 490px)')
   const isPanelHeldForEncryptionChangeWindow = usePapelizWorkspaceStore(
@@ -157,6 +149,8 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
   const [chosenSettingsGearPage, setChosenSettingsGearPage] = useState<PapelizSettingsGearPage>('accessibility')
   // Phones only: a page is open over the list.
   const [isSettingsGearPageOpenOnPhone, setIsSettingsGearPageOpenOnPhone] = useState(false)
+  // The panel itself, for what shows in place of its list and page (papeliz-settings-gear-panel-context.ts).
+  const [settingsGearPanelElement, setSettingsGearPanelElement] = useState<HTMLElement | null>(null)
   // Where input comes from now: the rows' keyboard ring shows only while keys are in use, and never on a
   // panel opened by a click (papeliz-webapp.css).
   const [settingsGearInputSource, setSettingsGearInputSource] = useState<'pointer' | 'keyboard'>('pointer')
@@ -166,6 +160,10 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
   // A phone, back on the list: the page it came from, whose row is lit for a moment.
   const [returnedFromSettingsGearPage, setReturnedFromSettingsGearPage] = useState<PapelizSettingsGearPage | null>(null)
   const settingsGearPanelRef = useRef<HTMLDivElement>(null)
+  const attachSettingsGearPanel = useCallback((settingsGearPanelElementAttached: HTMLDivElement | null) => {
+    settingsGearPanelRef.current = settingsGearPanelElementAttached
+    setSettingsGearPanelElement(settingsGearPanelElementAttached)
+  }, [])
   const settingsGearNavRef = useRef<HTMLElement>(null)
   const settingsGearButtonRef = useRef<HTMLButtonElement>(null)
   // Esc puts focus back on the gear, and Edge shows the title of a button focused from a key as a
@@ -173,12 +171,11 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
   // Settings) until focus leaves it or the pointer comes back over it. A Tab onto it still shows the
   // tooltip.
   const [isSettingsGearTitleHeldBack, setIsSettingsGearTitleHeldBack] = useState(false)
-  const isPapelizDesktopAppSelfUpdating = useIsPapelizDesktopAppSelfUpdating()
-  const readyDesktopAppUpdateVersion = usePapelizReadyDesktopAppUpdateVersion()
   // Papeliz for Windows only: New Window, in the start page's gear and the workspace's.
   const papelizDesktopWindow = usePapelizDesktopPlatformStore((desktopPlatformState) => desktopPlatformState.papelizDesktopPlatform?.desktopWindow ?? null)
-  const placeSettingsGearPageGroups = isWorkspaceSettingsGear ? papelizSettingsGearWorkspacePageGroups : papelizSettingsGearStartPagePageGroups
-  const settingsGearPageGroups = isPapelizDesktopAppSelfUpdating ? addPapelizDesktopAppUpdatesPage(placeSettingsGearPageGroups) : placeSettingsGearPageGroups
+  const settingsGearPageGroups = isWorkspaceSettingsGear ? papelizSettingsGearWorkspacePageGroups : papelizSettingsGearStartPagePageGroups
+  // Every page this gear lists, as one text, so a page request is followed only where its row is.
+  const listedSettingsGearPagesText = settingsGearPageGroups.flat().join(' ')
   // The foot under the last line: New Window, Close Vault, or both.
   const isSettingsGearListFootShown = isWorkspaceSettingsGear || papelizDesktopWindow !== null
   const isSettingsGearPanelOpen = settingsGearPanelAnchor !== null
@@ -218,6 +215,25 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
     takePapelizSyncPlanPickFromAddress()
     return stopFollowingSyncPageRequests
   }, [])
+
+  useEffect(() => {
+    // Opens on the page the eye previewer asks for (development builds only), where this gear lists it: a request made
+    // before the gear shows waits for it.
+    const takeSettingsGearPageRequest = () => {
+      const requestedSettingsGearPage = usePapelizSettingsGearPageRequestStore.getState().requestedSettingsGearPage
+      const settingsGearButtonElement = settingsGearButtonRef.current
+      if (requestedSettingsGearPage === null || settingsGearButtonElement === null || !listedSettingsGearPagesText.split(' ').includes(requestedSettingsGearPage)) return
+      requestPapelizSettingsGearPage(null)
+      setChosenSettingsGearPage(requestedSettingsGearPage)
+      setIsSettingsGearPageOpenOnPhone(true)
+      setSettingsGearInputSource('pointer')
+      setSettingsGearPageMotion(null)
+      setReturnedFromSettingsGearPage(null)
+      setSettingsGearPanelAnchor(measureSettingsGearPanelAnchor(settingsGearButtonElement))
+    }
+    takeSettingsGearPageRequest()
+    return usePapelizSettingsGearPageRequestStore.subscribe(takeSettingsGearPageRequest)
+  }, [listedSettingsGearPagesText])
 
   useEffect(() => {
     // Opens on Logs when the bell's See All in Logs asks, from its click.
@@ -343,7 +359,6 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
   const renderSettingsGearPage = (): ReactNode => {
     if (chosenSettingsGearPage === 'account' || chosenSettingsGearPage === 'sync') return <PapelizSettingsGearTeaserPage settingsGearTeaser={chosenSettingsGearPage} />
     if (chosenSettingsGearPage === 'settings') return <PapelizSettingsGearSettingsPage />
-    if (chosenSettingsGearPage === 'desktop-updates') return <PapelizDesktopAppUpdatesPage />
     if (chosenSettingsGearPage === 'logs') return <PapelizSettingsGearLogsPage />
     if (chosenSettingsGearPage === 'ai-assistant') {
       return (
@@ -370,9 +385,6 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
             const { settingsGearPageLabel, SettingsGearPageIcon } = papelizSettingsGearPageChoices[settingsGearPage]
             const isSettingsGearPageChosen = isSettingsGearSideBySide && settingsGearPage === chosenSettingsGearPage
             const isReturnedFromSettingsGearPage = !isSettingsGearSideBySide && returnedFromSettingsGearPage === settingsGearPage
-            // Papeliz for Windows with a newer version ready: the Updates row says so, with the gear's amber dot, and
-            // still opens its page, where Restart to Update installs it.
-            const isDesktopAppUpdateReadyRow = settingsGearPage === 'desktop-updates' && readyDesktopAppUpdateVersion !== null
             return (
               <button
                 key={settingsGearPage}
@@ -391,10 +403,7 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
                 className={papelizSettingsGearRowClassName}
               >
                 <SettingsGearPageIcon className="papeliz-settings-gear-row-icon size-4 flex-none" aria-hidden="true" />
-                <span className="papeliz-settings-gear-row-label min-w-0 flex-1 truncate">
-                  {isDesktopAppUpdateReadyRow ? `Update to ${readyDesktopAppUpdateVersion}` : settingsGearPageLabel}
-                </span>
-                {isDesktopAppUpdateReadyRow && <span aria-hidden="true" data-papeliz-settings-gear-update-dot="" className="size-2 flex-none rounded-full bg-[#ffb020]" />}
+                <span className="papeliz-settings-gear-row-label min-w-0 flex-1 truncate">{settingsGearPageLabel}</span>
                 {!isSettingsGearSideBySide && <ChevronRight className="papeliz-settings-gear-row-chevron size-4 flex-none" aria-hidden="true" />}
               </button>
             )
@@ -493,35 +502,43 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
           setSettingsGearPanelAnchor(measureSettingsGearPanelAnchor(clickEvent.currentTarget))
         }}
       >
-        <span className="relative">
-          <Settings className="size-[17px]" aria-hidden="true" />
-          <PapelizDesktopAppUpdateGearDot />
-        </span>
+        <Settings className="size-[17px]" aria-hidden="true" />
       </PapelizTopbarFrostedSquareButton>
       {settingsGearPanelAnchor !== null &&
         createPortal(
           <div
-            ref={settingsGearPanelRef}
+            ref={attachSettingsGearPanel}
             role="dialog"
             aria-label="Settings"
+            data-papeliz-settings-gear-panel=""
             data-papeliz-settings-gear-input={settingsGearInputSource}
             // The pointer moving over the panel puts the keyboard's ring away.
             onPointerMove={(pointerEvent) => {
               if (pointerEvent.movementX !== 0 || pointerEvent.movementY !== 0) setSettingsGearInputSource('pointer')
             }}
             className={joinPapelizClassNames(
-              'papeliz-pop-enter fixed z-50 flex overflow-hidden rounded-2xl border border-papeliz-line bg-papeliz-surface text-papeliz-ink shadow-papeliz-pop',
-              isSettingsGearSideBySide ? 'w-[474px]' : 'w-[min(360px,calc(100vw-16px))]',
+              isSettingsGearInStartCardPanel
+                ? 'papeliz-welcome-enter pointer-events-auto absolute inset-0 flex overflow-hidden bg-papeliz-surface text-papeliz-ink'
+                : 'papeliz-pop-enter fixed z-50 flex overflow-hidden rounded-2xl border border-papeliz-line bg-papeliz-surface text-papeliz-ink shadow-papeliz-pop',
+              !isSettingsGearInStartCardPanel && (isSettingsGearSideBySide ? 'w-[474px]' : 'w-[min(360px,calc(100vw-16px))]'),
             )}
-            style={{
-              // Under its button, but never past the window's left edge: in Papeliz for Windows the window
-              // buttons sit right of More, so at the narrowest window its right edge alone would push the
-              // panel off the left.
-              right: `max(8px, min(${settingsGearPanelAnchor.anchorRight}px, calc(100vw - ${isSettingsGearSideBySide ? '474px' : 'min(360px, 100vw - 16px)'} - 8px)))`,
-              top: settingsGearPanelAnchor.anchorTop,
-              // No height of its own: the list's (see papelizSettingsGearPanelBottomGapPixels), only ever stopped above the status bar.
-              maxHeight: `calc(100dvh - ${settingsGearPanelAnchor.anchorTop + settingsGearPanelAnchor.anchorBottomGap}px)`,
-            }}
+            style={
+              // In the start card's panel it covers that panel whole.
+              isSettingsGearInStartCardPanel
+                ? undefined
+                : {
+                    // Under its button, but never past the window's left edge: in Papeliz for Windows the window
+                    // buttons sit right of More, so at the narrowest window its right edge alone would push the
+                    // panel off the left.
+                    right: `max(8px, min(${settingsGearPanelAnchor.anchorRight}px, calc(100vw - ${isSettingsGearSideBySide ? '474px' : 'min(360px, 100vw - 16px)'} - 8px)))`,
+                    top: settingsGearPanelAnchor.anchorTop,
+                    // No height of its own: the list's (see papelizSettingsGearPanelBottomGapPixels), only ever stopped above the status bar.
+                    maxHeight: `calc(100dvh - ${settingsGearPanelAnchor.anchorTop + settingsGearPanelAnchor.anchorBottomGap}px)`,
+                    // The same limit, for the panel's taller look while a Sync dialog shows inside it (papeliz-webapp.css).
+                    ['--papeliz-settings-gear-panel-max-height' as string]: `calc(100dvh - ${settingsGearPanelAnchor.anchorTop + settingsGearPanelAnchor.anchorBottomGap}px)`,
+                  }
+            }
+            data-papeliz-settings-gear-in-start-card-panel={isSettingsGearInStartCardPanel ? '' : undefined}
           >
             {isSettingsGearSideBySide ? (
               <>
@@ -544,7 +561,7 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
                       settingsGearPageMotion === 'page-arriving' && 'papeliz-settings-gear-page-arriving',
                     )}
                   >
-                    {renderSettingsGearPage()}
+                    <PapelizSettingsGearPanelContext.Provider value={settingsGearPanelElement}>{renderSettingsGearPage()}</PapelizSettingsGearPanelContext.Provider>
                   </div>
                 </div>
               </>
@@ -584,14 +601,14 @@ export function PapelizSettingsGearButton({ settingsGearPlace }: PapelizSettings
                       data-papeliz-settings-gear-page-scroller=""
                       className={joinPapelizClassNames('min-h-0 flex-1 overflow-y-auto overscroll-contain p-3.5 papeliz-settings-gear-scroller', settingsGearPageLayoutClassName)}
                     >
-                      {renderSettingsGearPage()}
+                      <PapelizSettingsGearPanelContext.Provider value={settingsGearPanelElement}>{renderSettingsGearPage()}</PapelizSettingsGearPanelContext.Provider>
                     </div>
                   </div>
                 )}
               </>
             )}
           </div>,
-          document.body,
+          settingsGearStartCardPanelHost ?? document.body,
         )}
     </>
   )

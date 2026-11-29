@@ -55,9 +55,8 @@
 
 - **On the web:** open [app.papeliz.com](https://app.papeliz.com/) in any modern browser. Nothing to install, no
   sign-up.
-- **On Windows and Android:** get Papeliz from [papeliz.com/download](https://papeliz.com/download/). The Windows
-  installer isn't code-signed yet, so Windows may show "Windows protected your PC": choose **More info**, then **Run
-  anyway**.
+- **On Windows and Android:** get Papeliz from [papeliz.com/download](https://papeliz.com/download/). Papeliz for
+  Windows comes from the Microsoft Store and Papeliz for Android from Google Play, and each store keeps it up to date.
 - **Help:** guides for every part of the app at [papeliz.com/help](https://papeliz.com/help/).
 
 | Browser | Support |

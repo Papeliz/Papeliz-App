@@ -5,11 +5,13 @@ import { computePapelizCrc32 } from './papeliz-export-zip-file-writer'
 // `DecompressionStream('deflate-raw')`. Stored and deflated files only; encrypted zips and the 64-bit
 // extension (over 65,535 files or 4 GB) are refused. Names are UTF-8 when the zip says so or when
 // they read as UTF-8, else the old DOS code page (CP437). Paths that would leave the vault (absolute,
-// a drive letter, `..`) are skipped and counted. Every file's size and CRC-32 are checked, and
-// inflating stops at the size the zip declares. Before any file is read, a zip is refused when it holds
-// more than 20,000 entries, a file over 1 GB or 2 GB in all ("Zip Too Large"), a file over 1 MB that
-// unpacks to more than 200 times its packed size, or files that share packed bytes ("Zip Unsafe"),
-// as a zip made to fill a disk does.
+// a drive letter, `..`, empty segments) are skipped and counted. Every file's size and CRC-32 are
+// checked, and inflating accumulates chunks up to the size the zip declares rather than allocating it
+// upfront. Before any file is read, every central directory and local file header is checked, and a
+// zip is refused when it holds more than 20,000 entries, a file over 1 GB or 2 GB in all ("Zip Too
+// Large"), a file over 16 KB or a whole zip over 1 MB that unpacks to more than 200 times its packed
+// size, or entries whose local headers, extra fields or packed bytes overlap ("Zip Unsafe"), as a zip
+// made to fill a disk does.
 
 export interface PapelizImportZipEntry {
   // A relative path with "/" between folders: "Ideas/Offline first.md".
@@ -49,9 +51,20 @@ export const papelizImportZipMostEntryCount = 20_000
 export const papelizImportZipMostEntryByteCount = 1024 * 1024 * 1024
 export const papelizImportZipMostTotalByteCount = 2 * 1024 * 1024 * 1024
 // A file over this size may unpack to at most this many times its packed size; ordinary text and
-// pictures stay far below it.
-const papelizImportZipRatioCheckedEntryByteCount = 1024 * 1024
+// pictures stay far below it. The whole zip is checked against the same ratio once its unpacked
+// total crosses the aggregate threshold, so many small high-ratio entries cannot slip past.
+export const papelizImportZipRatioCheckedEntryByteCount = 16 * 1024
+export const papelizImportZipRatioCheckedTotalByteCount = 1024 * 1024
 export const papelizImportZipMostUnpackRatio = 200
+
+interface PapelizParsedZipCentralDirectoryEntry {
+  rawZipEntryPath: string
+  zipEntryMethod: number
+  zipEntryCrc32: number
+  zipEntryStoredByteCount: number
+  zipEntryByteCount: number
+  zipEntryLocalHeaderOffset: number
+}
 
 // Bytes 128 to 255 of the DOS code page zips used before UTF-8.
 const papelizCp437UpperHalfCharacters =
@@ -72,13 +85,17 @@ function decodeZipEntryName(zipEntryNameBytes: Uint8Array, zipEntryFlags: number
   }
 }
 
-// "Ideas\\Deep/Notes.md" -> "Ideas/Deep/Notes.md"; null for a path that would leave the vault.
+// "Ideas\\Deep/Notes.md" -> "Ideas/Deep/Notes.md"; null for a path that would leave the vault or
+// holds an empty segment. A single trailing slash (as zip folder entries carry) is stripped.
 export function normalizePapelizImportZipEntryPath(rawZipEntryPath: string): string | null {
   const slashedZipEntryPath = rawZipEntryPath.replaceAll('\\', '/')
-  if (slashedZipEntryPath.startsWith('/') || /^[a-zA-Z]:/.test(slashedZipEntryPath)) return null
-  const zipEntryPathSegments = slashedZipEntryPath.split('/').filter((zipEntryPathSegment) => zipEntryPathSegment.length > 0)
-  if (zipEntryPathSegments.length === 0) return null
-  if (zipEntryPathSegments.some((zipEntryPathSegment) => zipEntryPathSegment === '.' || zipEntryPathSegment === '..')) return null
+  if (slashedZipEntryPath.length === 0 || slashedZipEntryPath.startsWith('/') || /^[a-zA-Z]:/.test(slashedZipEntryPath)) return null
+  const zipEntryPathWithoutTrailingSlash = slashedZipEntryPath.endsWith('/') ? slashedZipEntryPath.slice(0, -1) : slashedZipEntryPath
+  if (zipEntryPathWithoutTrailingSlash.length === 0) return null
+  const zipEntryPathSegments = zipEntryPathWithoutTrailingSlash.split('/')
+  if (zipEntryPathSegments.some((zipEntryPathSegment) => zipEntryPathSegment.length === 0 || zipEntryPathSegment === '.' || zipEntryPathSegment === '..')) {
+    return null
+  }
   return zipEntryPathSegments.join('/')
 }
 
@@ -93,14 +110,15 @@ function findEndOfCentralDirectoryOffset(zipFileView: DataView): number {
 
 async function inflateZipEntryBytes(storedBytes: Uint8Array, declaredByteCount: number): Promise<Uint8Array> {
   const inflatedStreamReader = new Blob([storedBytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader()
-  const inflatedBytes = new Uint8Array(declaredByteCount)
+  const inflatedChunks: Uint8Array[] = []
   let inflatedByteCount = 0
   try {
     for (;;) {
       const { done: isInflateDone, value: inflatedChunk } = await inflatedStreamReader.read()
       if (isInflateDone) break
+      if (inflatedChunk.length === 0) continue
       if (inflatedByteCount + inflatedChunk.length > declaredByteCount) throw new PapelizImportZipError('Zip Damaged')
-      inflatedBytes.set(inflatedChunk, inflatedByteCount)
+      inflatedChunks.push(inflatedChunk)
       inflatedByteCount += inflatedChunk.length
     }
   } catch (inflateError) {
@@ -108,6 +126,14 @@ async function inflateZipEntryBytes(storedBytes: Uint8Array, declaredByteCount: 
     throw inflateError instanceof PapelizImportZipError ? inflateError : new PapelizImportZipError('Zip Damaged')
   }
   if (inflatedByteCount !== declaredByteCount) throw new PapelizImportZipError('Zip Damaged')
+  if (inflatedChunks.length === 0) return new Uint8Array(0)
+  if (inflatedChunks.length === 1) return inflatedChunks[0]!
+  const inflatedBytes = new Uint8Array(inflatedByteCount)
+  let inflatedWriteOffset = 0
+  for (const inflatedChunk of inflatedChunks) {
+    inflatedBytes.set(inflatedChunk, inflatedWriteOffset)
+    inflatedWriteOffset += inflatedChunk.length
+  }
   return inflatedBytes
 }
 
@@ -123,15 +149,14 @@ export function readPapelizImportZipFile(zipFileBytes: Uint8Array): PapelizImpor
   const centralDirectoryOffset = zipFileView.getUint32(endOfCentralDirectoryOffset + 16, true)
   if (centralDirectoryEntryCount === 0xffff || centralDirectoryOffset === 0xffffffff) throw new PapelizImportZipError('Zip Not Supported')
   if (centralDirectoryEntryCount > papelizImportZipMostEntryCount) throw new PapelizImportZipError('Zip Too Large')
+  if (centralDirectoryOffset > endOfCentralDirectoryOffset) throw new PapelizImportZipError('Zip Damaged')
 
-  const importZipEntries: PapelizImportZipEntry[] = []
-  let skippedUnsafeZipEntryCount = 0
+  const parsedCentralDirectoryEntries: PapelizParsedZipCentralDirectoryEntry[] = []
   let zipTotalByteCount = 0
-  // Where each file's packed bytes lie, at least: from its local header to the end of its packed bytes.
-  const zipEntryStoredRanges: Array<{ zipEntryRangeStart: number; zipEntryRangeEnd: number }> = []
+  let zipTotalStoredByteCount = 0
   let centralDirectoryEntryOffset = centralDirectoryOffset
   for (let centralDirectoryEntryIndex = 0; centralDirectoryEntryIndex < centralDirectoryEntryCount; centralDirectoryEntryIndex += 1) {
-    if (centralDirectoryEntryOffset + 46 > zipFileBytes.byteLength) throw new PapelizImportZipError('Zip Damaged')
+    if (centralDirectoryEntryOffset + 46 > endOfCentralDirectoryOffset) throw new PapelizImportZipError('Zip Damaged')
     if (zipFileView.getUint32(centralDirectoryEntryOffset, true) !== papelizZipCentralDirectoryHeaderSignature) throw new PapelizImportZipError('Zip Damaged')
     const zipEntryFlags = zipFileView.getUint16(centralDirectoryEntryOffset + 8, true)
     const zipEntryMethod = zipFileView.getUint16(centralDirectoryEntryOffset + 10, true)
@@ -142,26 +167,64 @@ export function readPapelizImportZipFile(zipFileBytes: Uint8Array): PapelizImpor
     const zipEntryExtraByteCount = zipFileView.getUint16(centralDirectoryEntryOffset + 30, true)
     const zipEntryCommentByteCount = zipFileView.getUint16(centralDirectoryEntryOffset + 32, true)
     const zipEntryLocalHeaderOffset = zipFileView.getUint32(centralDirectoryEntryOffset + 42, true)
+    const nextCentralDirectoryEntryOffset =
+      centralDirectoryEntryOffset + 46 + zipEntryNameByteCount + zipEntryExtraByteCount + zipEntryCommentByteCount
+    if (nextCentralDirectoryEntryOffset > endOfCentralDirectoryOffset) throw new PapelizImportZipError('Zip Damaged')
     const rawZipEntryPath = decodeZipEntryName(
       zipFileBytes.subarray(centralDirectoryEntryOffset + 46, centralDirectoryEntryOffset + 46 + zipEntryNameByteCount),
       zipEntryFlags,
     )
-    centralDirectoryEntryOffset += 46 + zipEntryNameByteCount + zipEntryExtraByteCount + zipEntryCommentByteCount
+    centralDirectoryEntryOffset = nextCentralDirectoryEntryOffset
 
     if ((zipEntryFlags & papelizZipEncryptedFlag) !== 0) throw new PapelizImportZipError('Zip Not Supported')
     if (zipEntryMethod !== papelizZipStoredMethod && zipEntryMethod !== papelizZipDeflatedMethod) throw new PapelizImportZipError('Zip Not Supported')
-    if (zipEntryStoredByteCount === 0xffffffff || zipEntryByteCount === 0xffffffff) throw new PapelizImportZipError('Zip Not Supported')
+    if (zipEntryStoredByteCount === 0xffffffff || zipEntryByteCount === 0xffffffff || zipEntryLocalHeaderOffset === 0xffffffff) {
+      throw new PapelizImportZipError('Zip Not Supported')
+    }
     zipTotalByteCount += zipEntryByteCount
+    zipTotalStoredByteCount += zipEntryStoredByteCount
     if (zipEntryByteCount > papelizImportZipMostEntryByteCount || zipTotalByteCount > papelizImportZipMostTotalByteCount) throw new PapelizImportZipError('Zip Too Large')
     if (zipEntryByteCount > papelizImportZipRatioCheckedEntryByteCount && zipEntryByteCount > zipEntryStoredByteCount * papelizImportZipMostUnpackRatio) {
       throw new PapelizImportZipError('Zip Unsafe')
     }
-    if (zipEntryStoredByteCount > 0 || zipEntryByteCount > 0) {
-      zipEntryStoredRanges.push({
-        zipEntryRangeStart: zipEntryLocalHeaderOffset,
-        zipEntryRangeEnd: zipEntryLocalHeaderOffset + papelizZipLocalFileHeaderByteCount + zipEntryNameByteCount + zipEntryStoredByteCount,
-      })
+    parsedCentralDirectoryEntries.push({
+      rawZipEntryPath,
+      zipEntryMethod,
+      zipEntryCrc32,
+      zipEntryStoredByteCount,
+      zipEntryByteCount,
+      zipEntryLocalHeaderOffset,
+    })
+  }
+  if (
+    zipTotalByteCount > papelizImportZipRatioCheckedTotalByteCount &&
+    (zipTotalByteCount > zipTotalStoredByteCount * papelizImportZipMostUnpackRatio ||
+      zipTotalByteCount > zipFileBytes.byteLength * papelizImportZipMostUnpackRatio)
+  ) {
+    throw new PapelizImportZipError('Zip Unsafe')
+  }
+
+  const importZipEntries: PapelizImportZipEntry[] = []
+  let skippedUnsafeZipEntryCount = 0
+  // The full byte range every entry covers: its local header, local name and extra field, and packed stream.
+  const zipEntryStoredRanges: Array<{ zipEntryRangeStart: number; zipEntryRangeEnd: number }> = []
+  for (const parsedCentralDirectoryEntry of parsedCentralDirectoryEntries) {
+    const { rawZipEntryPath, zipEntryMethod, zipEntryCrc32, zipEntryStoredByteCount, zipEntryByteCount, zipEntryLocalHeaderOffset } = parsedCentralDirectoryEntry
+    if (zipEntryMethod === papelizZipStoredMethod && zipEntryStoredByteCount !== zipEntryByteCount) {
+      throw new PapelizImportZipError('Zip Damaged')
     }
+    if (zipEntryLocalHeaderOffset + papelizZipLocalFileHeaderByteCount > zipFileBytes.byteLength) throw new PapelizImportZipError('Zip Damaged')
+    if (zipFileView.getUint32(zipEntryLocalHeaderOffset, true) !== papelizZipLocalFileHeaderSignature) throw new PapelizImportZipError('Zip Damaged')
+    const localNameByteCount = zipFileView.getUint16(zipEntryLocalHeaderOffset + 26, true)
+    const localExtraByteCount = zipFileView.getUint16(zipEntryLocalHeaderOffset + 28, true)
+    const storedBytesOffset = zipEntryLocalHeaderOffset + papelizZipLocalFileHeaderByteCount + localNameByteCount + localExtraByteCount
+    const storedBytesEndOffset = storedBytesOffset + zipEntryStoredByteCount
+    if (storedBytesOffset > zipFileBytes.byteLength || storedBytesEndOffset > zipFileBytes.byteLength) throw new PapelizImportZipError('Zip Damaged')
+    zipEntryStoredRanges.push({
+      zipEntryRangeStart: zipEntryLocalHeaderOffset,
+      zipEntryRangeEnd: storedBytesEndOffset,
+    })
+
     const importZipEntryPath = normalizePapelizImportZipEntryPath(rawZipEntryPath)
     if (importZipEntryPath === null) {
       skippedUnsafeZipEntryCount += 1
@@ -175,13 +238,7 @@ export function readPapelizImportZipFile(zipFileBytes: Uint8Array): PapelizImpor
       importZipEntryByteCount: isImportZipEntryFolder ? 0 : zipEntryByteCount,
       readImportZipEntryBytes: async () => {
         if (isImportZipEntryFolder) return new Uint8Array(0)
-        if (zipEntryLocalHeaderOffset + 30 > zipFileBytes.byteLength) throw new PapelizImportZipError('Zip Damaged')
-        if (zipFileView.getUint32(zipEntryLocalHeaderOffset, true) !== papelizZipLocalFileHeaderSignature) throw new PapelizImportZipError('Zip Damaged')
-        const localNameByteCount = zipFileView.getUint16(zipEntryLocalHeaderOffset + 26, true)
-        const localExtraByteCount = zipFileView.getUint16(zipEntryLocalHeaderOffset + 28, true)
-        const storedBytesOffset = zipEntryLocalHeaderOffset + 30 + localNameByteCount + localExtraByteCount
-        if (storedBytesOffset + zipEntryStoredByteCount > zipFileBytes.byteLength) throw new PapelizImportZipError('Zip Damaged')
-        const storedBytes = zipFileBytes.subarray(storedBytesOffset, storedBytesOffset + zipEntryStoredByteCount)
+        const storedBytes = zipFileBytes.subarray(storedBytesOffset, storedBytesEndOffset)
         const zipEntryBytes =
           zipEntryMethod === papelizZipStoredMethod ? storedBytes.slice() : await inflateZipEntryBytes(storedBytes, zipEntryByteCount)
         if (zipEntryBytes.length !== zipEntryByteCount || computePapelizCrc32(zipEntryBytes) !== zipEntryCrc32) throw new PapelizImportZipError('Zip Damaged')
@@ -189,8 +246,12 @@ export function readPapelizImportZipFile(zipFileBytes: Uint8Array): PapelizImpor
       },
     })
   }
-  // Two files whose packed bytes overlap unpack the same bytes twice over: a zip made to fill a disk.
-  zipEntryStoredRanges.sort((firstStoredRange, secondStoredRange) => firstStoredRange.zipEntryRangeStart - secondStoredRange.zipEntryRangeStart)
+  // Two entries whose local headers, extra fields or packed bytes overlap unpack the same bytes twice over:
+  // a zip made to fill a disk.
+  zipEntryStoredRanges.sort(
+    (firstStoredRange, secondStoredRange) =>
+      firstStoredRange.zipEntryRangeStart - secondStoredRange.zipEntryRangeStart || firstStoredRange.zipEntryRangeEnd - secondStoredRange.zipEntryRangeEnd,
+  )
   for (let storedRangeIndex = 1; storedRangeIndex < zipEntryStoredRanges.length; storedRangeIndex += 1) {
     const earlierStoredRange = zipEntryStoredRanges[storedRangeIndex - 1]
     const laterStoredRange = zipEntryStoredRanges[storedRangeIndex]

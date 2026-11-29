@@ -1,7 +1,8 @@
 import { reportPapelizSyncVaultFileSaved } from '../sync/papeliz-sync-workspace-reports'
 import { PapelizVaultOperationError } from '../vault/papeliz-vault-adapter'
 import { getVaultEntryParentFolderRelativePath, splitVaultRelativePath } from '../vault/papeliz-vault-relative-paths'
-import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
+import { findVaultNoteEditingLock } from '../workspace/papeliz-vault-entry-locks'
+import { describePapelizVaultNoteEditingLockFailureCode, usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 
 // Where pictures added from the note's Media window, Imagine's pictures and Transcribe's kept
 // recordings go in the vault, and the Markdown that puts a picture into a note. One visible folder at the vault's top, `Attachments/`, so the files
@@ -80,12 +81,32 @@ export async function pickPapelizFreeMediaFileRelativePath(mediaFileBaseName: st
   return mediaFileRelativePath
 }
 
+function assertMediaFileWritableInOpenVault(mediaFileRelativePath: string, expectedOpenVaultId?: string): ReturnType<typeof readOpenVault> {
+  const workspaceState = usePapelizWorkspaceStore.getState()
+  const openVault = workspaceState.openVault
+  if (openVault === null) throw new PapelizVaultOperationError('No Vault Open')
+  if (expectedOpenVaultId !== undefined && openVault.papelizVaultId !== expectedOpenVaultId) {
+    throw new PapelizVaultOperationError('No Vault Open')
+  }
+  const mediaFileEditingLock = findVaultNoteEditingLock(
+    workspaceState.isWholeVaultEditingLocked,
+    workspaceState.lockedVaultEntryRelativePaths,
+    mediaFileRelativePath,
+    openVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only',
+  )
+  if (mediaFileEditingLock !== null) {
+    throw new PapelizVaultOperationError(describePapelizVaultNoteEditingLockFailureCode(mediaFileEditingLock, mediaFileRelativePath))
+  }
+  return openVault
+}
+
 // Writes a file at a path inside `Attachments/` (made when it isn't there). Fails when the name was
-// taken in the meantime, so a link already shown in a diff never points at another file. Both writes go in the
-// workspace's order, after the saves queued before them, and are refused while a change of the vault's encryption
+// taken in the meantime, so a link already shown in a diff never points at another file, or when the
+// vault, `Attachments/` or the target path is locked or read-only. Both writes go in the workspace's
+// order, after the saves queued before them, and are refused while a change of the vault's encryption
 // holds it, as the change rewrites every file under the workspace.
-export async function writePapelizMediaFileToVault(mediaFileRelativePath: string, mediaFileBlob: Blob): Promise<void> {
-  const openVault = readOpenVault()
+export async function writePapelizMediaFileToVault(mediaFileRelativePath: string, mediaFileBlob: Blob, expectedPapelizVaultId?: string): Promise<void> {
+  const openVault = assertMediaFileWritableInOpenVault(mediaFileRelativePath, expectedPapelizVaultId)
   const isAttachmentsFolderListed = usePapelizWorkspaceStore
     .getState()
     .vaultTreeEntries.some(
@@ -93,6 +114,8 @@ export async function writePapelizMediaFileToVault(mediaFileRelativePath: string
         vaultTreeEntry.vaultEntryKind === 'folder' && vaultTreeEntry.vaultEntryRelativePath.toLowerCase() === papelizNoteAttachmentsFolderRelativePath.toLowerCase(),
     )
   await usePapelizWorkspaceStore.getState().runVaultWriteInWorkspaceOrder(async () => {
+    const queuedOpenVault = assertMediaFileWritableInOpenVault(mediaFileRelativePath, openVault.papelizVaultId)
+    if (queuedOpenVault !== openVault) throw new PapelizVaultOperationError('No Vault Open')
     if (!isAttachmentsFolderListed) {
       try {
         await openVault.papelizVaultAdapter.createVaultFolder(papelizNoteAttachmentsFolderRelativePath)
@@ -104,5 +127,7 @@ export async function writePapelizMediaFileToVault(mediaFileRelativePath: string
     await openVault.papelizVaultAdapter.createVaultAttachmentFile(mediaFileRelativePath, mediaFileBlob)
   })
   reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, mediaFileRelativePath)
-  if (!isAttachmentsFolderListed) await usePapelizWorkspaceStore.getState().refreshVaultTree()
+  if (!isAttachmentsFolderListed && usePapelizWorkspaceStore.getState().openVault === openVault) {
+    await usePapelizWorkspaceStore.getState().refreshVaultTree()
+  }
 }

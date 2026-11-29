@@ -43,12 +43,29 @@ export const papelizWorkspaceIssueLogSettingName = 'papelizWorkspaceIssueLog'
 
 const papelizUserSettingReadTimeoutMilliseconds = 400
 
+// While the eye previewer holds a state (development builds only), a setting written is kept here instead of in the
+// browser's storage, and read back from here, so a press in a held state never saves a setting. Null while nothing is
+// held; letting go drops whatever the preview wrote (papeliz-eye-previewer-session.ts).
+let previewHeldUserSettingValuesByName: Map<string, unknown> | null = null
+
+export function holdPapelizUserSettingsInMemoryForPreview(isHeldForPreview: boolean): void {
+  if (!import.meta.env.DEV) return
+  previewHeldUserSettingValuesByName = isHeldForPreview ? (previewHeldUserSettingValuesByName ?? new Map()) : null
+}
+
+export function isPapelizUserSettingsHeldInMemoryForPreview(): boolean {
+  return previewHeldUserSettingValuesByName !== null
+}
+
 // Reads a setting, or gives back the fallback when there is none, the database is unavailable, or
 // it answers too slowly to hold up the first paint.
 export async function readPapelizUserSetting<PapelizUserSettingValue>(
   papelizUserSettingName: string,
   fallbackUserSettingValue: PapelizUserSettingValue,
 ): Promise<PapelizUserSettingValue> {
+  if (previewHeldUserSettingValuesByName?.has(papelizUserSettingName) === true) {
+    return previewHeldUserSettingValuesByName.get(papelizUserSettingName) as PapelizUserSettingValue
+  }
   if (!isPapelizBrowserDatabaseAvailable()) return fallbackUserSettingValue
   const settingRead = readPapelizBrowserDatabaseRecord<PapelizUserSettingRecord<PapelizUserSettingValue>>(papelizUserSettingsStoreName, papelizUserSettingName)
     .then((userSettingRecord) => userSettingRecord?.papelizUserSettingValue ?? fallbackUserSettingValue)
@@ -63,6 +80,10 @@ export async function writePapelizUserSetting<PapelizUserSettingValue>(
   papelizUserSettingName: string,
   papelizUserSettingValue: PapelizUserSettingValue,
 ): Promise<void> {
+  if (previewHeldUserSettingValuesByName !== null) {
+    previewHeldUserSettingValuesByName.set(papelizUserSettingName, papelizUserSettingValue)
+    return
+  }
   if (!isPapelizBrowserDatabaseAvailable()) return
   const userSettingRecord: PapelizUserSettingRecord<PapelizUserSettingValue> = { papelizUserSettingName, papelizUserSettingValue }
   await putPapelizBrowserDatabaseRecord(papelizUserSettingsStoreName, userSettingRecord)

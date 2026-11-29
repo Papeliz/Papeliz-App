@@ -1,21 +1,29 @@
 import { CodeXml, Image as ImageIcon, ImageOff, ImagePlus, Info, Link, Monitor, Plus, Video, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
 import { createRoot } from 'react-dom/client'
+import { isPapelizNoteHeldAsZeroBytes, usePapelizNoteChecksStore } from '../note-checks/papeliz-note-checks-store'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
 import { describePapelizVaultError } from '../vault/papeliz-vault-adapter'
+import { findVaultNoteEditingLock } from '../workspace/papeliz-vault-entry-locks'
+import { describePapelizVaultNoteEditingLockFailureCode, usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
+import { registerPapelizWorkspaceVaultCloseResetListener } from '../workspace/papeliz-workspace-vault-close-reset-listeners'
 import { buildPapelizVaultFileLinkPathFromNote, pickPapelizFreeMediaFileRelativePath, writePapelizMediaFileToVault } from './papeliz-note-attachment-files'
 import {
   buildPapelizNoteMediaPictureFileBaseName,
   buildPapelizNoteMediaPicturesMarkdown,
+  buildPapelizNoteMediaSvgPreviewDataUrl,
   canPapelizNoteMediaPictureMetadataBeRemoved,
   cleanPapelizNoteMediaPictureFile,
   describePapelizNoteMediaAddPicturesButton,
-  PapelizNoteMediaPictureCleaningError,
   findPapelizNoteMediaWindowTabForWebLink,
+  isPapelizNoteMediaSvgFile,
   movePapelizNoteMediaPicture,
+  PapelizNoteMediaPictureCleaningError,
   papelizNoteMediaPictureFileChooserAccept,
+  papelizNoteMediaPictureMaxBatchBytes,
+  papelizNoteMediaPictureMaxFileBytes,
   readPapelizNoteMediaPictureFileExtension,
   readPapelizNoteMediaWebLink,
   type PapelizNoteMediaPictureLink,
@@ -35,7 +43,8 @@ type PapelizNoteMediaPicture =
       noteMediaPictureId: string
       noteMediaPictureSource: 'device-file'
       pictureDeviceFile: File
-      picturePreviewObjectUrl: string
+      // A blob: URL for raster pictures, or a sanitized data:image/svg+xml;base64,... URL for SVGs.
+      picturePreviewUrl: string
       pictureDescription: string
       // Set once saved, so pressing Add again after a failed save doesn't save it twice.
       savedVaultFileRelativePath: string | null
@@ -63,7 +72,37 @@ const papelizNoteMediaPictureSourceChoices: ReadonlyArray<{ pictureSourceChoice:
 const papelizNoteMediaPictureKindsText = 'PNG, JPEG, GIF, WebP, AVIF or SVG'
 
 function readNoteMediaPictureShownAddress(noteMediaPicture: PapelizNoteMediaPicture): string {
-  return noteMediaPicture.noteMediaPictureSource === 'device-file' ? noteMediaPicture.picturePreviewObjectUrl : noteMediaPicture.pictureWebLink
+  return noteMediaPicture.noteMediaPictureSource === 'device-file' ? noteMediaPicture.picturePreviewUrl : noteMediaPicture.pictureWebLink
+}
+
+function revokePreviewObjectUrlIfBlob(picturePreviewUrl: string): void {
+  if (picturePreviewUrl.startsWith('blob:')) URL.revokeObjectURL(picturePreviewUrl)
+}
+
+function describeTargetNoteWriteBlockReason(
+  fromVaultNoteRelativePath: string | null,
+  expectedPapelizVaultId: string | null | undefined,
+): string | null {
+  const workspaceState = usePapelizWorkspaceStore.getState()
+  const openVault = workspaceState.openVault
+  if (openVault === null) return 'No vault is open anymore. Nothing went into the note.'
+  if (expectedPapelizVaultId !== undefined && expectedPapelizVaultId !== null && openVault.papelizVaultId !== expectedPapelizVaultId) {
+    return 'The vault changed before the pictures could be added. Nothing went into the note.'
+  }
+  if (fromVaultNoteRelativePath === null) return null
+  const targetNoteEditingLock = findVaultNoteEditingLock(
+    workspaceState.isWholeVaultEditingLocked,
+    workspaceState.lockedVaultEntryRelativePaths,
+    fromVaultNoteRelativePath,
+    openVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only',
+  )
+  if (targetNoteEditingLock !== null) {
+    return `This note can’t be changed right now (${describePapelizVaultNoteEditingLockFailureCode(targetNoteEditingLock, fromVaultNoteRelativePath)}). Nothing went into the note.`
+  }
+  if (isPapelizNoteHeldAsZeroBytes(usePapelizNoteChecksStore.getState(), openVault.papelizVaultId, fromVaultNoteRelativePath)) {
+    return 'This note can’t be changed right now. Nothing went into the note.'
+  }
+  return null
 }
 
 // "garden.jpg", or a link's last part ("fox.png"), or its site.
@@ -79,33 +118,114 @@ function readNoteMediaPictureName(noteMediaPicture: PapelizNoteMediaPicture): st
   }
 }
 
+// The eye previewer's first look (development builds only): pictures already chosen, the window's notice or problem
+// line, and Adding… under way.
+export interface PapelizNoteMediaWindowPreview {
+  firstNoteMediaPictures: Array<{ pictureDeviceFile: File; pictureDescription: string }>
+  firstMediaWindowNotice: string | null
+  firstMediaWindowProblem: string | null
+  isAddingNoteMediaPicturesFirst: boolean
+}
+
+interface PapelizNoteMediaWindowAbortState {
+  isClosedByVaultClose: boolean
+}
+
 interface PapelizNoteMediaWindowProps {
   // The note the pictures go in, for the path from its folder to `Attachments/`.
   fromVaultNoteRelativePath: string | null
+  expectedPapelizVaultId?: string | null
+  createdPicturePreviewObjectUrls: Set<string>
+  mediaWindowAbortState: PapelizNoteMediaWindowAbortState
   onMediaBlockAdd: (mediaBlockMarkdown: string) => void
   onMediaWindowClose: () => void
+  mediaWindowPreview?: PapelizNoteMediaWindowPreview
 }
 
-function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, onMediaWindowClose }: PapelizNoteMediaWindowProps) {
+function PapelizNoteMediaWindow({
+  fromVaultNoteRelativePath,
+  expectedPapelizVaultId,
+  createdPicturePreviewObjectUrls,
+  mediaWindowAbortState,
+  onMediaBlockAdd,
+  onMediaWindowClose,
+  mediaWindowPreview,
+}: PapelizNoteMediaWindowProps) {
   const mediaWindowDialogRef = useRef<HTMLDialogElement>(null)
   const pictureFileInputRef = useRef<HTMLInputElement>(null)
   const pictureWebLinkInputRef = useRef<HTMLInputElement>(null)
   const [chosenMediaWindowTab, setChosenMediaWindowTab] = useState<PapelizNoteMediaWindowTab>('image')
   const [chosenPictureSource, setChosenPictureSource] = useState<PapelizNoteMediaPictureSourceChoice>('this-device')
-  const [noteMediaPictures, setNoteMediaPictures] = useState<PapelizNoteMediaPicture[]>([])
+  const [noteMediaPictures, setNoteMediaPictures] = useState<PapelizNoteMediaPicture[]>(() =>
+    (mediaWindowPreview?.firstNoteMediaPictures ?? []).map((firstNoteMediaPicture, firstNoteMediaPictureIndex): PapelizNoteMediaPicture => {
+      const isSvgPreviewFile = isPapelizNoteMediaSvgFile(firstNoteMediaPicture.pictureDeviceFile)
+      const picturePreviewUrl = isSvgPreviewFile ? '' : URL.createObjectURL(firstNoteMediaPicture.pictureDeviceFile)
+      if (picturePreviewUrl.startsWith('blob:')) createdPicturePreviewObjectUrls.add(picturePreviewUrl)
+      return {
+        noteMediaPictureId: `papeliz-note-media-preview-picture-${firstNoteMediaPictureIndex + 1}`,
+        noteMediaPictureSource: 'device-file',
+        pictureDeviceFile: firstNoteMediaPicture.pictureDeviceFile,
+        picturePreviewUrl,
+        pictureDescription: firstNoteMediaPicture.pictureDescription,
+        savedVaultFileRelativePath: null,
+      }
+    }),
+  )
   const [pickedNoteMediaPictureIdState, setPickedNoteMediaPictureIdState] = useState<string | null>(null)
   const [unloadedNoteMediaPictureIds, setUnloadedNoteMediaPictureIds] = useState<ReadonlySet<string>>(() => new Set())
   const [pictureWebLinkText, setPictureWebLinkText] = useState('')
-  const [mediaWindowNotice, setMediaWindowNotice] = useState<string | null>(null)
-  const [mediaWindowProblem, setMediaWindowProblem] = useState<string | null>(null)
-  const [isAddingNoteMediaPictures, setIsAddingNoteMediaPictures] = useState(false)
+  const [mediaWindowNotice, setMediaWindowNotice] = useState<string | null>(mediaWindowPreview?.firstMediaWindowNotice ?? null)
+  const [mediaWindowProblem, setMediaWindowProblem] = useState<string | null>(mediaWindowPreview?.firstMediaWindowProblem ?? null)
+  const [isAddingNoteMediaPictures, setIsAddingNoteMediaPictures] = useState(mediaWindowPreview?.isAddingNoteMediaPicturesFirst ?? false)
   const isAddingNoteMediaPicturesRef = useRef(false)
   const [isPictureFileDraggedOver, setIsPictureFileDraggedOver] = useState(false)
   // The strip's own drag: which picture moves, and where it would land.
   const [draggedNoteMediaPictureIndex, setDraggedNoteMediaPictureIndex] = useState<number | null>(null)
   const [noteMediaPictureDropIndex, setNoteMediaPictureDropIndex] = useState<number | null>(null)
   const nextNoteMediaPictureNumberRef = useRef(1)
-  const createdPicturePreviewObjectUrlsRef = useRef<Set<string>>(new Set())
+  const noteMediaPicturesRef = useRef(noteMediaPictures)
+
+  useEffect(() => {
+    noteMediaPicturesRef.current = noteMediaPictures
+  })
+
+  // Any SVG passed through the dev previewer gets an origin-isolated data: URL instead of a blob: URL.
+  useEffect(() => {
+    const initialSvgPictures = noteMediaPicturesRef.current.filter(
+      (noteMediaPicture): noteMediaPicture is Extract<PapelizNoteMediaPicture, { noteMediaPictureSource: 'device-file' }> =>
+        noteMediaPicture.noteMediaPictureSource === 'device-file' && noteMediaPicture.picturePreviewUrl === '' && isPapelizNoteMediaSvgFile(noteMediaPicture.pictureDeviceFile),
+    )
+    if (initialSvgPictures.length === 0) return
+    let isEffectCancelled = false
+    void Promise.all(
+      initialSvgPictures.map(async (svgPicture) => {
+        try {
+          const sanitizedSvgDataUrl = await buildPapelizNoteMediaSvgPreviewDataUrl(svgPicture.pictureDeviceFile)
+          return { noteMediaPictureId: svgPicture.noteMediaPictureId, sanitizedSvgDataUrl }
+        } catch {
+          return { noteMediaPictureId: svgPicture.noteMediaPictureId, sanitizedSvgDataUrl: null }
+        }
+      }),
+    ).then((resolvedSvgPreviews) => {
+      if (isEffectCancelled || mediaWindowAbortState.isClosedByVaultClose) return
+      const previewUrlByPictureId = new Map(
+        resolvedSvgPreviews.flatMap((resolvedPreview) =>
+          resolvedPreview.sanitizedSvgDataUrl === null ? [] : [[resolvedPreview.noteMediaPictureId, resolvedPreview.sanitizedSvgDataUrl] as const],
+        ),
+      )
+      if (previewUrlByPictureId.size === 0) return
+      setNoteMediaPictures((earlierPictures) =>
+        earlierPictures.map((earlierPicture) =>
+          earlierPicture.noteMediaPictureSource === 'device-file' && previewUrlByPictureId.has(earlierPicture.noteMediaPictureId)
+            ? { ...earlierPicture, picturePreviewUrl: previewUrlByPictureId.get(earlierPicture.noteMediaPictureId)! }
+            : earlierPicture,
+        ),
+      )
+    })
+    return () => {
+      isEffectCancelled = true
+    }
+  }, [mediaWindowAbortState])
 
   // The picked picture is the one whose description shows; the first when none was picked or the
   // picked one was removed.
@@ -120,16 +240,18 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
     if (mediaWindowDialogElement === null) return
     mediaWindowDialogElement.showModal()
     mediaWindowDialogElement.querySelector<HTMLElement>('[data-papeliz-note-media-first-focus]')?.focus()
-    return () => mediaWindowDialogElement.close()
+    return () => {
+      if (mediaWindowDialogElement.open) mediaWindowDialogElement.close()
+    }
   }, [])
 
   // The pictures' previews are let go with the window.
   useEffect(() => {
-    const createdPicturePreviewObjectUrls = createdPicturePreviewObjectUrlsRef.current
     return () => {
-      for (const picturePreviewObjectUrl of createdPicturePreviewObjectUrls) URL.revokeObjectURL(picturePreviewObjectUrl)
+      for (const picturePreviewObjectUrl of createdPicturePreviewObjectUrls) revokePreviewObjectUrlIfBlob(picturePreviewObjectUrl)
+      createdPicturePreviewObjectUrls.clear()
     }
-  }, [])
+  }, [createdPicturePreviewObjectUrls])
 
   const createNoteMediaPictureId = () => {
     const noteMediaPictureNumber = nextNoteMediaPictureNumberRef.current
@@ -141,22 +263,63 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
     if (!isAddingNoteMediaPicturesRef.current) onMediaWindowClose()
   }
 
-  const bringInPictureFiles = (broughtInFiles: readonly File[], howFilesCame: 'chosen' | 'pasted' | 'dropped') => {
+  const bringInPictureFiles = async (broughtInFiles: readonly File[], howFilesCame: 'chosen' | 'pasted' | 'dropped') => {
     const pictureFiles = broughtInFiles.filter((broughtInFile) => readPapelizNoteMediaPictureFileExtension(broughtInFile) !== null)
     const otherFiles = broughtInFiles.filter((broughtInFile) => readPapelizNoteMediaPictureFileExtension(broughtInFile) === null)
     const wasOnAnotherTab = chosenMediaWindowTab !== 'image'
-    const addedNoteMediaPictures: PapelizNoteMediaPicture[] = pictureFiles.map((pictureDeviceFile) => {
-      const picturePreviewObjectUrl = URL.createObjectURL(pictureDeviceFile)
-      createdPicturePreviewObjectUrlsRef.current.add(picturePreviewObjectUrl)
-      return {
+    let runningBatchBytes = noteMediaPicturesRef.current.reduce(
+      (totalBytes, existingPicture) => totalBytes + (existingPicture.noteMediaPictureSource === 'device-file' ? existingPicture.pictureDeviceFile.size : 0),
+      0,
+    )
+    const addedNoteMediaPictures: PapelizNoteMediaPicture[] = []
+    const oversizedPictureFiles: File[] = []
+    const invalidSvgFiles: File[] = []
+    let skippedForBatchLimitCount = 0
+
+    for (const pictureDeviceFile of pictureFiles) {
+      if (mediaWindowAbortState.isClosedByVaultClose) return
+      if (pictureDeviceFile.size > papelizNoteMediaPictureMaxFileBytes) {
+        oversizedPictureFiles.push(pictureDeviceFile)
+        continue
+      }
+      if (runningBatchBytes + pictureDeviceFile.size > papelizNoteMediaPictureMaxBatchBytes) {
+        skippedForBatchLimitCount += 1
+        continue
+      }
+      let picturePreviewUrl: string
+      if (isPapelizNoteMediaSvgFile(pictureDeviceFile)) {
+        try {
+          picturePreviewUrl = await buildPapelizNoteMediaSvgPreviewDataUrl(pictureDeviceFile)
+        } catch {
+          invalidSvgFiles.push(pictureDeviceFile)
+          continue
+        }
+        if (mediaWindowAbortState.isClosedByVaultClose) return
+      } else {
+        picturePreviewUrl = URL.createObjectURL(pictureDeviceFile)
+        createdPicturePreviewObjectUrls.add(picturePreviewUrl)
+      }
+      runningBatchBytes += pictureDeviceFile.size
+      addedNoteMediaPictures.push({
         noteMediaPictureId: createNoteMediaPictureId(),
         noteMediaPictureSource: 'device-file',
         pictureDeviceFile,
-        picturePreviewObjectUrl,
+        picturePreviewUrl,
         pictureDescription: '',
         savedVaultFileRelativePath: null,
+      })
+    }
+
+    if (mediaWindowAbortState.isClosedByVaultClose) {
+      for (const addedPicture of addedNoteMediaPictures) {
+        if (addedPicture.noteMediaPictureSource === 'device-file') {
+          revokePreviewObjectUrlIfBlob(addedPicture.picturePreviewUrl)
+          createdPicturePreviewObjectUrls.delete(addedPicture.picturePreviewUrl)
+        }
       }
-    })
+      return
+    }
+
     const noticeSentences: string[] = []
     if (addedNoteMediaPictures.length > 0) {
       setChosenMediaWindowTab('image')
@@ -165,6 +328,11 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
       setPickedNoteMediaPictureIdState(addedNoteMediaPictures[0]?.noteMediaPictureId ?? null)
       if (wasOnAnotherTab) noticeSentences.push(`You ${howFilesCame === 'pasted' ? 'pasted' : 'dropped'} ${addedNoteMediaPictures.length === 1 ? 'a picture' : 'pictures'}, so the window moved to Image.`)
     }
+    if (oversizedPictureFiles.length === 1) noticeSentences.push(`${oversizedPictureFiles[0]?.name ?? 'That file'} is larger than 25 MB and wasn’t added.`)
+    if (oversizedPictureFiles.length > 1) noticeSentences.push(`${oversizedPictureFiles.length} files are larger than 25 MB and weren’t added.`)
+    if (skippedForBatchLimitCount > 0) noticeSentences.push(`${skippedForBatchLimitCount === 1 ? '1 file wasn’t' : `${skippedForBatchLimitCount} files weren’t`} added so the batch stays under 100 MB.`)
+    if (invalidSvgFiles.length === 1) noticeSentences.push(`${invalidSvgFiles[0]?.name ?? 'That SVG'} doesn’t read as an SVG drawing and wasn’t added.`)
+    if (invalidSvgFiles.length > 1) noticeSentences.push(`${invalidSvgFiles.length} SVG files don’t read as SVG drawings and weren’t added.`)
     if (otherFiles.length === 1) noticeSentences.push(`${otherFiles[0]?.name ?? 'That file'} isn’t a picture this can add (${papelizNoteMediaPictureKindsText}).`)
     if (otherFiles.length > 1) noticeSentences.push(`${otherFiles.length} files aren’t pictures this can add (${papelizNoteMediaPictureKindsText}).`)
     setMediaWindowNotice(noticeSentences.length > 0 ? noticeSentences.join(' ') : null)
@@ -201,8 +369,8 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
   const removeNoteMediaPicture = (removedNoteMediaPictureId: string) => {
     const removedNoteMediaPicture = noteMediaPictures.find((noteMediaPicture) => noteMediaPicture.noteMediaPictureId === removedNoteMediaPictureId)
     if (removedNoteMediaPicture?.noteMediaPictureSource === 'device-file') {
-      URL.revokeObjectURL(removedNoteMediaPicture.picturePreviewObjectUrl)
-      createdPicturePreviewObjectUrlsRef.current.delete(removedNoteMediaPicture.picturePreviewObjectUrl)
+      revokePreviewObjectUrlIfBlob(removedNoteMediaPicture.picturePreviewUrl)
+      createdPicturePreviewObjectUrls.delete(removedNoteMediaPicture.picturePreviewUrl)
     }
     setNoteMediaPictures((earlierNoteMediaPictures) => earlierNoteMediaPictures.filter((noteMediaPicture) => noteMediaPicture.noteMediaPictureId !== removedNoteMediaPictureId))
   }
@@ -256,10 +424,16 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
   const openPictureFileChooser = () => pictureFileInputRef.current?.click()
 
   const addNoteMediaPictures = async () => {
-    if (isAddingNoteMediaPicturesRef.current || chosenMediaWindowTab !== 'image' || noteMediaPictures.length === 0) return
+    if (isAddingNoteMediaPicturesRef.current || mediaWindowAbortState.isClosedByVaultClose || chosenMediaWindowTab !== 'image' || noteMediaPictures.length === 0) return
     const addedNoteMediaPictures = noteMediaPictures
-    if (fromVaultNoteRelativePath === null && addedNoteMediaPictures.some((noteMediaPicture) => noteMediaPicture.noteMediaPictureSource === 'device-file')) {
+    const hasDeviceFiles = addedNoteMediaPictures.some((noteMediaPicture) => noteMediaPicture.noteMediaPictureSource === 'device-file')
+    if (fromVaultNoteRelativePath === null && hasDeviceFiles) {
       setMediaWindowProblem('Pictures from this device are saved in the vault, and no note of the vault is open.')
+      return
+    }
+    const targetNoteBlockReason = describeTargetNoteWriteBlockReason(fromVaultNoteRelativePath, expectedPapelizVaultId)
+    if (targetNoteBlockReason !== null) {
+      setMediaWindowProblem(targetNoteBlockReason)
       return
     }
     isAddingNoteMediaPicturesRef.current = true
@@ -268,6 +442,10 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
     setMediaWindowNotice(null)
     const pictureLinks: PapelizNoteMediaPictureLink[] = []
     for (const noteMediaPicture of addedNoteMediaPictures) {
+      if (mediaWindowAbortState.isClosedByVaultClose) {
+        isAddingNoteMediaPicturesRef.current = false
+        return
+      }
       if (noteMediaPicture.noteMediaPictureSource === 'web-link') {
         pictureLinks.push({ pictureDescription: noteMediaPicture.pictureDescription, pictureLinkPath: noteMediaPicture.pictureWebLink })
         continue
@@ -277,10 +455,29 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
         try {
           // Location, camera and other metadata come off before the picture is saved.
           const { cleanedPictureBlob, cleanedPictureFileExtension } = await cleanPapelizNoteMediaPictureFile(noteMediaPicture.pictureDeviceFile)
+          if (mediaWindowAbortState.isClosedByVaultClose) {
+            isAddingNoteMediaPicturesRef.current = false
+            return
+          }
+          const preWriteBlockReason = describeTargetNoteWriteBlockReason(fromVaultNoteRelativePath, expectedPapelizVaultId)
+          if (preWriteBlockReason !== null) {
+            setMediaWindowProblem(preWriteBlockReason)
+            isAddingNoteMediaPicturesRef.current = false
+            setIsAddingNoteMediaPictures(false)
+            return
+          }
           const pictureFileBaseName = buildPapelizNoteMediaPictureFileBaseName(noteMediaPicture.pictureDescription, noteMediaPicture.pictureDeviceFile.name, new Date())
           savedVaultFileRelativePath = await pickPapelizFreeMediaFileRelativePath(pictureFileBaseName, cleanedPictureFileExtension)
-          await writePapelizMediaFileToVault(savedVaultFileRelativePath, cleanedPictureBlob)
+          if (mediaWindowAbortState.isClosedByVaultClose) {
+            isAddingNoteMediaPicturesRef.current = false
+            return
+          }
+          await writePapelizMediaFileToVault(savedVaultFileRelativePath, cleanedPictureBlob, expectedPapelizVaultId ?? undefined)
         } catch (pictureSaveError) {
+          if (mediaWindowAbortState.isClosedByVaultClose) {
+            isAddingNoteMediaPicturesRef.current = false
+            return
+          }
           setMediaWindowProblem(
             pictureSaveError instanceof PapelizNoteMediaPictureCleaningError
               ? `${readNoteMediaPictureName(noteMediaPicture)} wasn’t saved: ${pictureSaveError.message} Take it out to add the others.`
@@ -288,6 +485,10 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
           )
           isAddingNoteMediaPicturesRef.current = false
           setIsAddingNoteMediaPictures(false)
+          return
+        }
+        if (mediaWindowAbortState.isClosedByVaultClose) {
+          isAddingNoteMediaPicturesRef.current = false
           return
         }
         const savedPictureRelativePath = savedVaultFileRelativePath
@@ -304,6 +505,17 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
         pictureLinkPath: buildPapelizVaultFileLinkPathFromNote(fromVaultNoteRelativePath ?? '', savedVaultFileRelativePath),
       })
     }
+    if (mediaWindowAbortState.isClosedByVaultClose) {
+      isAddingNoteMediaPicturesRef.current = false
+      return
+    }
+    const postWriteBlockReason = describeTargetNoteWriteBlockReason(fromVaultNoteRelativePath, expectedPapelizVaultId)
+    if (postWriteBlockReason !== null) {
+      setMediaWindowProblem(postWriteBlockReason)
+      isAddingNoteMediaPicturesRef.current = false
+      setIsAddingNoteMediaPictures(false)
+      return
+    }
     onMediaBlockAdd(buildPapelizNoteMediaPicturesMarkdown(pictureLinks))
     isAddingNoteMediaPicturesRef.current = false
     onMediaWindowClose()
@@ -316,7 +528,7 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
     const pastedFiles = [...pasteEvent.clipboardData.files]
     if (pastedFiles.length > 0) {
       pasteEvent.preventDefault()
-      bringInPictureFiles(pastedFiles, 'pasted')
+      void bringInPictureFiles(pastedFiles, 'pasted')
       return
     }
     if (pasteEvent.target instanceof HTMLInputElement || pasteEvent.target instanceof HTMLTextAreaElement) return
@@ -340,7 +552,7 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
       setIsPictureFileDraggedOver(false)
       if (isAddingNoteMediaPicturesRef.current || fileDropEvent.dataTransfer.files.length === 0) return
       fileDropEvent.preventDefault()
-      bringInPictureFiles([...fileDropEvent.dataTransfer.files], 'dropped')
+      void bringInPictureFiles([...fileDropEvent.dataTransfer.files], 'dropped')
     },
   }
 
@@ -444,7 +656,7 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
                 onChange={(changeEvent) => {
                   const chosenFiles = [...(changeEvent.target.files ?? [])]
                   changeEvent.target.value = ''
-                  if (chosenFiles.length > 0) bringInPictureFiles(chosenFiles, 'chosen')
+                  if (chosenFiles.length > 0) void bringInPictureFiles(chosenFiles, 'chosen')
                 }}
               />
               {chosenPictureSource === 'this-device' && noteMediaPictures.length === 0 && (
@@ -548,7 +760,7 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
                                 noteMediaPictureIndex === noteMediaPictureDropIndex && noteMediaPictureIndex !== draggedNoteMediaPictureIndex && 'ring-2 ring-papeliz-blue ring-offset-2 ring-offset-papeliz-surface',
                               )}
                             >
-                              {isPictureUnloaded ? (
+                              {isPictureUnloaded || readNoteMediaPictureShownAddress(noteMediaPicture) === '' ? (
                                 <ImageOff className="m-auto size-5 text-papeliz-ink-subtle" aria-hidden="true" />
                               ) : (
                                 <img
@@ -656,16 +868,45 @@ function PapelizNoteMediaWindow({ fromVaultNoteRelativePath, onMediaBlockAdd, on
 // Cancel or Esc adds nothing. Focus goes back to `focusAfterClose` either way.
 export function openPapelizNoteMediaWindow(mediaWindowRequest: {
   fromVaultNoteRelativePath: string | null
+  expectedPapelizVaultId?: string | null
   onMediaBlockAdd: (mediaBlockMarkdown: string) => void
   focusAfterClose: () => void
-}): void {
+  mediaWindowPreview?: PapelizNoteMediaWindowPreview
+}): () => void {
   const mediaWindowHostElement = document.createElement('div')
   document.body.append(mediaWindowHostElement)
   const mediaWindowRoot = createRoot(mediaWindowHostElement)
+  const createdPicturePreviewObjectUrls = new Set<string>()
+  const mediaWindowAbortState: PapelizNoteMediaWindowAbortState = { isClosedByVaultClose: false }
   let isMediaWindowClosed = false
+  let unregisterVaultCloseResetListener: (() => void) | null = null
+
+  const revokeAllPreviewObjectUrls = () => {
+    for (const picturePreviewObjectUrl of createdPicturePreviewObjectUrls) {
+      revokePreviewObjectUrlIfBlob(picturePreviewObjectUrl)
+    }
+    createdPicturePreviewObjectUrls.clear()
+  }
+
+  const closeMediaWindowSynchronouslyForVaultClose = () => {
+    if (isMediaWindowClosed) return
+    isMediaWindowClosed = true
+    mediaWindowAbortState.isClosedByVaultClose = true
+    unregisterVaultCloseResetListener?.()
+    unregisterVaultCloseResetListener = null
+    revokeAllPreviewObjectUrls()
+    const openDialogElement = mediaWindowHostElement.querySelector('dialog')
+    if (openDialogElement !== null && openDialogElement.open) openDialogElement.close()
+    mediaWindowRoot.unmount()
+    mediaWindowHostElement.remove()
+  }
+
   const closeMediaWindow = () => {
     if (isMediaWindowClosed) return
     isMediaWindowClosed = true
+    unregisterVaultCloseResetListener?.()
+    unregisterVaultCloseResetListener = null
+    revokeAllPreviewObjectUrls()
     // Unmounted after the event that closed it, never during a React render.
     queueMicrotask(() => {
       mediaWindowRoot.unmount()
@@ -673,11 +914,24 @@ export function openPapelizNoteMediaWindow(mediaWindowRequest: {
       mediaWindowRequest.focusAfterClose()
     })
   }
+
+  unregisterVaultCloseResetListener = registerPapelizWorkspaceVaultCloseResetListener(closeMediaWindowSynchronouslyForVaultClose)
+
   mediaWindowRoot.render(
     <PapelizNoteMediaWindow
       fromVaultNoteRelativePath={mediaWindowRequest.fromVaultNoteRelativePath}
-      onMediaBlockAdd={mediaWindowRequest.onMediaBlockAdd}
+      expectedPapelizVaultId={mediaWindowRequest.expectedPapelizVaultId}
+      createdPicturePreviewObjectUrls={createdPicturePreviewObjectUrls}
+      mediaWindowAbortState={mediaWindowAbortState}
+      onMediaBlockAdd={(mediaBlockMarkdown) => {
+        if (!isMediaWindowClosed && !mediaWindowAbortState.isClosedByVaultClose) {
+          mediaWindowRequest.onMediaBlockAdd(mediaBlockMarkdown)
+        }
+      }}
       onMediaWindowClose={closeMediaWindow}
+      mediaWindowPreview={mediaWindowRequest.mediaWindowPreview}
     />,
   )
+  // Closes it from outside, as Cancel would.
+  return closeMediaWindow
 }

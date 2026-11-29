@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { usePapelizNoteChecksStore } from '../note-checks/papeliz-note-checks-store'
 import { usePapelizSyncEngineStore } from '../sync/papeliz-sync-engine-store'
 import { createPapelizSyncFakeEngine } from '../sync/papeliz-sync-fake-engine'
 import { createPapelizFakeVaultFolder } from '../vault/papeliz-fake-file-system-access.test-support'
@@ -6,6 +7,7 @@ import { PapelizFolderOnDiskVaultAdapter } from '../vault/papeliz-folder-on-disk
 import { PapelizInMemoryVaultAdapter, type PapelizInMemoryVaultNote } from '../vault/papeliz-in-memory-vault-adapter'
 import type { PapelizRememberedNoteTabs } from '../vault/papeliz-remembered-note-tabs'
 import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
+import { startPapelizVaultKnowledgeSync, usePapelizVaultKnowledgeStore } from './papeliz-vault-knowledge-store'
 import { usePapelizWorkspaceIssueLogStore } from './papeliz-workspace-issue-log-store'
 import {
   selectActiveVaultMarkdownNoteRelativePath,
@@ -964,5 +966,103 @@ describe('import into a new folder', () => {
     await waitForQueuedVaultOperations()
     expect(await testVaultAdapter.readVaultNoteText('README.md')).toBe('# P1-Workflow')
     expect(await testVaultAdapter.readVaultNoteText('Workflow/workflow/TASKS.md')).toBe('# Tasks')
+  })
+})
+
+describe('editing-lock, hidden-segment, and zero-byte save guards', () => {
+  it('blocks wikilink note creation while locked or targeting dot-prefixed folders including .csessions', async () => {
+    const vaultAdapter = await openTestVault([
+      { vaultNoteRelativePath: 'Inbox.md', vaultNoteText: '# Inbox' },
+      { vaultNoteRelativePath: 'LockedFolder/Existing.md', vaultNoteText: '# Existing' },
+    ])
+
+    // Whole-vault lock blocks creating any note via wikilink.
+    usePapelizWorkspaceStore.getState().setWholeVaultEditingLocked(true)
+    await usePapelizWorkspaceStore.getState().openOrCreateVaultNoteForWikilinkTarget(null, 'NewLockedNote')
+    await waitForQueuedVaultOperations()
+    await expect(vaultAdapter.readVaultNoteText('NewLockedNote.md')).rejects.toThrow()
+    expect(selectNewestWorkspaceNotice(usePapelizWorkspaceStore.getState())?.workspaceNoticeKind).toBe('error')
+
+    // Folder lock blocks creating a note inside that locked folder, while unlocked folders still work.
+    usePapelizWorkspaceStore.getState().setWholeVaultEditingLocked(false)
+    usePapelizWorkspaceStore.getState().setVaultEntryEditingLocked('LockedFolder', true)
+    await usePapelizWorkspaceStore.getState().openOrCreateVaultNoteForWikilinkTarget(null, 'LockedFolder/Blocked')
+    await waitForQueuedVaultOperations()
+    await expect(vaultAdapter.readVaultNoteText('LockedFolder/Blocked.md')).rejects.toThrow()
+
+    // Dot-prefixed segments including `.csessions` are blocked for wikilink creation.
+    await usePapelizWorkspaceStore.getState().openOrCreateVaultNoteForWikilinkTarget(null, '.csessions/injected')
+    await usePapelizWorkspaceStore.getState().openOrCreateVaultNoteForWikilinkTarget(null, '.hidden/secret')
+    await waitForQueuedVaultOperations()
+    await expect(vaultAdapter.readVaultNoteText('.csessions/injected.md')).rejects.toThrow()
+    await expect(vaultAdapter.readVaultNoteText('.hidden/secret.md')).rejects.toThrow()
+  })
+
+  it('blocks draft mutations and saves on locked notes and zero-byte-held notes', async () => {
+    const vaultAdapter = await openTestVault([
+      { vaultNoteRelativePath: 'Inbox.md', vaultNoteText: 'Original text' },
+    ])
+    await usePapelizWorkspaceStore.getState().openVaultNote('Inbox.md')
+    const papelizVaultId = usePapelizWorkspaceStore.getState().openVault!.papelizVaultId
+    const loadedInboxNote = usePapelizWorkspaceStore.getState().loadedVaultNotesByRelativePath['Inbox.md']!
+
+    // Lock the note and attempt direct store draft update + explicit save.
+    usePapelizWorkspaceStore.getState().setVaultEntryEditingLocked('Inbox.md', true)
+    usePapelizWorkspaceStore.getState().updateVaultNoteDraftText(loadedInboxNote.loadedNoteSessionId, 'Mutated while locked')
+    await usePapelizWorkspaceStore.getState().saveVaultNoteNow('Inbox.md')
+    await vi.advanceTimersByTimeAsync(900)
+    await waitForQueuedVaultOperations()
+    expect(usePapelizWorkspaceStore.getState().loadedVaultNotesByRelativePath['Inbox.md']?.draftVaultNoteText).toBe('Original text')
+    expect(await vaultAdapter.readVaultNoteText('Inbox.md')).toBe('Original text')
+
+    // Unlock the note, then hold it as zero bytes in note-checks store.
+    usePapelizWorkspaceStore.getState().setVaultEntryEditingLocked('Inbox.md', false)
+    const previousSyncHeldFiles = usePapelizNoteChecksStore.getState().syncHeldFilesByVaultId
+    try {
+      usePapelizNoteChecksStore.setState({
+        syncHeldFilesByVaultId: {
+          ...previousSyncHeldFiles,
+          [papelizVaultId]: [
+            {
+              vaultFileRelativePath: 'Inbox.md',
+              syncHeldFileDamageKind: 'zero-filled',
+              syncFileHeldAt: Date.now(),
+            },
+          ],
+        },
+      })
+      usePapelizWorkspaceStore.getState().updateVaultNoteDraftText(loadedInboxNote.loadedNoteSessionId, 'Mutated while zero-byte held')
+      await usePapelizWorkspaceStore.getState().saveVaultNoteNow('Inbox.md')
+      await vi.advanceTimersByTimeAsync(900)
+      await waitForQueuedVaultOperations()
+      expect(usePapelizWorkspaceStore.getState().loadedVaultNotesByRelativePath['Inbox.md']?.draftVaultNoteText).toBe('Original text')
+      expect(await vaultAdapter.readVaultNoteText('Inbox.md')).toBe('Original text')
+    } finally {
+      usePapelizNoteChecksStore.setState({ syncHeldFilesByVaultId: previousSyncHeldFiles })
+    }
+  })
+
+  it('updates closed notes whose only wikilinks are aliased links inside tables or formatted targets on rename', async () => {
+    const stopKnowledgeSync = startPapelizVaultKnowledgeSync()
+    try {
+      const vaultAdapter = await openTestVault([
+        { vaultNoteRelativePath: 'Target.md', vaultNoteText: '# Target' },
+        {
+          vaultNoteRelativePath: 'ClosedTableNote.md',
+          vaultNoteText: '| Link | Note |\n| --- | --- |\n| [[Target|See target]] | Row |\n\nCol A | Col B\n--- | ---\n[[Target|Headerless]] | Val\n',
+        },
+      ])
+      await vi.waitFor(() => expect(usePapelizVaultKnowledgeStore.getState().vaultKnowledgeBuildState).toBe('ready'))
+
+      const renameResult = await usePapelizWorkspaceStore.getState().renameVaultEntry('Target.md', 'RenamedTarget')
+      expect(renameResult).toEqual({ vaultEntryRenameOutcome: 'renamed', renamedVaultEntryRelativePath: 'RenamedTarget.md' })
+      await waitForQueuedVaultOperations()
+
+      expect(await vaultAdapter.readVaultNoteText('ClosedTableNote.md')).toBe(
+        '| Link | Note |\n| --- | --- |\n| [[RenamedTarget|See target]] | Row |\n\nCol A | Col B\n--- | ---\n[[RenamedTarget|Headerless]] | Val\n',
+      )
+    } finally {
+      stopKnowledgeSync()
+    }
   })
 })

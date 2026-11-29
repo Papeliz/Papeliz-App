@@ -210,8 +210,8 @@ export function PapelizTemplateGalleryPreviewPage({
         />
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-2 overflow-y-auto px-3 pt-2 pb-3 max-sm:grid-rows-[auto_minmax(0,1fr)] sm:grid-cols-[190px_minmax(0,1fr)] sm:overflow-hidden">
-        <nav aria-label="Files" className="min-h-0 overflow-y-auto rounded-xl border border-papeliz-line bg-papeliz-surface p-1 max-sm:max-h-[184px]">
+      <div className="papeliz-start-card-panel-scroller grid min-h-0 flex-1 gap-2 overflow-y-auto px-3 pt-2 pb-3 max-sm:grid-rows-[auto_minmax(0,1fr)] sm:grid-cols-[190px_minmax(0,1fr)] sm:overflow-hidden">
+        <nav aria-label="Files" className="papeliz-start-card-panel-scroller min-h-0 overflow-y-auto rounded-xl border border-papeliz-line bg-papeliz-surface p-1 max-sm:max-h-[184px]">
           {templateFileListEntries === 'reading' && (
             <div className="px-2">
               <PapelizSyncLoadingLine>Reading the files…</PapelizSyncLoadingLine>
@@ -227,7 +227,7 @@ export function PapelizTemplateGalleryPreviewPage({
             />
           )}
         </nav>
-        <section aria-label={`${chosenTemplateFilePath}, read-only`} className="min-h-[220px] min-w-0 overflow-y-auto rounded-xl border border-papeliz-line bg-papeliz-surface px-4 py-3 sm:min-h-0">
+        <section aria-label={`${chosenTemplateFilePath}, read-only`} className="papeliz-start-card-panel-scroller min-h-[220px] min-w-0 overflow-y-auto rounded-xl border border-papeliz-line bg-papeliz-surface px-4 py-3 sm:min-h-0">
           <div className="mb-2 flex min-w-0 items-center gap-2">
             <p className="min-w-0 flex-1 truncate font-mono text-[11px] text-papeliz-ink-subtle">{chosenTemplateFilePath}</p>
             {chosenTemplateFileRead?.templatePreviewFileReadState === 'read' && (

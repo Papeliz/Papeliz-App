@@ -748,7 +748,10 @@ export interface PapelizSyncStatusBarDescription {
 // status bar shows the closed word with no Sync Now. The line names no day: the copy goes 30 days after
 // the closing, whenever this device learnt of it.
 export const papelizSyncAccountBannedWords = {
+  // As a sentence, in other lines and in the whole text below.
   bannedTitle: 'This Sync account is closed',
+  // As the step's own title, in Title Case.
+  bannedHeading: 'This Sync Account Is Closed',
   bannedReasonBeforeTermsLink: 'A payment was charged back, which breaks the ',
   bannedTermsLinkLabel: 'Terms',
   bannedReasonAfterTermsLink: '.',
@@ -756,7 +759,7 @@ export const papelizSyncAccountBannedWords = {
   bannedNotesStaySentence: 'The notes on this device stay, and Papeliz keeps working without Sync.',
   bannedTermsChargebacksUrl: 'https://papeliz.com/terms/#chargebacks',
   signOutButtonLabel: 'Sign Out',
-  statusBarWord: 'Sync closed',
+  statusBarWord: 'Sync Closed',
   statusBarTitle: 'This Sync account is closed. The notes on this device stay; open Sync to see why.',
 } as const
 

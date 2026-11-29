@@ -1,11 +1,13 @@
 import { ArrowRight, type LucideIcon } from 'lucide-react'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { usePapelizLoadingStartedAtMilliseconds } from '../ui/papeliz-loading-clock'
 import { PapelizLoadingWords } from '../ui/papeliz-loading-dots'
 import { PapelizLoadingReadout } from '../ui/papeliz-loading-readout'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
+import { PapelizSettingsGearPanelContext } from '../workspace/papeliz-settings-gear-panel-context'
+import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 
 // The small pieces the gear's Account and Sync pages and Sync's dialogs share, in the gear's look.
 
@@ -19,6 +21,31 @@ export function PapelizSyncPageText({ children, className }: { children: ReactNo
 
 export function PapelizSyncPageSmallText({ children, className }: { children: ReactNode; className?: string }) {
   return <p className={joinPapelizClassNames('text-[11.5px] leading-[1.4] text-papeliz-ink-subtle', className)}>{children}</p>
+}
+
+// A page that has nothing to show yet, or couldn't load, in the start card's empty-state look: the icon in its soft
+// blue tile, the title, the line, and its one button under them.
+export function PapelizSyncPageEmptyState({
+  SyncPageEmptyStateIcon,
+  syncPageEmptyStateTitle,
+  syncPageEmptyStateLine,
+  children,
+}: {
+  SyncPageEmptyStateIcon: LucideIcon
+  syncPageEmptyStateTitle: string
+  syncPageEmptyStateLine: ReactNode
+  children?: ReactNode
+}) {
+  return (
+    <div data-papeliz-sync-page-empty-state="" className="flex min-h-full flex-col items-center justify-center gap-1.5 px-2 py-3 text-center">
+      <span className="grid size-11 flex-none place-items-center rounded-xl bg-papeliz-blue-soft text-papeliz-blue">
+        <SyncPageEmptyStateIcon className="size-5" aria-hidden="true" />
+      </span>
+      <p className="mt-1.5 text-[14px] font-semibold text-papeliz-ink">{syncPageEmptyStateTitle}</p>
+      <p className="max-w-[280px] text-[12.5px] leading-[1.5] text-papeliz-ink-muted">{syncPageEmptyStateLine}</p>
+      {children}
+    </div>
+  )
 }
 
 // Paid Add-on in green, a plan in blue: the chips of the gear's earlier Sync page.
@@ -269,7 +296,10 @@ interface PapelizSyncDialogFrameProps {
   syncDialogWidthClassName?: string
 }
 
-// Sync's dialogs, on the browser's own <dialog> like the app's other dialogs.
+// Sync's dialogs, on the browser's own <dialog> like the app's other dialogs. On the start page nothing floats over the
+// start card: with the Settings gear open, the dialog shows inside the gear's panel, in place of its list and page, with
+// its icon in a tile, its title and its words over the rest, and Cancel on the left of its action. The panel grows to
+// hold it, up to the room the window has (papeliz-webapp.css).
 export function PapelizSyncDialogFrame({
   syncDialogTitleId,
   SyncDialogIcon,
@@ -287,17 +317,78 @@ export function PapelizSyncDialogFrame({
 }: PapelizSyncDialogFrameProps) {
   const syncDialogRef = useRef<HTMLDialogElement>(null)
   const isSyncDialogOneSurfaceShown = isSyncDialogDrawnOnOneSurface && syncDialogHeaderPlace === 'above-body'
+  const isStartPage = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault === null)
+  // A dialog drawn in place inside the gear, on the start page, shows in the gear's panel.
+  const settingsGearPanel = useContext(PapelizSettingsGearPanelContext)
+  const syncDialogSettingsGearPanel = isStartPage && isSyncDialogDrawnInPlace ? settingsGearPanel : null
+  const syncDialogInPanelTitleRef = useRef<HTMLHeadingElement>(null)
+  const syncDialogInPanelRef = useRef<HTMLDivElement>(null)
+  const isSyncDialogInPanel = syncDialogSettingsGearPanel !== null
+  useEffect(() => {
+    if (!isSyncDialogInPanel) return
+    const focusedBeforeDialog = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    // A field the dialog focuses first (a passphrase) keeps the focus, as in the <dialog>; otherwise the title takes it.
+    if (!syncDialogInPanelRef.current?.contains(document.activeElement)) syncDialogInPanelTitleRef.current?.focus({ preventScroll: true })
+    return () => {
+      if (focusedBeforeDialog?.isConnected && (document.activeElement === null || document.activeElement === document.body)) focusedBeforeDialog.focus()
+    }
+  }, [isSyncDialogInPanel])
 
+  // The <dialog> opens once it is drawn: at once, or on the start page once no gear was found to hold it.
+  const isSyncDialogElementDrawn = syncDialogSettingsGearPanel === null
   useEffect(() => {
     const syncDialogElement = syncDialogRef.current
-    if (syncDialogElement === null) return
+    if (!isSyncDialogElementDrawn || syncDialogElement === null) return
     const focusedBeforeDialog = document.activeElement instanceof HTMLElement ? document.activeElement : null
     syncDialogElement.showModal()
     return () => {
       syncDialogElement.close()
       if (focusedBeforeDialog?.isConnected && (document.activeElement === null || document.activeElement === document.body)) focusedBeforeDialog.focus()
     }
-  }, [])
+  }, [isSyncDialogElementDrawn])
+
+  if (syncDialogSettingsGearPanel !== null) {
+    return createPortal(
+      <div
+        ref={syncDialogInPanelRef}
+        role="dialog"
+        aria-labelledby={syncDialogTitleId}
+        data-papeliz-sync-dialog-in-panel=""
+        onKeyDown={(keyboardEvent) => {
+          if (keyboardEvent.key !== 'Escape') return
+          // Handled here, so the gear doesn't close on the same Esc.
+          keyboardEvent.preventDefault()
+          keyboardEvent.stopPropagation()
+          onSyncDialogCancel()
+        }}
+        className="papeliz-welcome-enter papeliz-settings-gear-scroller absolute inset-0 z-10 flex flex-col overflow-y-auto overscroll-contain bg-papeliz-surface p-3.5 text-left text-papeliz-ink"
+      >
+        {syncDialogCornerContent}
+        {syncDialogHeaderPlace === 'in-body' ? (
+          <h2 id={syncDialogTitleId} ref={syncDialogInPanelTitleRef} tabIndex={-1} className="sr-only">
+            {syncDialogTitle}
+          </h2>
+        ) : (
+          <div className="flex flex-col items-center gap-1.5 pt-1 text-center">
+            {syncDialogSteps}
+            {SyncDialogIcon !== undefined && (
+              <span className="grid size-11 flex-none place-items-center rounded-xl bg-papeliz-blue-soft text-papeliz-blue">
+                <SyncDialogIcon className="size-5" aria-hidden="true" />
+              </span>
+            )}
+            <h2 id={syncDialogTitleId} ref={syncDialogInPanelTitleRef} tabIndex={-1} className="mt-1 text-[14px] leading-snug font-semibold focus:outline-none">
+              {syncDialogTitle}
+            </h2>
+            {syncDialogIntro !== undefined && <div className="text-[12.5px] leading-[1.5] text-papeliz-ink-muted">{syncDialogIntro}</div>}
+          </div>
+        )}
+        {children}
+        {/* Cancel on the left and the action on the right, under everything; an action alone keeps to the right. */}
+        {syncDialogFooter !== null && <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4 [&>*:only-child]:ml-auto">{syncDialogFooter}</div>}
+      </div>,
+      syncDialogSettingsGearPanel,
+    )
+  }
 
   const syncDialog = (
     <dialog

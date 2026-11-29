@@ -7,7 +7,12 @@ import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { findPapelizCodeChatQuoteKind, findPapelizCodeChatQuotesInText } from './papeliz-code-comment-chat-quote-patterns.mjs'
+import {
+  findPapelizAddedCodeChatQuotesBetweenTexts,
+  findPapelizCodeChatQuoteKind,
+  findPapelizCodeChatQuotesInText,
+  isPapelizCodeChatQuoteCheckedPath,
+} from './papeliz-code-comment-chat-quote-patterns.mjs'
 
 const papelizChatQuoteExampleSplitMark = '¦'
 const joinPapelizChatQuoteExampleLine = (splitExampleLine) => splitExampleLine.replaceAll(papelizChatQuoteExampleSplitMark, '')
@@ -48,6 +53,21 @@ const caughtProcessLabelExamples = [
   { expectedCodeChatQuoteKind: 'request told in code', splitExampleLine: '// Per the pro¦mpt, the list is sorted by name.' },
   { expectedCodeChatQuoteKind: 'request told in code', splitExampleLine: "// Added at the us¦er's request." },
   { expectedCodeChatQuoteKind: 'owner pick or request, by role', splitExampleLine: "// The menu order is the own¦er's pick." },
+  { expectedCodeChatQuoteKind: 'owner attribution', splitExampleLine: '// Kept blue (ad¦am, 2026-11-03).' },
+  { expectedCodeChatQuoteKind: 'owner attribution', splitExampleLine: '// Default open (AD¦AM).' },
+  { expectedCodeChatQuoteKind: 'owner attribution with a date', splitExampleLine: '// ad¦am approved on 2026-11-03.' },
+  { expectedCodeChatQuoteKind: 'owner quote', splitExampleLine: "// ad¦am: 'keep it flat'" },
+  { expectedCodeChatQuoteKind: 'owner quote', splitExampleLine: '// AD¦AM: `no border`' },
+  { expectedCodeChatQuoteKind: 'dated quote', splitExampleLine: "// 20¦26-11-03: 'keep it short'" },
+  { expectedCodeChatQuoteKind: 'owner pick or request', splitExampleLine: '// Uses AD¦AM’s pick for the bar.' },
+  { expectedCodeChatQuoteKind: 'owner pick or request', splitExampleLine: '// As ad¦am asked for the menu.' },
+  { expectedCodeChatQuoteKind: 'review finding code', splitExampleLine: '// Harden parser (SE¦C-04).' },
+  { expectedCodeChatQuoteKind: 'review finding code', splitExampleLine: '// SE¦C-11: tighten response headers.' },
+  { expectedCodeChatQuoteKind: 'review finding code', splitExampleLine: '// Fixes find¦ing REV-15 in header writer.' },
+  { expectedCodeChatQuoteKind: 'round of fixes or reviews', splitExampleLine: '// Shipped in Wa¦ve 1B.' },
+  { expectedCodeChatQuoteKind: 'lane name', splitExampleLine: '// Owned by la¦ne core-web.' },
+  { expectedCodeChatQuoteKind: 'lane name', splitExampleLine: '// site-auth la¦ne owns this file.' },
+  { expectedCodeChatQuoteKind: 'lane name', splitExampleLine: '// Assigned to sw¦arm lane checks.' },
 ]
 
 // The product's own words and the project's credits, which the check passes.
@@ -70,8 +90,14 @@ const passingProductWordLines = [
   // The project's credits.
   '<meta name="author" content="Adam Natad" />',
   '// Made with love by Adam Natad.',
+  '// Copyright (c) 2026-11-01 Adam Natad.',
+  '// Credit: Adam Natad, 2026-11-01.',
   "'https://github.com/AdamNatad/Papeliz'",
   "'/templates/p1-work¦flow/ /templates/AdamNatad/P1-Workflow/ 301',",
+  // Technical standard codes that must not trigger finding-code patterns.
+  '// Computes CRC-32 and UTF-16 lengths (SHA-256) with AES-256.',
+  '// Standard (UTF-16) and (CRC-32) checks.',
+  't1[Check every diagram type]@{ ticket: PZ-12, priority: "High" }',
   // Other product words close to a pattern.
   '// A sync whose packs pass 64 MiB counts once per 64 MiB.',
   '// and saves it with its counters, never a row per request.',
@@ -116,5 +142,44 @@ describe('the chat quote check: product words and credits', () => {
       const checkFileText = readFileSync(path.join(checkFolderPath, checkFileName), 'utf8')
       assert.deepEqual(findPapelizCodeChatQuotesInText(checkFileText), [], checkFileName)
     }
+  })
+
+  it('includes _headers, _redirects, and .mdx in checked file paths', () => {
+    assert.equal(isPapelizCodeChatQuoteCheckedPath('public/_headers'), true)
+    assert.equal(isPapelizCodeChatQuoteCheckedPath('public/_redirects'), true)
+    assert.equal(isPapelizCodeChatQuoteCheckedPath('content/guide.mdx'), true)
+    assert.equal(isPapelizCodeChatQuoteCheckedPath('docs/guide.md'), false)
+  })
+})
+
+describe('the chat quote check: added lines diff', () => {
+  it('allows unchanged legacy context lines in place but refuses duplicating or relocating them', () => {
+    const legacyBadLine = joinPapelizChatQuoteExampleLine("// ad¦am: 'keep it'")
+    const unchangedInPlace = findPapelizAddedCodeChatQuotesBetweenTexts(
+      ['const a = 1', legacyBadLine, 'const b = 2'].join('\n'),
+      ['const a = 1', legacyBadLine, 'const b = 3'].join('\n'),
+    )
+    assert.deepEqual(unchangedInPlace, [])
+
+    const duplicatedOccurrence = findPapelizAddedCodeChatQuotesBetweenTexts(
+      ['const a = 1', legacyBadLine, 'const b = 2'].join('\n'),
+      ['const a = 1', legacyBadLine, 'const b = 2', legacyBadLine].join('\n'),
+    )
+    assert.equal(duplicatedOccurrence.length, 1)
+    assert.equal(duplicatedOccurrence[0].codeLineNumber, 4)
+
+    const relocatedOccurrence = findPapelizAddedCodeChatQuotesBetweenTexts(
+      [legacyBadLine, 'const a = 1', 'const b = 2'].join('\n'),
+      ['const a = 1', 'const b = 2', legacyBadLine].join('\n'),
+    )
+    assert.equal(relocatedOccurrence.length, 1)
+    assert.equal(relocatedOccurrence[0].codeLineNumber, 3)
+
+    const swappedAdjacentOccurrence = findPapelizAddedCodeChatQuotesBetweenTexts(
+      [legacyBadLine, 'const a = 1'].join('\n'),
+      ['const a = 1', legacyBadLine].join('\n'),
+    )
+    assert.equal(swappedAdjacentOccurrence.length, 1)
+    assert.equal(swappedAdjacentOccurrence[0].codeLineNumber, 2)
   })
 })

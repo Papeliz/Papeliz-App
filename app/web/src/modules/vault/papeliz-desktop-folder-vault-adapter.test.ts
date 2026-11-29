@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { hasPapelizSyncVaultAdapterWholeFileAccess } from '../sync/papeliz-sync-local-vault-files'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createPapelizSyncLocalVaultFiles, hasPapelizSyncVaultAdapterWholeFileAccess } from '../sync/papeliz-sync-local-vault-files'
 import { createPapelizDesktopFolderVaultAdapter } from './papeliz-desktop-folder-vault-adapter'
 import { papelizDirectoryHandleTestVaultFiles } from './papeliz-directory-handle-vault-adapter.test-support'
 import { createPapelizFakeDesktopFileSystem } from './papeliz-fake-desktop-file-system.test-support'
@@ -336,7 +336,7 @@ describe('a folder on disk in Papeliz for Windows', () => {
   })
 
   it('lists every file Papeliz Sync carries, with its size, and only those', async () => {
-    const { desktopFolderVaultAdapter, addDesktopTestVaultFiles } = createDesktopTestVault()
+    const { fakeDesktopFileSystem, desktopFolderVaultAdapter, addDesktopTestVaultFiles } = createDesktopTestVault()
     addDesktopTestVaultFiles({
       '.papeliz/file-order.json': '[]',
       '.csessions/Chat.md': '# Chat',
@@ -345,7 +345,11 @@ describe('a folder on disk in Papeliz for Windows', () => {
       '.DS_Store': 'x',
       'Ideas/.hidden-note.md': 'x',
     })
+    const callsBeforeScan = fakeDesktopFileSystem.fakeDesktopCalls.length
     const syncableVaultFileStats = await desktopFolderVaultAdapter.listSyncableVaultFileStats()
+    const scanCalls = fakeDesktopFileSystem.fakeDesktopCalls.slice(callsBeforeScan)
+    expect(scanCalls.filter((desktopCall) => desktopCall.desktopCallName === 'readDesktopFileBytes')).toHaveLength(0)
+    expect(scanCalls.filter((desktopCall) => desktopCall.desktopCallName === 'readDesktopEntry')).toHaveLength(0)
     expect(syncableVaultFileStats.map((syncableVaultFileStat) => `${syncableVaultFileStat.vaultFileRelativePath}:${syncableVaultFileStat.vaultFileByteLength}`).sort()).toEqual([
       '.csessions/Chat.md:6',
       '.papeliz/file-order.json:2',
@@ -355,6 +359,56 @@ describe('a folder on disk in Papeliz for Windows', () => {
       'Inbox.md:7',
     ])
     expect(syncableVaultFileStats.every((syncableVaultFileStat) => Number.isFinite(syncableVaultFileStat.vaultFileModifiedAt))).toBe(true)
+  })
+
+  it('uses readDesktopEntry stat without calling readDesktopFileBytes when directory listings omit file metadata', async () => {
+    const { fakeDesktopFileSystem } = createDesktopTestVault()
+    const listingWithoutStatsFileSystem = Object.assign(Object.create(Object.getPrototypeOf(fakeDesktopFileSystem)), fakeDesktopFileSystem, {
+      listDesktopFolderEntries: async (desktopFolderPath: string) =>
+        (await fakeDesktopFileSystem.listDesktopFolderEntries(desktopFolderPath)).map((desktopEntry) => ({
+          ...desktopEntry,
+          desktopFileByteCount: null,
+          desktopEntryModifiedAt: null,
+        })),
+    })
+    const adapterWithStatFallback = createPapelizDesktopFolderVaultAdapter(desktopTestVaultFolderPath, listingWithoutStatsFileSystem)
+    if (!hasPapelizSyncVaultAdapterWholeFileAccess(adapterWithStatFallback)) throw new Error('Expected whole-file access')
+
+    const callsBeforeScan = fakeDesktopFileSystem.fakeDesktopCalls.length
+    const syncableVaultFileStats = await adapterWithStatFallback.listSyncableVaultFileStats()
+    const scanCalls = fakeDesktopFileSystem.fakeDesktopCalls.slice(callsBeforeScan)
+    expect(scanCalls.filter((desktopCall) => desktopCall.desktopCallName === 'readDesktopFileBytes')).toHaveLength(0)
+    expect(scanCalls.filter((desktopCall) => desktopCall.desktopCallName === 'readDesktopEntry').length).toBeGreaterThan(0)
+    expect(syncableVaultFileStats.find((syncableVaultFileStat) => syncableVaultFileStat.vaultFileRelativePath === 'Inbox.md')?.vaultFileByteLength).toBe(7)
+    expect(syncableVaultFileStats.every((syncableVaultFileStat) => Number.isFinite(syncableVaultFileStat.vaultFileModifiedAt))).toBe(true)
+  })
+
+  it('takes both size and modified time from the same readDesktopEntry stat snapshot when a listing only returns partial metadata', async () => {
+    const { fakeDesktopFileSystem } = createDesktopTestVault()
+    const listingWithPartialStaleSizeFileSystem = Object.assign(Object.create(Object.getPrototypeOf(fakeDesktopFileSystem)), fakeDesktopFileSystem, {
+      listDesktopFolderEntries: async (desktopFolderPath: string) =>
+        (await fakeDesktopFileSystem.listDesktopFolderEntries(desktopFolderPath)).map((desktopEntry) =>
+          desktopEntry.desktopEntryName === 'Inbox.md'
+            ? {
+                ...desktopEntry,
+                desktopFileByteCount: 0,
+                desktopEntryModifiedAt: null,
+              }
+            : desktopEntry,
+        ),
+    })
+    const adapterWithPartialListing = createPapelizDesktopFolderVaultAdapter(desktopTestVaultFolderPath, listingWithPartialStaleSizeFileSystem)
+    if (!hasPapelizSyncVaultAdapterWholeFileAccess(adapterWithPartialListing)) throw new Error('Expected whole-file access')
+
+    const expectedInboxStat = await fakeDesktopFileSystem.readDesktopEntry(`${desktopTestVaultFolderPath}\\Inbox.md`)
+    expect(expectedInboxStat).not.toBeNull()
+    const callsBeforeScan = fakeDesktopFileSystem.fakeDesktopCalls.length
+    const syncableVaultFileStats = await adapterWithPartialListing.listSyncableVaultFileStats()
+    const scanCalls = fakeDesktopFileSystem.fakeDesktopCalls.slice(callsBeforeScan)
+    expect(scanCalls.filter((desktopCall) => desktopCall.desktopCallName === 'readDesktopFileBytes')).toHaveLength(0)
+    const inboxFileStat = syncableVaultFileStats.find((syncableVaultFileStat) => syncableVaultFileStat.vaultFileRelativePath === 'Inbox.md')
+    expect(inboxFileStat?.vaultFileByteLength).toBe(7)
+    expect(inboxFileStat?.vaultFileModifiedAt).toBe(expectedInboxStat?.desktopEntryModifiedAt)
   })
 
   it('reads and writes whole files for Papeliz Sync, making their folders', async () => {
@@ -454,5 +508,101 @@ describe('a folder on disk in Papeliz for Windows', () => {
     expect(describeListedVaultTreeEntries(await desktopFolderVaultAdapter.listVaultTreeEntries())).toContain('text-file:Agent/plan.draft')
     expect(await desktopFolderVaultAdapter.takeBackEmptyNewVaultNote?.('Inbox.md')).toBe(false)
     expect(await desktopFolderVaultAdapter.takeBackEmptyNewVaultNote?.('Untitled.md')).toBe(true)
+  })
+})
+
+describe('desktop folder vault exclusive write queue', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('runs overlapping exclusive changes strictly sequentially on the same adapter and across adapters with different path spellings', async () => {
+    const { fakeDesktopFileSystem, desktopFolderVaultAdapter } = createDesktopTestVault()
+    const differentlySpelledDesktopFolderVaultAdapter = createPapelizDesktopFolderVaultAdapter('c:/users/ada/field notes/', fakeDesktopFileSystem)
+    const executionOrder: string[] = []
+    let releaseFirstVaultChange: () => void = () => undefined
+    const firstVaultChangeStarted = new Promise<void>((resolveStarted) => {
+      void desktopFolderVaultAdapter.runVaultChangeExclusively!(async () => {
+        executionOrder.push('first:start')
+        resolveStarted()
+        await new Promise<void>((resolveRelease) => {
+          releaseFirstVaultChange = resolveRelease
+        })
+        executionOrder.push('first:end')
+        return 'first'
+      })
+    })
+    await firstVaultChangeStarted
+    const secondVaultChangePromise = desktopFolderVaultAdapter.runVaultChangeExclusively!(async () => {
+      executionOrder.push('second:start')
+      await Promise.resolve()
+      executionOrder.push('second:end')
+      return 'second'
+    })
+    const thirdVaultChangePromise = differentlySpelledDesktopFolderVaultAdapter.runVaultChangeExclusively!(async () => {
+      executionOrder.push('third:start')
+      executionOrder.push('third:end')
+      return 'third'
+    })
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 10))
+    expect(executionOrder).toEqual(['first:start'])
+    releaseFirstVaultChange()
+    expect(await Promise.all([secondVaultChangePromise, thirdVaultChangePromise])).toEqual(['second', 'third'])
+    expect(executionOrder).toEqual(['first:start', 'first:end', 'second:start', 'second:end', 'third:start', 'third:end'])
+  })
+
+  it('rejects a failing exclusive change without blocking later queued changes', async () => {
+    const { desktopFolderVaultAdapter } = createDesktopTestVault()
+    const failedVaultChange = desktopFolderVaultAdapter.runVaultChangeExclusively!(async () => {
+      throw new Error('Disk write failed')
+    })
+    const followingVaultChange = desktopFolderVaultAdapter.runVaultChangeExclusively!(async () => 'recovered')
+    await expect(failedVaultChange).rejects.toThrow('Disk write failed')
+    expect(await followingVaultChange).toBe('recovered')
+  })
+
+  it('serializes a workspace save and a Sync file write on the same desktop vault adapter without interleaving', async () => {
+    const { desktopFolderVaultAdapter } = createDesktopTestVault()
+    const syncLocalVaultFiles = createPapelizSyncLocalVaultFiles(desktopFolderVaultAdapter)
+    const operationSteps: string[] = []
+    let releaseWorkspaceSave: () => void = () => undefined
+    const workspaceSaveEntered = new Promise<void>((resolveEntered) => {
+      void desktopFolderVaultAdapter.runVaultChangeExclusively!(async () => {
+        operationSteps.push('workspace-save:start')
+        resolveEntered()
+        await new Promise<void>((resolveRelease) => {
+          releaseWorkspaceSave = resolveRelease
+        })
+        await desktopFolderVaultAdapter.writeVaultNoteText('Inbox.md', '# Inbox from workspace')
+        operationSteps.push('workspace-save:end')
+      })
+    })
+    await workspaceSaveEntered
+    const syncWritePromise = syncLocalVaultFiles.writeVaultFileBytes('Inbox.md', new TextEncoder().encode('# Inbox from Sync')).then(() => {
+      operationSteps.push('sync-write:done')
+    })
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 10))
+    expect(operationSteps).toEqual(['workspace-save:start'])
+    expect(await desktopFolderVaultAdapter.readVaultNoteText('Inbox.md')).toBe('# Inbox')
+    releaseWorkspaceSave()
+    await syncWritePromise
+    expect(operationSteps).toEqual(['workspace-save:start', 'workspace-save:end', 'sync-write:done'])
+    expect(await desktopFolderVaultAdapter.readVaultNoteText('Inbox.md')).toBe('# Inbox from Sync')
+  })
+
+  it('also acquires an exclusive browser lock keyed by normalized folder path when navigator.locks is available', async () => {
+    const requestedLockCalls: Array<{ lockName: string; lockMode: string }> = []
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async <LockedResult>(lockName: string, lockOptions: { mode: string }, lockedTask: () => Promise<LockedResult>) => {
+          requestedLockCalls.push({ lockName, lockMode: lockOptions.mode })
+          return lockedTask()
+        },
+        query: async () => ({ held: [] }),
+      },
+    })
+    const { desktopFolderVaultAdapter } = createDesktopTestVault()
+    expect(await desktopFolderVaultAdapter.runVaultChangeExclusively!(async () => 'locked-result')).toBe('locked-result')
+    expect(requestedLockCalls).toEqual([{ lockName: 'papeliz-desktop-vault-writes:c:\\users\\ada\\field notes', lockMode: 'exclusive' }])
   })
 })

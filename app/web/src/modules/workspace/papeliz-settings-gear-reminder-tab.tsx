@@ -1,5 +1,6 @@
 import { AppWindow, Download, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { useEffect } from 'react'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
@@ -8,6 +9,10 @@ import { formatPapelizStorageByteCount, isPapelizBrowserSafari, isPapelizBrowser
 import { usePapelizBrowserStorageStore } from './papeliz-browser-storage-store'
 import { describePapelizBackupTimeLong, useDownloadOpenBrowserVaultBackupWithNotice, usePapelizBackupClockTime } from './papeliz-browser-vault-backup-status'
 import { usePapelizBrowserVaultBackupReminderStore } from './papeliz-browser-vault-backup-reminder-store'
+
+// Who keeps the vault's storage, or may clear it: this browser on the web, this phone in the phone app, where the vault
+// is in App Storage.
+const papelizBrowserVaultKeeperName = isPapelizMobileApp ? 'This phone' : 'This browser'
 
 // What the storage line says: whether the browser keeps this site's storage, and how full it is.
 function PapelizBrowserStorageLine() {
@@ -33,7 +38,7 @@ function PapelizBrowserStorageLine() {
         <ShieldCheck className="mt-px size-4 flex-none text-papeliz-diff-added-ink" aria-hidden="true" />
         <span>
           <b className="block font-semibold text-papeliz-diff-added-ink">Kept</b>
-          This browser won’t clear it to make room.{usedStorageText}
+          {papelizBrowserVaultKeeperName} won’t clear it to make room.{usedStorageText}
         </span>
       </p>
     )
@@ -43,9 +48,11 @@ function PapelizBrowserStorageLine() {
       <AppWindow className="mt-px size-4 flex-none" aria-hidden="true" />
       <span>
         <b className="block font-semibold text-papeliz-ink">Not kept for sure</b>
-        {isPapelizBrowserSafari()
-          ? 'Safari may clear it when your disk runs low, or after 7 days of using Safari without opening Papeliz.'
-          : 'This browser may clear it when your disk runs low.'}
+        {isPapelizMobileApp
+          ? 'This phone may clear it when its storage runs low.'
+          : isPapelizBrowserSafari()
+            ? 'Safari may clear it when your disk runs low, or after 7 days of using Safari without opening Papeliz.'
+            : 'This browser may clear it when your disk runs low.'}
         {usedStorageText}
       </span>
     </p>
@@ -72,7 +79,9 @@ export function PapelizSettingsGearReminderTab() {
   return (
     <div>
       <p className="text-[12.5px] leading-snug text-papeliz-ink-muted">
-        This vault is kept in this browser. Clearing the site’s data deletes it, so download a backup now and then.
+        {isPapelizMobileApp
+          ? 'This vault is kept in App Storage on this phone. Uninstalling Papeliz deletes it, so download a backup now and then.'
+          : 'This vault is kept in this browser. Clearing the site’s data deletes it, so download a backup now and then.'}
       </p>
       <button
         type="button"

@@ -2,8 +2,10 @@ import { Bell, ChevronRight } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
+import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizNameHighlightedWords } from '../ui/papeliz-name-highlighted-words'
 import { subscribeToPapelizWindowWidthChange } from '../ui/papeliz-window-width-change'
+import { PapelizNewVersionNotificationsSection, usePapelizNewVersionWaitingCount } from './papeliz-new-version-notice-parts'
 import { requestPapelizSettingsGearLogsPage } from './papeliz-settings-gear-logs-page-request-store'
 import { PapelizTopbarFrostedSquareButton } from './papeliz-topbar-frosted-square-button'
 import { findPapelizTopbarPanelAnchorElement, papelizTopbarBellAttributeName } from './papeliz-topbar-panel-anchor'
@@ -78,9 +80,27 @@ export function describePapelizTopbarWaitingCount(buttonName: string, waitingCou
   return waitingCount > 0 ? `${buttonName}, ${waitingCount.toLocaleString('en-US')} waiting on you` : buttonName
 }
 
-export function PapelizTopbarNotificationsBellButton() {
-  const workspaceWaitingItems = usePapelizWorkspaceWaitingItemsStore((waitingItemsState) => waitingItemsState.workspaceWaitingItems)
+// The bell's count: the notes waiting on the person, and one more while a newer version of the app is out.
+export function usePapelizTopbarNotificationsWaitingCount(): number {
   const workspaceWaitingCount = usePapelizWorkspaceWaitingItemsStore(selectWorkspaceWaitingCount)
+  return workspaceWaitingCount + usePapelizNewVersionWaitingCount()
+}
+
+// The phone app's bar draws its buttons its own way: a frosted square inside a larger button for a thumb. Its layout
+// passes its own class names, so the web build carries none of the phone's.
+export interface PapelizPhoneTopBarBellLook {
+  bellButtonClassName: string
+  bellSquareClassName: string
+}
+
+interface PapelizTopbarNotificationsBellButtonProps {
+  // Left out, the web bar's frosted square.
+  phoneTopBarBellLook?: PapelizPhoneTopBarBellLook
+}
+
+export function PapelizTopbarNotificationsBellButton({ phoneTopBarBellLook }: PapelizTopbarNotificationsBellButtonProps) {
+  const workspaceWaitingItems = usePapelizWorkspaceWaitingItemsStore((waitingItemsState) => waitingItemsState.workspaceWaitingItems)
+  const workspaceWaitingCount = usePapelizTopbarNotificationsWaitingCount()
   const workspaceIssueLogEntries = usePapelizWorkspaceIssueLogStore((issueLogState) => issueLogState.workspaceIssueLogEntries)
   const [notificationsPanelPlace, setNotificationsPanelPlace] = useState<PapelizTopbarNotificationsPanelPlace | null>(null)
   const [openedWorkspaceIssueLogEntryId, setOpenedWorkspaceIssueLogEntryId] = useState<string | null>(null)
@@ -130,29 +150,49 @@ export function PapelizTopbarNotificationsBellButton() {
     .filter((issueLogEntry) => issueLogEntry.issueShownAt >= startOfToday && !waitingIssueLogEntryIds.has(issueLogEntry.workspaceIssueLogEntryId))
     .slice(0, papelizTopbarNotificationsTodayLimit)
 
+  const pressTopbarBellButton = (bellButtonElement: HTMLButtonElement) => {
+    if (isNotificationsPanelOpen) {
+      closeNotificationsPanel(false)
+      return
+    }
+    void usePapelizWorkspaceIssueLogStore.getState().loadWorkspaceIssueLog()
+    setPanelOpenedAt(Date.now())
+    setNotificationsPanelPlace(measureTopbarNotificationsPanelPlace(bellButtonElement))
+  }
+
   return (
     <>
-      <PapelizTopbarFrostedSquareButton
-        ref={topbarBellButtonRef}
-        topbarFrostedSquareButtonLabel="Notifications"
-        aria-label={describePapelizTopbarWaitingCount('Notifications', workspaceWaitingCount)}
-        aria-haspopup="dialog"
-        aria-expanded={isNotificationsPanelOpen}
-        {...{ [papelizTopbarBellAttributeName]: '' }}
-        className="relative"
-        onClick={(clickEvent) => {
-          if (isNotificationsPanelOpen) {
-            closeNotificationsPanel(false)
-            return
-          }
-          void usePapelizWorkspaceIssueLogStore.getState().loadWorkspaceIssueLog()
-          setPanelOpenedAt(Date.now())
-          setNotificationsPanelPlace(measureTopbarNotificationsPanelPlace(clickEvent.currentTarget))
-        }}
-      >
-        <Bell className="size-[17px]" aria-hidden="true" />
-        <PapelizTopbarWaitingCountBadge waitingCount={workspaceWaitingCount} />
-      </PapelizTopbarFrostedSquareButton>
+      {phoneTopBarBellLook !== undefined ? (
+        <button
+          ref={topbarBellButtonRef}
+          type="button"
+          className={phoneTopBarBellLook.bellButtonClassName}
+          aria-label={describePapelizTopbarWaitingCount('Notifications', workspaceWaitingCount)}
+          aria-haspopup="dialog"
+          aria-expanded={isNotificationsPanelOpen}
+          {...{ [papelizTopbarBellAttributeName]: '' }}
+          onClick={(clickEvent) => pressTopbarBellButton(clickEvent.currentTarget)}
+        >
+          <span className={joinPapelizClassNames(phoneTopBarBellLook.bellSquareClassName, 'relative')}>
+            <Bell aria-hidden="true" />
+            <PapelizTopbarWaitingCountBadge waitingCount={workspaceWaitingCount} />
+          </span>
+        </button>
+      ) : (
+        <PapelizTopbarFrostedSquareButton
+          ref={topbarBellButtonRef}
+          topbarFrostedSquareButtonLabel="Notifications"
+          aria-label={describePapelizTopbarWaitingCount('Notifications', workspaceWaitingCount)}
+          aria-haspopup="dialog"
+          aria-expanded={isNotificationsPanelOpen}
+          {...{ [papelizTopbarBellAttributeName]: '' }}
+          className="relative"
+          onClick={(clickEvent) => pressTopbarBellButton(clickEvent.currentTarget)}
+        >
+          <Bell className="size-[17px]" aria-hidden="true" />
+          <PapelizTopbarWaitingCountBadge waitingCount={workspaceWaitingCount} />
+        </PapelizTopbarFrostedSquareButton>
+      )}
       {notificationsPanelPlace !== null &&
         createPortal(
           <div
@@ -169,6 +209,7 @@ export function PapelizTopbarNotificationsBellButton() {
             }}
           >
             <h2 className="papeliz-topbar-notifications-heading">Notifications</h2>
+            <PapelizNewVersionNotificationsSection onNotificationsPanelClose={() => closeNotificationsPanel(true)} />
             {workspaceWaitingItems.length > 0 && (
               <section aria-labelledby="papeliz-topbar-notifications-waiting-label">
                 <h3 id="papeliz-topbar-notifications-waiting-label" className="papeliz-topbar-notifications-label">

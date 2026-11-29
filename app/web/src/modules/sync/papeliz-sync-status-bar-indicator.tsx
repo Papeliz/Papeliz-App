@@ -27,6 +27,8 @@ import { papelizSyncStatusIcons } from './papeliz-sync-status-icons'
 import { PapelizSyncNowButton } from './papeliz-sync-vault-sync-mode-and-sync-now'
 import { reportPapelizSyncVaultFileSaved, reportPapelizSyncVaultNoteLeft, sendWaitingPapelizSyncChangesNow } from './papeliz-sync-workspace-reports'
 import { isPapelizVaultKeptBeyondThisTab } from '../vault/papeliz-vault-adapter'
+import { isPapelizEyePreviewerVaultId } from '../workspace/papeliz-eye-previewer-vault-id'
+import { usePapelizSyncEnginePreviewStore } from './papeliz-sync-engine-preview-store'
 
 // Sync in the workspace's status bar: the open vault's sync state beside the note's save state (A:
 // an icon and a word, the icon alone below 640 px) with Sync Now beside it, and the connection between
@@ -141,9 +143,13 @@ function describeSyncEngineEventForNotice(syncEngineEvent: PapelizSyncEngineEven
 // when this device has signed in to Sync before, attaches the open vault, tells the engine about
 // saves and the notes left, and sends what's waiting when the tab is left.
 export function PapelizSyncWorkspaceConnection() {
-  const papelizSyncEngine = usePapelizSyncEngineStore((syncEngineState) => syncEngineState.papelizSyncEngine)
+  const livePapelizSyncEngine = usePapelizSyncEngineStore((syncEngineState) => syncEngineState.papelizSyncEngine)
   const loadPapelizSyncEngine = usePapelizSyncEngineStore((syncEngineState) => syncEngineState.loadPapelizSyncEngine)
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
+  // The eye previewer's made-up vault (development builds only) is never attached to the live engine: only to the made-up
+  // engine the previewer holds for it, if any.
+  const previewPapelizSyncEngine = usePapelizSyncEnginePreviewStore((syncEnginePreviewState) => syncEnginePreviewState.heldSyncEnginePreview?.previewPapelizSyncEngine ?? null)
+  const papelizSyncEngine = openVault !== null && isPapelizEyePreviewerVaultId(openVault.papelizVaultId) ? previewPapelizSyncEngine : livePapelizSyncEngine
   const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
 
   useEffect(() => {

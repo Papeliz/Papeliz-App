@@ -44,6 +44,8 @@ export interface PapelizWorkspaceIssueLogEntry {
   issueActionLabel: string | null
   issueLogLines: PapelizWorkspaceIssueLogLine[]
   issueShownAt: number
+  // True while recorded for an End-to-end encrypted vault: kept in memory only while unlocked and purged on lock/close.
+  isEndToEndVaultIssueLogEntry?: boolean
 }
 
 // Records an issue's lines as its work runs, each at the moment it is written.
@@ -144,6 +146,7 @@ interface PapelizWorkspaceIssueLogState {
   // An issue that is still waiting on the person changes in place as it changes (fewer notes left to review, say):
   // its words, and the lines added since.
   reviseWorkspaceIssueLogEntry: (workspaceIssueLogEntryId: string, reviseIssueLogEntry: (issueLogEntry: PapelizWorkspaceIssueLogEntry) => PapelizWorkspaceIssueLogEntry) => void
+  purgeEndToEndVaultWorkspaceIssueLogEntries: () => void
   clearWorkspaceIssueLog: () => void
 }
 
@@ -151,7 +154,8 @@ let papelizWorkspaceIssueLogLoad: Promise<void> | null = null
 
 export const usePapelizWorkspaceIssueLogStore = create<PapelizWorkspaceIssueLogState>()((setIssueLogState, getIssueLogState) => {
   const saveWorkspaceIssueLog = () => {
-    void writePapelizUserSetting(papelizWorkspaceIssueLogSettingName, getIssueLogState().workspaceIssueLogEntries).catch(() => undefined)
+    const persistedIssueLogEntries = getIssueLogState().workspaceIssueLogEntries.filter((issueLogEntry) => issueLogEntry.isEndToEndVaultIssueLogEntry !== true)
+    void writePapelizUserSetting(papelizWorkspaceIssueLogSettingName, persistedIssueLogEntries).catch(() => undefined)
   }
   return {
     workspaceIssueLogEntries: [],
@@ -159,7 +163,9 @@ export const usePapelizWorkspaceIssueLogStore = create<PapelizWorkspaceIssueLogS
     // Read once; issues recorded before it finishes are kept alongside what was stored.
     loadWorkspaceIssueLog: () => {
       papelizWorkspaceIssueLogLoad ??= readPapelizUserSetting<unknown>(papelizWorkspaceIssueLogSettingName, []).then((storedIssueLog) => {
-        const storedIssueLogEntries = Array.isArray(storedIssueLog) ? storedIssueLog.filter(isPapelizWorkspaceIssueLogEntryShaped) : []
+        const storedIssueLogEntries = Array.isArray(storedIssueLog)
+          ? storedIssueLog.filter(isPapelizWorkspaceIssueLogEntryShaped).filter((storedEntry) => storedEntry.isEndToEndVaultIssueLogEntry !== true)
+          : []
         const recordedIssueLogEntryIds = new Set(getIssueLogState().workspaceIssueLogEntries.map((issueLogEntry) => issueLogEntry.workspaceIssueLogEntryId))
         setIssueLogState({
           workspaceIssueLogEntries: keepRecentPapelizWorkspaceIssueLogEntries(
@@ -174,14 +180,35 @@ export const usePapelizWorkspaceIssueLogStore = create<PapelizWorkspaceIssueLogS
     addWorkspaceIssueLogEntry: (issueLogEntry, onIssueAction) => {
       if (onIssueAction !== null) papelizWorkspaceIssueActions.set(issueLogEntry.workspaceIssueLogEntryId, onIssueAction)
       setIssueLogState((issueLogState) => ({ workspaceIssueLogEntries: keepRecentPapelizWorkspaceIssueLogEntries([issueLogEntry, ...issueLogState.workspaceIssueLogEntries], Date.now()) }))
-      void getIssueLogState().loadWorkspaceIssueLog().then(saveWorkspaceIssueLog)
+      if (issueLogEntry.isEndToEndVaultIssueLogEntry !== true) {
+        void getIssueLogState().loadWorkspaceIssueLog().then(saveWorkspaceIssueLog)
+      }
     },
     reviseWorkspaceIssueLogEntry: (workspaceIssueLogEntryId, reviseIssueLogEntry) => {
       const issueLogEntries = getIssueLogState().workspaceIssueLogEntries
-      if (!issueLogEntries.some((issueLogEntry) => issueLogEntry.workspaceIssueLogEntryId === workspaceIssueLogEntryId)) return
+      const revisedTargetEntry = issueLogEntries.find((issueLogEntry) => issueLogEntry.workspaceIssueLogEntryId === workspaceIssueLogEntryId)
+      if (revisedTargetEntry === undefined) return
       setIssueLogState({
         workspaceIssueLogEntries: issueLogEntries.map((issueLogEntry) => (issueLogEntry.workspaceIssueLogEntryId === workspaceIssueLogEntryId ? reviseIssueLogEntry(issueLogEntry) : issueLogEntry)),
       })
+      if (revisedTargetEntry.isEndToEndVaultIssueLogEntry !== true) {
+        void getIssueLogState().loadWorkspaceIssueLog().then(saveWorkspaceIssueLog)
+      }
+    },
+    purgeEndToEndVaultWorkspaceIssueLogEntries: () => {
+      const currentIssueLogEntries = getIssueLogState().workspaceIssueLogEntries
+      const keptIssueLogEntries: PapelizWorkspaceIssueLogEntry[] = []
+      let hasPurgedEndToEndEntry = false
+      for (const issueLogEntry of currentIssueLogEntries) {
+        if (issueLogEntry.isEndToEndVaultIssueLogEntry === true) {
+          papelizWorkspaceIssueActions.delete(issueLogEntry.workspaceIssueLogEntryId)
+          hasPurgedEndToEndEntry = true
+        } else {
+          keptIssueLogEntries.push(issueLogEntry)
+        }
+      }
+      if (!hasPurgedEndToEndEntry) return
+      setIssueLogState({ workspaceIssueLogEntries: keptIssueLogEntries })
       void getIssueLogState().loadWorkspaceIssueLog().then(saveWorkspaceIssueLog)
     },
     clearWorkspaceIssueLog: () => {
@@ -191,6 +218,14 @@ export const usePapelizWorkspaceIssueLogStore = create<PapelizWorkspaceIssueLogS
     },
   }
 })
+
+// Back to what's stored: anything recorded only in memory meanwhile goes, such as the notices of the eye previewer's held
+// states, which are never stored (papeliz-eye-previewer-session.ts).
+export function reloadPapelizWorkspaceIssueLogFromStorage(): Promise<void> {
+  papelizWorkspaceIssueLogLoad = null
+  usePapelizWorkspaceIssueLogStore.setState({ workspaceIssueLogEntries: [], isWorkspaceIssueLogLoaded: false })
+  return usePapelizWorkspaceIssueLogStore.getState().loadWorkspaceIssueLog()
+}
 
 // "09:41:07", as the short log shows a time; the full log adds the milliseconds.
 export function formatPapelizWorkspaceIssueClock(issueMoment: number, isMillisecondShown = false): string {

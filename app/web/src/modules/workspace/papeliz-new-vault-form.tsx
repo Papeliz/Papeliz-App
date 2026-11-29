@@ -1,17 +1,22 @@
-import { AppWindow, FileText, Folder, FolderOpen, Lock, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { AppWindow, FileText, Folder, FolderOpen, Info, Lock, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import { isPapelizSyncEngineInThisBuild } from 'virtual:papeliz-sync-engine-availability'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { PapelizSyncWaitingSignInLinks } from '../sync/papeliz-sync-blocked-sign-in-links'
 import type { PapelizSyncVaultEncryptionChoice } from '../sync/papeliz-sync-engine-contract'
 import { readPapelizSyncDevFakeEngineScenarioText, usePapelizSyncEngineSnapshot, usePapelizSyncEngineStore } from '../sync/papeliz-sync-engine-store'
 import { describePapelizSyncSignInFromClickFailure, startPapelizSyncSignInFromClick, usePapelizSyncFlowStore } from '../sync/papeliz-sync-flow-store'
 import { PapelizSyncNewPassphraseFields } from '../sync/papeliz-sync-passphrase-fields'
 import { PapelizSyncSwitch } from '../sync/papeliz-sync-page-parts'
+import { isPapelizSyncPassphraseLongEnough } from '../sync/papeliz-sync-screen-words'
 import { papelizMainActionButtonColorClassName, papelizOutlineButtonColorClassName } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { usePapelizFooterEqualButtonWidthRef } from '../ui/papeliz-footer-equal-button-width'
+import { PapelizFormNotReadyLine } from '../ui/papeliz-form-not-ready-line'
 import { PapelizInfoTip } from '../ui/papeliz-info-tip'
+import { papelizBrowserVaultStorageDisplayName } from '../vault/papeliz-browser-vault-storage-display-name'
 import { findPapelizBrowserVaultNameProblem, type PapelizBrowserVaultRecord } from '../vault/papeliz-browser-vaults'
 import { describePapelizFailureCode } from '../vault/papeliz-failure-code-words'
 import {
@@ -39,9 +44,11 @@ import {
   readPapelizNewVaultPartsKind,
   readPapelizNewVaultSyncSignInState,
   readPapelizNewVaultSyncVaultEncryptionChoice,
+  type PapelizNewVaultCreateBlock,
   type PapelizNewVaultEncryptionChoice,
   type PapelizNewVaultEncryptionPick,
 } from './papeliz-new-vault-form-rules'
+import { PapelizStartCardPanelMessage } from './papeliz-start-card-panel-message'
 import {
   papelizEndToEndVaultPassphraseNotRecoverableLine,
   papelizNewEndToEndVaultPassphraseFieldLabel,
@@ -86,12 +93,22 @@ const papelizNewVaultPlaceDescriptions: readonly PapelizNewVaultPlaceDescription
   {
     newVaultPlace: 'browser-vault-in-opfs',
     NewVaultPlaceIcon: AppWindow,
-    newVaultPlaceTitle: 'Browser Storage',
+    newVaultPlaceTitle: papelizBrowserVaultStorageDisplayName,
     newVaultPlaceBadgeText: 'Risky',
     newVaultPlaceBadgeTone: 'risky',
-    newVaultPlaceLine: 'Inside this browser.',
+    newVaultPlaceLine: isPapelizMobileApp ? 'Inside the app on this phone.' : 'Inside this browser.',
   },
 ]
+
+// Where a browser vault is kept, in the lines under its place: this browser on the web; in the phone app, App Storage,
+// inside the app on the phone.
+const papelizNewVaultBrowserVaultKeptLine = isPapelizMobileApp ? 'Kept inside the app on this phone.' : 'Kept inside this browser.'
+const papelizNewVaultOnlyBrowserVaultPlaceLine = isPapelizMobileApp
+  ? 'Inside the app on this phone, the only place it can keep vaults. Download backups to keep your notes safe.'
+  : 'Inside this browser, the only place it can keep vaults. Download backups to keep your notes safe.'
+// Compare weighs a folder against this browser, so it shows on the web only: the desktop app keeps every vault in a
+// folder, and the phone app keeps its vaults in App Storage.
+const isPapelizNewVaultPlaceComparisonOffered = !isPapelizDesktopApp && !isPapelizMobileApp
 
 // Standard is a page, since its files on disk aren't encrypted; End-to-end is a lock.
 const papelizNewVaultEncryptionKindIcons: Record<PapelizVaultEncryptionKind, LucideIcon> = {
@@ -104,6 +121,23 @@ const papelizNewVaultPlaceBadgeToneClassNames: Record<PapelizNewVaultPlaceBadgeT
   risky: 'border-papeliz-diff-removed-ink/30 bg-papeliz-diff-removed text-papeliz-diff-removed-ink',
   off: 'border-papeliz-diff-removed-ink/30 bg-papeliz-diff-removed text-papeliz-diff-removed-ink',
 }
+
+// Browser Storage's words in Papeliz for Windows, where it shows beside Folder Storage but can't be chosen.
+const papelizNewVaultBrowserStorageOffInDesktopAppLine = 'Only in the web app.'
+const papelizNewVaultBrowserStorageOffInDesktopAppNote =
+  'For your Protection, Browser Storage is disabled in the Desktop App because clearing Browser Data could erase your Stored Vaults.'
+const papelizNewVaultBrowserStorageOffInDesktopAppInfoButtonLabel = 'About Browser Storage in the Desktop App'
+
+// The note's size and place: the info tip's width, under the tile and lined up with its right edge, or above the tile
+// when the window has too little room below.
+const papelizNewVaultBrowserStorageOffNoteWidthPx = 288
+const papelizNewVaultBrowserStorageOffNoteEdgeGapPx = 8
+const papelizNewVaultBrowserStorageOffNoteTileGapPx = 6
+const papelizNewVaultBrowserStorageOffNoteRoomNeededBelowPx = 120
+
+// A tile's radio, at its right edge. The dot is a circle drawn at the radio's centre, grown from nothing when it is chosen.
+const papelizNewVaultChoiceTileRadioClassName =
+  'order-last mt-0.5 size-4 flex-none appearance-none rounded-full border-[1.5px] border-papeliz-line-strong bg-papeliz-surface bg-[radial-gradient(circle,var(--color-papeliz-blue)_0_45%,transparent_48%)] bg-center bg-no-repeat [background-size:0%_0%] transition-[background-size,border-color] duration-[180ms] ease-[var(--ease-papeliz-out)] checked:border-papeliz-blue checked:[background-size:100%_100%] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-papeliz-blue'
 
 // One cell of the comparison: a short value, and its info icon's title and points.
 interface PapelizNewVaultPlaceComparisonCell {
@@ -230,6 +264,10 @@ interface PapelizNewVaultFormProps {
   // Use Template opens the form on a template: it is named at the top with how reading its files is
   // going, Cancel goes back to it, and the action waits until its files are read and checked.
   newVaultFromTemplate?: { newVaultTemplateName: string; newVaultTemplateDetailLine: string; newVaultTemplateThumbnail: ReactNode; newVaultTemplateStatus: ReactNode }
+  // Use Template's form: why the template can't make the vault yet (its files are still read, or they failed a check),
+  // or null once it can. Create Vault stays blue, and a press says this under the template.
+  newVaultTemplateNotReadyWords?: string | null
+  // The vault is being made, or its folder picked: Create Vault and Browse… wait.
   isNewVaultConfirmHeld?: boolean
   // Where the vault's folder goes, picked from the form (Browse…), shown before Create Vault. Without
   // it the form shows no place row, and the place is picked once Create Vault is pressed.
@@ -245,8 +283,40 @@ interface PapelizNewVaultFormProps {
   areNewVaultEncryptionAndSyncPartsShown?: boolean
   // Why the last Create Vault didn't make the vault, shown under Location.
   newVaultCreateFailureMessage?: string | null
+  // Papeliz for Windows fills Location with its own folder for notes, read from the disk; off in a preview, which reads
+  // no disk.
+  isNewVaultDefaultParentFolderRead?: boolean
+  // The start card's New Vault: Browser Storage stays a place where this browser keeps no vault, and choosing it calls
+  // this (which shows the start card's panel error) instead of choosing it. Without it, the place is left out.
+  onNewVaultBrowserStorageOffChoose?: () => void
   onNewVaultConfirm: (typedNewVaultName: string, chosenNewVaultPlace: PapelizNewVaultPlace, newVaultConfirmDetails: PapelizNewVaultConfirmDetails) => void
   onNewVaultCancel: () => void
+  // The eye previewer's first look (development builds only).
+  newVaultFormPreview?: PapelizNewVaultFormPreview
+}
+
+// The form as the eye previewer (development builds only, papeliz-workspace-eye-previewer.ts) holds it: what's typed and
+// open, a made-up place picked, what a check of that place found (the place itself is never read), the encryption picked,
+// and Sync's part read from the previewer's made-up engine. Sign In only says it's a preview; Browse…, Open It and
+// Create Vault already do, on the start screen.
+export interface PapelizNewVaultFormPreview {
+  firstTypedNewVaultName: string | null
+  firstNewVaultParentFolder: PapelizNewVaultParentFolder | null
+  firstNewVaultFolderNameTaken: PapelizNewVaultFolderNameTaken | null
+  firstNewVaultFreeFolderName: string | null
+  firstHandTypedNewVaultFolderName: string | null
+  isNewVaultFolderNameFieldShownFirst: boolean
+  isNewVaultPlaceComparisonShownFirst: boolean
+  firstNewVaultEncryptionKind: PapelizVaultEncryptionKind
+  firstTypedNewVaultPassphrase: string
+  firstRepeatedNewVaultPassphrase: string
+  firstSyncThisVaultSwitchPick: boolean | null
+  firstSyncSignInFailureWords: string | null
+  // Sync's part shows, on the made-up engine, though this build has no Sync.
+  isSyncPartShownOnPreviewEngine: boolean
+  // Create Vault was pressed before the form was ready, so what's missing says so.
+  isNewVaultCreatePressedFirst?: boolean
+  onNewVaultSyncSignInPressedInPreview: () => void
 }
 
 // A small heading over a part of the form.
@@ -261,8 +331,11 @@ function PapelizNewVaultFormPartHeading({ newVaultFormPartHeadingId, children, n
   )
 }
 
-// One choice as a tile: an icon tile, the title, a line under it, and the radio at the right edge. The
-// two web places and the two kinds of encryption use it, side by side. Choosing one cross-fades its
+// One choice as a tile: an icon tile, the title, a line under it, and the radio at the right edge. A tile
+// with a badge (the web places' Recommended and Risky) shows it on a row of its own at the tile's lower
+// left, under the icon tile, so the line reads whole beside the icon; a tile that is off shows its
+// reason in place of the line, and no badge. The two web places (in Papeliz for Windows, Folder Storage)
+// and the two kinds of encryption use it, side by side. Choosing one cross-fades its
 // border, ground and icon tile over 180 ms while the one left behind fades back, and the radio's dot
 // grows from its centre. A hover tints its border and icon tile; a press deepens that tint over 100 ms.
 // Nothing about the tile moves or changes size. With reduced motion it all changes at once
@@ -273,6 +346,7 @@ function PapelizNewVaultChoiceTile({
   ChoiceTileIcon,
   choiceTileTitle,
   choiceTileLine,
+  choiceTileBadge,
   isChoiceTileChosen,
   choiceTileOffReasonText = null,
   choiceTileOffReasonId,
@@ -283,16 +357,19 @@ function PapelizNewVaultChoiceTile({
   ChoiceTileIcon: LucideIcon
   choiceTileTitle: string
   choiceTileLine: ReactNode
+  choiceTileBadge?: ReactNode
   isChoiceTileChosen: boolean
   choiceTileOffReasonText?: string | null
   choiceTileOffReasonId?: string
   onChoiceTileChoose: () => void
 }) {
   const isChoiceTileOff = choiceTileOffReasonText !== null
+  const isChoiceTileBadgeShown = choiceTileBadge !== undefined && !isChoiceTileOff
   return (
     <label
       className={joinPapelizClassNames(
-        'group/papeliz-new-vault-choice-tile flex items-start gap-2.5 rounded-xl border px-2.5 py-2 transition-[background-color,border-color] duration-[180ms] ease-out',
+        'group/papeliz-new-vault-choice-tile flex items-start gap-x-2.5 gap-y-2 rounded-xl border px-2.5 py-2 transition-[background-color,border-color] duration-[180ms] ease-out',
+        isChoiceTileBadgeShown && 'flex-wrap',
         isChoiceTileChosen
           ? 'cursor-pointer border-papeliz-blue-line bg-papeliz-blue-soft active:bg-papeliz-blue-soft-hover'
           : isChoiceTileOff
@@ -324,11 +401,7 @@ function PapelizNewVaultChoiceTile({
         disabled={isChoiceTileOff}
         aria-describedby={isChoiceTileOff ? choiceTileOffReasonId : undefined}
         onChange={onChoiceTileChoose}
-        className={joinPapelizClassNames(
-          // The dot is a circle drawn at the radio's centre, grown from nothing when it is chosen.
-          'order-last mt-0.5 size-4 flex-none appearance-none rounded-full border-[1.5px] border-papeliz-line-strong bg-papeliz-surface bg-[radial-gradient(circle,var(--color-papeliz-blue)_0_45%,transparent_48%)] bg-center bg-no-repeat [background-size:0%_0%] transition-[background-size,border-color] duration-[180ms] ease-[var(--ease-papeliz-out)] checked:border-papeliz-blue checked:[background-size:100%_100%] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-papeliz-blue',
-          isChoiceTileOff ? 'opacity-55' : 'cursor-pointer',
-        )}
+        className={joinPapelizClassNames(papelizNewVaultChoiceTileRadioClassName, isChoiceTileOff ? 'opacity-55' : 'cursor-pointer')}
       />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className={joinPapelizClassNames('text-[13.5px] leading-tight font-semibold text-papeliz-ink', isChoiceTileOff && 'opacity-55')}>{choiceTileTitle}</span>
@@ -340,13 +413,195 @@ function PapelizNewVaultChoiceTile({
           <span className="text-[12px] leading-snug text-papeliz-ink-subtle">{choiceTileLine}</span>
         )}
       </span>
+      {/* The badge's row takes the tile's whole width and comes after the radio, which the tile also
+          orders last, so the radio keeps the top row's right edge. */}
+      {isChoiceTileBadgeShown && <span className="order-last flex basis-full">{choiceTileBadge}</span>}
     </label>
   )
 }
 
-function PapelizNewVaultPlaceBadge({ newVaultPlaceBadgeTone, children }: { newVaultPlaceBadgeTone: PapelizNewVaultPlaceBadgeTone; children: ReactNode }) {
+type PapelizNewVaultBrowserStorageOffNotePlacement = { browserStorageOffNoteLeftPx: number } & ({ browserStorageOffNoteTopPx: number } | { browserStorageOffNoteBottomPx: number })
+
+// Browser Storage in Papeliz for Windows: shown beside Folder Storage but never chosen, since a vault kept in the app's
+// browser storage would go whenever its browser data is cleared. It sits in a soft red with its Risky badge at the lower
+// left. With the pointer anywhere on it, its border and ground deepen a little and the note says why, drawn over the
+// whole page under the tile. The info icon after its name shows the same note on keyboard focus, and keeps it open after
+// a click until a second one, Esc or a scroll. Screen readers hear the note as the radio's and the icon's description.
+function PapelizNewVaultBrowserStorageOffInDesktopAppTile({
+  choiceTileGroupName,
+  NewVaultPlaceIcon,
+  newVaultPlaceTitle,
+  newVaultPlaceBadge,
+}: {
+  choiceTileGroupName: string
+  NewVaultPlaceIcon: LucideIcon
+  newVaultPlaceTitle: string
+  newVaultPlaceBadge: ReactNode
+}) {
+  const browserStorageOffTileIdPrefix = useId()
+  const browserStorageOffTitleId = `${browserStorageOffTileIdPrefix}-title`
+  const browserStorageOffLineId = `${browserStorageOffTileIdPrefix}-line`
+  const browserStorageOffBadgeId = `${browserStorageOffTileIdPrefix}-badge`
+  const browserStorageOffNoteId = `${browserStorageOffTileIdPrefix}-note`
+  const browserStorageOffTileRef = useRef<HTMLLabelElement>(null)
+  const [isBrowserStorageOffTileHovered, setIsBrowserStorageOffTileHovered] = useState(false)
+  const [isBrowserStorageOffNoteFocusShown, setIsBrowserStorageOffNoteFocusShown] = useState(false)
+  const [isBrowserStorageOffNotePinned, setIsBrowserStorageOffNotePinned] = useState(false)
+  const [browserStorageOffNotePlacement, setBrowserStorageOffNotePlacement] = useState<PapelizNewVaultBrowserStorageOffNotePlacement | null>(null)
+  const isBrowserStorageOffNoteShown =
+    (isBrowserStorageOffTileHovered || isBrowserStorageOffNoteFocusShown || isBrowserStorageOffNotePinned) && browserStorageOffNotePlacement !== null
+
+  const placeBrowserStorageOffNote = () => {
+    const browserStorageOffTileElement = browserStorageOffTileRef.current
+    if (browserStorageOffTileElement === null) return
+    const browserStorageOffTileRect = browserStorageOffTileElement.getBoundingClientRect()
+    const browserStorageOffNoteLeftPx = Math.min(
+      Math.max(browserStorageOffTileRect.right - papelizNewVaultBrowserStorageOffNoteWidthPx, papelizNewVaultBrowserStorageOffNoteEdgeGapPx),
+      window.innerWidth - papelizNewVaultBrowserStorageOffNoteWidthPx - papelizNewVaultBrowserStorageOffNoteEdgeGapPx,
+    )
+    setBrowserStorageOffNotePlacement(
+      window.innerHeight - browserStorageOffTileRect.bottom >= papelizNewVaultBrowserStorageOffNoteRoomNeededBelowPx
+        ? { browserStorageOffNoteLeftPx, browserStorageOffNoteTopPx: browserStorageOffTileRect.bottom + papelizNewVaultBrowserStorageOffNoteTileGapPx }
+        : { browserStorageOffNoteLeftPx, browserStorageOffNoteBottomPx: window.innerHeight - browserStorageOffTileRect.top + papelizNewVaultBrowserStorageOffNoteTileGapPx },
+    )
+  }
+
+  const hideBrowserStorageOffNote = () => {
+    setIsBrowserStorageOffTileHovered(false)
+    setIsBrowserStorageOffNoteFocusShown(false)
+    setIsBrowserStorageOffNotePinned(false)
+  }
+
+  // A scroll would leave the note behind, so it closes.
+  useEffect(() => {
+    if (!isBrowserStorageOffNoteShown) return
+    window.addEventListener('scroll', hideBrowserStorageOffNote, { capture: true, passive: true })
+    window.addEventListener('resize', hideBrowserStorageOffNote)
+    return () => {
+      window.removeEventListener('scroll', hideBrowserStorageOffNote, { capture: true })
+      window.removeEventListener('resize', hideBrowserStorageOffNote)
+    }
+  }, [isBrowserStorageOffNoteShown])
+
   return (
-    <span className={joinPapelizClassNames('mr-1 inline-block rounded-full border px-1.5 text-[10px] leading-snug font-semibold', papelizNewVaultPlaceBadgeToneClassNames[newVaultPlaceBadgeTone])}>
+    <>
+      <label
+        ref={browserStorageOffTileRef}
+        data-papeliz-new-vault-browser-storage-off-tile=""
+        onMouseEnter={() => {
+          placeBrowserStorageOffNote()
+          setIsBrowserStorageOffTileHovered(true)
+        }}
+        onMouseLeave={() => setIsBrowserStorageOffTileHovered(false)}
+        className={joinPapelizClassNames(
+          'flex cursor-not-allowed flex-wrap items-start gap-x-2.5 gap-y-2 rounded-xl border px-2.5 py-2 transition-[background-color,border-color] duration-[180ms] ease-out',
+          isBrowserStorageOffNoteShown
+            ? 'border-papeliz-diff-removed-ink/45 bg-[color-mix(in_srgb,var(--color-papeliz-diff-removed)_70%,var(--color-papeliz-surface))]'
+            : 'border-papeliz-diff-removed-ink/28 bg-[color-mix(in_srgb,var(--color-papeliz-diff-removed)_55%,var(--color-papeliz-surface))]',
+        )}
+      >
+        <span
+          aria-hidden="true"
+          className="grid size-[30px] flex-none place-items-center rounded-lg bg-[color-mix(in_srgb,var(--color-papeliz-diff-removed-ink)_12%,var(--color-papeliz-surface))] text-papeliz-diff-removed-ink opacity-80"
+        >
+          <NewVaultPlaceIcon className="size-4" />
+        </span>
+        <input
+          type="radio"
+          name={choiceTileGroupName}
+          value="browser-vault-in-opfs"
+          checked={false}
+          disabled
+          readOnly
+          aria-labelledby={`${browserStorageOffTitleId} ${browserStorageOffLineId} ${browserStorageOffBadgeId}`}
+          aria-describedby={browserStorageOffNoteId}
+          className={joinPapelizClassNames(papelizNewVaultChoiceTileRadioClassName, 'opacity-55')}
+        />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex items-center gap-1">
+            <span id={browserStorageOffTitleId} className="text-[13.5px] leading-tight font-semibold text-papeliz-ink opacity-80">
+              {newVaultPlaceTitle}
+            </span>
+            <button
+              type="button"
+              aria-label={papelizNewVaultBrowserStorageOffInDesktopAppInfoButtonLabel}
+              aria-describedby={browserStorageOffNoteId}
+              aria-expanded={isBrowserStorageOffNotePinned}
+              onFocus={(focusEvent) => {
+                // A keyboard user sees it on focus; a click decides for itself below.
+                if (!focusEvent.currentTarget.matches(':focus-visible')) return
+                placeBrowserStorageOffNote()
+                setIsBrowserStorageOffNoteFocusShown(true)
+              }}
+              onBlur={() => {
+                setIsBrowserStorageOffNoteFocusShown(false)
+                setIsBrowserStorageOffNotePinned(false)
+              }}
+              onClick={() => {
+                placeBrowserStorageOffNote()
+                setIsBrowserStorageOffNotePinned(!isBrowserStorageOffNotePinned)
+              }}
+              onKeyDown={(keyDownEvent) => {
+                if (keyDownEvent.key !== 'Escape' || !isBrowserStorageOffNoteShown) return
+                // Esc closes only the note, not the form around it.
+                keyDownEvent.preventDefault()
+                hideBrowserStorageOffNote()
+              }}
+              className="inline-grid size-[18px] flex-none cursor-pointer place-items-center rounded-full text-papeliz-diff-removed-ink transition-colors hover:bg-papeliz-diff-removed aria-expanded:bg-papeliz-diff-removed"
+            >
+              <Info className="size-[13px]" aria-hidden="true" />
+            </button>
+          </span>
+          <span id={browserStorageOffLineId} className="text-[12px] leading-snug text-papeliz-ink-subtle">
+            {papelizNewVaultBrowserStorageOffInDesktopAppLine}
+          </span>
+        </span>
+        <span id={browserStorageOffBadgeId} className="order-last flex basis-full">
+          {newVaultPlaceBadge}
+        </span>
+      </label>
+      <span id={browserStorageOffNoteId} className="sr-only">
+        {papelizNewVaultBrowserStorageOffInDesktopAppNote}
+      </span>
+      {isBrowserStorageOffNoteShown &&
+        createPortal(
+          <div
+            aria-hidden="true"
+            data-papeliz-new-vault-browser-storage-off-note=""
+            style={{
+              left: browserStorageOffNotePlacement.browserStorageOffNoteLeftPx,
+              top: 'browserStorageOffNoteTopPx' in browserStorageOffNotePlacement ? browserStorageOffNotePlacement.browserStorageOffNoteTopPx : undefined,
+              bottom: 'browserStorageOffNoteBottomPx' in browserStorageOffNotePlacement ? browserStorageOffNotePlacement.browserStorageOffNoteBottomPx : undefined,
+              width: papelizNewVaultBrowserStorageOffNoteWidthPx,
+            }}
+            className="pointer-events-none fixed z-50 rounded-xl bg-papeliz-ink px-3.5 py-3 text-left font-normal whitespace-normal text-papeliz-surface shadow-papeliz-pop"
+          >
+            <p className="text-[12px] leading-[1.45] text-papeliz-surface/90">{papelizNewVaultBrowserStorageOffInDesktopAppNote}</p>
+          </div>,
+          document.body,
+        )}
+    </>
+  )
+}
+
+// A place's badge as a small pill: on a tile's own row, or, in the one place's plain line, inline before its words.
+function PapelizNewVaultPlaceBadge({
+  newVaultPlaceBadgeTone,
+  isNewVaultPlaceBadgeBeforeWords = false,
+  children,
+}: {
+  newVaultPlaceBadgeTone: PapelizNewVaultPlaceBadgeTone
+  isNewVaultPlaceBadgeBeforeWords?: boolean
+  children: ReactNode
+}) {
+  return (
+    <span
+      className={joinPapelizClassNames(
+        'inline-block rounded-full border px-1.5 text-[10px] leading-snug font-semibold',
+        isNewVaultPlaceBadgeBeforeWords && 'mr-1',
+        papelizNewVaultPlaceBadgeToneClassNames[newVaultPlaceBadgeTone],
+      )}
+    >
       {children}
     </span>
   )
@@ -365,10 +620,11 @@ function PapelizNewVaultFailureLine({ children, newVaultFailureLineId }: { child
 // New Vault, in the start card in place of Recent Vaults, the same on the web and in Papeliz for
 // Windows: the vault's name, then Location, then Encryption, then (in a build with Sync) "Sync This
 // Vault", each under a small heading, with Cancel at the footer's left edge and Create Vault at its
-// right. Location shows only what this app has: in Papeliz for Windows the folder the vault's folder
-// will be made in, as its whole path, with Browse… to pick another; on the web its storage places as
-// two tiles (or, where only one works, that one as a plain line), then for Folder Storage the folder
-// it goes in, with Browse…. Compare shows how the places differ. Encryption is Standard or End-to-end,
+// right. Location shows the storage places as two tiles: on the web the ones this browser has (or,
+// where only one works, that one as a plain line), then for Folder Storage the folder it goes in, with
+// Browse…; in Papeliz for Windows Folder Storage, chosen, beside Browser Storage, which it can't use and
+// says why, then the folder the vault's folder will be made in, as its whole path, with Browse… to pick
+// another. Compare, on the web, shows how the places differ. Encryption is Standard or End-to-end,
 // Standard first; End-to-end asks its passphrase in place, twice, with the warning that it can't be
 // recovered. "Sync This Vault" syncs the vault with the kind picked above it. Create Vault stays off
 // until the vault can be made, and says why. Esc cancels.
@@ -380,14 +636,18 @@ export function PapelizNewVaultForm({
   initialNewVaultPlace,
   existingBrowserVaultRecords,
   newVaultFromTemplate,
+  newVaultTemplateNotReadyWords = null,
   isNewVaultConfirmHeld = false,
   onNewVaultParentFolderPick,
   isNewVaultFolderNameEditable = false,
   onNewVaultExistingFolderVaultOpen,
   areNewVaultEncryptionAndSyncPartsShown = false,
   newVaultCreateFailureMessage = null,
+  isNewVaultDefaultParentFolderRead = true,
+  onNewVaultBrowserStorageOffChoose,
   onNewVaultConfirm,
   onNewVaultCancel,
+  newVaultFormPreview,
 }: PapelizNewVaultFormProps) {
   const newVaultNameInputRef = useRef<HTMLInputElement>(null)
   const newVaultFormFooterRef = usePapelizFooterEqualButtonWidthRef(128)
@@ -397,10 +657,16 @@ export function PapelizNewVaultForm({
     'browser-vault-in-opfs': browserVaultOffReasonText,
   }
   const isFolderVaultOn = isPapelizDesktopApp || folderAccessOffReasonText === null
-  const [typedNewVaultName, setTypedNewVaultName] = useState(suggestedNewVaultName)
+  // The start card's own form keeps Browser Storage where this browser keeps no vault: it looks like any place, and
+  // choosing it shows the start card's panel error, while Folder Storage stays chosen.
+  const isBrowserStorageKeptWhileOff = onNewVaultBrowserStorageOffChoose !== undefined && !isPapelizDesktopApp && isFolderVaultOn && browserVaultOffReasonText !== null
+  const shownNewVaultPlaceOffReasonTexts: Record<PapelizNewVaultPlace, string | null> = isBrowserStorageKeptWhileOff
+    ? { ...newVaultPlaceOffReasonTexts, 'browser-vault-in-opfs': null }
+    : newVaultPlaceOffReasonTexts
+  const [typedNewVaultName, setTypedNewVaultName] = useState(newVaultFormPreview?.firstTypedNewVaultName ?? suggestedNewVaultName)
   // The name suggested can change after the form opens (the vaults are read a moment later, and "Notes"
   // turns out to be taken): until the person types in the field, the field follows it.
-  const [isNewVaultNameTyped, setIsNewVaultNameTyped] = useState(false)
+  const [isNewVaultNameTyped, setIsNewVaultNameTyped] = useState((newVaultFormPreview?.firstTypedNewVaultName ?? null) !== null)
   const [shownSuggestedNewVaultName, setShownSuggestedNewVaultName] = useState(suggestedNewVaultName)
   if (shownSuggestedNewVaultName !== suggestedNewVaultName) {
     setShownSuggestedNewVaultName(suggestedNewVaultName)
@@ -429,8 +695,8 @@ export function PapelizNewVaultForm({
   // The vault's folder name: the vault's name made a folder's, until it is typed by hand (Folder Name,
   // or a free name pressed), when it stops following.
   const newVaultFolderNameInputRef = useRef<HTMLInputElement>(null)
-  const [handTypedNewVaultFolderName, setHandTypedNewVaultFolderName] = useState<string | null>(null)
-  const [isNewVaultFolderNameFieldShown, setIsNewVaultFolderNameFieldShown] = useState(false)
+  const [handTypedNewVaultFolderName, setHandTypedNewVaultFolderName] = useState<string | null>(newVaultFormPreview?.firstHandTypedNewVaultFolderName ?? null)
+  const [isNewVaultFolderNameFieldShown, setIsNewVaultFolderNameFieldShown] = useState(newVaultFormPreview?.isNewVaultFolderNameFieldShownFirst ?? false)
   const shownNewVaultFolderName = isNewVaultFolderNameOwn ? readPapelizNewVaultFolderName(typedNewVaultName, handTypedNewVaultFolderName) : typedNewVaultName
   const newVaultFolderName = shownNewVaultFolderName.trim()
   const newVaultFolderNameProblem = isNewVaultFolderNameOwn ? findPapelizNewFolderVaultNameProblem(newVaultFolderName) : null
@@ -441,21 +707,22 @@ export function PapelizNewVaultForm({
   }, [isNewVaultFolderNameFieldShown])
 
   // The web shows its places as tiles while both can be used, or neither can (each then says why); a
-  // browser with only one shows it as a plain line. Papeliz for Windows keeps every vault in a folder.
-  const usableNewVaultPlaces = papelizNewVaultPlaceDescriptions.filter((newVaultPlaceDescription) => newVaultPlaceOffReasonTexts[newVaultPlaceDescription.newVaultPlace] === null)
+  // browser with only one shows it as a plain line. Papeliz for Windows keeps every vault in a folder: it shows both
+  // tiles, with Browser Storage off.
+  const usableNewVaultPlaces = papelizNewVaultPlaceDescriptions.filter((newVaultPlaceDescription) => shownNewVaultPlaceOffReasonTexts[newVaultPlaceDescription.newVaultPlace] === null)
   const onlyUsableNewVaultPlaceDescription = !isPapelizDesktopApp && usableNewVaultPlaces.length === 1 ? usableNewVaultPlaces[0] : undefined
-  const areNewVaultPlaceTilesShown = !isPapelizDesktopApp && onlyUsableNewVaultPlaceDescription === undefined
-  const [isNewVaultPlaceComparisonShown, setIsNewVaultPlaceComparisonShown] = useState(false)
+  const areNewVaultPlaceTilesShown = onlyUsableNewVaultPlaceDescription === undefined
+  const [isNewVaultPlaceComparisonShown, setIsNewVaultPlaceComparisonShown] = useState(newVaultFormPreview?.isNewVaultPlaceComparisonShownFirst ?? false)
 
   // Where the vault's folder goes. Papeliz for Windows starts at `<Documents>\Papeliz`; the web, which
   // can't reach a folder until one is picked, starts with none.
   const isNewVaultParentFolderRowShown = isFolderVaultChosen && onNewVaultParentFolderPick !== undefined
-  const [newVaultParentFolder, setNewVaultParentFolder] = useState<PapelizNewVaultParentFolder | null>(null)
+  const [newVaultParentFolder, setNewVaultParentFolder] = useState<PapelizNewVaultParentFolder | null>(newVaultFormPreview?.firstNewVaultParentFolder ?? null)
   const [isNewVaultParentFolderPicking, setIsNewVaultParentFolderPicking] = useState(false)
-  const isNewVaultParentFolderPicked = useRef(false)
+  const isNewVaultParentFolderPicked = useRef((newVaultFormPreview?.firstNewVaultParentFolder ?? null) !== null)
   const isNewVaultParentFolderPickable = onNewVaultParentFolderPick !== undefined
   useEffect(() => {
-    if (!isPapelizDesktopApp || !isNewVaultParentFolderPickable) return
+    if (!isPapelizDesktopApp || !isNewVaultParentFolderPickable || !isNewVaultDefaultParentFolderRead) return
     let isNewVaultFormLeft = false
     void readPapelizNewVaultDefaultParentFolder().then((newVaultDefaultParentFolder) => {
       if (!isNewVaultFormLeft && !isNewVaultParentFolderPicked.current) setNewVaultParentFolder(newVaultDefaultParentFolder)
@@ -463,7 +730,7 @@ export function PapelizNewVaultForm({
     return () => {
       isNewVaultFormLeft = true
     }
-  }, [isNewVaultParentFolderPickable])
+  }, [isNewVaultParentFolderPickable, isNewVaultDefaultParentFolderRead])
   // The place picked, or null when nothing was.
   const pickNewVaultParentFolder = async (): Promise<PapelizNewVaultParentFolder | null> => {
     if (onNewVaultParentFolderPick === undefined) return null
@@ -486,10 +753,21 @@ export function PapelizNewVaultForm({
     readNewVaultFolderName: string
     newVaultFolderNameTaken: PapelizNewVaultFolderNameTaken | null
     newVaultFreeFolderName: string | null
-  } | null>(null)
+  } | null>(() =>
+    newVaultParentFolder === null || newVaultFormPreview === undefined
+      ? null
+      : {
+          readNewVaultParentFolder: newVaultParentFolder,
+          readNewVaultFolderName: newVaultFolderName,
+          newVaultFolderNameTaken: newVaultFormPreview.firstNewVaultFolderNameTaken,
+          newVaultFreeFolderName: newVaultFormPreview.firstNewVaultFreeFolderName,
+        },
+  )
   const isNewVaultFolderNameCheckable = isNewVaultParentFolderRowShown && newVaultParentFolder !== null && findPapelizNewFolderVaultNameProblem(newVaultFolderName) === null
+  // A preview's made-up place is never read: its first reading stands.
+  const isNewVaultFormPreview = newVaultFormPreview !== undefined
   useEffect(() => {
-    if (!isNewVaultFolderNameCheckable || newVaultParentFolder === null) return
+    if (!isNewVaultFolderNameCheckable || newVaultParentFolder === null || isNewVaultFormPreview) return
     let isCheckOutdated = false
     const newVaultFolderNameTakenCheckTimer = setTimeout(() => {
       void (async () => {
@@ -505,7 +783,7 @@ export function PapelizNewVaultForm({
       isCheckOutdated = true
       clearTimeout(newVaultFolderNameTakenCheckTimer)
     }
-  }, [isNewVaultFolderNameCheckable, isNewVaultFolderNameEditable, newVaultParentFolder, newVaultFolderName])
+  }, [isNewVaultFolderNameCheckable, isNewVaultFolderNameEditable, newVaultParentFolder, newVaultFolderName, isNewVaultFormPreview])
   const shownNewVaultFolderNameTakenReading =
     isNewVaultFolderNameCheckable &&
     newVaultFolderNameTakenReading !== null &&
@@ -519,27 +797,35 @@ export function PapelizNewVaultForm({
   // Encryption, in every build, and "Sync This Vault" in a build with Sync. The switch is off until the
   // person is signed in to Sync, then on unless they turn it off. A closed account keeps it off and says
   // so, with no Sign In.
-  const isPapelizSyncInThisBuild = useMemo(() => isPapelizSyncEngineInThisBuild || readPapelizSyncDevFakeEngineScenarioText() !== null, [])
+  const isPapelizSyncInThisBuild = useMemo(
+    () => isPapelizSyncEngineInThisBuild || readPapelizSyncDevFakeEngineScenarioText() !== null || newVaultFormPreview?.isSyncPartShownOnPreviewEngine === true,
+    [newVaultFormPreview],
+  )
   const newVaultPartsKind = readPapelizNewVaultPartsKind(areNewVaultEncryptionAndSyncPartsShown, isPapelizSyncInThisBuild)
-  const [chosenNewVaultEncryptionKind, setChosenNewVaultEncryptionKind] = useState<PapelizVaultEncryptionKind>('standard')
-  const [typedNewVaultPassphrase, setTypedNewVaultPassphrase] = useState('')
-  const [repeatedNewVaultPassphrase, setRepeatedNewVaultPassphrase] = useState('')
+  const [chosenNewVaultEncryptionKind, setChosenNewVaultEncryptionKind] = useState<PapelizVaultEncryptionKind>(newVaultFormPreview?.firstNewVaultEncryptionKind ?? 'standard')
+  const [typedNewVaultPassphrase, setTypedNewVaultPassphrase] = useState(newVaultFormPreview?.firstTypedNewVaultPassphrase ?? '')
+  const [repeatedNewVaultPassphrase, setRepeatedNewVaultPassphrase] = useState(newVaultFormPreview?.firstRepeatedNewVaultPassphrase ?? '')
   const newVaultEncryptionPick: PapelizNewVaultEncryptionPick | null =
     newVaultPartsKind === 'none' ? null : { chosenNewVaultEncryptionKind, typedNewVaultPassphrase, repeatedNewVaultPassphrase }
   const loadPapelizSyncEngine = usePapelizSyncEngineStore((syncEngineState) => syncEngineState.loadPapelizSyncEngine)
   const syncEngineLoadState = usePapelizSyncEngineStore((syncEngineState) => syncEngineState.syncEngineLoadState)
   const syncEngineReading = usePapelizSyncEngineSnapshot()
   const blockedSyncSignInPageUrl = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.blockedSyncSignInPageUrl)
+  // A preview reads the previewer's made-up engine and never loads the live one.
   useEffect(() => {
-    if (newVaultPartsKind === 'encryption-and-sync-switch') void loadPapelizSyncEngine()
-  }, [newVaultPartsKind, loadPapelizSyncEngine])
+    if (newVaultPartsKind === 'encryption-and-sync-switch' && !isNewVaultFormPreview) void loadPapelizSyncEngine()
+  }, [newVaultPartsKind, loadPapelizSyncEngine, isNewVaultFormPreview])
   const newVaultSyncSignInState = syncEngineReading === null ? 'not-signed-in' : readPapelizNewVaultSyncSignInState(syncEngineReading.syncEngineSnapshot)
   const isSignedInToSync = newVaultSyncSignInState === 'signed-in'
-  const [syncThisVaultSwitchPick, setSyncThisVaultSwitchPick] = useState<boolean | null>(null)
+  const [syncThisVaultSwitchPick, setSyncThisVaultSwitchPick] = useState<boolean | null>(newVaultFormPreview?.firstSyncThisVaultSwitchPick ?? null)
   const [isSyncSignInRunning, setIsSyncSignInRunning] = useState(false)
-  const [syncSignInFailureWords, setSyncSignInFailureWords] = useState<string | null>(null)
+  const [syncSignInFailureWords, setSyncSignInFailureWords] = useState<string | null>(newVaultFormPreview?.firstSyncSignInFailureWords ?? null)
   const isSyncThisVaultOn = newVaultPartsKind === 'encryption-and-sync-switch' && isPapelizNewVaultSyncThisVaultOn(newVaultSyncSignInState, syncThisVaultSwitchPick, chosenNewVaultEncryptionKind)
   const signInToSyncFromNewVault = () => {
+    if (newVaultFormPreview !== undefined) {
+      newVaultFormPreview.onNewVaultSyncSignInPressedInPreview()
+      return
+    }
     if (syncEngineReading === null) return
     setSyncSignInFailureWords(null)
     setIsSyncSignInRunning(true)
@@ -548,13 +834,33 @@ export function PapelizNewVaultForm({
       .finally(() => setIsSyncSignInRunning(false))
   }
 
+  // Create Vault waits only while the vault is being made or its folder picked. Before the form is ready it stays blue: a
+  // press puts focus on what's missing, which says why next to it, until something in the form changes.
+  const isNewVaultCreateBusy = isNewVaultConfirmHeld || isNewVaultParentFolderPicking
   const newVaultCreateBlock = findPapelizNewVaultCreateBlock({
     newVaultNameProblem,
     newVaultFolderNameProblem,
     newVaultFolderNameTaken,
     newVaultEncryptionPick,
-    isNewVaultConfirmHeld: isNewVaultConfirmHeld || isNewVaultParentFolderPicking,
+    isNewVaultConfirmHeld: isNewVaultCreateBusy || newVaultTemplateNotReadyWords !== null,
   })
+  const [isNewVaultCreatePressedBeforeReady, setIsNewVaultCreatePressedBeforeReady] = useState(newVaultFormPreview?.isNewVaultCreatePressedFirst === true)
+  const shownNewVaultCreateBlock = isNewVaultCreatePressedBeforeReady && !isNewVaultCreateBusy ? newVaultCreateBlock : null
+  const newVaultPassphraseNotReadyField =
+    shownNewVaultCreateBlock !== 'passphrase-not-ready' ? null : isPapelizSyncPassphraseLongEnough(typedNewVaultPassphrase) ? 'repeated-passphrase' : 'new-passphrase'
+  const newVaultFormScrollAreaRef = useRef<HTMLDivElement>(null)
+  const showWhyNewVaultCantBeMadeYet = (pressedNewVaultCreateBlock: PapelizNewVaultCreateBlock) => {
+    setIsNewVaultCreatePressedBeforeReady(true)
+    const newVaultFormScrollArea = newVaultFormScrollAreaRef.current
+    if (pressedNewVaultCreateBlock === 'name-problem') newVaultNameInputRef.current?.focus()
+    else if (pressedNewVaultCreateBlock === 'folder-name-problem') (newVaultFolderNameInputRef.current ?? newVaultNameInputRef.current)?.focus()
+    else if (pressedNewVaultCreateBlock === 'passphrase-not-ready') {
+      const newVaultPassphraseInputs = newVaultFormScrollArea?.querySelectorAll<HTMLInputElement>('input[autocomplete="new-password"]')
+      newVaultPassphraseInputs?.[isPapelizSyncPassphraseLongEnough(typedNewVaultPassphrase) ? 1 : 0]?.focus()
+    } else if (pressedNewVaultCreateBlock === 'folder-name-taken') {
+      newVaultFormScrollArea?.querySelector(`[id="${newVaultFormIdPrefix}-parent-folder-line"]`)?.scrollIntoView({ block: 'nearest' })
+    } else newVaultFormScrollArea?.querySelector('[data-papeliz-new-vault-template-card]')?.scrollIntoView({ block: 'nearest' })
+  }
 
   // The Name field opens with the name chosen, ready to type over.
   useEffect(() => {
@@ -562,8 +868,17 @@ export function PapelizNewVaultForm({
     newVaultNameInputRef.current?.select()
   }, [])
 
+  // Why the last Create Vault failed shows in place of the form until Cancel brings the form back.
+  const [cancelledNewVaultCreateFailureMessage, setCancelledNewVaultCreateFailureMessage] = useState<string | null>(null)
+  const shownNewVaultCreateFailureMessage =
+    newVaultCreateFailureMessage !== null && newVaultCreateFailureMessage !== cancelledNewVaultCreateFailureMessage ? newVaultCreateFailureMessage : null
+
   const confirmNewVault = async () => {
-    if (newVaultCreateBlock !== null) return
+    if (newVaultCreateBlock !== null) {
+      if (!isNewVaultCreateBusy) showWhyNewVaultCantBeMadeYet(newVaultCreateBlock)
+      return
+    }
+    setCancelledNewVaultCreateFailureMessage(null)
     let confirmedNewVaultParentFolder = isNewVaultParentFolderRowShown ? newVaultParentFolder : null
     // New Vault's own form picks the place first when none is picked yet (the folder window needs this
     // click), and stops there when the folder's name is taken in it: the line under Location then says
@@ -587,7 +902,7 @@ export function PapelizNewVaultForm({
   const encryptionHeadingId = `${newVaultFormIdPrefix}-encryption-heading`
   const newVaultParentFolderLineId = `${newVaultFormIdPrefix}-parent-folder-line`
   const newVaultPlaceComparisonId = `${newVaultFormIdPrefix}-place-comparison`
-  const keptPlaceWords = isPapelizDesktopApp ? 'on this computer' : isFolderVaultChosen ? 'in your folder' : 'in this browser'
+  const keptPlaceWords = isPapelizDesktopApp ? 'on this computer' : isFolderVaultChosen ? 'in your folder' : isPapelizMobileApp ? 'in App Storage' : 'in this browser'
 
   return (
     <div
@@ -616,325 +931,373 @@ export function PapelizNewVaultForm({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-2 pb-3">
-        {newVaultFromTemplate !== undefined && (
-          <div className="flex flex-none flex-col gap-2 rounded-xl border border-papeliz-line bg-papeliz-surface-soft px-2.5 py-2">
-            <div className="flex items-center gap-3">
-              {newVaultFromTemplate.newVaultTemplateThumbnail}
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="truncate text-[13.5px] font-semibold">From {newVaultFromTemplate.newVaultTemplateName}</span>
-                <span className="truncate text-[11.5px] text-papeliz-ink-subtle">{newVaultFromTemplate.newVaultTemplateDetailLine}</span>
-              </span>
-            </div>
-            {newVaultFromTemplate.newVaultTemplateStatus}
-          </div>
-        )}
-        <div>
-          <PapelizBrowserVaultNameField
-            browserVaultNameInputRef={newVaultNameInputRef}
-            typedBrowserVaultName={typedNewVaultName}
-            browserVaultNameProblem={newVaultNameProblem}
-            browserVaultNameProblemId={`${newVaultFormIdPrefix}-name-problem`}
-            onBrowserVaultNameType={(typedBrowserVaultName) => {
-              setIsNewVaultNameTyped(true)
-              setTypedNewVaultName(typedBrowserVaultName)
-            }}
-            onBrowserVaultNameSubmit={() => void confirmNewVault()}
-          />
-        </div>
-
-        <section aria-labelledby={locationHeadingId}>
-          <PapelizNewVaultFormPartHeading
-            newVaultFormPartHeadingId={locationHeadingId}
-            newVaultFormPartHeadingEnd={
-              !isPapelizDesktopApp && (
-                <button
-                  type="button"
-                  aria-expanded={isNewVaultPlaceComparisonShown}
-                  aria-controls={newVaultPlaceComparisonId}
-                  onClick={() => setIsNewVaultPlaceComparisonShown(!isNewVaultPlaceComparisonShown)}
-                  className="rounded-full px-1.5 text-[12px] font-medium text-papeliz-blue hover:bg-papeliz-blue-soft"
-                >
-                  {isNewVaultPlaceComparisonShown ? 'Hide Comparison' : 'Compare'}
-                </button>
-              )
-            }
-          >
-            Location
-          </PapelizNewVaultFormPartHeading>
-
-          {areNewVaultPlaceTilesShown && (
-            <div role="radiogroup" aria-labelledby={locationHeadingId} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {papelizNewVaultPlaceDescriptions.map((newVaultPlaceDescription) => {
-                const newVaultPlaceOffReasonText = newVaultPlaceOffReasonTexts[newVaultPlaceDescription.newVaultPlace]
-                return (
-                  <PapelizNewVaultChoiceTile
-                    key={newVaultPlaceDescription.newVaultPlace}
-                    choiceTileGroupName={`${newVaultFormIdPrefix}-new-vault-place`}
-                    choiceTileValue={newVaultPlaceDescription.newVaultPlace}
-                    ChoiceTileIcon={newVaultPlaceDescription.NewVaultPlaceIcon}
-                    choiceTileTitle={newVaultPlaceDescription.newVaultPlaceTitle}
-                    choiceTileLine={
-                      <>
-                        <PapelizNewVaultPlaceBadge newVaultPlaceBadgeTone={newVaultPlaceDescription.newVaultPlaceBadgeTone}>{newVaultPlaceDescription.newVaultPlaceBadgeText}</PapelizNewVaultPlaceBadge>
-                        {newVaultPlaceDescription.newVaultPlaceLine}
-                      </>
-                    }
-                    isChoiceTileChosen={newVaultPlaceDescription.newVaultPlace === chosenNewVaultPlace}
-                    choiceTileOffReasonText={newVaultPlaceOffReasonText}
-                    choiceTileOffReasonId={`${newVaultFormIdPrefix}-${newVaultPlaceDescription.newVaultPlace}-off-reason`}
-                    onChoiceTileChoose={() => setChosenNewVaultPlace(newVaultPlaceDescription.newVaultPlace)}
-                  />
-                )
-              })}
-            </div>
-          )}
-          {onlyUsableNewVaultPlaceDescription !== undefined && (
-            <div className="flex items-center gap-2.5 rounded-xl border border-papeliz-line bg-papeliz-surface px-2.5 py-2">
-              <span aria-hidden="true" className="grid size-[30px] flex-none place-items-center rounded-lg bg-papeliz-surface-gray text-papeliz-ink-muted">
-                <onlyUsableNewVaultPlaceDescription.NewVaultPlaceIcon className="size-4" />
-              </span>
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="text-[13.5px] leading-tight font-semibold text-papeliz-ink">{onlyUsableNewVaultPlaceDescription.newVaultPlaceTitle}</span>
-                <span className="text-[12px] leading-snug text-papeliz-ink-subtle">
-                  <PapelizNewVaultPlaceBadge newVaultPlaceBadgeTone={onlyUsableNewVaultPlaceDescription.newVaultPlaceBadgeTone}>
-                    {onlyUsableNewVaultPlaceDescription.newVaultPlaceBadgeText}
-                  </PapelizNewVaultPlaceBadge>
-                  {onlyUsableNewVaultPlaceDescription.newVaultPlace === 'browser-vault-in-opfs'
-                    ? 'Inside this browser, the only place it can keep vaults. Download backups to keep your notes safe.'
-                    : onlyUsableNewVaultPlaceDescription.newVaultPlaceLine}
-                </span>
-              </span>
-            </div>
-          )}
-
-          {isNewVaultParentFolderRowShown && (
-            <div className={joinPapelizClassNames(!isPapelizDesktopApp && 'mt-2')}>
-              <div className="flex items-center gap-2">
-                <p
-                  className={joinPapelizClassNames(
-                    'flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-lg border px-2.5 text-[12.5px] whitespace-nowrap',
-                    newVaultFolderNameTaken !== null ? 'border-papeliz-diff-removed-ink/35 bg-papeliz-diff-removed' : 'border-papeliz-line bg-papeliz-surface-soft',
-                  )}
-                  title={newVaultParentFolder === null ? undefined : `${describePapelizNewVaultParentFolderPlace(newVaultParentFolder)}${newVaultFolderName}`}
-                >
-                  <Folder className="size-4 flex-none text-papeliz-blue" aria-hidden="true" />
-                  <span className="sr-only">Where the vault’s folder goes: </span>
-                  {newVaultParentFolder === null ? (
-                    <span className="truncate text-papeliz-ink-subtle italic">No folder picked yet</span>
-                  ) : (
-                    <span className="truncate text-papeliz-ink-muted" dir="ltr">
-                      {describePapelizNewVaultParentFolderPlace(newVaultParentFolder)}
-                      {isNewVaultFolderNameUnnamed ? (
-                        <span className="text-papeliz-ink-subtle italic">{isNewVaultFolderNameOwn ? 'folder name' : 'vault name'}</span>
-                      ) : (
-                        <span className="font-semibold text-papeliz-ink">{newVaultFolderName}</span>
-                      )}
-                    </span>
-                  )}
-                </p>
-                <button
-                  type="button"
-                  disabled={isNewVaultParentFolderPicking || isNewVaultConfirmHeld}
-                  onClick={() => void pickNewVaultParentFolder()}
-                  aria-describedby={newVaultParentFolderLineId}
-                  aria-label="Browse for the Folder It Goes In"
-                  className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName, 'h-[34px]')}
-                >
-                  Browse…
-                </button>
+      {shownNewVaultCreateFailureMessage !== null ? (
+        <PapelizStartCardPanelMessage
+          startCardPanelMessageTone="error"
+          startCardPanelMessageTitle="Couldn’t Make the Vault"
+          startCardPanelMessageLine={shownNewVaultCreateFailureMessage}
+          startCardPanelMessageActions={[{ startCardPanelMessageActionLabel: 'Try Again', startCardPanelMessageActionVariant: 'primary', onStartCardPanelMessageAction: () => void confirmNewVault() }]}
+          onStartCardPanelMessageCancel={() => setCancelledNewVaultCreateFailureMessage(shownNewVaultCreateFailureMessage)}
+        />
+      ) : syncSignInFailureWords !== null ? (
+        <PapelizStartCardPanelMessage
+          startCardPanelMessageTone="error"
+          startCardPanelMessageTitle="Sign-In Didn’t Finish"
+          startCardPanelMessageLine={syncSignInFailureWords}
+          startCardPanelMessageActions={[{ startCardPanelMessageActionLabel: 'Try Again', startCardPanelMessageActionVariant: 'primary', onStartCardPanelMessageAction: signInToSyncFromNewVault }]}
+          onStartCardPanelMessageCancel={() => setSyncSignInFailureWords(null)}
+        />
+      ) : (
+        // The form and its footer; in place of both, why the last Create Vault or Sign In didn't work.
+        <>
+          <div ref={newVaultFormScrollAreaRef} className="papeliz-start-card-panel-scroller flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-2 pb-3">
+            {newVaultFromTemplate !== undefined && (
+              <div data-papeliz-new-vault-template-card="" className="flex flex-none flex-col gap-2 rounded-xl border border-papeliz-line bg-papeliz-surface-soft px-2.5 py-2">
+                <div className="flex items-center gap-3">
+                  {newVaultFromTemplate.newVaultTemplateThumbnail}
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate text-[13.5px] font-semibold">From {newVaultFromTemplate.newVaultTemplateName}</span>
+                    <span className="truncate text-[11.5px] text-papeliz-ink-subtle">{newVaultFromTemplate.newVaultTemplateDetailLine}</span>
+                  </span>
+                </div>
+                {newVaultFromTemplate.newVaultTemplateStatus}
+                {shownNewVaultCreateBlock === 'held' && newVaultTemplateNotReadyWords !== null && <PapelizFormNotReadyLine formNotReadyLineWords={newVaultTemplateNotReadyWords} />}
               </div>
-              {newVaultCreateFailureMessage !== null ? (
-                <PapelizNewVaultFailureLine newVaultFailureLineId={newVaultParentFolderLineId}>{newVaultCreateFailureMessage}</PapelizNewVaultFailureLine>
-              ) : newVaultFolderNameTaken !== null && isNewVaultFolderNameOwn ? (
-                <>
-                  <PapelizNewVaultFailureLine newVaultFailureLineId={newVaultParentFolderLineId}>
-                    {describeNewFolderVaultNameTakenMessage(newVaultFolderNameTaken, newVaultFolderName)} Nothing in it is changed.
-                  </PapelizNewVaultFailureLine>
-                  <div className="mt-1.5 flex flex-wrap gap-2">
-                    {newVaultFreeFolderName !== null && (
-                      <button
-                        type="button"
-                        disabled={isNewVaultConfirmHeld}
-                        onClick={() => setHandTypedNewVaultFolderName(newVaultFreeFolderName)}
-                        className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName, 'h-7')}
-                      >
-                        Use “{newVaultFreeFolderName}”
-                      </button>
-                    )}
-                    {newVaultFolderNameTaken === 'folder-is-a-vault' && newVaultParentFolder !== null && onNewVaultExistingFolderVaultOpen !== undefined && (
-                      <button
-                        type="button"
-                        disabled={isNewVaultConfirmHeld}
-                        onClick={() => onNewVaultExistingFolderVaultOpen(newVaultParentFolder, newVaultFolderName)}
-                        className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName, 'h-7')}
-                      >
-                        Open It
-                      </button>
-                    )}
-                    {!isNewVaultFolderNameFieldShown && (
-                      <button
-                        type="button"
-                        onClick={() => setIsNewVaultFolderNameFieldShown(true)}
-                        className="rounded-full px-1 text-[12px] font-medium text-papeliz-blue hover:bg-papeliz-blue-soft"
-                      >
-                        Change Folder Name
-                      </button>
-                    )}
-                  </div>
-                </>
-              ) : newVaultFolderNameTaken !== null ? (
-                <PapelizNewVaultFailureLine newVaultFailureLineId={newVaultParentFolderLineId}>
-                  {describeNewFolderVaultNameTakenMessage(newVaultFolderNameTaken, newVaultFolderName)} Or open it with Open Vault.
-                </PapelizNewVaultFailureLine>
-              ) : (
-                <p id={newVaultParentFolderLineId} className="mt-1 text-[12px] leading-snug text-papeliz-ink-subtle">
-                  {newVaultParentFolder === null ? (
-                    'Pick the folder it goes in, now or at Create Vault.'
-                  ) : isNewVaultFolderNameUnnamed || newVaultNameProblem !== null || newVaultFolderNameProblem !== null ? (
-                    'Papeliz makes the vault’s folder here.'
-                  ) : (
-                    <>
-                      Papeliz makes the folder <b className="font-semibold text-papeliz-ink-muted">{newVaultFolderName}</b> in “{readPapelizNewVaultParentFolderName(newVaultParentFolder)}”, with every note
-                      in it {chosenNewVaultEncryptionKind === 'end-to-end' && newVaultEncryptionPick !== null ? 'encrypted' : 'as a Markdown file'}.
-                    </>
-                  )}
-                  {isNewVaultFolderNameOwn && !isNewVaultFolderNameFieldShown && (
-                    <>
-                      {' '}
-                      <button
-                        type="button"
-                        onClick={() => setIsNewVaultFolderNameFieldShown(true)}
-                        className="rounded-full px-1 font-medium text-papeliz-blue hover:bg-papeliz-blue-soft"
-                      >
-                        Change Folder Name
-                      </button>
-                    </>
-                  )}
-                </p>
+            )}
+            <div>
+              <PapelizBrowserVaultNameField
+                browserVaultNameInputRef={newVaultNameInputRef}
+                typedBrowserVaultName={typedNewVaultName}
+                browserVaultNameProblem={newVaultNameProblem}
+                browserVaultNameProblemId={`${newVaultFormIdPrefix}-name-problem`}
+                browserVaultNameNotReadyWords={shownNewVaultCreateBlock === 'name-problem' ? 'Type a name for the vault first.' : null}
+                onBrowserVaultNameType={(typedBrowserVaultName) => {
+                  setIsNewVaultNameTyped(true)
+                  setTypedNewVaultName(typedBrowserVaultName)
+                  setIsNewVaultCreatePressedBeforeReady(false)
+                }}
+                onBrowserVaultNameSubmit={() => void confirmNewVault()}
+              />
+            </div>
+
+            <section aria-labelledby={locationHeadingId}>
+              <PapelizNewVaultFormPartHeading
+                newVaultFormPartHeadingId={locationHeadingId}
+                newVaultFormPartHeadingEnd={
+                  isPapelizNewVaultPlaceComparisonOffered && (
+                    <button
+                      type="button"
+                      aria-expanded={isNewVaultPlaceComparisonShown}
+                      aria-controls={newVaultPlaceComparisonId}
+                      onClick={() => setIsNewVaultPlaceComparisonShown(!isNewVaultPlaceComparisonShown)}
+                      className="rounded-full px-1.5 text-[12px] font-medium text-papeliz-blue hover:bg-papeliz-blue-soft"
+                    >
+                      {isNewVaultPlaceComparisonShown ? 'Hide Comparison' : 'Compare'}
+                    </button>
+                  )
+                }
+              >
+                Location
+              </PapelizNewVaultFormPartHeading>
+
+              {areNewVaultPlaceTilesShown && (
+                <div role="radiogroup" aria-labelledby={locationHeadingId} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {papelizNewVaultPlaceDescriptions.map((newVaultPlaceDescription) => {
+                    const newVaultPlaceBadge = (
+                      <PapelizNewVaultPlaceBadge newVaultPlaceBadgeTone={newVaultPlaceDescription.newVaultPlaceBadgeTone}>{newVaultPlaceDescription.newVaultPlaceBadgeText}</PapelizNewVaultPlaceBadge>
+                    )
+                    if (isPapelizDesktopApp && newVaultPlaceDescription.newVaultPlace === 'browser-vault-in-opfs') {
+                      return (
+                        <PapelizNewVaultBrowserStorageOffInDesktopAppTile
+                          key={newVaultPlaceDescription.newVaultPlace}
+                          choiceTileGroupName={`${newVaultFormIdPrefix}-new-vault-place`}
+                          NewVaultPlaceIcon={newVaultPlaceDescription.NewVaultPlaceIcon}
+                          newVaultPlaceTitle={newVaultPlaceDescription.newVaultPlaceTitle}
+                          newVaultPlaceBadge={newVaultPlaceBadge}
+                        />
+                      )
+                    }
+                    const newVaultPlaceOffReasonText = isPapelizDesktopApp ? null : shownNewVaultPlaceOffReasonTexts[newVaultPlaceDescription.newVaultPlace]
+                    return (
+                      <PapelizNewVaultChoiceTile
+                        key={newVaultPlaceDescription.newVaultPlace}
+                        choiceTileGroupName={`${newVaultFormIdPrefix}-new-vault-place`}
+                        choiceTileValue={newVaultPlaceDescription.newVaultPlace}
+                        ChoiceTileIcon={newVaultPlaceDescription.NewVaultPlaceIcon}
+                        choiceTileTitle={newVaultPlaceDescription.newVaultPlaceTitle}
+                        choiceTileLine={newVaultPlaceDescription.newVaultPlaceLine}
+                        choiceTileBadge={newVaultPlaceBadge}
+                        isChoiceTileChosen={newVaultPlaceDescription.newVaultPlace === chosenNewVaultPlace}
+                        choiceTileOffReasonText={newVaultPlaceOffReasonText}
+                        choiceTileOffReasonId={`${newVaultFormIdPrefix}-${newVaultPlaceDescription.newVaultPlace}-off-reason`}
+                        onChoiceTileChoose={() => {
+                          if (isBrowserStorageKeptWhileOff && newVaultPlaceDescription.newVaultPlace === 'browser-vault-in-opfs') {
+                            onNewVaultBrowserStorageOffChoose()
+                            return
+                          }
+                          setChosenNewVaultPlace(newVaultPlaceDescription.newVaultPlace)
+                        }}
+                      />
+                    )
+                  })}
+                </div>
               )}
-              {isNewVaultFolderNameOwn && isNewVaultFolderNameFieldShown && (
+              {onlyUsableNewVaultPlaceDescription !== undefined && (
+                <div className="flex items-center gap-2.5 rounded-xl border border-papeliz-line bg-papeliz-surface px-2.5 py-2">
+                  <span aria-hidden="true" className="grid size-[30px] flex-none place-items-center rounded-lg bg-papeliz-surface-gray text-papeliz-ink-muted">
+                    <onlyUsableNewVaultPlaceDescription.NewVaultPlaceIcon className="size-4" />
+                  </span>
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="text-[13.5px] leading-tight font-semibold text-papeliz-ink">{onlyUsableNewVaultPlaceDescription.newVaultPlaceTitle}</span>
+                    <span className="text-[12px] leading-snug text-papeliz-ink-subtle">
+                      <PapelizNewVaultPlaceBadge newVaultPlaceBadgeTone={onlyUsableNewVaultPlaceDescription.newVaultPlaceBadgeTone} isNewVaultPlaceBadgeBeforeWords>
+                        {onlyUsableNewVaultPlaceDescription.newVaultPlaceBadgeText}
+                      </PapelizNewVaultPlaceBadge>
+                      {onlyUsableNewVaultPlaceDescription.newVaultPlace === 'browser-vault-in-opfs'
+                        ? papelizNewVaultOnlyBrowserVaultPlaceLine
+                        : onlyUsableNewVaultPlaceDescription.newVaultPlaceLine}
+                    </span>
+                  </span>
+                </div>
+              )}
+
+              {isNewVaultParentFolderRowShown && (
                 <div className="mt-2">
-                  <label className="block text-[12px] leading-snug font-semibold whitespace-nowrap text-papeliz-ink">
-                    Folder Name
-                    <input
-                      ref={newVaultFolderNameInputRef}
-                      value={shownNewVaultFolderName}
-                      maxLength={200}
-                      onChange={(changeEvent) => setHandTypedNewVaultFolderName(changeEvent.target.value)}
-                      onKeyDown={(keyDownEvent) => {
-                        if (keyDownEvent.key !== 'Enter') return
-                        keyDownEvent.preventDefault()
-                        void confirmNewVault()
-                      }}
-                      aria-invalid={newVaultFolderNameProblem !== null || undefined}
-                      aria-describedby={newVaultFolderNameProblem === null ? undefined : `${newVaultFormIdPrefix}-folder-name-problem`}
-                      autoComplete="off"
-                      spellCheck={false}
-                      className="mt-1 block h-[30px] w-full rounded-md border border-papeliz-line bg-papeliz-surface px-2.5 text-[13px] font-normal text-papeliz-ink focus:border-papeliz-blue-line focus:ring-2 focus:ring-papeliz-blue-line/55 focus:outline-none"
-                    />
-                  </label>
-                  {newVaultFolderNameProblem !== null && shownNewVaultFolderName.length > 0 ? (
-                    <p id={`${newVaultFormIdPrefix}-folder-name-problem`} role="alert" className="mt-1 text-[12px] leading-snug font-medium text-papeliz-diff-removed-ink">
-                      {describePapelizFailureCode(newVaultFolderNameProblem, { failedEntryName: newVaultFolderName, failedEntryKind: 'folder' })}
+                  <div className="flex items-center gap-2">
+                    <p
+                      className={joinPapelizClassNames(
+                        'flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-lg border px-2.5 text-[12.5px] whitespace-nowrap',
+                        newVaultFolderNameTaken !== null ? 'border-papeliz-diff-removed-ink/35 bg-papeliz-diff-removed' : 'border-papeliz-line bg-papeliz-surface-soft',
+                      )}
+                      title={newVaultParentFolder === null ? undefined : `${describePapelizNewVaultParentFolderPlace(newVaultParentFolder)}${newVaultFolderName}`}
+                    >
+                      <Folder className="size-4 flex-none text-papeliz-blue" aria-hidden="true" />
+                      <span className="sr-only">Where the vault’s folder goes: </span>
+                      {newVaultParentFolder === null ? (
+                        <span className="truncate text-papeliz-ink-subtle italic">No folder picked yet</span>
+                      ) : (
+                        <span className="truncate text-papeliz-ink-muted" dir="ltr">
+                          {describePapelizNewVaultParentFolderPlace(newVaultParentFolder)}
+                          {isNewVaultFolderNameUnnamed ? (
+                            <span className="text-papeliz-ink-subtle italic">{isNewVaultFolderNameOwn ? 'folder name' : 'vault name'}</span>
+                          ) : (
+                            <span className="font-semibold text-papeliz-ink">{newVaultFolderName}</span>
+                          )}
+                        </span>
+                      )}
                     </p>
+                    <button
+                      type="button"
+                      disabled={isNewVaultParentFolderPicking || isNewVaultConfirmHeld}
+                      onClick={() => void pickNewVaultParentFolder()}
+                      aria-describedby={newVaultParentFolderLineId}
+                      aria-label="Browse for the Folder It Goes In"
+                      className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName, 'h-[34px]')}
+                    >
+                      Browse…
+                    </button>
+                  </div>
+                  {newVaultFolderNameTaken !== null && isNewVaultFolderNameOwn ? (
+                    <>
+                      <PapelizNewVaultFailureLine newVaultFailureLineId={newVaultParentFolderLineId}>
+                        {describeNewFolderVaultNameTakenMessage(newVaultFolderNameTaken, newVaultFolderName)} Nothing in it is changed.
+                      </PapelizNewVaultFailureLine>
+                      <div className="mt-1.5 flex flex-wrap gap-2">
+                        {newVaultFreeFolderName !== null && (
+                          <button
+                            type="button"
+                            disabled={isNewVaultConfirmHeld}
+                            onClick={() => setHandTypedNewVaultFolderName(newVaultFreeFolderName)}
+                            className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName, 'h-7')}
+                          >
+                            Use “{newVaultFreeFolderName}”
+                          </button>
+                        )}
+                        {newVaultFolderNameTaken === 'folder-is-a-vault' && newVaultParentFolder !== null && onNewVaultExistingFolderVaultOpen !== undefined && (
+                          <button
+                            type="button"
+                            disabled={isNewVaultConfirmHeld}
+                            onClick={() => onNewVaultExistingFolderVaultOpen(newVaultParentFolder, newVaultFolderName)}
+                            className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName, 'h-7')}
+                          >
+                            Open It
+                          </button>
+                        )}
+                        {!isNewVaultFolderNameFieldShown && (
+                          <button
+                            type="button"
+                            onClick={() => setIsNewVaultFolderNameFieldShown(true)}
+                            className="rounded-full px-1 text-[12px] font-medium text-papeliz-blue hover:bg-papeliz-blue-soft"
+                          >
+                            Change Folder Name
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  ) : newVaultFolderNameTaken !== null ? (
+                    <PapelizNewVaultFailureLine newVaultFailureLineId={newVaultParentFolderLineId}>
+                      {describeNewFolderVaultNameTakenMessage(newVaultFolderNameTaken, newVaultFolderName)} Or open it with Open Vault.
+                    </PapelizNewVaultFailureLine>
                   ) : (
-                    <p className="mt-1 text-[12px] leading-snug text-papeliz-ink-subtle">
-                      {handTypedNewVaultFolderName === null ? 'It follows the vault’s name until you change it.' : 'The vault keeps its own name; only the folder has this one.'}
+                    <p id={newVaultParentFolderLineId} className="mt-1 text-[12px] leading-snug text-papeliz-ink-subtle">
+                      {newVaultParentFolder === null ? (
+                        'Choose where to keep the vault, now or at Create Vault.'
+                      ) : isNewVaultFolderNameUnnamed || newVaultNameProblem !== null || newVaultFolderNameProblem !== null ? (
+                        'Papeliz makes the vault’s folder here.'
+                      ) : (
+                        <>
+                          Papeliz makes the folder <b className="font-semibold text-papeliz-ink-muted">{newVaultFolderName}</b> in “{readPapelizNewVaultParentFolderName(newVaultParentFolder)}”, with every note
+                          in it {chosenNewVaultEncryptionKind === 'end-to-end' && newVaultEncryptionPick !== null ? 'encrypted' : 'as a Markdown file'}.
+                        </>
+                      )}
+                      {isNewVaultFolderNameOwn && !isNewVaultFolderNameFieldShown && (
+                        <>
+                          {' '}
+                          <button
+                            type="button"
+                            onClick={() => setIsNewVaultFolderNameFieldShown(true)}
+                            className="rounded-full px-1 font-medium text-papeliz-blue hover:bg-papeliz-blue-soft"
+                          >
+                            Change Folder Name
+                          </button>
+                        </>
+                      )}
                     </p>
+                  )}
+                  {isNewVaultFolderNameOwn && isNewVaultFolderNameFieldShown && (
+                    <div className="mt-2">
+                      <label className="block text-[12px] leading-snug font-semibold whitespace-nowrap text-papeliz-ink">
+                        Folder Name
+                        <input
+                          ref={newVaultFolderNameInputRef}
+                          value={shownNewVaultFolderName}
+                          maxLength={200}
+                          onChange={(changeEvent) => {
+                            setHandTypedNewVaultFolderName(changeEvent.target.value)
+                            setIsNewVaultCreatePressedBeforeReady(false)
+                          }}
+                          onKeyDown={(keyDownEvent) => {
+                            if (keyDownEvent.key !== 'Enter') return
+                            keyDownEvent.preventDefault()
+                            void confirmNewVault()
+                          }}
+                          aria-invalid={newVaultFolderNameProblem !== null || undefined}
+                          aria-describedby={newVaultFolderNameProblem === null ? undefined : `${newVaultFormIdPrefix}-folder-name-problem`}
+                          autoComplete="off"
+                          spellCheck={false}
+                          className="mt-1 block h-[30px] w-full rounded-md border border-papeliz-line bg-papeliz-surface px-2.5 text-[13px] font-normal text-papeliz-ink focus:border-papeliz-blue-line focus:ring-2 focus:ring-papeliz-blue-line/55 focus:outline-none"
+                        />
+                      </label>
+                      {shownNewVaultCreateBlock === 'folder-name-problem' && shownNewVaultFolderName.length === 0 ? (
+                        <PapelizFormNotReadyLine formNotReadyLineId={`${newVaultFormIdPrefix}-folder-name-problem`} formNotReadyLineWords="Type a name for the folder first." />
+                      ) : newVaultFolderNameProblem !== null && shownNewVaultFolderName.length > 0 ? (
+                        <p id={`${newVaultFormIdPrefix}-folder-name-problem`} role="alert" className="mt-1 text-[12px] leading-snug font-medium text-papeliz-diff-removed-ink">
+                          {describePapelizFailureCode(newVaultFolderNameProblem, { failedEntryName: newVaultFolderName, failedEntryKind: 'folder' })}
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-[12px] leading-snug text-papeliz-ink-subtle">
+                          {handTypedNewVaultFolderName === null ? 'It follows the vault’s name until you change it.' : 'The vault keeps its own name; only the folder has this one.'}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
-            </div>
-          )}
-          {!isNewVaultParentFolderRowShown && chosenNewVaultPlace === 'browser-vault-in-opfs' && areNewVaultPlaceTilesShown && (
-            <p className="mt-1.5 text-[12px] leading-snug text-papeliz-ink-subtle">Kept inside this browser. Download backups to keep your notes safe.</p>
-          )}
-          {!isNewVaultParentFolderRowShown && newVaultCreateFailureMessage !== null && <PapelizNewVaultFailureLine>{newVaultCreateFailureMessage}</PapelizNewVaultFailureLine>}
+              {!isNewVaultParentFolderRowShown && chosenNewVaultPlace === 'browser-vault-in-opfs' && areNewVaultPlaceTilesShown && (
+                <p className="mt-1.5 text-[12px] leading-snug text-papeliz-ink-subtle">{papelizNewVaultBrowserVaultKeptLine} Download backups to keep your notes safe.</p>
+              )}
 
-          {!isPapelizDesktopApp && isNewVaultPlaceComparisonShown && (
-            <div id={newVaultPlaceComparisonId} className="mt-2">
-              <PapelizNewVaultPlaceComparison chosenNewVaultPlace={chosenNewVaultPlace} newVaultPlaceOffReasonTexts={newVaultPlaceOffReasonTexts} />
-            </div>
-          )}
-        </section>
+              {isPapelizNewVaultPlaceComparisonOffered && isNewVaultPlaceComparisonShown && (
+                <div id={newVaultPlaceComparisonId} className="mt-2">
+                  <PapelizNewVaultPlaceComparison chosenNewVaultPlace={chosenNewVaultPlace} newVaultPlaceOffReasonTexts={shownNewVaultPlaceOffReasonTexts} />
+                </div>
+              )}
+            </section>
 
-        {newVaultEncryptionPick !== null && (
-          <PapelizNewVaultEncryptionPart
-            newVaultEncryptionHeadingId={encryptionHeadingId}
-            newVaultEncryptionPick={newVaultEncryptionPick}
-            onNewVaultEncryptionKindChoose={setChosenNewVaultEncryptionKind}
-            onNewVaultPassphraseType={setTypedNewVaultPassphrase}
-            onNewVaultPassphraseRepeat={setRepeatedNewVaultPassphrase}
-          />
-        )}
-
-        {newVaultPartsKind === 'encryption-and-sync-switch' && (
-          <section aria-labelledby={syncHeadingId} className="flex flex-col gap-3">
-            <div className="flex items-center gap-2.5 rounded-xl border border-papeliz-line px-2.5 py-2">
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <h3 id={syncHeadingId} className="text-[13.5px] leading-tight font-semibold text-papeliz-ink">
-                  Sync This Vault
-                </h3>
-                <span className="text-[12px] leading-snug text-papeliz-ink-subtle">
-                  {syncEngineLoadState === 'failed-to-load' ? (
-                    'Papeliz Sync didn’t load. Turn it on later in Settings › Sync.'
-                  ) : syncEngineReading === null ? (
-                    'Checking Sync…'
-                  ) : newVaultSyncSignInState === 'account-closed' ? (
-                    describePapelizNewVaultSyncAccountClosedLine(keptPlaceWords)
-                  ) : newVaultSyncSignInState === 'plan-ended' ? (
-                    describePapelizNewVaultSyncPlanEndedLine(keptPlaceWords)
-                  ) : !isSignedInToSync ? (
-                    <>
-                      Sign in to Sync to keep it on your other devices.{' '}
-                      <button type="button" disabled={isSyncSignInRunning} onClick={signInToSyncFromNewVault} className="font-semibold text-papeliz-blue hover:underline disabled:opacity-60">
-                        {isSyncSignInRunning ? 'Waiting for the sign-in…' : 'Sign In'}
-                      </button>
-                    </>
-                  ) : !canPapelizSyncCarryNewVault(chosenNewVaultEncryptionKind) ? (
-                    <>
-                      {papelizNewEndToEndVaultNotSyncedYetLine}{' '}
-                      <PapelizInfoTip
-                        infoTipButtonLabel={papelizNewEndToEndVaultNotSyncedYetInfoButtonLabel}
-                        infoTipLines={[papelizNewEndToEndVaultNotSyncedYetInfoLine]}
-                        infoTipButtonClassName="-my-0.5"
-                      />
-                    </>
-                  ) : isSyncThisVaultOn ? (
-                    papelizNewStandardVaultSyncThisVaultLine
-                  ) : (
-                    `It stays ${keptPlaceWords}. Turn Sync on later in Settings › Sync.`
-                  )}
-                </span>
-              </span>
-              <PapelizSyncSwitch
-                syncSwitchLabel="Sync This Vault"
-                isSyncSwitchOn={isSyncThisVaultOn}
-                isSyncSwitchDisabled={!isSignedInToSync || !canPapelizSyncCarryNewVault(chosenNewVaultEncryptionKind) || isNewVaultConfirmHeld}
-                onSyncSwitchToggle={() => setSyncThisVaultSwitchPick(!isSyncThisVaultOn)}
+            {newVaultEncryptionPick !== null && (
+              <PapelizNewVaultEncryptionPart
+                newVaultEncryptionHeadingId={encryptionHeadingId}
+                newVaultEncryptionPick={newVaultEncryptionPick}
+                onNewVaultEncryptionKindChoose={setChosenNewVaultEncryptionKind}
+                newVaultPassphraseNotReadyField={newVaultPassphraseNotReadyField}
+                onNewVaultPassphraseType={(typedPassphrase) => {
+                  setTypedNewVaultPassphrase(typedPassphrase)
+                  setIsNewVaultCreatePressedBeforeReady(false)
+                }}
+                onNewVaultPassphraseRepeat={(repeatedPassphrase) => {
+                  setRepeatedNewVaultPassphrase(repeatedPassphrase)
+                  setIsNewVaultCreatePressedBeforeReady(false)
+                }}
               />
-            </div>
-            {newVaultSyncSignInState === 'not-signed-in' && (blockedSyncSignInPageUrl !== null || isSyncSignInRunning) && <PapelizSyncWaitingSignInLinks signInLinksAlignment="from-left-edge" />}
-            {syncSignInFailureWords !== null && <PapelizNewVaultFailureLine>{syncSignInFailureWords}</PapelizNewVaultFailureLine>}
-          </section>
-        )}
-      </div>
+            )}
 
-      {/* Cancel at the left edge, the action at the right, so the two never sit side by side. */}
-      <div ref={newVaultFormFooterRef} className="flex items-center justify-between gap-2 border-t border-papeliz-line p-3">
-        <button type="button" onClick={onNewVaultCancel} className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName)}>
-          Cancel
-        </button>
-        <button
-          type="button"
-          disabled={newVaultCreateBlock !== null}
-          onClick={() => void confirmNewVault()}
-          className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterActionButtonColorClassName)}
-        >
-          Create Vault
-        </button>
-      </div>
+            {newVaultPartsKind === 'encryption-and-sync-switch' && (
+              <section aria-labelledby={syncHeadingId} className="flex flex-col gap-3">
+                <div className="flex items-center gap-2.5 rounded-xl border border-papeliz-line px-2.5 py-2">
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <h3 id={syncHeadingId} className="text-[13.5px] leading-tight font-semibold text-papeliz-ink">
+                      Sync This Vault
+                    </h3>
+                    <span className="text-[12px] leading-snug text-papeliz-ink-subtle">
+                      {syncEngineLoadState === 'failed-to-load' ? (
+                        'Papeliz Sync didn’t load. Turn it on later in Settings › Sync.'
+                      ) : syncEngineReading === null ? (
+                        'Checking Sync…'
+                      ) : newVaultSyncSignInState === 'account-closed' ? (
+                        describePapelizNewVaultSyncAccountClosedLine(keptPlaceWords)
+                      ) : newVaultSyncSignInState === 'plan-ended' ? (
+                        describePapelizNewVaultSyncPlanEndedLine(keptPlaceWords)
+                      ) : !isSignedInToSync ? (
+                        <>
+                          Sign in to Sync to keep it on your other devices.{' '}
+                          <button type="button" disabled={isSyncSignInRunning} onClick={signInToSyncFromNewVault} className="font-semibold text-papeliz-blue hover:underline disabled:opacity-60">
+                            {isSyncSignInRunning ? 'Waiting for the sign-in…' : 'Sign In'}
+                          </button>
+                        </>
+                      ) : !canPapelizSyncCarryNewVault(chosenNewVaultEncryptionKind) ? (
+                        <>
+                          {papelizNewEndToEndVaultNotSyncedYetLine}{' '}
+                          <PapelizInfoTip
+                            infoTipButtonLabel={papelizNewEndToEndVaultNotSyncedYetInfoButtonLabel}
+                            infoTipLines={[papelizNewEndToEndVaultNotSyncedYetInfoLine]}
+                            infoTipButtonClassName="-my-0.5"
+                          />
+                        </>
+                      ) : isSyncThisVaultOn ? (
+                        papelizNewStandardVaultSyncThisVaultLine
+                      ) : (
+                        `It stays ${keptPlaceWords}. Turn Sync on later in Settings › Sync.`
+                      )}
+                    </span>
+                  </span>
+                  <PapelizSyncSwitch
+                    syncSwitchLabel="Sync This Vault"
+                    isSyncSwitchOn={isSyncThisVaultOn}
+                    isSyncSwitchDisabled={!isSignedInToSync || !canPapelizSyncCarryNewVault(chosenNewVaultEncryptionKind) || isNewVaultConfirmHeld}
+                    onSyncSwitchToggle={() => setSyncThisVaultSwitchPick(!isSyncThisVaultOn)}
+                  />
+                </div>
+                {newVaultSyncSignInState === 'not-signed-in' && (blockedSyncSignInPageUrl !== null || isSyncSignInRunning) && <PapelizSyncWaitingSignInLinks signInLinksAlignment="from-left-edge" />}
+              </section>
+            )}
+          </div>
+
+          {/* Cancel at the left edge, the action at the right, so the two never sit side by side. */}
+          <div ref={newVaultFormFooterRef} className="flex items-center justify-between gap-2 border-t border-papeliz-line p-3">
+            <button type="button" onClick={onNewVaultCancel} className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isNewVaultCreateBusy}
+              onClick={() => void confirmNewVault()}
+              className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterActionButtonColorClassName)}
+            >
+              Create Vault
+            </button>
+          </div>
+        </>
+      )}
     </div>
   )
 }
@@ -945,12 +1308,15 @@ export function PapelizNewVaultForm({
 export function PapelizNewVaultEncryptionPart({
   newVaultEncryptionHeadingId,
   newVaultEncryptionPick,
+  newVaultPassphraseNotReadyField = null,
   onNewVaultEncryptionKindChoose,
   onNewVaultPassphraseType,
   onNewVaultPassphraseRepeat,
 }: {
   newVaultEncryptionHeadingId: string
   newVaultEncryptionPick: PapelizNewVaultEncryptionPick
+  // Create Vault pressed before the passphrase was ready: the field that isn't says why.
+  newVaultPassphraseNotReadyField?: 'new-passphrase' | 'repeated-passphrase' | null
   onNewVaultEncryptionKindChoose: (chosenNewVaultEncryptionKind: PapelizVaultEncryptionKind) => void
   onNewVaultPassphraseType: (typedNewVaultPassphrase: string) => void
   onNewVaultPassphraseRepeat: (repeatedNewVaultPassphrase: string) => void
@@ -1001,6 +1367,7 @@ export function PapelizNewVaultEncryptionPart({
             onRepeatedSyncPassphraseChange={onNewVaultPassphraseRepeat}
             newSyncPassphraseFieldLabel={papelizNewEndToEndVaultPassphraseFieldLabel}
             isNewSyncPassphraseFieldFocusedFirst={false}
+            newSyncPassphraseNotReadyField={newVaultPassphraseNotReadyField}
           />
           <p className="mt-3 flex items-start gap-2 rounded-xl bg-papeliz-warning px-3 py-2.5 text-[12.5px] leading-[1.45] text-papeliz-warning-ink">
             <TriangleAlert className="mt-0.5 size-[15px] flex-none" aria-hidden="true" />

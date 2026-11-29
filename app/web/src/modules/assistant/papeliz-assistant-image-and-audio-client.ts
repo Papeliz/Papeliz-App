@@ -1,6 +1,16 @@
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
-import { PapelizAssistantProviderError, buildPapelizProviderUrl, type PapelizAssistantProviderConnection } from './papeliz-openai-compatible-client'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
+import {
+  PapelizAssistantProviderError,
+  buildPapelizProviderUrl,
+  papelizProviderErrorBodyByteLimit,
+  readPapelizBoundedResponseBytes,
+  readPapelizBoundedResponseText,
+  type PapelizAssistantProviderConnection,
+} from './papeliz-openai-compatible-client'
+import { validatePapelizRemoteHttpsPictureUrl } from './papeliz-assistant-provider-base-url'
 import { redactPapelizAssistantProviderErrorText } from './papeliz-assistant-provider-error-redaction'
+import { fetchFromPapelizProviderAddress } from './papeliz-assistant-provider-fetch'
 
 // The assistant's image and audio calls, beside the chat client (papeliz-openai-compatible-client.ts):
 // Imagine's pictures and Transcribe's speech to text. Like the chat, each call goes from this page
@@ -22,9 +32,10 @@ export type PapelizTranscriptionApiShape = 'audio-transcriptions-endpoint' | 'me
 type PapelizMediaFetchFunction = (requestUrl: string, requestInit: RequestInit) => Promise<Response>
 
 // Who makes the calls, in the messages about a provider or a picture link out of reach: a browser
-// page on the web, Papeliz itself in the desktop app.
-const papelizMediaCallerName = isPapelizDesktopApp ? 'Papeliz' : 'a browser'
-const papelizMediaDownloaderName = isPapelizDesktopApp ? 'Papeliz' : 'this page'
+// page on the web, Papeliz itself in the desktop and phone apps.
+const isPapelizMediaCallerTheApp = isPapelizDesktopApp || isPapelizMobileApp
+const papelizMediaCallerName = isPapelizMediaCallerTheApp ? 'Papeliz' : 'a browser'
+const papelizMediaDownloaderName = isPapelizMediaCallerTheApp ? 'Papeliz' : 'this page'
 
 export interface PapelizAssistantImageGenerationRequest {
   providerConnection: PapelizAssistantProviderConnection
@@ -82,8 +93,18 @@ function buildMediaProviderHeaders(providerConnection: PapelizAssistantProviderC
   return providerHeaders
 }
 
+export const papelizMaximumGeneratedImageByteCount = 25 * 1024 * 1024
+export const papelizMaximumGeneratedImagesPerResponse = 4
+export const papelizMediaImageJsonBodyByteLimit = 64 * 1024 * 1024
+export const papelizMediaTranscriptionBodyByteLimit = 16 * 1024 * 1024
+export const papelizMediaTranscriptionAudioByteLimit = 100 * 1024 * 1024
+
+// Unauthenticated picture link downloads stay on browser fetch rather than the desktop native
+// provider transport, and are strictly validated before any network request is made.
+const fetchPapelizUnauthenticatedRemotePicture: PapelizMediaFetchFunction = (requestUrl, requestInit) => fetch(requestUrl, requestInit)
+
 async function readMediaProviderErrorMessage(providerResponse: Response, providerApiKey: string): Promise<string> {
-  const providerResponseText = await providerResponse.text().catch(() => '')
+  const providerResponseText = await readPapelizBoundedResponseText(providerResponse, papelizProviderErrorBodyByteLimit, 'truncate-on-overflow', '').catch(() => '')
   try {
     const providerErrorBody = JSON.parse(providerResponseText) as { error?: { message?: unknown } | string; message?: unknown; detail?: unknown }
     const providerErrorBodyMessage =
@@ -119,14 +140,22 @@ async function sendMediaProviderRequest(
   fetchFunction: PapelizMediaFetchFunction,
 ): Promise<Response> {
   if (providerConnection.providerBaseUrl.trim().length === 0) throw new PapelizAssistantProviderError('Set the provider’s base URL first.', null)
+  const providerRequestUrl = buildPapelizProviderUrl(providerConnection.providerBaseUrl, providerPath)
   let providerResponse: Response
   try {
-    providerResponse = await fetchFunction(buildPapelizProviderUrl(providerConnection.providerBaseUrl, providerPath), requestInit)
+    providerResponse = await fetchFunction(providerRequestUrl, { ...requestInit, redirect: 'error' })
   } catch (providerFetchError) {
     if (providerFetchError instanceof DOMException && providerFetchError.name === 'AbortError') throw providerFetchError
     throw new PapelizAssistantProviderError(
       `Could not reach ${describeProviderHost(providerConnection.providerBaseUrl)}. Check the base URL and your connection, and that the provider accepts calls from ${papelizMediaCallerName}.`,
       null,
+    )
+  }
+  if (providerResponse.type === 'opaqueredirect' || (providerResponse.status >= 300 && providerResponse.status < 400)) {
+    await providerResponse.body?.cancel().catch(() => undefined)
+    throw new PapelizAssistantProviderError(
+      'The provider tried to redirect this request. Papeliz blocks redirects so your key and files stay on the chosen address.',
+      providerResponse.status || null,
     )
   }
   if (!providerResponse.ok) {
@@ -138,10 +167,21 @@ async function sendMediaProviderRequest(
   return providerResponse
 }
 
-async function readMediaProviderJsonBody(providerConnection: PapelizAssistantProviderConnection, providerResponse: Response): Promise<unknown> {
+async function readMediaProviderJsonBody(
+  providerConnection: PapelizAssistantProviderConnection,
+  providerResponse: Response,
+  maximumResponseByteCount: number = papelizMediaImageJsonBodyByteLimit,
+): Promise<unknown> {
   try {
-    return await providerResponse.json()
+    const providerResponseText = await readPapelizBoundedResponseText(
+      providerResponse,
+      maximumResponseByteCount,
+      'fail-on-overflow',
+      'The provider’s answer was too large to read.',
+    )
+    return JSON.parse(providerResponseText) as unknown
   } catch (providerBodyReadError) {
+    if (providerBodyReadError instanceof PapelizAssistantProviderError) throw providerBodyReadError
     if (providerBodyReadError instanceof DOMException && providerBodyReadError.name === 'AbortError') throw providerBodyReadError
     throw new PapelizAssistantProviderError(
       `${describeProviderHost(providerConnection.providerBaseUrl)} answered with something other than JSON. Check the base URL.`,
@@ -194,8 +234,29 @@ export function detectPapelizGeneratedImageMimeType(imageBytes: Uint8Array): str
   )
 }
 
-function decodeBase64ToBytes(base64Text: string): Uint8Array<ArrayBuffer> {
-  const binaryText = atob(base64Text.replace(/\s+/g, ''))
+function decodeBase64ToBytes(base64Text: string, maximumDecodedByteCount: number = papelizMaximumGeneratedImageByteCount): Uint8Array<ArrayBuffer> {
+  const maximumCleanBase64Length = Math.ceil(maximumDecodedByteCount / 3) * 4
+  if (base64Text.length > maximumCleanBase64Length * 2) {
+    throw new PapelizAssistantProviderError('The picture is larger than Papeliz allows (over 25 MB).', null)
+  }
+  const cleanedBase64Text = base64Text.replace(/\s+/g, '')
+  if (cleanedBase64Text.length > maximumCleanBase64Length) {
+    throw new PapelizAssistantProviderError('The picture is larger than Papeliz allows (over 25 MB).', null)
+  }
+  const paddingCharacterCount = cleanedBase64Text.endsWith('==') ? 2 : cleanedBase64Text.endsWith('=') ? 1 : 0
+  const estimatedDecodedByteCount = Math.floor((cleanedBase64Text.length * 3) / 4) - paddingCharacterCount
+  if (estimatedDecodedByteCount > maximumDecodedByteCount) {
+    throw new PapelizAssistantProviderError('The picture is larger than Papeliz allows (over 25 MB).', null)
+  }
+  let binaryText: string
+  try {
+    binaryText = atob(cleanedBase64Text)
+  } catch {
+    throw new PapelizAssistantProviderError('The provider sent unreadable picture data.', null)
+  }
+  if (binaryText.length > maximumDecodedByteCount) {
+    throw new PapelizAssistantProviderError('The picture is larger than Papeliz allows (over 25 MB).', null)
+  }
   const decodedBytes = new Uint8Array(binaryText.length)
   for (let byteOffset = 0; byteOffset < binaryText.length; byteOffset += 1) decodedBytes[byteOffset] = binaryText.charCodeAt(byteOffset)
   return decodedBytes
@@ -207,21 +268,45 @@ function buildGeneratedImageBlob(imageBytes: Uint8Array<ArrayBuffer>): Blob {
   return new Blob([imageBytes], { type: imageMimeType })
 }
 
-// A picture the provider gives as base64, a `data:` URL or a link. A link is read without the key
-// (it belongs to the provider's own address only); a host that refuses this page says so.
-async function readGeneratedImageSource(imageSourceText: string, fetchFunction: PapelizMediaFetchFunction, abortSignal: AbortSignal | undefined): Promise<Blob> {
+// A picture the provider gives as base64, a `data:` URL or an https link. Remote links are checked
+// against private/loopback hosts, fetched without credentials or redirects, and capped at 25 MB.
+async function readGeneratedImageSource(
+  imageSourceKind: 'base64' | 'url',
+  imageSourceText: string,
+  imageDownloadFetchFunction: PapelizMediaFetchFunction,
+  abortSignal: AbortSignal | undefined,
+): Promise<Blob> {
   const dataUrlMatch = /^data:image\/[a-z0-9.+-]+;base64,(.+)$/is.exec(imageSourceText)
   if (dataUrlMatch !== null) return buildGeneratedImageBlob(decodeBase64ToBytes(dataUrlMatch[1]!))
-  if (!/^https?:\/\//i.test(imageSourceText)) return buildGeneratedImageBlob(decodeBase64ToBytes(imageSourceText))
+  if (imageSourceKind === 'base64') return buildGeneratedImageBlob(decodeBase64ToBytes(imageSourceText))
+  const remotePictureUrlValidation = validatePapelizRemoteHttpsPictureUrl(imageSourceText)
+  if (!remotePictureUrlValidation.isRemoteHttpsPictureUrlValid) {
+    throw new PapelizAssistantProviderError(remotePictureUrlValidation.remoteHttpsPictureUrlProblem, null)
+  }
   let imageResponse: Response
   try {
-    imageResponse = await fetchFunction(imageSourceText, { method: 'GET', credentials: 'omit', ...(abortSignal === undefined ? {} : { signal: abortSignal }) })
+    imageResponse = await imageDownloadFetchFunction(remotePictureUrlValidation.normalizedRemoteHttpsPictureUrl, {
+      method: 'GET',
+      credentials: 'omit',
+      redirect: 'error',
+      ...(abortSignal === undefined ? {} : { signal: abortSignal }),
+    })
   } catch (imageFetchError) {
     if (imageFetchError instanceof DOMException && imageFetchError.name === 'AbortError') throw imageFetchError
-    throw new PapelizAssistantProviderError(`The picture is at ${describeProviderHost(imageSourceText)}, which doesn’t let ${papelizMediaDownloaderName} download it.`, null)
+    throw new PapelizAssistantProviderError(`The picture is at ${remotePictureUrlValidation.remoteHttpsPictureHost}, which doesn’t let ${papelizMediaDownloaderName} download it.`, null)
+  }
+  if (imageResponse.type === 'opaqueredirect' || (imageResponse.status >= 300 && imageResponse.status < 400)) {
+    await imageResponse.body?.cancel().catch(() => undefined)
+    throw new PapelizAssistantProviderError('The picture’s link tried to redirect. Papeliz blocks picture link redirects.', imageResponse.status || null)
   }
   if (!imageResponse.ok) throw new PapelizAssistantProviderError(`The picture’s link answered with an error (${imageResponse.status}).`, imageResponse.status)
-  return buildGeneratedImageBlob(new Uint8Array(await imageResponse.arrayBuffer()))
+  const downloadedImageBytes = await readPapelizBoundedResponseBytes(
+    imageResponse,
+    papelizMaximumGeneratedImageByteCount,
+    'fail-on-overflow',
+    'The picture is larger than Papeliz allows (over 25 MB).',
+  )
+  return buildGeneratedImageBlob(downloadedImageBytes)
 }
 
 interface PapelizImagesGenerationsResponseBody {
@@ -237,11 +322,21 @@ function readImageSizeWidthAndHeight(imageSizeValue: string): { width: number; h
   return imageSizeMatch === null ? null : { width: Number(imageSizeMatch[1]), height: Number(imageSizeMatch[2]) }
 }
 
-async function generateImagesThroughImagesEndpoint(imageGenerationRequest: PapelizAssistantImageGenerationRequest, fetchFunction: PapelizMediaFetchFunction) {
+function clampRequestedGeneratedImageCount(requestedImageCount: number): number {
+  const wholeRequestedImageCount = Number.isFinite(requestedImageCount) ? Math.floor(requestedImageCount) : 1
+  return Math.max(1, Math.min(wholeRequestedImageCount, papelizMaximumGeneratedImagesPerResponse))
+}
+
+async function generateImagesThroughImagesEndpoint(
+  imageGenerationRequest: PapelizAssistantImageGenerationRequest,
+  providerFetchFunction: PapelizMediaFetchFunction,
+  imageDownloadFetchFunction: PapelizMediaFetchFunction,
+) {
   const { providerConnection, imageGenerationProviderPath, imagePromptText, imageSizeValue, imageSizeFieldStyle, generatedImageCount, imageResponseFormatValue, abortSignal } =
     imageGenerationRequest
+  const cappedRequestedImageCount = clampRequestedGeneratedImageCount(generatedImageCount)
   const sendImagesRequest = async (isResponseFormatSent: boolean, isSizeSent: boolean) => {
-    const requestBody: Record<string, unknown> = { model: providerConnection.providerModelName, prompt: imagePromptText, n: generatedImageCount }
+    const requestBody: Record<string, unknown> = { model: providerConnection.providerModelName, prompt: imagePromptText, n: cappedRequestedImageCount }
     if (isSizeSent && imageSizeValue !== null) {
       const imageWidthAndHeight = imageSizeFieldStyle === 'width-and-height' ? readImageSizeWidthAndHeight(imageSizeValue) : null
       if (imageWidthAndHeight !== null) Object.assign(requestBody, imageWidthAndHeight)
@@ -258,9 +353,9 @@ async function generateImagesThroughImagesEndpoint(imageGenerationRequest: Papel
         body: JSON.stringify(requestBody),
         ...(abortSignal === undefined ? {} : { signal: abortSignal }),
       },
-      fetchFunction,
+      providerFetchFunction,
     )
-    return (await readMediaProviderJsonBody(providerConnection, providerResponse)) as PapelizImagesGenerationsResponseBody
+    return (await readMediaProviderJsonBody(providerConnection, providerResponse, papelizMediaImageJsonBodyByteLimit)) as PapelizImagesGenerationsResponseBody
   }
   // A model that always answers in base64 may refuse `response_format`, and one with fixed sizes may
   // refuse `size`: each is sent again without the field it named.
@@ -272,20 +367,27 @@ async function generateImagesThroughImagesEndpoint(imageGenerationRequest: Papel
     else if (isOptionalMediaRequestFieldRejection(imagesRequestError, papelizImageSizeFieldPattern)) imagesResponseBody = await sendImagesRequest(true, false)
     else throw imagesRequestError
   }
-  return readGeneratedImagesFromResponseBody(imagesResponseBody, fetchFunction, abortSignal)
+  return readGeneratedImagesFromResponseBody(imagesResponseBody, cappedRequestedImageCount, imageDownloadFetchFunction, abortSignal)
 }
 
 async function readGeneratedImagesFromResponseBody(
   imagesResponseBody: PapelizImagesGenerationsResponseBody,
-  fetchFunction: PapelizMediaFetchFunction,
+  requestedImageCount: number,
+  imageDownloadFetchFunction: PapelizMediaFetchFunction,
   abortSignal: AbortSignal | undefined,
 ): Promise<PapelizAssistantGeneratedImage[]> {
+  const maximumReturnedImageCount = clampRequestedGeneratedImageCount(requestedImageCount)
   const generatedImages: PapelizAssistantGeneratedImage[] = []
-  for (const generatedImageEntry of imagesResponseBody.data ?? []) {
-    const imageSourceText = typeof generatedImageEntry.b64_json === 'string' ? generatedImageEntry.b64_json : typeof generatedImageEntry.url === 'string' ? generatedImageEntry.url : null
-    if (imageSourceText === null) continue
+  for (const generatedImageEntry of (imagesResponseBody.data ?? []).slice(0, maximumReturnedImageCount)) {
+    const imageSource =
+      typeof generatedImageEntry.b64_json === 'string'
+        ? { imageSourceKind: 'base64' as const, imageSourceText: generatedImageEntry.b64_json }
+        : typeof generatedImageEntry.url === 'string'
+          ? { imageSourceKind: 'url' as const, imageSourceText: generatedImageEntry.url }
+          : null
+    if (imageSource === null) continue
     generatedImages.push({
-      generatedImageBlob: await readGeneratedImageSource(imageSourceText, fetchFunction, abortSignal),
+      generatedImageBlob: await readGeneratedImageSource(imageSource.imageSourceKind, imageSource.imageSourceText, imageDownloadFetchFunction, abortSignal),
       revisedImagePromptText: typeof generatedImageEntry.revised_prompt === 'string' ? generatedImageEntry.revised_prompt : null,
     })
   }
@@ -305,7 +407,8 @@ export interface PapelizAssistantImageEditingRequest {
 // form (`images: [{ image_url }]`), answering as `/images/generations` does. Gives back the new
 // picture; the old one is left as it is.
 export function editPapelizAssistantImage(imageEditingRequest: PapelizAssistantImageEditingRequest): Promise<PapelizAssistantGeneratedImage[]> {
-  const fetchFunction = imageEditingRequest.fetchFunction ?? ((requestUrl, requestInit) => fetch(requestUrl, requestInit))
+  const providerFetchFunction = imageEditingRequest.fetchFunction ?? fetchFromPapelizProviderAddress
+  const imageDownloadFetchFunction = imageEditingRequest.fetchFunction ?? fetchPapelizUnauthenticatedRemotePicture
   const { providerConnection, imageEditPromptText, sourceImageUrl, abortSignal } = imageEditingRequest
   return runMediaProviderCallWithKeyHidden(providerConnection, async () => {
     if (imageEditPromptText.trim().length === 0) throw new PapelizAssistantProviderError('Say what should change first.', null)
@@ -324,11 +427,12 @@ export function editPapelizAssistantImage(imageEditingRequest: PapelizAssistantI
         }),
         ...(abortSignal === undefined ? {} : { signal: abortSignal }),
       },
-      fetchFunction,
+      providerFetchFunction,
     )
     const editedImages = await readGeneratedImagesFromResponseBody(
-      (await readMediaProviderJsonBody(providerConnection, providerResponse)) as PapelizImagesGenerationsResponseBody,
-      fetchFunction,
+      (await readMediaProviderJsonBody(providerConnection, providerResponse, papelizMediaImageJsonBodyByteLimit)) as PapelizImagesGenerationsResponseBody,
+      1,
+      imageDownloadFetchFunction,
       abortSignal,
     )
     if (editedImages.length === 0) throw new PapelizAssistantProviderError('The provider answered without a picture. Try another wording.', null)
@@ -338,11 +442,12 @@ export function editPapelizAssistantImage(imageEditingRequest: PapelizAssistantI
 
 // Asks the provider for pictures of the prompt. Gives back at least one picture, or throws.
 export function generatePapelizAssistantImages(imageGenerationRequest: PapelizAssistantImageGenerationRequest): Promise<PapelizAssistantGeneratedImage[]> {
-  const fetchFunction = imageGenerationRequest.fetchFunction ?? ((requestUrl, requestInit) => fetch(requestUrl, requestInit))
+  const providerFetchFunction = imageGenerationRequest.fetchFunction ?? fetchFromPapelizProviderAddress
+  const imageDownloadFetchFunction = imageGenerationRequest.fetchFunction ?? fetchPapelizUnauthenticatedRemotePicture
   return runMediaProviderCallWithKeyHidden(imageGenerationRequest.providerConnection, async () => {
     if (imageGenerationRequest.providerConnection.providerModelName.trim().length === 0) throw new PapelizAssistantProviderError('Choose an image model first.', null)
     if (imageGenerationRequest.imagePromptText.trim().length === 0) throw new PapelizAssistantProviderError('Describe the picture first.', null)
-    const generatedImages = await generateImagesThroughImagesEndpoint(imageGenerationRequest, fetchFunction)
+    const generatedImages = await generateImagesThroughImagesEndpoint(imageGenerationRequest, providerFetchFunction, imageDownloadFetchFunction)
     if (generatedImages.length === 0) throw new PapelizAssistantProviderError('The provider answered without a picture. Try another model or prompt.', null)
     return generatedImages
   })
@@ -351,7 +456,13 @@ export function generatePapelizAssistantImages(imageGenerationRequest: PapelizAs
 // ---------------------------------------------------------------- Speech
 
 async function readBlobAsBase64(audioBlob: Blob): Promise<string> {
+  if (audioBlob.size > papelizMediaTranscriptionAudioByteLimit) {
+    throw new PapelizAssistantProviderError('This audio file is over 100 MB. Split it into smaller parts first.', null)
+  }
   const audioBytes = new Uint8Array(await audioBlob.arrayBuffer())
+  if (audioBytes.byteLength > papelizMediaTranscriptionAudioByteLimit) {
+    throw new PapelizAssistantProviderError('This audio file is over 100 MB. Split it into smaller parts first.', null)
+  }
   let audioBinaryText = ''
   for (let byteOffset = 0; byteOffset < audioBytes.length; byteOffset += 0x8000) audioBinaryText += String.fromCharCode(...audioBytes.subarray(byteOffset, byteOffset + 0x8000))
   return btoa(audioBinaryText)
@@ -384,7 +495,12 @@ async function transcribeThroughTranscriptionsEndpoint(transcriptionRequest: Pap
     fetchFunction,
   )
   // `json` gives `{ "text": … }`; a server that ignores it may answer in plain text.
-  const transcriptionResponseText = await providerResponse.text()
+  const transcriptionResponseText = await readPapelizBoundedResponseText(
+    providerResponse,
+    papelizMediaTranscriptionBodyByteLimit,
+    'fail-on-overflow',
+    'The provider’s transcript was too large to read.',
+  )
   try {
     const transcriptionResponseBody = JSON.parse(transcriptionResponseText) as { text?: unknown }
     if (typeof transcriptionResponseBody.text === 'string') return transcriptionResponseBody.text
@@ -452,7 +568,11 @@ async function transcribeThroughMetaAsrEndpoint(transcriptionRequest: PapelizAss
     if (!isRequestPartRefused) throw metaAsrRequestError
     providerResponse = await sendMetaAsrRequest(false)
   }
-  const metaAsrResponseBody = (await readMediaProviderJsonBody(providerConnection, providerResponse)) as PapelizMetaAsrTranscribeResponseBody
+  const metaAsrResponseBody = (await readMediaProviderJsonBody(
+    providerConnection,
+    providerResponse,
+    papelizMediaTranscriptionBodyByteLimit,
+  )) as PapelizMetaAsrTranscribeResponseBody
   if (typeof metaAsrResponseBody.transcript !== 'string') throw new PapelizAssistantProviderError('The provider answered without a transcript.', providerResponse.status)
   return formatPapelizSpeakerLabelledTranscript(metaAsrResponseBody)
 }
@@ -484,7 +604,9 @@ async function transcribeThroughChatCompletions(transcriptionRequest: PapelizAss
     },
     fetchFunction,
   )
-  const chatResponseBody = (await readMediaProviderJsonBody(providerConnection, providerResponse)) as { choices?: Array<{ message?: { content?: unknown } }> }
+  const chatResponseBody = (await readMediaProviderJsonBody(providerConnection, providerResponse, papelizMediaTranscriptionBodyByteLimit)) as {
+    choices?: Array<{ message?: { content?: unknown } }>
+  }
   const transcriptText = chatResponseBody.choices?.[0]?.message?.content
   if (typeof transcriptText !== 'string') throw new PapelizAssistantProviderError('The provider answered without a transcript.', providerResponse.status)
   return transcriptText
@@ -492,9 +614,12 @@ async function transcribeThroughChatCompletions(transcriptionRequest: PapelizAss
 
 // Turns speech into text with the person's provider. Gives back the transcript, trimmed.
 export function transcribePapelizAssistantAudio(transcriptionRequest: PapelizAssistantTranscriptionRequest): Promise<string> {
-  const fetchFunction = transcriptionRequest.fetchFunction ?? ((requestUrl, requestInit) => fetch(requestUrl, requestInit))
+  const fetchFunction = transcriptionRequest.fetchFunction ?? fetchFromPapelizProviderAddress
   return runMediaProviderCallWithKeyHidden(transcriptionRequest.providerConnection, async () => {
     if (transcriptionRequest.providerConnection.providerModelName.trim().length === 0) throw new PapelizAssistantProviderError('Choose a transcription model first.', null)
+    if (transcriptionRequest.transcriptionAudioBlob.size > papelizMediaTranscriptionAudioByteLimit) {
+      throw new PapelizAssistantProviderError('This audio file is over 100 MB. Split it into smaller parts first.', null)
+    }
     const transcriptText =
       transcriptionRequest.transcriptionApiShape === 'audio-transcriptions-endpoint'
         ? await transcribeThroughTranscriptionsEndpoint(transcriptionRequest, fetchFunction)

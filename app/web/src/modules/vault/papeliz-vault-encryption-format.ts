@@ -240,39 +240,42 @@ function buildPapelizVaultChunkAssociatedData(papelizEncryptedVaultId: string, c
 export async function encryptPapelizVaultStoredObject(vaultKeys: PapelizEndToEndVaultKeys, plainBytes: Uint8Array, contentAddress: string): Promise<Uint8Array<ArrayBuffer>> {
   const paddedStreamByteLength = measurePapelizVaultPaddedStreamByteLength(plainBytes.length)
   const paddedStreamBytes = new Uint8Array(paddedStreamByteLength)
-  const payloadPrefixView = new DataView(paddedStreamBytes.buffer, 0, papelizVaultPayloadPrefixByteLength)
-  // A payload length fits in 7 bytes (it is a safe integer), so the form takes the prefix's first byte.
-  payloadPrefixView.setBigUint64(0, BigInt(plainBytes.length))
-  paddedStreamBytes[0] = papelizVaultPayloadFormBytes['as-is']
-  paddedStreamBytes.set(plainBytes, papelizVaultPayloadPrefixByteLength)
+  try {
+    const payloadPrefixView = new DataView(paddedStreamBytes.buffer, 0, papelizVaultPayloadPrefixByteLength)
+    // A payload length fits in 7 bytes (it is a safe integer), so the form takes the prefix's first byte.
+    payloadPrefixView.setBigUint64(0, BigInt(plainBytes.length))
+    paddedStreamBytes[0] = papelizVaultPayloadFormBytes['as-is']
+    paddedStreamBytes.set(plainBytes, papelizVaultPayloadPrefixByteLength)
 
-  const fileKeySaltBytes = createPapelizVaultEncryptionRandomBytes(papelizVaultFileKeySaltByteLength)
-  const fileContentKey = await derivePapelizVaultFileContentKey(vaultKeys, fileKeySaltBytes)
-  const storedPieces: Uint8Array[] = [Uint8Array.of(papelizVaultStoredFileFormatVersion), fileKeySaltBytes]
-  const chunkByteLengths = listPapelizVaultChunkByteLengths(paddedStreamByteLength)
-  let chunkStreamOffset = 0
-  for (const [chunkIndex, chunkByteLength] of chunkByteLengths.entries()) {
-    storedPieces.push(
-      await encryptPapelizVaultEncryptionAesGcm(
-        fileContentKey,
-        buildPapelizVaultChunkNonce(chunkIndex),
-        paddedStreamBytes.subarray(chunkStreamOffset, chunkStreamOffset + chunkByteLength),
-        buildPapelizVaultChunkAssociatedData(vaultKeys.papelizEncryptedVaultId, contentAddress, chunkIndex, chunkIndex === chunkByteLengths.length - 1),
-      ),
-    )
-    chunkStreamOffset += chunkByteLength
+    const fileKeySaltBytes = createPapelizVaultEncryptionRandomBytes(papelizVaultFileKeySaltByteLength)
+    const fileContentKey = await derivePapelizVaultFileContentKey(vaultKeys, fileKeySaltBytes)
+    const storedPieces: Uint8Array[] = [Uint8Array.of(papelizVaultStoredFileFormatVersion), fileKeySaltBytes]
+    const chunkByteLengths = listPapelizVaultChunkByteLengths(paddedStreamByteLength)
+    let chunkStreamOffset = 0
+    for (const [chunkIndex, chunkByteLength] of chunkByteLengths.entries()) {
+      storedPieces.push(
+        await encryptPapelizVaultEncryptionAesGcm(
+          fileContentKey,
+          buildPapelizVaultChunkNonce(chunkIndex),
+          paddedStreamBytes.subarray(chunkStreamOffset, chunkStreamOffset + chunkByteLength),
+          buildPapelizVaultChunkAssociatedData(vaultKeys.papelizEncryptedVaultId, contentAddress, chunkIndex, chunkIndex === chunkByteLengths.length - 1),
+        ),
+      )
+      chunkStreamOffset += chunkByteLength
+    }
+    return concatenatePapelizVaultEncryptionBytes(storedPieces)
+  } finally {
+    paddedStreamBytes.fill(0)
   }
-  paddedStreamBytes.fill(0)
-  return concatenatePapelizVaultEncryptionBytes(storedPieces)
 }
 
-async function inflatePapelizVaultDeflatedPayload(deflatedPayloadBytes: Uint8Array): Promise<Uint8Array> {
+async function inflatePapelizVaultDeflatedPayload(deflatedPayloadBytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
   if (deflatedPayloadBytes.length < papelizVaultDeflatedPlainLengthByteLength) throw new PapelizVaultDecryptionError('malformed', 'The compressed payload is too short.')
   const statedPlainByteLength = Number(new DataView(deflatedPayloadBytes.buffer, deflatedPayloadBytes.byteOffset, deflatedPayloadBytes.byteLength).getBigUint64(0))
   if (!Number.isSafeInteger(statedPlainByteLength) || statedPlainByteLength > papelizVaultInflatedFileByteLimit) {
     throw new PapelizVaultDecryptionError('malformed', 'The compressed file states a length past the largest file taken.')
   }
-  const inflatedPlainBytes = new Uint8Array(statedPlainByteLength)
+  const inflatedPieces: Uint8Array[] = []
   let inflatedByteLength = 0
   try {
     const inflatingStream = new Blob([toPapelizVaultEncryptionWebCryptoBytes(deflatedPayloadBytes.slice(papelizVaultDeflatedPlainLengthByteLength))])
@@ -280,14 +283,19 @@ async function inflatePapelizVaultDeflatedPayload(deflatedPayloadBytes: Uint8Arr
       .pipeThrough(new DecompressionStream('deflate-raw'))
     for await (const inflatedPiece of inflatingStream as unknown as AsyncIterable<Uint8Array>) {
       if (inflatedByteLength + inflatedPiece.length > statedPlainByteLength) throw new Error('Inflates past its stated length')
-      inflatedPlainBytes.set(inflatedPiece, inflatedByteLength)
+      inflatedPieces.push(inflatedPiece)
       inflatedByteLength += inflatedPiece.length
     }
   } catch {
+    for (const inflatedPiece of inflatedPieces) inflatedPiece.fill(0)
     throw new PapelizVaultDecryptionError('malformed', 'The compressed file does not inflate within the length it states.')
   }
-  if (inflatedByteLength !== statedPlainByteLength) throw new PapelizVaultDecryptionError('malformed', 'The compressed file does not inflate to the length it states.')
-  return inflatedPlainBytes
+  try {
+    if (inflatedByteLength !== statedPlainByteLength) throw new PapelizVaultDecryptionError('malformed', 'The compressed file does not inflate to the length it states.')
+    return concatenatePapelizVaultEncryptionBytes(inflatedPieces)
+  } finally {
+    for (const inflatedPiece of inflatedPieces) inflatedPiece.fill(0)
+  }
 }
 
 // The plain bytes, checked whole: every chunk's tag, the padding, the length, and the content address.
@@ -297,38 +305,62 @@ export async function decryptPapelizVaultStoredObject(vaultKeys: PapelizEndToEnd
   if (storedObjectBytes[0] !== papelizVaultStoredFileFormatVersion) throw new PapelizVaultDecryptionError('unsupported-format', 'The stored file has an unknown format version.')
   const fileContentKey = await derivePapelizVaultFileContentKey(vaultKeys, storedObjectBytes.subarray(1, papelizVaultStoredFileHeaderByteLength))
   const paddedStreamBytes = new Uint8Array(paddedStreamByteLength)
-  const chunkByteLengths = listPapelizVaultChunkByteLengths(paddedStreamByteLength)
-  let storedOffset = papelizVaultStoredFileHeaderByteLength
-  let chunkStreamOffset = 0
-  for (const [chunkIndex, chunkByteLength] of chunkByteLengths.entries()) {
-    const sealedChunkByteLength = chunkByteLength + papelizVaultEncryptionAesGcmTagByteLength
-    paddedStreamBytes.set(
-      await decryptPapelizVaultEncryptionAesGcm(
+  let payloadFormByte: number
+  let payloadBytes: Uint8Array
+  try {
+    const chunkByteLengths = listPapelizVaultChunkByteLengths(paddedStreamByteLength)
+    let storedOffset = papelizVaultStoredFileHeaderByteLength
+    let chunkStreamOffset = 0
+    for (const [chunkIndex, chunkByteLength] of chunkByteLengths.entries()) {
+      const sealedChunkByteLength = chunkByteLength + papelizVaultEncryptionAesGcmTagByteLength
+      const decryptedChunkBytes = await decryptPapelizVaultEncryptionAesGcm(
         fileContentKey,
         buildPapelizVaultChunkNonce(chunkIndex),
         storedObjectBytes.subarray(storedOffset, storedOffset + sealedChunkByteLength),
         buildPapelizVaultChunkAssociatedData(vaultKeys.papelizEncryptedVaultId, contentAddress, chunkIndex, chunkIndex === chunkByteLengths.length - 1),
-      ),
-      chunkStreamOffset,
-    )
-    storedOffset += sealedChunkByteLength
-    chunkStreamOffset += chunkByteLength
+      )
+      try {
+        paddedStreamBytes.set(decryptedChunkBytes, chunkStreamOffset)
+      } finally {
+        decryptedChunkBytes.fill(0)
+      }
+      storedOffset += sealedChunkByteLength
+      chunkStreamOffset += chunkByteLength
+    }
+    const payloadPrefixView = new DataView(paddedStreamBytes.buffer, 0, papelizVaultPayloadPrefixByteLength)
+    payloadFormByte = payloadPrefixView.getUint8(0)
+    if (payloadFormByte !== papelizVaultPayloadFormBytes['as-is'] && payloadFormByte !== papelizVaultPayloadFormBytes['deflate-raw']) {
+      throw new PapelizVaultDecryptionError('unsupported-format', 'The stored file has an unknown payload form.')
+    }
+    const payloadByteLength = Number(payloadPrefixView.getBigUint64(0) & 0x00ff_ffff_ffff_ffffn)
+    if (!Number.isSafeInteger(payloadByteLength) || measurePapelizVaultPaddedStreamByteLength(payloadByteLength) !== paddedStreamByteLength) {
+      throw new PapelizVaultDecryptionError('malformed', 'The file length inside does not match its stored length.')
+    }
+    const payloadEndOffset = papelizVaultPayloadPrefixByteLength + payloadByteLength
+    if (paddedStreamBytes.subarray(payloadEndOffset).some((paddingByte) => paddingByte !== 0)) throw new PapelizVaultDecryptionError('malformed', 'The padding is not zeros.')
+    payloadBytes = paddedStreamBytes.slice(papelizVaultPayloadPrefixByteLength, payloadEndOffset)
+  } finally {
+    paddedStreamBytes.fill(0)
   }
-  const payloadPrefixView = new DataView(paddedStreamBytes.buffer, 0, papelizVaultPayloadPrefixByteLength)
-  const payloadFormByte = payloadPrefixView.getUint8(0)
-  if (payloadFormByte !== papelizVaultPayloadFormBytes['as-is'] && payloadFormByte !== papelizVaultPayloadFormBytes['deflate-raw']) {
-    throw new PapelizVaultDecryptionError('unsupported-format', 'The stored file has an unknown payload form.')
+  let plainBytes: Uint8Array
+  if (payloadFormByte === papelizVaultPayloadFormBytes['deflate-raw']) {
+    try {
+      plainBytes = await inflatePapelizVaultDeflatedPayload(payloadBytes)
+    } finally {
+      payloadBytes.fill(0)
+    }
+  } else {
+    plainBytes = payloadBytes
   }
-  const payloadByteLength = Number(payloadPrefixView.getBigUint64(0) & 0x00ff_ffff_ffff_ffffn)
-  if (!Number.isSafeInteger(payloadByteLength) || measurePapelizVaultPaddedStreamByteLength(payloadByteLength) !== paddedStreamByteLength) {
-    throw new PapelizVaultDecryptionError('malformed', 'The file length inside does not match its stored length.')
+  let computedContentAddress: string
+  try {
+    computedContentAddress = await computePapelizVaultContentAddress(vaultKeys, plainBytes)
+  } catch (contentAddressError) {
+    plainBytes.fill(0)
+    throw contentAddressError
   }
-  const payloadEndOffset = papelizVaultPayloadPrefixByteLength + payloadByteLength
-  if (paddedStreamBytes.subarray(payloadEndOffset).some((paddingByte) => paddingByte !== 0)) throw new PapelizVaultDecryptionError('malformed', 'The padding is not zeros.')
-  const payloadBytes = paddedStreamBytes.slice(papelizVaultPayloadPrefixByteLength, payloadEndOffset)
-  paddedStreamBytes.fill(0)
-  const plainBytes = payloadFormByte === papelizVaultPayloadFormBytes['deflate-raw'] ? await inflatePapelizVaultDeflatedPayload(payloadBytes) : payloadBytes
-  if ((await computePapelizVaultContentAddress(vaultKeys, plainBytes)) !== contentAddress) {
+  if (computedContentAddress !== contentAddress) {
+    plainBytes.fill(0)
     throw new PapelizVaultDecryptionError('content-address-mismatch', 'The file is not what its content address names.')
   }
   return toPapelizVaultEncryptionWebCryptoBytes(plainBytes)
@@ -346,22 +378,31 @@ export function isPapelizEncryptedVaultRelativePathSafe(vaultEntryRelativePath: 
 
 // Sync's sealed file path: the content address (32 bytes), then the path padded to 64-byte steps.
 async function sealPapelizVaultFilePath(vaultKeys: PapelizEndToEndVaultKeys, encryptedVaultEntryId: string, vaultFileRelativePath: string, contentAddress: string): Promise<Uint8Array<ArrayBuffer>> {
-  return sealPapelizVaultEncryptionValue(
-    vaultKeys.filePathKey,
-    concatenatePapelizVaultEncryptionBytes([
-      decodePapelizVaultEncryptionHex(contentAddress),
-      padPapelizVaultEncryptionText(vaultFileRelativePath, papelizVaultMaximumFileRelativePathByteLength, papelizVaultFilePathPaddingBlockByteLength),
-    ]),
-    [papelizVaultFilePathLabel, vaultKeys.papelizEncryptedVaultId, encryptedVaultEntryId],
-  )
+  const paddedFilePathBytes = padPapelizVaultEncryptionText(vaultFileRelativePath, papelizVaultMaximumFileRelativePathByteLength, papelizVaultFilePathPaddingBlockByteLength)
+  const filePathPlainBytes = concatenatePapelizVaultEncryptionBytes([decodePapelizVaultEncryptionHex(contentAddress), paddedFilePathBytes])
+  paddedFilePathBytes.fill(0)
+  try {
+    return await sealPapelizVaultEncryptionValue(vaultKeys.filePathKey, filePathPlainBytes, [
+      papelizVaultFilePathLabel,
+      vaultKeys.papelizEncryptedVaultId,
+      encryptedVaultEntryId,
+    ])
+  } finally {
+    filePathPlainBytes.fill(0)
+  }
 }
 
 async function sealPapelizVaultFolderPath(vaultKeys: PapelizEndToEndVaultKeys, encryptedVaultEntryId: string, vaultFolderRelativePath: string): Promise<Uint8Array<ArrayBuffer>> {
-  return sealPapelizVaultEncryptionValue(
-    vaultKeys.filePathKey,
-    padPapelizVaultEncryptionText(vaultFolderRelativePath, papelizVaultMaximumFileRelativePathByteLength, papelizVaultFilePathPaddingBlockByteLength),
-    [papelizVaultFolderPathLabel, vaultKeys.papelizEncryptedVaultId, encryptedVaultEntryId],
-  )
+  const paddedFolderPathBytes = padPapelizVaultEncryptionText(vaultFolderRelativePath, papelizVaultMaximumFileRelativePathByteLength, papelizVaultFilePathPaddingBlockByteLength)
+  try {
+    return await sealPapelizVaultEncryptionValue(vaultKeys.filePathKey, paddedFolderPathBytes, [
+      papelizVaultFolderPathLabel,
+      vaultKeys.papelizEncryptedVaultId,
+      encryptedVaultEntryId,
+    ])
+  } finally {
+    paddedFolderPathBytes.fill(0)
+  }
 }
 
 // Encrypted vault files ----------------------------------------------------------------------------------
@@ -434,9 +475,17 @@ export async function openPapelizEncryptedVaultFileHeader(
 
   if (encryptedVaultEntryKindByte === papelizEncryptedVaultEntryKindBytes.folder) {
     if (sealedPathEndOffset !== encryptedVaultFileBytes.length) throw new PapelizVaultDecryptionError('malformed', 'A folder marker holds more than its path.')
-    const vaultFolderRelativePath = unpadPapelizVaultEncryptionText(
-      await openPapelizVaultEncryptionSealedValue(vaultKeys.filePathKey, sealedPathBytes, [papelizVaultFolderPathLabel, vaultKeys.papelizEncryptedVaultId, encryptedVaultEntryId]),
-    )
+    const folderPathPlainBytes = await openPapelizVaultEncryptionSealedValue(vaultKeys.filePathKey, sealedPathBytes, [
+      papelizVaultFolderPathLabel,
+      vaultKeys.papelizEncryptedVaultId,
+      encryptedVaultEntryId,
+    ])
+    let vaultFolderRelativePath: string
+    try {
+      vaultFolderRelativePath = unpadPapelizVaultEncryptionText(folderPathPlainBytes)
+    } finally {
+      folderPathPlainBytes.fill(0)
+    }
     if (!isPapelizEncryptedVaultRelativePathSafe(vaultFolderRelativePath)) throw new PapelizVaultDecryptionError('malformed', 'The path is not a safe vault path.')
     return { encryptedVaultEntryKind: 'folder', vaultEntryRelativePath: vaultFolderRelativePath }
   }
@@ -462,10 +511,14 @@ export async function openPapelizVaultSealedFilePath(
     vaultKeys.papelizEncryptedVaultId,
     encryptedVaultEntryId,
   ])
-  if (filePathPlainBytes.length < papelizVaultEncryptionSymmetricKeyByteLength + 2) throw new PapelizVaultDecryptionError('malformed', 'The encrypted path is too short.')
-  const vaultFileRelativePath = unpadPapelizVaultEncryptionText(filePathPlainBytes.subarray(papelizVaultEncryptionSymmetricKeyByteLength))
-  if (!isPapelizEncryptedVaultRelativePathSafe(vaultFileRelativePath)) throw new PapelizVaultDecryptionError('malformed', 'The path is not a safe vault path.')
-  return { vaultFileRelativePath, vaultFileContentAddress: encodePapelizVaultEncryptionHex(filePathPlainBytes.subarray(0, papelizVaultEncryptionSymmetricKeyByteLength)) }
+  try {
+    if (filePathPlainBytes.length < papelizVaultEncryptionSymmetricKeyByteLength + 2) throw new PapelizVaultDecryptionError('malformed', 'The encrypted path is too short.')
+    const vaultFileRelativePath = unpadPapelizVaultEncryptionText(filePathPlainBytes.subarray(papelizVaultEncryptionSymmetricKeyByteLength))
+    if (!isPapelizEncryptedVaultRelativePathSafe(vaultFileRelativePath)) throw new PapelizVaultDecryptionError('malformed', 'The path is not a safe vault path.')
+    return { vaultFileRelativePath, vaultFileContentAddress: encodePapelizVaultEncryptionHex(filePathPlainBytes.subarray(0, papelizVaultEncryptionSymmetricKeyByteLength)) }
+  } finally {
+    filePathPlainBytes.fill(0)
+  }
 }
 
 export function decryptPapelizEncryptedVaultFileContents(

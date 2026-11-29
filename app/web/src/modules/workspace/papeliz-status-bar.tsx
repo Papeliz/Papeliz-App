@@ -1,7 +1,6 @@
 import { AppWindow, FileText, FolderOpen, Lock, Minus, Plus } from 'lucide-react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { useDeferredValue, useMemo, useState } from 'react'
-import { PapelizDesktopAppUpdateStatusBarLine } from '../desktop/papeliz-desktop-app-update-parts'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizNoteChecksStatusBarCount } from '../note-checks/papeliz-note-checks-status-bar-count'
 import { PapelizLoadingWords } from '../ui/papeliz-loading-dots'
@@ -225,8 +224,6 @@ export function PapelizStatusBar() {
             {papelizLockEndToEndVaultNowLabel}
           </button>
         )}
-        {/* Papeliz for Windows: a newer version ready, pressed to restart into it. */}
-        <PapelizDesktopAppUpdateStatusBarLine />
         {/* Notes that wait for a choice after a stop or another app, "1 Note to Check" (note-checks/). */}
         <PapelizNoteChecksStatusBarCount papelizVaultId={openVault.papelizVaultId} />
         {openVaultKind === 'browser-vault-in-opfs' && <PapelizBrowserVaultBackupStatus papelizVaultId={openVault.papelizVaultId} />}

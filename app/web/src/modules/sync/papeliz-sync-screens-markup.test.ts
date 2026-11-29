@@ -8,6 +8,7 @@ import { createPapelizSyncFakeEngine } from './papeliz-sync-fake-engine'
 import { PapelizSyncFreshSignInStep } from './papeliz-sync-fresh-sign-in-step'
 import { PapelizSyncDialogFrame, PapelizSyncDialogSteps, PapelizSyncPageRow } from './papeliz-sync-page-parts'
 import { describePapelizSyncVaultRemovalFreshSignInLine } from './papeliz-sync-screen-words'
+import { papelizSyncWhatSyncsSwitchRows, PapelizSyncWhatSyncsSection } from './papeliz-sync-page'
 import { PapelizSyncCurrentPlanPill, PapelizSyncPlanCard } from './papeliz-sync-plan-offers'
 import { isPapelizSyncSyncedVaultsPageFooterShown, isPapelizSyncSyncedVaultsPageSubtitleShown, PapelizSyncSyncedVaultsSignInStep } from './papeliz-sync-synced-vaults-page'
 import { PapelizSyncNowButton, PapelizSyncVaultSyncModeRow } from './papeliz-sync-vault-sync-mode-and-sync-now'
@@ -34,11 +35,11 @@ describe('Synced Vaults before sign-in', () => {
       expect(signInStepMarkup).not.toContain('No subscription')
     }
     expect(renderSyncedVaultsSignInStep('waiting-for-fetch')).toContain('>Synced Vaults<')
-    expect(renderSyncedVaultsSignInStep('signed-out')).toContain('Sign in to see your synced vaults')
+    expect(renderSyncedVaultsSignInStep('signed-out')).toContain('Sign In to See Your Synced Vaults')
     expect(renderSyncedVaultsSignInStep('device-removed')).toContain('This device was signed out of Sync.')
   })
 
-  it('has no footer, so no Close, before sign-in, and Close in the footer once signed in', () => {
+  it('has no footer before sign-in, and the footer for a step’s action once signed in', () => {
     for (const syncedVaultsPageStep of ['waiting-for-fetch', 'signed-out', 'device-removed', 'waiting-for-sign-in'] as const) {
       expect(isPapelizSyncSyncedVaultsPageFooterShown(syncedVaultsPageStep)).toBe(false)
     }
@@ -50,12 +51,12 @@ describe('Synced Vaults before sign-in', () => {
   it('shows the sign-in link and Copy Link in the middle while a blocked sign-in waits, on either step', () => {
     for (const syncedVaultsSignInStep of ['waiting-for-sign-in', 'signed-out'] as const) {
       const blockedStepMarkup = renderSyncedVaultsSignInStep(syncedVaultsSignInStep, exampleSyncSignInPageUrl)
-      expect(blockedStepMarkup).toContain('Sign in to see your synced vaults')
+      expect(blockedStepMarkup).toContain('Sign In to See Your Synced Vaults')
       expect(blockedStepMarkup).toContain('>Copy Link</button>')
       expect(blockedStepMarkup).not.toContain('>Sign In</button>')
     }
     // A tab that opened: the page waits for it.
-    expect(renderSyncedVaultsSignInStep('waiting-for-sign-in')).toContain('Finish signing in in the new tab')
+    expect(renderSyncedVaultsSignInStep('waiting-for-sign-in')).toContain('Finish Signing In in the New Tab')
   })
 })
 
@@ -72,7 +73,7 @@ describe('the Synced Vaults page of a closed (banned) account', () => {
       createElement(PapelizSyncAccountBannedStep, { isSignOutRunning: false, signOutFailureWords: null, onSignOutClick: () => undefined, accountBannedStepClassName: 'flex-1 justify-center px-2 pb-3' }),
     )
     expect(accountBannedStepMarkup).toContain('class="flex flex-col items-center gap-2 text-center flex-1 justify-center px-2 pb-3"')
-    expect(accountBannedStepMarkup).toContain('>This Sync account is closed</p>')
+    expect(accountBannedStepMarkup).toContain('>This Sync Account Is Closed</p>')
     expect(accountBannedStepMarkup).not.toContain('Download a vault')
     expect(accountBannedStepMarkup.match(/<button/g)).toHaveLength(1)
   })
@@ -288,7 +289,7 @@ describe('the Sync page of a closed (banned) account', () => {
 
   it('says why, with Terms opening the Chargebacks section in a new tab, and offers only Sign Out', () => {
     const accountBannedMarkup = renderAccountBannedStep(false, null)
-    expect(accountBannedMarkup).toContain('>This Sync account is closed</p>')
+    expect(accountBannedMarkup).toContain('>This Sync Account Is Closed</p>')
     expect(accountBannedMarkup).toMatch(
       /A payment was charged back, which breaks the <a href="https:\/\/papeliz\.com\/terms\/#chargebacks" target="_blank" rel="noopener noreferrer"[^>]*>Terms<\/a>\. Its synced copy is deleted 30 days after it was closed\. The notes on this device stay, and Papeliz keeps working without Sync\./,
     )
@@ -345,5 +346,27 @@ describe('the open vault’s rows', () => {
     expect(renderStatusRowSyncNow(false)).not.toContain('animate-spin')
     expect(renderStatusRowSyncNow(true)).toContain('disabled=""')
     expect(renderStatusRowSyncNow(true)).toContain('animate-spin')
+  })
+})
+
+describe('What Syncs switches', () => {
+  it('shows Notes, Attachments, and Assistant Chats, and omits the Settings row', () => {
+    expect(papelizSyncWhatSyncsSwitchRows.map((whatSyncsSwitchRow) => whatSyncsSwitchRow.whatSyncsChoiceName)).toEqual([
+      'isAttachmentSyncOn',
+      'isAssistantChatSyncOn',
+    ])
+    const whatSyncsMarkup = renderToStaticMarkup(
+      createElement(PapelizSyncWhatSyncsSection, {
+        syncWhatSyncsChoices: { isAttachmentSyncOn: true, isAssistantChatSyncOn: false, isAppSettingSyncOn: true },
+        onSyncWhatSyncsChoiceToggle: () => undefined,
+      }),
+    )
+    expect(whatSyncsMarkup).toContain('>Notes<')
+    expect(whatSyncsMarkup).toContain('>Always<')
+    expect(whatSyncsMarkup).toContain('>Attachments<')
+    expect(whatSyncsMarkup).toContain('Images, PDFs, Audio and Videos')
+    expect(whatSyncsMarkup).toContain('>Assistant Chats<')
+    expect(whatSyncsMarkup).not.toContain('>Settings<')
+    expect(whatSyncsMarkup).not.toContain('Theme, text, key bindings')
   })
 })

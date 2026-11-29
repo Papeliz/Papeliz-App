@@ -42,10 +42,11 @@ export function detectPapelizFolderAccessSupport(): PapelizFolderAccessSupport {
 }
 
 // The toast's, the tooltip's and the empty Recent Vaults list's words: why opening a folder is off,
-// and where it works.
+// and where it works. The phone app opens no folder yet and keeps its vaults in App Storage.
 export function describePapelizFolderAccessOffReason(folderAccessOffReason: PapelizFolderAccessOffReason): string {
   switch (folderAccessOffReason) {
     case 'unsupported':
+      if (isPapelizMobileApp) return 'Papeliz can’t open folders on this phone yet. Keep your vaults in App Storage.'
       return 'This browser can’t open folders. Open Papeliz in Chrome, Edge or Brave on a computer.'
     case 'writes-blocked':
       return 'This browser can’t save into folders. Open Papeliz in Chrome, Edge or Brave on a computer.'

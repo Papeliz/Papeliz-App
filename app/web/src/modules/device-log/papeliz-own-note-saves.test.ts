@@ -1,5 +1,16 @@
-import { describe, expect, it } from 'vitest'
-import { carryPapelizOwnNoteSave, isPapelizOwnNoteSaveCountingFor, planPapelizOwnNoteSaveCarries, planPapelizOwnNoteSaveMoves } from './papeliz-own-note-saves'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PapelizInMemoryVaultAdapter } from '../vault/papeliz-in-memory-vault-adapter'
+import {
+  carryPapelizOwnNoteSave,
+  carryPapelizOwnNoteSavesAfterRename,
+  hashPapelizOwnNoteSaveKey,
+  isPapelizOwnNoteSaveCountingFor,
+  keepPapelizOwnNoteSave,
+  planPapelizOwnNoteSaveCarries,
+  planPapelizOwnNoteSaveMoves,
+  readPapelizOwnNoteSave,
+  readPapelizOwnNoteSavesBeforeRename,
+} from './papeliz-own-note-saves'
 
 describe('Papeliz’s own note saves: renames and moves', () => {
   const storedKeys = ['garden/Draft.md', 'garden/Projects/A.md', 'garden/Projects/Sub/B.md', 'garden/Projects 2/C.md', 'other-vault/Draft.md']
@@ -78,5 +89,85 @@ describe('Papeliz’s own note saves: carried with a rename', () => {
       ['garden/Projects/A.md', 'garden/Archive/Projects/A.md', { savedByteLength: 0, savedAt: thursdayAt }],
       ['garden/Projects/B.md', 'garden/Archive/Projects/B.md', clearedOnMonday],
     ])
+  })
+})
+
+describe('Papeliz’s own note saves: hashed IndexedDB keys', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function installInMemoryIndexedDb(): Map<string, unknown> {
+    const storedRecords = new Map<string, unknown>()
+    const fakeObjectStore = {
+      get: (key: string) => {
+        const request: Record<string, unknown> = { result: undefined, onsuccess: null, onerror: null }
+        queueMicrotask(() => {
+          request['result'] = storedRecords.get(key)
+          ;(request['onsuccess'] as (() => void) | null)?.()
+        })
+        return request
+      },
+      put: (value: { ownNoteSaveKey: string }) => {
+        storedRecords.set(value.ownNoteSaveKey, value)
+      },
+      delete: (key: string) => {
+        storedRecords.delete(key)
+      },
+    }
+    const fakeDatabase = {
+      objectStoreNames: { contains: () => true },
+      createObjectStore: () => fakeObjectStore,
+      transaction: () => {
+        const transaction: Record<string, unknown> = {
+          objectStore: () => fakeObjectStore,
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+        }
+        queueMicrotask(() => {
+          ;(transaction['oncomplete'] as (() => void) | null)?.()
+        })
+        return transaction
+      },
+      close: () => undefined,
+    }
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        const openRequest: Record<string, unknown> = { result: fakeDatabase, onupgradeneeded: null, onsuccess: null, onerror: null }
+        queueMicrotask(() => {
+          ;(openRequest['onsuccess'] as (() => void) | null)?.()
+        })
+        return openRequest
+      },
+    })
+    return storedRecords
+  }
+
+  it('stores own-note-save records under non-reversible SHA-256 keys and carries them across renames', async () => {
+    const storedRecords = installInMemoryIndexedDb()
+    const hashedKey = await hashPapelizOwnNoteSaveKey('secret-vault', 'Private/Diary.md')
+    expect(hashedKey).toMatch(/^sha256:[0-9a-f]{64}$/)
+    expect(hashedKey).not.toContain('secret-vault')
+    expect(hashedKey).not.toContain('Diary.md')
+
+    await keepPapelizOwnNoteSave('secret-vault', 'Private/Diary.md', { savedByteLength: 0, savedAt: Date.now() })
+    const storedKeysAfterSave = [...storedRecords.keys()]
+    expect(storedKeysAfterSave).toEqual([hashedKey])
+    expect(storedKeysAfterSave.join(' ')).not.toContain('Diary.md')
+    expect(storedKeysAfterSave.join(' ')).not.toContain('secret-vault')
+
+    const readRecord = await readPapelizOwnNoteSave('secret-vault', 'Private/Diary.md')
+    expect(readRecord?.savedByteLength).toBe(0)
+
+    const vaultAdapter = new PapelizInMemoryVaultAdapter([{ vaultNoteRelativePath: 'Private/Diary.md', vaultNoteText: '' }])
+    const beforeRename = await readPapelizOwnNoteSavesBeforeRename('secret-vault', vaultAdapter, 'Private')
+    await vaultAdapter.renameVaultEntry('Private', 'Archive')
+    await carryPapelizOwnNoteSavesAfterRename(beforeRename, 'Archive')
+
+    const expectedMovedHashedKey = await hashPapelizOwnNoteSaveKey('secret-vault', 'Archive/Diary.md')
+    expect([...storedRecords.keys()]).toEqual([expectedMovedHashedKey])
+    expect(await readPapelizOwnNoteSave('secret-vault', 'Archive/Diary.md')).not.toBeNull()
+    expect(await readPapelizOwnNoteSave('secret-vault', 'Private/Diary.md')).toBeNull()
   })
 })

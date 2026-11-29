@@ -2,7 +2,9 @@ import { Share } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { subscribeToPapelizWindowWidthChange } from '../ui/papeliz-window-width-change'
+import { showPapelizEyePreviewerPreviewOnlyNotice } from './papeliz-eye-previewer-notice'
 import { PapelizSettingsGearExportPage } from './papeliz-settings-gear-export-page'
+import { usePapelizTopbarExportPanelPreviewStore } from './papeliz-topbar-export-panel-preview-store'
 import { PapelizTopbarFrostedSquareButton } from './papeliz-topbar-frosted-square-button'
 import { findPapelizTopbarPanelAnchorElement } from './papeliz-topbar-panel-anchor'
 
@@ -25,6 +27,12 @@ export function PapelizTopbarExportButton() {
   const topbarExportButtonRef = useRef<HTMLButtonElement>(null)
   const topbarExportPanelRef = useRef<HTMLDivElement>(null)
   const isTopbarExportPanelOpen = topbarExportPanelAnchor !== null
+  // The eye previewer (development builds only) opens the panel in a first look; Live closes it.
+  const heldTopbarExportPanelPreview = usePapelizTopbarExportPanelPreviewStore((exportPanelPreviewState) => exportPanelPreviewState.heldTopbarExportPanelPreview)
+  useEffect(() => {
+    const topbarExportButtonElement = topbarExportButtonRef.current
+    setTopbarExportPanelAnchor(heldTopbarExportPanelPreview === null || topbarExportButtonElement === null ? null : measureTopbarExportPanelAnchor(topbarExportButtonElement))
+  }, [heldTopbarExportPanelPreview])
 
   useEffect(() => {
     if (!isTopbarExportPanelOpen) return
@@ -77,7 +85,17 @@ export function PapelizTopbarExportButton() {
           >
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3.5 papeliz-settings-gear-scroller">
               <p className="mb-2.5 text-[14px] font-semibold">Export</p>
-              <PapelizSettingsGearExportPage />
+              <PapelizSettingsGearExportPage
+                key={heldTopbarExportPanelPreview?.exportPanelPreviewNumber ?? 'live'}
+                exportPagePreview={
+                  heldTopbarExportPanelPreview === null
+                    ? undefined
+                    : {
+                        ...heldTopbarExportPanelPreview.exportPagePreview,
+                        onExportPagePressedInPreview: () => showPapelizEyePreviewerPreviewOnlyNotice('Nothing exported: this is only a preview.'),
+                      }
+                }
+              />
             </div>
           </div>,
           document.body,

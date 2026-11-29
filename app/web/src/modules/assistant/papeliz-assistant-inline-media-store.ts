@@ -1,5 +1,14 @@
 import { create } from 'zustand'
-import { selectActiveVaultMarkdownNoteRelativePath, usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
+import { isPapelizNoteHeldAsZeroBytes, usePapelizNoteChecksStore } from '../note-checks/papeliz-note-checks-store'
+import { describePapelizFailureCode } from '../vault/papeliz-failure-code-words'
+import { findVaultNoteEditingLock } from '../workspace/papeliz-vault-entry-locks'
+import {
+  describePapelizVaultNoteEditingLockFailureCode,
+  isPapelizOpenVaultHeldForEncryptionChange,
+  selectActiveVaultMarkdownNoteRelativePath,
+  usePapelizWorkspaceStore,
+} from '../workspace/papeliz-workspace-store'
+import { registerPapelizWorkspaceVaultCloseResetListener } from '../workspace/papeliz-workspace-vault-close-reset-listeners'
 import { getPapelizAudioFileExtension, startPapelizAssistantAudioRecording, type PapelizAssistantAudioRecording } from './papeliz-assistant-audio-recording'
 import { transcribePapelizAudioWithChosenModel } from './papeliz-assistant-audio-transcription'
 import { editPapelizAssistantImage } from './papeliz-assistant-image-and-audio-client'
@@ -82,8 +91,13 @@ interface PapelizInlineMediaState {
   resetInlineMedia: () => void
 }
 
+// Audio files over 100 MiB are refused before any decoding or upload work starts.
+export const papelizInlineAudioFileMaximumByteCount = 100 * 1024 * 1024
+
 let activeInlineMediaAbortController: AbortController | null = null
 let activeInlineAudioRecording: PapelizAssistantAudioRecording | null = null
+let inlineMediaVaultResetGeneration = 0
+let inlineMediaVaultId: string | null = null
 
 function startInlineMediaAbortController(): AbortController {
   activeInlineMediaAbortController?.abort()
@@ -141,11 +155,12 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
   const plannedPictureVaultFileRelativePaths = new Map<string, string>()
 
   // The picture's link, from the open note's folder, once the picture has a planned place.
-  const showInlinePictureInsertion = async (inlineImaginePictureId: string) => {
+  const showInlinePictureInsertion = async (inlineImaginePictureId: string, expectedVaultResetGeneration: number) => {
     const vaultNoteRelativePath = selectActiveVaultMarkdownNoteRelativePath(usePapelizWorkspaceStore.getState())
     const imaginePicture = usePapelizImagineStore.getState().imaginePictures.find((keptPicture) => keptPicture.imaginePictureId === inlineImaginePictureId)
     if (vaultNoteRelativePath === null || imaginePicture === undefined) throw new PapelizAssistantProviderError('Open the note again, then try once more.', null)
     const plannedPictureVaultFileRelativePath = imaginePicture.savedVaultFileRelativePath ?? (await pickPapelizImaginePictureFileRelativePath(inlineImaginePictureId))
+    if (inlineMediaVaultResetGeneration !== expectedVaultResetGeneration) return
     plannedPictureVaultFileRelativePaths.set(inlineImaginePictureId, plannedPictureVaultFileRelativePath)
     setInlineMediaState({
       inlineMediaStage: 'review',
@@ -154,7 +169,8 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
       inlineInsertedBlockText: buildPapelizImaginePictureLinkMarkdown(imaginePicture, vaultNoteRelativePath, plannedPictureVaultFileRelativePath),
     })
   }
-  const writeUpInlineTranscript = async (inlineTranscriptText: string, inlineMediaAbortController: AbortController) => {
+  const writeUpInlineTranscript = async (inlineTranscriptText: string, inlineMediaAbortController: AbortController, expectedVaultResetGeneration: number) => {
+    if (inlineMediaVaultResetGeneration !== expectedVaultResetGeneration) return
     const chatProviderConnection = getActivePapelizAssistantProviderConnection()
     if (chatProviderConnection.providerConnectionOutcome !== 'ready') {
       // No chat model: the transcript goes in as spoken.
@@ -170,7 +186,7 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
       ],
       abortSignal: inlineMediaAbortController.signal,
     })
-    if (activeInlineMediaAbortController !== inlineMediaAbortController) return
+    if (inlineMediaVaultResetGeneration !== expectedVaultResetGeneration || activeInlineMediaAbortController !== inlineMediaAbortController) return
     const inlineWrittenUpText = writtenUpResult.assistantText.replace(/^\s*```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i, '$1').trim()
     setInlineMediaState({
       inlineMediaStage: 'review',
@@ -182,7 +198,13 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
   }
 
   const transcribeInlineAudio = async (audioBlob: Blob, audioFileName: string) => {
+    const runVaultResetGeneration = inlineMediaVaultResetGeneration
+    if (audioBlob.size > papelizInlineAudioFileMaximumByteCount) {
+      failInlineMedia(new PapelizAssistantProviderError('Audio files must be 100 MB or smaller.', null))
+      return
+    }
     const transcriptionModelChoice = await resolvePapelizAssistantMediaModelWhenLoaded('transcription')
+    if (inlineMediaVaultResetGeneration !== runVaultResetGeneration) return
     if (transcriptionModelChoice === null) {
       failInlineMedia(new PapelizAssistantProviderError('Add a provider that transcribes (the Meta Model API does) in Settings › AI Provider.', null))
       return
@@ -195,12 +217,17 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
         transcriptionAudioFileName: audioFileName,
         transcriptionModelChoice,
         abortSignal: inlineMediaAbortController.signal,
-        onTranscriptionProgressText: (inlineMediaProgressText) => setInlineMediaState({ inlineMediaProgressText }),
+        onTranscriptionProgressText: (inlineMediaProgressText) => {
+          if (inlineMediaVaultResetGeneration === runVaultResetGeneration && activeInlineMediaAbortController === inlineMediaAbortController) {
+            setInlineMediaState({ inlineMediaProgressText })
+          }
+        },
       })
-      if (activeInlineMediaAbortController !== inlineMediaAbortController) return
+      if (inlineMediaVaultResetGeneration !== runVaultResetGeneration || activeInlineMediaAbortController !== inlineMediaAbortController) return
       setInlineMediaState({ inlineTranscriptText })
-      await writeUpInlineTranscript(inlineTranscriptText, inlineMediaAbortController)
+      await writeUpInlineTranscript(inlineTranscriptText, inlineMediaAbortController, runVaultResetGeneration)
     } catch (inlineMediaError) {
+      if (inlineMediaVaultResetGeneration !== runVaultResetGeneration) return
       if (inlineMediaError instanceof DOMException && inlineMediaError.name === 'AbortError') return
       if (activeInlineMediaAbortController === inlineMediaAbortController) failInlineMedia(inlineMediaError)
     }
@@ -212,6 +239,8 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
       activeInlineMediaAbortController?.abort()
       activeInlineAudioRecording?.cancelAudioRecording()
       activeInlineAudioRecording = null
+      inlineMediaVaultId = usePapelizWorkspaceStore.getState().openVault?.papelizVaultId ?? null
+      const actionVaultResetGeneration = inlineMediaVaultResetGeneration
       const selectedPassageText = usePapelizInlineEditStore.getState().selectedPassageText.trim()
       setInlineMediaState({
         ...papelizEmptyInlineMediaFields,
@@ -229,10 +258,14 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
         const vaultNoteRelativePath = selectActiveVaultMarkdownNoteRelativePath(usePapelizWorkspaceStore.getState()) ?? ''
         void readPapelizNotePictureForProvider(inlinePictureLink, vaultNoteRelativePath).then(
           (inlineSourcePictureUrl) => {
-            if (getInlineMediaState().inlinePictureLink === inlinePictureLink) setInlineMediaState({ inlineSourcePictureUrl })
+            if (inlineMediaVaultResetGeneration === actionVaultResetGeneration && getInlineMediaState().inlinePictureLink === inlinePictureLink) {
+              setInlineMediaState({ inlineSourcePictureUrl })
+            }
           },
           (pictureReadError: unknown) => {
-            if (getInlineMediaState().inlinePictureLink === inlinePictureLink) failInlineMedia(pictureReadError)
+            if (inlineMediaVaultResetGeneration === actionVaultResetGeneration && getInlineMediaState().inlinePictureLink === inlinePictureLink) {
+              failInlineMedia(pictureReadError)
+            }
           },
         )
         if (inlineMediaAction === 'describe-picture') void getInlineMediaState().describeInlinePicture()
@@ -244,6 +277,7 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
     describeInlinePicture: async () => {
       const { inlinePictureLink } = getInlineMediaState()
       if (inlinePictureLink === null) return
+      const runVaultResetGeneration = inlineMediaVaultResetGeneration
       // Describe Picture always uses the chat's model.
       const pictureDescriptionConnection = getActivePapelizAssistantProviderConnection()
       if (pictureDescriptionConnection.providerConnectionOutcome !== 'ready') {
@@ -259,6 +293,7 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
       try {
         const vaultNoteRelativePath = selectActiveVaultMarkdownNoteRelativePath(usePapelizWorkspaceStore.getState()) ?? ''
         const pictureUrl = await readPapelizNotePictureForProvider(inlinePictureLink, vaultNoteRelativePath)
+        if (inlineMediaVaultResetGeneration !== runVaultResetGeneration || activeInlineMediaAbortController !== inlineMediaAbortController) return
         const describedResult = await streamPapelizChatCompletion({
           providerConnection: pictureDescriptionConnection.providerConnection,
           chatMessages: [
@@ -276,7 +311,7 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
           ],
           abortSignal: inlineMediaAbortController.signal,
         })
-        if (activeInlineMediaAbortController !== inlineMediaAbortController) return
+        if (inlineMediaVaultResetGeneration !== runVaultResetGeneration || activeInlineMediaAbortController !== inlineMediaAbortController) return
         const describedAltText = describedResult.assistantText.trim().replace(/^["“]|["”]$/g, '')
         if (describedAltText.length === 0) throw new PapelizAssistantProviderError('The model answered with nothing. Try again.', null)
         const passageText = usePapelizInlineEditStore.getState().selectedPassageText
@@ -288,6 +323,7 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
             passageText.slice(0, inlinePictureLink.pictureLinkFrom) + replacePapelizPictureLinkAltText(inlinePictureLink, describedAltText) + passageText.slice(inlinePictureLink.pictureLinkTo),
         })
       } catch (inlineMediaError) {
+        if (inlineMediaVaultResetGeneration !== runVaultResetGeneration) return
         if (inlineMediaError instanceof DOMException && inlineMediaError.name === 'AbortError') return
         if (activeInlineMediaAbortController === inlineMediaAbortController) failInlineMedia(inlineMediaError)
       }
@@ -296,7 +332,9 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
     editInlinePicture: async () => {
       const { inlinePictureLink, inlineEditPicturePromptText } = getInlineMediaState()
       if (inlinePictureLink === null || inlineEditPicturePromptText.trim().length === 0) return
+      const runVaultResetGeneration = inlineMediaVaultResetGeneration
       await usePapelizAssistantMediaModelChoicesStore.getState().loadAssistantMediaModelChoices()
+      if (inlineMediaVaultResetGeneration !== runVaultResetGeneration) return
       const imageEditingModel = resolvePapelizAssistantImageEditingModelNow()
       if (imageEditingModel === null) {
         failInlineMedia(new PapelizAssistantProviderError('Edit Picture uses Draw’s model, and it doesn’t edit pictures. Choose muse-image-1.0, on the Meta Model API, for Draw.', null))
@@ -313,21 +351,24 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
         const vaultNoteRelativePath = selectActiveVaultMarkdownNoteRelativePath(usePapelizWorkspaceStore.getState())
         if (vaultNoteRelativePath === null) throw new PapelizAssistantProviderError('Open the note again, then try once more.', null)
         const sourcePictureUrl = getInlineMediaState().inlineSourcePictureUrl ?? (await readPapelizNotePictureForProvider(inlinePictureLink, vaultNoteRelativePath))
+        if (inlineMediaVaultResetGeneration !== runVaultResetGeneration || activeInlineMediaAbortController !== inlineMediaAbortController) return
         const editedImages = await editPapelizAssistantImage({
           providerConnection: mediaConnection.providerConnection,
           imageEditPromptText: inlineEditPicturePromptText,
           sourceImageUrl: sourcePictureUrl,
           abortSignal: inlineMediaAbortController.signal,
         })
-        if (activeInlineMediaAbortController !== inlineMediaAbortController) return
+        if (inlineMediaVaultResetGeneration !== runVaultResetGeneration || activeInlineMediaAbortController !== inlineMediaAbortController) return
         const [editedImaginePicture] = await addPapelizMadeImaginePictures(
           editedImages.map((editedImage) => editedImage.generatedImageBlob),
           inlinePictureLink.pictureAltText.length > 0 ? inlinePictureLink.pictureAltText : inlineEditPicturePromptText,
           `${imageEditingModel.providerModelName} · ${mediaConnection.providerDisplayName}`,
           'note',
         )
+        if (inlineMediaVaultResetGeneration !== runVaultResetGeneration || activeInlineMediaAbortController !== inlineMediaAbortController) return
         if (editedImaginePicture === undefined) throw new PapelizAssistantProviderError('The provider sent a picture Papeliz can’t read.', null)
         const plannedPictureVaultFileRelativePath = await pickPapelizImaginePictureFileRelativePath(editedImaginePicture.imaginePictureId)
+        if (inlineMediaVaultResetGeneration !== runVaultResetGeneration || activeInlineMediaAbortController !== inlineMediaAbortController) return
         plannedPictureVaultFileRelativePaths.set(editedImaginePicture.imaginePictureId, plannedPictureVaultFileRelativePath)
         const passageText = usePapelizInlineEditStore.getState().selectedPassageText
         const editedPictureLinkMarkdown = `![${inlinePictureLink.pictureAltText}](${buildPapelizVaultFileLinkPathFromNote(vaultNoteRelativePath, plannedPictureVaultFileRelativePath)})`
@@ -338,6 +379,7 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
           inlineReplacementPassageText: passageText.slice(0, inlinePictureLink.pictureLinkFrom) + editedPictureLinkMarkdown + passageText.slice(inlinePictureLink.pictureLinkTo),
         })
       } catch (inlineMediaError) {
+        if (inlineMediaVaultResetGeneration !== runVaultResetGeneration) return
         if (inlineMediaError instanceof DOMException && inlineMediaError.name === 'AbortError') return
         if (activeInlineMediaAbortController === inlineMediaAbortController) failInlineMedia(inlineMediaError)
       }
@@ -348,7 +390,9 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
     generateInlinePicture: async () => {
       const { inlineImaginePromptText } = getInlineMediaState()
       if (inlineImaginePromptText.trim().length === 0) return
+      const runVaultResetGeneration = inlineMediaVaultResetGeneration
       const imageModelChoice = await resolvePapelizAssistantMediaModelWhenLoaded('image-generation')
+      if (inlineMediaVaultResetGeneration !== runVaultResetGeneration) return
       if (imageModelChoice === null) {
         failInlineMedia(new PapelizAssistantProviderError('Add a provider that makes pictures (the Meta Model API does) in Settings › AI Provider.', null))
         return
@@ -364,9 +408,10 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
           abortSignal: inlineMediaAbortController.signal,
           imaginePromptPlace: 'note',
         })
-        if (activeInlineMediaAbortController !== inlineMediaAbortController || madeImaginePicture === undefined) return
-        await showInlinePictureInsertion(madeImaginePicture.imaginePictureId)
+        if (inlineMediaVaultResetGeneration !== runVaultResetGeneration || activeInlineMediaAbortController !== inlineMediaAbortController || madeImaginePicture === undefined) return
+        await showInlinePictureInsertion(madeImaginePicture.imaginePictureId, runVaultResetGeneration)
       } catch (inlineMediaError) {
+        if (inlineMediaVaultResetGeneration !== runVaultResetGeneration) return
         if (inlineMediaError instanceof DOMException && inlineMediaError.name === 'AbortError') return
         if (activeInlineMediaAbortController === inlineMediaAbortController) failInlineMedia(inlineMediaError)
       }
@@ -379,11 +424,18 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
 
     startInlineRecording: async () => {
       if (activeInlineAudioRecording !== null) return
+      const recordingVaultResetGeneration = inlineMediaVaultResetGeneration
       setInlineMediaState({ inlineMediaProblem: null })
       try {
-        activeInlineAudioRecording = await startPapelizAssistantAudioRecording()
+        const startedAudioRecording = await startPapelizAssistantAudioRecording()
+        if (inlineMediaVaultResetGeneration !== recordingVaultResetGeneration) {
+          startedAudioRecording.cancelAudioRecording()
+          return
+        }
+        activeInlineAudioRecording = startedAudioRecording
         setInlineMediaState({ inlineMediaStage: 'recording', inlineRecordingStartedAtMilliseconds: activeInlineAudioRecording.audioRecordingStartedAtMilliseconds })
       } catch (recordingStartError) {
+        if (inlineMediaVaultResetGeneration !== recordingVaultResetGeneration) return
         failInlineMedia(recordingStartError)
       }
     },
@@ -391,8 +443,10 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
     stopInlineRecording: async () => {
       const inlineAudioRecording = activeInlineAudioRecording
       if (inlineAudioRecording === null) return
+      const recordingVaultResetGeneration = inlineMediaVaultResetGeneration
       activeInlineAudioRecording = null
       const recordedAudioBlob = await inlineAudioRecording.stopAudioRecording()
+      if (inlineMediaVaultResetGeneration !== recordingVaultResetGeneration) return
       setInlineMediaState({ inlineRecordingStartedAtMilliseconds: null })
       if (recordedAudioBlob.size === 0) {
         failInlineMedia(new PapelizAssistantProviderError('Nothing was recorded. Check the microphone and try again.', null))
@@ -413,22 +467,104 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
 
     acceptInlineMedia: async () => {
       const { inlineMediaStage, inlineInsertedBlockText, inlineImaginePictureId, inlineMediaAction, inlineReplacementPassageText } = getInlineMediaState()
-      const { inlineEditEditorView, selectedPassageText } = usePapelizInlineEditStore.getState()
+      const { inlineEditEditorView, inlineEditVaultId, selectedPassageText } = usePapelizInlineEditStore.getState()
       const isPassageReplaced = inlineMediaAction === 'describe-picture' || inlineMediaAction === 'edit-picture'
       if (inlineMediaStage !== 'review' || inlineEditEditorView === null || (isPassageReplaced ? inlineReplacementPassageText : inlineInsertedBlockText).length === 0) return
+      const acceptVaultResetGeneration = inlineMediaVaultResetGeneration
+      const workspaceState = usePapelizWorkspaceStore.getState()
+      const openVault = workspaceState.openVault
+      if (openVault === null) {
+        failInlineMedia(new PapelizAssistantProviderError(describePapelizFailureCode('No Vault Open'), null))
+        return
+      }
+      const expectedPapelizVaultId = inlineMediaVaultId ?? inlineEditVaultId
+      if (expectedPapelizVaultId !== null && openVault.papelizVaultId !== expectedPapelizVaultId) {
+        failInlineMedia(new PapelizAssistantProviderError('This media edit belongs to another vault.', null))
+        return
+      }
+      if (isPapelizOpenVaultHeldForEncryptionChange()) {
+        failInlineMedia(new PapelizAssistantProviderError(describePapelizFailureCode('Encryption Change Running'), null))
+        return
+      }
+      const activeVaultNoteRelativePath = selectActiveVaultMarkdownNoteRelativePath(workspaceState)
+      if (activeVaultNoteRelativePath === null) {
+        failInlineMedia(new PapelizAssistantProviderError('Open the note again, then try once more.', null))
+        return
+      }
+      const isSingleFileReadOnly = openVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only'
+      const activeNoteEditingLock = findVaultNoteEditingLock(
+        workspaceState.isWholeVaultEditingLocked,
+        workspaceState.lockedVaultEntryRelativePaths,
+        activeVaultNoteRelativePath,
+        isSingleFileReadOnly,
+      )
+      if (activeNoteEditingLock !== null) {
+        failInlineMedia(
+          new PapelizAssistantProviderError(describePapelizFailureCode(describePapelizVaultNoteEditingLockFailureCode(activeNoteEditingLock, activeVaultNoteRelativePath)), null),
+        )
+        return
+      }
+      if (isPapelizNoteHeldAsZeroBytes(usePapelizNoteChecksStore.getState(), openVault.papelizVaultId, activeVaultNoteRelativePath)) {
+        failInlineMedia(new PapelizAssistantProviderError(describePapelizFailureCode('Note Damaged'), null))
+        return
+      }
+      const loadedActiveVaultNote = workspaceState.loadedVaultNotesByRelativePath[activeVaultNoteRelativePath]
+      if (loadedActiveVaultNote?.noteLoadState === 'loading') {
+        failInlineMedia(new PapelizAssistantProviderError('The note is still opening. Try again in a moment.', null))
+        return
+      }
+      if (loadedActiveVaultNote !== undefined) {
+        const activeNoteSaveConflict = workspaceState.vaultNoteSaveConflictsByLoadedNoteSessionId[loadedActiveVaultNote.loadedNoteSessionId]
+        if (activeNoteSaveConflict !== undefined) {
+          const conflictCode = activeNoteSaveConflict.vaultNoteSaveConflictKind === 'same-lines-changed' ? 'Changed Elsewhere Too' : 'Moved Or Deleted Elsewhere'
+          failInlineMedia(new PapelizAssistantProviderError(describePapelizFailureCode(conflictCode), null))
+          return
+        }
+        if (loadedActiveVaultNote.noteSaveState === 'save-failed') {
+          failInlineMedia(new PapelizAssistantProviderError(describePapelizFailureCode(loadedActiveVaultNote.noteSaveErrorMessage ?? 'Not Saved'), null))
+          return
+        }
+      }
       const inlineEditRange = readPapelizInlineEditRange(inlineEditEditorView.state)
       if (inlineEditRange === null || inlineEditEditorView.state.sliceDoc(inlineEditRange.inlineEditFrom, inlineEditRange.inlineEditTo) !== selectedPassageText) {
         failInlineMedia(new PapelizAssistantProviderError('The passage changed while the assistant worked. Select it again.', null))
         return
       }
-      setInlineMediaState({ inlineMediaStage: 'working', inlineMediaProgressText: 'Saving…' })
-      try {
-        if ((inlineMediaAction === 'imagine' || inlineMediaAction === 'edit-picture') && inlineImaginePictureId !== null) {
-          const plannedPictureVaultFileRelativePath = plannedPictureVaultFileRelativePaths.get(inlineImaginePictureId)
-          const imaginePicture = usePapelizImagineStore.getState().imaginePictures.find((keptPicture) => keptPicture.imaginePictureId === inlineImaginePictureId)
-          if (plannedPictureVaultFileRelativePath === undefined || imaginePicture === undefined) throw new PapelizAssistantProviderError('The picture was removed.', null)
-          if (imaginePicture.savedVaultFileRelativePath !== plannedPictureVaultFileRelativePath) await savePapelizImaginePictureAt(inlineImaginePictureId, plannedPictureVaultFileRelativePath)
+      let plannedPictureVaultFileRelativePathToSave: string | null = null
+      let shouldWriteNewPictureAttachment = false
+      if ((inlineMediaAction === 'imagine' || inlineMediaAction === 'edit-picture') && inlineImaginePictureId !== null) {
+        const plannedPictureVaultFileRelativePath = plannedPictureVaultFileRelativePaths.get(inlineImaginePictureId)
+        const imaginePicture = usePapelizImagineStore.getState().imaginePictures.find((keptPicture) => keptPicture.imaginePictureId === inlineImaginePictureId)
+        if (plannedPictureVaultFileRelativePath === undefined || imaginePicture === undefined) {
+          failInlineMedia(new PapelizAssistantProviderError('The picture was removed.', null))
+          return
         }
+        const attachmentEditingLock = findVaultNoteEditingLock(
+          workspaceState.isWholeVaultEditingLocked,
+          workspaceState.lockedVaultEntryRelativePaths,
+          plannedPictureVaultFileRelativePath,
+          isSingleFileReadOnly,
+        )
+        if (attachmentEditingLock !== null) {
+          failInlineMedia(
+            new PapelizAssistantProviderError(
+              describePapelizFailureCode(describePapelizVaultNoteEditingLockFailureCode(attachmentEditingLock, plannedPictureVaultFileRelativePath)),
+              null,
+            ),
+          )
+          return
+        }
+        plannedPictureVaultFileRelativePathToSave = plannedPictureVaultFileRelativePath
+        shouldWriteNewPictureAttachment = imaginePicture.savedVaultFileRelativePath !== plannedPictureVaultFileRelativePath
+      }
+      setInlineMediaState({ inlineMediaStage: 'working', inlineMediaProgressText: 'Saving…' })
+      let didWriteNewPictureAttachment = false
+      try {
+        if (shouldWriteNewPictureAttachment && inlineImaginePictureId !== null && plannedPictureVaultFileRelativePathToSave !== null) {
+          await savePapelizImaginePictureAt(inlineImaginePictureId, plannedPictureVaultFileRelativePathToSave)
+          didWriteNewPictureAttachment = true
+        }
+        if (inlineMediaVaultResetGeneration !== acceptVaultResetGeneration) return
         // The note may have changed while the picture was saved: the range follows it.
         const latestInlineEditRange = readPapelizInlineEditRange(inlineEditEditorView.state) ?? inlineEditRange
         if (inlineEditEditorView.state.sliceDoc(latestInlineEditRange.inlineEditFrom, latestInlineEditRange.inlineEditTo) !== selectedPassageText) {
@@ -447,18 +583,50 @@ export const usePapelizInlineMediaStore = create<PapelizInlineMediaState>()((set
           userEvent: 'input.papeliz-inline-media',
         })
         inlineEditEditorView.focus()
-        usePapelizInlineEditStore.setState({ inlineEditEditorView: null })
+        usePapelizInlineEditStore.setState({
+          inlineEditEditorView: null,
+          inlineEditVaultId: null,
+          selectedPassageText: '',
+          vaultNoteTitle: '',
+          inlineEditStage: 'composing',
+          inlineEditInstruction: '',
+          replacementPassageText: '',
+          inlineEditProblem: null,
+        })
         getInlineMediaState().resetInlineMedia()
       } catch (inlineMediaError) {
-        failInlineMedia(inlineMediaError)
+        if (
+          didWriteNewPictureAttachment &&
+          plannedPictureVaultFileRelativePathToSave !== null &&
+          inlineImaginePictureId !== null &&
+          usePapelizWorkspaceStore.getState().openVault === openVault
+        ) {
+          await usePapelizWorkspaceStore
+            .getState()
+            .runVaultWriteInWorkspaceOrder(() => openVault.papelizVaultAdapter.moveVaultEntryToTrash(plannedPictureVaultFileRelativePathToSave))
+            .catch(() => undefined)
+          if (inlineMediaVaultResetGeneration === acceptVaultResetGeneration) {
+            usePapelizImagineStore.setState((imagineState) => ({
+              imaginePictures: imagineState.imaginePictures.map((imaginePicture) =>
+                imaginePicture.imaginePictureId === inlineImaginePictureId
+                  ? { ...imaginePicture, savedVaultFileRelativePath: null, removedMetadataNamesWhenSaved: null }
+                  : imaginePicture,
+              ),
+            }))
+          }
+        }
+        if (inlineMediaVaultResetGeneration === acceptVaultResetGeneration) failInlineMedia(inlineMediaError)
       }
     },
 
     resetInlineMedia: () => {
+      inlineMediaVaultResetGeneration += 1
+      inlineMediaVaultId = null
       activeInlineMediaAbortController?.abort()
       activeInlineMediaAbortController = null
       activeInlineAudioRecording?.cancelAudioRecording()
       activeInlineAudioRecording = null
+      plannedPictureVaultFileRelativePaths.clear()
       setInlineMediaState({ ...papelizEmptyInlineMediaFields })
     },
   }
@@ -474,4 +642,9 @@ usePapelizInlineEditStore.subscribe((inlineEditState, previousInlineEditState) =
   } else if (inlineEditState.inlineEditEditorView === null && previousInlineEditState.inlineEditEditorView !== null) {
     usePapelizInlineMediaStore.getState().resetInlineMedia()
   }
+})
+
+registerPapelizWorkspaceVaultCloseResetListener(() => {
+  takePapelizPendingInlineMediaAction()
+  usePapelizInlineMediaStore.getState().resetInlineMedia()
 })

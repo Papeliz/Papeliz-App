@@ -96,7 +96,8 @@ const papelizLauncherSurfaces = {
       {
         name: 'preview',
         label: 'Static Build Preview',
-        staticDirectory: 'site/main/out',
+        // The website's static export, by its folders, as the deploy folder script names it.
+        staticDirectory: path.join('site', 'main', 'out'),
         missingDirectoryHint: 'Build the site first with build_tools/site/<os>/build.',
         port: 14204,
         hiddenFromMenu: true,
@@ -669,34 +670,60 @@ function serveStaticDirectory(launcherTarget, { openBrowser }) {
 const papelizSyncLocalWorkersStateDirectory = path.join(papelizRepositoryRoot, '.papeliz-sync-local-workers')
 const papelizSyncLocalWranglerStateDirectory = path.join(papelizSyncLocalWorkersStateDirectory, 'wrangler-state')
 const papelizSyncLocalWorkersRouterPort = 14209
-// The development instance /account/ signs in with away from papeliz.com
-// (site/main/app/account/papeliz-account-config.ts): the Account Worker checks its tokens.
-const papelizSyncLocalSignInProviderOrigin = 'https://certain-cub-9360.clerk.accounts.dev'
+// The development sign-in provider origin /account/ signs in with away from papeliz.com:
+// configured in the environment so no tenant-specific origin is hardcoded in the launcher.
+const papelizSyncLocalSignInProviderOriginVariableName = 'PAPELIZ_SYNC_LOCAL_SIGN_IN_PROVIDER_ORIGIN'
 // The cross-address browser test stands in for the sign-in provider on this computer
 // (app/web/browser-tests/papeliz-sync-sign-in-provider-browser-test-stand-in.mjs), so it can sign in
 // without a person. This names the stand-in's loopback address; the local Workers then trust its tokens
 // instead of the development instance's, and /account/'s own sign-in doesn't reach them in that run.
-const papelizSyncLocalBrowserTestSignInProviderOriginVariableName ='PAPELIZ_SYNC_LOCAL_BROWSER_TEST_SIGN_IN_PROVIDER_ORIGIN'
+const papelizSyncLocalBrowserTestSignInProviderOriginVariableName = 'PAPELIZ_SYNC_LOCAL_BROWSER_TEST_SIGN_IN_PROVIDER_ORIGIN'
 
-// The sign-in provider the local Workers trust: the development instance, or the browser test's stand-in
-// on a loopback address, never anything else.
-function readPapelizSyncLocalSignInProvider() {
+// The sign-in provider the local Workers trust: the configured development https:// origin, or the
+// browser test's stand-in on a loopback address, never anything else.
+function readPapelizSyncLocalSignInProvider({ allowUnset = false } = {}) {
   const browserTestSignInProviderOriginText = process.env[papelizSyncLocalBrowserTestSignInProviderOriginVariableName]?.trim() ?? ''
-  if (browserTestSignInProviderOriginText === '') return { syncLocalSignInProviderOrigin: papelizSyncLocalSignInProviderOrigin, isBrowserTestSignInProvider: false }
-  let browserTestSignInProviderUrl = null
+  if (browserTestSignInProviderOriginText !== '') {
+    let browserTestSignInProviderUrl = null
+    try {
+      browserTestSignInProviderUrl = new URL(browserTestSignInProviderOriginText)
+    } catch {
+      // Refused just below.
+    }
+    if (browserTestSignInProviderUrl === null || browserTestSignInProviderUrl.protocol !== 'http:' || browserTestSignInProviderUrl.hostname !== papelizLoopbackHost) {
+      throw new PapelizLauncherError(`${papelizSyncLocalBrowserTestSignInProviderOriginVariableName} must be a loopback address, such as http://${papelizLoopbackHost}:14211.`)
+    }
+    return { syncLocalSignInProviderOrigin: browserTestSignInProviderUrl.origin, isBrowserTestSignInProvider: true }
+  }
+  const configuredSignInProviderOriginText = process.env[papelizSyncLocalSignInProviderOriginVariableName]?.trim() ?? ''
+  if (configuredSignInProviderOriginText === '') {
+    if (allowUnset) return { syncLocalSignInProviderOrigin: '', isBrowserTestSignInProvider: false }
+    throw new PapelizLauncherError(
+      `Set ${papelizSyncLocalSignInProviderOriginVariableName} to the development sign-in provider's https:// origin (or ${papelizSyncLocalBrowserTestSignInProviderOriginVariableName} to a loopback stand-in).`,
+    )
+  }
+  let configuredSignInProviderUrl = null
   try {
-    browserTestSignInProviderUrl = new URL(browserTestSignInProviderOriginText)
+    configuredSignInProviderUrl = new URL(configuredSignInProviderOriginText)
   } catch {
     // Refused just below.
   }
-  if (browserTestSignInProviderUrl === null || browserTestSignInProviderUrl.protocol !== 'http:' || browserTestSignInProviderUrl.hostname !== papelizLoopbackHost) {
-    throw new PapelizLauncherError(`${papelizSyncLocalBrowserTestSignInProviderOriginVariableName} must be a loopback address, such as http://${papelizLoopbackHost}:14211.`)
+  if (
+    configuredSignInProviderUrl === null ||
+    configuredSignInProviderUrl.protocol !== 'https:' ||
+    configuredSignInProviderUrl.username !== '' ||
+    configuredSignInProviderUrl.password !== ''
+  ) {
+    throw new PapelizLauncherError(`${papelizSyncLocalSignInProviderOriginVariableName} must be an https:// origin with no credentials.`)
   }
-  return { syncLocalSignInProviderOrigin: browserTestSignInProviderUrl.origin, isBrowserTestSignInProvider: true }
+  return { syncLocalSignInProviderOrigin: configuredSignInProviderUrl.origin, isBrowserTestSignInProvider: false }
 }
 
-function describePapelizSyncLocalSignInProvider() {
-  const { syncLocalSignInProviderOrigin, isBrowserTestSignInProvider } = readPapelizSyncLocalSignInProvider()
+function describePapelizSyncLocalSignInProvider({ allowUnset = false } = {}) {
+  const { syncLocalSignInProviderOrigin, isBrowserTestSignInProvider } = readPapelizSyncLocalSignInProvider({ allowUnset })
+  if (syncLocalSignInProviderOrigin === '') {
+    return ` [note] Sign-ins: set ${papelizSyncLocalSignInProviderOriginVariableName} to the development sign-in provider's https:// origin before starting.`
+  }
   return isBrowserTestSignInProvider
     ? ` [note] Sign-ins: the local Workers trust the browser test's stand-in at ${syncLocalSignInProviderOrigin}, so /account/'s own sign-in can't reach them in this run.`
     : ` [ready] Sign-ins: the sign-in provider's development instance, ${syncLocalSignInProviderOrigin}.`
@@ -714,14 +741,29 @@ const papelizTemplateGalleryShardBindingPattern = /^PAPELIZ_TEMPLATE_GALLERY_S\d
 // written, so a local run never reaches live mode. No value is ever printed.
 const papelizSyncLocalPaymentSettingsFilePath = path.join(papelizRepositoryRoot, 'build_tools', 'shared', 'launcher', 'papeliz-sync-local-payment-settings.env')
 const papelizSyncLocalPaymentSettingsExampleFileName = 'papeliz-sync-local-payment-settings.example.env'
-const papelizSyncLocalPaymentProviderTestApiUrl = 'https://test-api.creem.io'
-const papelizSyncLocalPaymentProviderTestApiKeyPrefix = 'creem_test_'
+// Local runs allow only test/sandbox payment API endpoints and test-mode keys, never live ones.
+const papelizSyncLocalPaymentTestHostPattern = /^(?:test|sandbox)[.-]/i
+const papelizSyncLocalPaymentTestApiKeyPattern = /^[a-z0-9]+_test_/i
 const papelizSyncLocalPaymentSettingNames = [
   'PAPELIZ_SYNC_PAYMENT_PROVIDER_API_URL',
   'PAPELIZ_SYNC_PLAN_PRODUCT_IDS',
   'PAPELIZ_SYNC_PAYMENT_PROVIDER_API_KEY',
   'PAPELIZ_SYNC_PAYMENT_PROVIDER_WEBHOOK_SECRET',
 ]
+
+function isPapelizSyncLocalPaymentTestApiUrl(paymentProviderApiUrl) {
+  let parsedPaymentApiUrl = null
+  try {
+    parsedPaymentApiUrl = new URL(paymentProviderApiUrl)
+  } catch {
+    return false
+  }
+  if (parsedPaymentApiUrl.username !== '' || parsedPaymentApiUrl.password !== '') return false
+  if (parsedPaymentApiUrl.protocol === 'http:' && (parsedPaymentApiUrl.hostname === papelizLoopbackHost || parsedPaymentApiUrl.hostname === 'localhost')) {
+    return true
+  }
+  return parsedPaymentApiUrl.protocol === 'https:' && papelizSyncLocalPaymentTestHostPattern.test(parsedPaymentApiUrl.hostname)
+}
 
 // The payment settings for the local Account Worker's .dev.vars, and one status line that names the file
 // and the settings, never a value. The API address is always set (the test API or empty), so the live API
@@ -754,12 +796,12 @@ function readPapelizSyncLocalPaymentSettings() {
     paymentSettingValues[paymentSettingName] = paymentSettingValue
   }
   const paymentProviderApiUrl = paymentSettingValues.PAPELIZ_SYNC_PAYMENT_PROVIDER_API_URL.replace(/\/+$/, '')
-  if (paymentProviderApiUrl !== '' && paymentProviderApiUrl !== papelizSyncLocalPaymentProviderTestApiUrl) {
-    throw new PapelizLauncherError(`${paymentSettingsFileForDisplay}: PAPELIZ_SYNC_PAYMENT_PROVIDER_API_URL must be the test API, ${papelizSyncLocalPaymentProviderTestApiUrl}. A local run never uses the live API.`)
+  if (paymentProviderApiUrl !== '' && !isPapelizSyncLocalPaymentTestApiUrl(paymentProviderApiUrl)) {
+    throw new PapelizLauncherError(`${paymentSettingsFileForDisplay}: PAPELIZ_SYNC_PAYMENT_PROVIDER_API_URL must be a test/sandbox https:// endpoint or loopback address. A local run never uses the live API.`)
   }
   const paymentProviderApiKey = paymentSettingValues.PAPELIZ_SYNC_PAYMENT_PROVIDER_API_KEY
-  if (paymentProviderApiKey !== '' && !paymentProviderApiKey.startsWith(papelizSyncLocalPaymentProviderTestApiKeyPrefix)) {
-    throw new PapelizLauncherError(`${paymentSettingsFileForDisplay}: PAPELIZ_SYNC_PAYMENT_PROVIDER_API_KEY is not a test key (a test key starts with ${papelizSyncLocalPaymentProviderTestApiKeyPrefix}). A local run never uses a live key.`)
+  if (paymentProviderApiKey !== '' && !papelizSyncLocalPaymentTestApiKeyPattern.test(paymentProviderApiKey)) {
+    throw new PapelizLauncherError(`${paymentSettingsFileForDisplay}: PAPELIZ_SYNC_PAYMENT_PROVIDER_API_KEY is not a test-mode key (expected a <provider>_test_ prefix). A local run never uses a live key.`)
   }
   const planProductIdsText = paymentSettingValues.PAPELIZ_SYNC_PLAN_PRODUCT_IDS
   if (planProductIdsText !== '') {
@@ -869,7 +911,7 @@ function writePapelizSyncLocalWorkerFiles(workerFolderName, workerConfig, worker
 // wrangler.jsonc, made again on every start (its paths made absolute, its Cloudflare routes left out),
 // with local settings beside it; the Workers' own folders are never written to. A setting that names an
 // address takes the local one in place of papeliz.com's or app.papeliz.com's
-// (sync/papeliz-sync-papeliz-com-deploy-settings.jsonc): the site's for sign-ins, the app's for where a
+// (the production deployment settings): the site's for sign-ins, the app's for where a
 // checkout comes back to.
 async function preparePapelizSyncLocalWorkers({ webappSyncLocalOrigin, siteSyncLocalOrigin }) {
   const syncWorkspaceRoot = path.join(papelizRepositoryRoot, 'sync')
@@ -1123,7 +1165,7 @@ async function runPapelizSyncLocalWorkersTarget(launcherRequest, launcherTarget,
     console.log(` [plan] Write each Worker's local config and .dev.vars into ${stateDirectoryForDisplay}/ (Git-ignored), with a made-up grant signing key, Standard vault key wrap secret, sign-in link hash secret, ban hash key and pack-transfer signing key kept there; sign-ins accepted from ${siteSyncLocalOrigin}, checkouts back to ${webappSyncLocalOrigin}/`)
     console.log(` [plan] Give the local Account Worker the payment provider's test-mode settings from ${path.relative(papelizRepositoryRoot, papelizSyncLocalPaymentSettingsFilePath)} (Git-ignored), refusing a live key or the live API:`)
     console.log(readPapelizSyncLocalPaymentSettings().paymentSettingsStatusLine)
-    console.log(describePapelizSyncLocalSignInProvider())
+    console.log(describePapelizSyncLocalSignInProvider({ allowUnset: true }))
     console.log(` [plan] wrangler d1 migrations apply <each account database (the main index and every place's, spares included) and template gallery shard> --local, then wrangler dev with the router, Account, Sync and Templates Workers on ${localWorkersRouterOrigin}`)
     console.log(` [plan] ${papelizSiteAppOriginVariableName}=${papelizSiteDevServerEnvironment[papelizSiteAppOriginVariableName]} pnpm run site:dev ${nextServerArguments(papelizSiteLocalPort).join(' ')} (unless a server already answers on ${papelizSiteLocalPort})`)
     console.log(` [plan] The site's address, ${siteSyncLocalOrigin}/: ${papelizSyncLocalWorkersRoutePathPrefixes.join(', ')} to ${localWorkersRouterOrigin}, everything else to ${siteDevServerOrigin}`)

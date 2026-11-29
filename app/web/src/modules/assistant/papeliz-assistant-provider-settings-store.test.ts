@@ -244,4 +244,40 @@ describe('AI Provider settings with several providers', () => {
     expect(resolvePapelizActiveAssistantProviderModel(settingsState)).toEqual({ papelizAssistantProviderId: 'meta-model-api', providerModelName: 'muse-spark-1.3' })
     expect(selectActivePapelizSubscriptionProvider(settingsState)).toBeNull()
   })
+
+  it('loads legacy saved invalid URLs without crashing, refuses to hand out a ready connection for them, and rejects saving invalid API-key URLs', async () => {
+    storeTestBrowserDatabaseRecord(papelizAssistantProviderKeysStoreName, 'custom', {
+      papelizAssistantProviderId: 'custom',
+      providerBaseUrl: 'http://remote-cleartext.example.com/v1',
+      providerApiKey: 'test-secret-key',
+      enabledProviderModelNames: ['remote-model'],
+    })
+    storeTestUserSetting(papelizActiveAssistantProviderSettingName, 'custom')
+    storeTestUserSetting(papelizActiveAssistantProviderModelNameSettingName, 'remote-model')
+
+    await usePapelizAssistantProviderSettingsStore.getState().loadAssistantProviderSettings()
+
+    expect(usePapelizAssistantProviderSettingsStore.getState().providerSettingsLoadState).toBe('loaded')
+    expect(usePapelizAssistantProviderSettingsStore.getState().providerSettingsByProviderId['custom']?.providerBaseUrl).toBe('http://remote-cleartext.example.com/v1')
+    expect(getActivePapelizAssistantProviderConnection()).toEqual({
+      providerConnectionOutcome: 'not-set-up',
+      providerSetupProblem: 'Use https:// for remote providers. Plain http:// is allowed only for localhost, 127.0.0.1, or [::1].',
+    })
+
+    await expect(
+      usePapelizAssistantProviderSettingsStore.getState().saveAssistantProviderSettings([
+        { papelizAssistantProviderId: 'custom', providerBaseUrl: 'http://remote.example.com/v1', providerApiKey: 'k', enabledProviderModelNames: ['m'] },
+      ]),
+    ).rejects.toThrow(/https:\/\//)
+    await expect(
+      usePapelizAssistantProviderSettingsStore.getState().saveAssistantProviderSettings([
+        { papelizAssistantProviderId: 'custom', providerBaseUrl: 'https://user:pass@api.example.com/v1', providerApiKey: 'k', enabledProviderModelNames: ['m'] },
+      ]),
+    ).rejects.toThrow(/username or password/)
+
+    await usePapelizAssistantProviderSettingsStore.getState().saveAssistantProviderSettings([
+      { papelizAssistantProviderId: 'custom', providerBaseUrl: 'http://localhost:11434/v1/', providerApiKey: '', enabledProviderModelNames: ['local-model'] },
+    ])
+    expect(usePapelizAssistantProviderSettingsStore.getState().providerSettingsByProviderId['custom']?.providerBaseUrl).toBe('http://localhost:11434/v1')
+  })
 })

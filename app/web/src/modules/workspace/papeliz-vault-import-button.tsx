@@ -19,6 +19,7 @@ import {
   describePapelizTemplateImportedNotice,
   readPapelizWorkspaceNoticeFailureReason,
 } from './papeliz-workspace-notice-catalogue'
+import { usePapelizVaultImportButtonPreviewStore } from './papeliz-vault-import-button-preview-store'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 // The template gallery loads only when Import from Template is chosen, as on the start screen.
@@ -43,7 +44,11 @@ export function PapelizVaultImportButton() {
   const pickedZipInputRef = useRef<HTMLInputElement>(null)
   const [vaultImportMenuPosition, setVaultImportMenuPosition] = useState<PapelizPopoverMenuPosition | null>(null)
   const [isTemplateImportDialogShown, setTemplateImportDialogShown] = useState(false)
-  const [isVaultImportRunning, setVaultImportRunning] = useState(false)
+  const [isVaultImportRunningHere, setVaultImportRunning] = useState(false)
+  // The eye previewer's busy look (development builds only).
+  const isVaultImportRunningInPreview = usePapelizVaultImportButtonPreviewStore((importButtonPreviewState) => importButtonPreviewState.isVaultImportRunningInPreview)
+  const isVaultImportRunning = isVaultImportRunningHere || isVaultImportRunningInPreview
+  const isTemplateImportDialogShownInPreview = usePapelizVaultImportButtonPreviewStore((importButtonPreviewState) => importButtonPreviewState.isTemplateImportDialogShownInPreview)
 
   // The folder picker reads a whole folder: an attribute React doesn't type.
   useEffect(() => {
@@ -181,8 +186,14 @@ export function PapelizVaultImportButton() {
         <PapelizPopoverMenu menuLabel="Import" menuPosition={vaultImportMenuPosition} menuItems={vaultImportMenuItems} onMenuClose={() => setVaultImportMenuPosition(null)} />
       )}
 
-      {isTemplateImportDialogShown && (
-        <PapelizVaultTemplateImportDialog importingVaultDisplayName={openVault.papelizVaultDisplayName} onTemplateImportDialogClose={() => setTemplateImportDialogShown(false)} />
+      {(isTemplateImportDialogShown || isTemplateImportDialogShownInPreview) && (
+        <PapelizVaultTemplateImportDialog
+          importingVaultDisplayName={openVault.papelizVaultDisplayName}
+          onTemplateImportDialogClose={() => {
+            setTemplateImportDialogShown(false)
+            if (isTemplateImportDialogShownInPreview) usePapelizVaultImportButtonPreviewStore.setState({ isTemplateImportDialogShownInPreview: false })
+          }}
+        />
       )}
     </>
   )

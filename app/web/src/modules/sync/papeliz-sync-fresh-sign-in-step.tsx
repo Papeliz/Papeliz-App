@@ -3,6 +3,7 @@ import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizInfoTip } from '../ui/papeliz-info-tip'
 import { PapelizSyncWaitingSignInLinks } from './papeliz-sync-blocked-sign-in-links'
+import { readPapelizSyncActionPreviewFirstLook } from './papeliz-sync-engine-preview-store'
 import type { PapelizSyncEngine } from './papeliz-sync-engine-contract'
 import { describePapelizSyncSignInFromClickFailure, startPapelizSyncSignInFromClick } from './papeliz-sync-flow-store'
 import { papelizSyncFreshSignInWords } from './papeliz-sync-screen-words'
@@ -44,7 +45,8 @@ export function PapelizSyncFreshSignInStep({
   onFreshSignInNotNow?: () => void
   className?: string
 }) {
-  const [isFreshSignInWaiting, setFreshSignInWaiting] = useState(false)
+  // A held preview (development builds only) can start it waiting, for a synced vault's removal.
+  const [isFreshSignInWaiting, setFreshSignInWaiting] = useState(() => readPapelizSyncActionPreviewFirstLook('account-vault-removal-sign-in-again').isSyncActionRunningFirst)
   const signInAgain = () => {
     setFreshSignInWaiting(true)
     onFreshSignInStarted?.()

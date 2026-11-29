@@ -1,3 +1,4 @@
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import type { PapelizDesktopPreviousRunStop } from '../desktop/papeliz-desktop-platform-contract'
 import { loadPapelizDesktopPlatformOnce } from '../desktop/papeliz-desktop-platform-store'
 import {
@@ -56,7 +57,8 @@ async function findPapelizPreviousRunStop(): Promise<PapelizPreviousRunStop> {
   // Every tab of this browser session reads the same finding; the tab that made it logs it.
   if (browserRunningMark.isPreviousRunUnclean && browserRunningMark.isFindingNewInThisTab) {
     const lastSeenWords = browserRunningMark.previousRunLastSeenAt === null ? '' : ` Last seen running ${new Date(browserRunningMark.previousRunLastSeenAt).toISOString()}.`
-    writePapelizDeviceLogLine('unclean-stop', `Papeliz in this browser didn't close cleanly.${lastSeenWords}`)
+    // The phone app keeps the same mark in its web view, so its log line names the phone.
+    writePapelizDeviceLogLine('unclean-stop', `Papeliz ${isPapelizMobileApp ? 'on this phone' : 'in this browser'} didn't close cleanly.${lastSeenWords}`)
   }
   return {
     previousRunStopPlace: 'browser',

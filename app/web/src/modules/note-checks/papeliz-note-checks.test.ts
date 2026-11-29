@@ -292,8 +292,8 @@ describe('the notes to check, from Sync’s held files', () => {
   })
 
   // A note cleared in Papeliz isn't held, so it shows nothing: Sync decides that, and the fake engine holds only what a
-  // test tells it to. The real engine's test is in sync/papeliz-sync-desktop-folder-vault-held-files.test.ts ("the notes
-  // to check, from the real Sync engine on a desktop folder vault").
+  // test tells it to. The real engine's test is in sync/papeliz-sync-desktop-folder-vault-held-files.sync-client.test.ts
+  // ("the notes to check, from the real Sync engine on a desktop folder vault").
 
   it('counts and opens only what the file list shows: a held file in a hidden folder, or a picture, isn’t counted', async () => {
     const { papelizSyncFakeEngine, vaultFileBytesByPath } = startFakeEngineWithGardenVault()

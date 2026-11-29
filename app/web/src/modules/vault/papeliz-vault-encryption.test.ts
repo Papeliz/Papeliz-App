@@ -1,9 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PapelizDesktopPlatform } from '../desktop/papeliz-desktop-platform-contract'
 import { hasPapelizSyncVaultAdapterWholeFileAccess } from '../sync/papeliz-sync-local-vault-files'
+import {
+  papelizNoteRecoveryDraftsStoreName,
+  resetPapelizBrowserDatabaseConnectionForTests,
+} from '../browser-database/papeliz-browser-database'
+import { buildPapelizNoteRecoveryDraftKey, listPapelizNoteRecoveryDraftsOfVault, writePapelizNoteRecoveryDraft } from '../workspace/papeliz-note-recovery-drafts'
 import { PapelizBrowserVaultAdapter } from './papeliz-browser-vault-adapter'
 import { importPapelizEndToEndBrowserVault, type PapelizBrowserVaultImportPlan } from './papeliz-browser-vault-import'
-import type { PapelizEndToEndEncryptingVaultAdapter } from './papeliz-end-to-end-vault-adapter'
+import { makePapelizEncryptedVaultFileRelativePath, type PapelizEndToEndEncryptingVaultAdapter } from './papeliz-end-to-end-vault-adapter'
+import {
+  createPapelizEncryptedVaultEntryId,
+  encryptPapelizVaultFile,
+  papelizEncryptedVaultAboutFileName,
+} from './papeliz-vault-encryption-format'
+import {
+  assertVaultEntryRelativePathCarriedByVaultEncryption,
+  assertVaultFolderRelativePathCarriedByVaultEncryption,
+  isVaultRelativePathEncryptionControlPath,
+} from './papeliz-vault-encryption-stored-files'
 import { createPapelizDesktopFolderVaultAdapter } from './papeliz-desktop-folder-vault-adapter'
 import { writeVaultFileContentsThroughWritableStream } from './papeliz-directory-handle-vault-adapter'
 import { createPapelizFakeBrowserVaultEnvironment, getPapelizFakeBrowserVaultFolder } from './papeliz-fake-browser-vault-environment.test-support'
@@ -75,6 +90,7 @@ function createTestDeviceRecordStore(): PapelizVaultEncryptionDeviceRecordStore 
     deleteRememberedVaultEncryptionKeyRecord: async (papelizEncryptedVaultId) => void rememberedKeyRecords.delete(papelizEncryptedVaultId),
     readAllRecentVaultEncryptionKindRecords: async () => [...recentKindRecords.values()],
     putRecentVaultEncryptionKindRecord: async (recentKindRecord) => void recentKindRecords.set(recentKindRecord.papelizVaultId, recentKindRecord),
+    deleteRecentVaultEncryptionKindRecord: async (papelizVaultId) => void recentKindRecords.delete(papelizVaultId),
   }
 }
 
@@ -437,9 +453,73 @@ describe.each(papelizEncryptionTestVaultMakers)('an End-to-end vault in %s', (_v
     const resumedVaultAdapter = expectUnlocked(await unlockPapelizEndToEndVault(lockedEndToEndVault, { vaultPassphrase: testVaultPassphrase, isVaultKeyRememberedOnThisDevice: false }))
     const finishResult = await finishPapelizVaultEncryptionKindChange(resumedVaultAdapter, 'test-vault-row')
     if (finishResult.vaultEncryptionKindChangeOutcome !== 'changed') throw new Error(JSON.stringify(finishResult))
+    expect(testDeviceRecordStore.recentKindRecords.get('test-vault-row')).toEqual({
+      papelizVaultId: 'test-vault-row',
+      papelizVaultEncryptionKind: 'standard',
+      papelizEncryptedVaultId: null,
+    })
     expect(await listTreeEntries(finishResult.changedVaultAdapter)).toEqual(['note:A.md', 'note:B.md', 'note:C.md'])
     const plainVaultFiles = await testVault.readStoredVaultFiles()
     for (const noteName of ['A.md', 'B.md', 'C.md']) expect(plainVaultFiles[noteName]).toBe(`text of ${noteName}`)
+  })
+
+  it('imports dot-prefixed files into an End-to-end vault and converts cleanly to Standard and back without bricking', async () => {
+    const testVault = await createTestVault({ '.git/config': '[core]\n\trepositoryformatversion = 0\n' })
+    const endToEndVaultAdapter = await makeEndToEndTestVault(testVault)
+    const importedFolderName = await endToEndVaultAdapter.importVaultFilesIntoNewFolder('Project', [
+      createTestImportFile('.gitignore', 'node_modules/\n'),
+      createTestImportFile('.env', 'PORT=3000\n'),
+      createTestImportFile('.vscode/settings.json', '{"editor.tabSize":2}\n'),
+      createTestImportFile('Subfolder/.trash/old.md', '# Old\n'),
+      createTestImportFile('Notes/Plan.md', '# Plan\n'),
+    ])
+    await writePapelizVaultImportFilesIntoEndToEndVault(endToEndVaultAdapter, [
+      createTestImportFile('.gitignore', '*.log\n'),
+      createTestImportFile('.env', 'MODE=dev\n'),
+    ])
+
+    const toStandardResult = await changePapelizVaultToStandard({
+      endToEndVaultAdapter,
+      papelizVaultId: 'test-vault-row',
+      vaultPassphrase: testVaultPassphrase,
+    })
+    if (toStandardResult.vaultEncryptionKindChangeOutcome !== 'changed') throw new Error(JSON.stringify(toStandardResult))
+
+    const plainVaultFiles = await testVault.readStoredVaultFiles()
+    expect(plainVaultFiles['.gitignore']).toBe('*.log\n')
+    expect(plainVaultFiles['.env']).toBe('MODE=dev\n')
+    expect(plainVaultFiles[`${importedFolderName}/.gitignore`]).toBe('node_modules/\n')
+    expect(plainVaultFiles[`${importedFolderName}/.env`]).toBe('PORT=3000\n')
+    expect(plainVaultFiles[`${importedFolderName}/.vscode/settings.json`]).toBe('{"editor.tabSize":2}\n')
+    expect(plainVaultFiles[`${importedFolderName}/Subfolder/.trash/old.md`]).toBe('# Old\n')
+    expect(plainVaultFiles[`${importedFolderName}/Notes/Plan.md`]).toBe('# Plan\n')
+    expect(plainVaultFiles['.git/config']).toBe('[core]\n\trepositoryformatversion = 0\n')
+    expect(await readPapelizVaultEncryptionState(testVault.openStoredVaultAdapter())).toEqual({
+      vaultEncryptionStateReadOutcome: 'read',
+      papelizVaultEncryptionState: { vaultEncryptionKind: 'standard', papelizEncryptedVaultId: null, unfinishedVaultEncryptionKindChange: null },
+    })
+
+    // Converting back to End-to-end and to Standard again uses the exact same safe-path rules.
+    const backToEndToEndResult = await changePapelizVaultToEndToEnd({
+      standardVaultAdapter: toStandardResult.changedVaultAdapter,
+      papelizVaultId: 'test-vault-row',
+      vaultPassphrase: testVaultPassphrase,
+    })
+    if (backToEndToEndResult.vaultEncryptionKindChangeOutcome !== 'changed') throw new Error(JSON.stringify(backToEndToEndResult))
+    const encryptedFilesAfterRoundTrip = await testVault.readStoredVaultFiles()
+    expect(encryptedFilesAfterRoundTrip['.git/config']).toBe('[core]\n\trepositoryformatversion = 0\n')
+    expectNoPlainTextStored(encryptedFilesAfterRoundTrip, ['PORT=3000', 'MODE=dev', 'editor.tabSize'])
+
+    const secondToStandardResult = await changePapelizVaultToStandard({
+      endToEndVaultAdapter: backToEndToEndResult.changedVaultAdapter as PapelizEndToEndVaultAdapter,
+      papelizVaultId: 'test-vault-row',
+      vaultPassphrase: testVaultPassphrase,
+    })
+    if (secondToStandardResult.vaultEncryptionKindChangeOutcome !== 'changed') throw new Error(JSON.stringify(secondToStandardResult))
+    const plainAgainVaultFiles = await testVault.readStoredVaultFiles()
+    expect(plainAgainVaultFiles['.gitignore']).toBe('*.log\n')
+    expect(plainAgainVaultFiles[`${importedFolderName}/.env`]).toBe('PORT=3000\n')
+    expect(plainAgainVaultFiles['.git/config']).toBe('[core]\n\trepositoryformatversion = 0\n')
   })
 
   it('changes the passphrase by rewrapping the key alone, and a remembered key still opens it', async () => {
@@ -830,7 +910,7 @@ describe('Import as a new browser vault, End-to-end', () => {
   })
 })
 
-describe('Remember on This Device', () => {
+describe('Keep the Key on This Device', () => {
   it('on the web: seals the key by a non-extractable key, opens with it, and forgets it', async () => {
     const testVault = await createFolderOnDiskTestVault({})
     const endToEndVaultAdapter = await makeEndToEndTestVault(testVault)
@@ -897,6 +977,234 @@ describe('Remember on This Device', () => {
     await forgetPapelizVaultEncryptionKeyOnThisDevice(endToEndVaultAdapter.papelizEncryptedVaultId)
     expect(desktopRememberedKeys.size).toBe(0)
   })
+
+  it('in Papeliz for Windows: prefers boolean hasRememberedDesktopVaultEncryptionKey without reading raw key bytes', async () => {
+    const hasRememberedKeySpy = vi.fn(async (papelizEncryptedVaultId: string) => papelizEncryptedVaultId === 'pzvault_abcdefghijklmnopqrstuvwxyz')
+    const readRememberedKeySpy = vi.fn(async () => new Uint8Array(32).fill(9))
+    const desktopPlatform = {
+      hasRememberedDesktopVaultEncryptionKey: hasRememberedKeySpy,
+      rememberDesktopVaultEncryptionKey: vi.fn(async () => undefined),
+      readRememberedDesktopVaultEncryptionKey: readRememberedKeySpy,
+      forgetRememberedDesktopVaultEncryptionKey: vi.fn(async () => undefined),
+    } as unknown as PapelizDesktopPlatform
+    usePapelizVaultEncryptionDeviceStoreForTests(testDeviceRecordStore, desktopPlatform)
+
+    expect(await isPapelizVaultEncryptionKeyRememberedOnThisDevice('pzvault_abcdefghijklmnopqrstuvwxyz')).toBe(true)
+    expect(await isPapelizVaultEncryptionKeyRememberedOnThisDevice('pzvault_zzzzzzzzzzzzzzzzzzzzzzzzzz')).toBe(false)
+    expect(hasRememberedKeySpy).toHaveBeenCalledTimes(2)
+    expect(readRememberedKeySpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('damaged encrypted files during End-to-end to Standard conversion', () => {
+  it('aborts conversion and preserves vault-encryption.json and the remembered key when a damaged header or unrecognized encrypted file exists', async () => {
+    const fakeVaultRootHandle = await createPapelizFakeVaultFolder('Field Notes', {})
+    const testVault: PapelizEncryptionTestVault = {
+      openStoredVaultAdapter: () => new PapelizFolderOnDiskVaultAdapter(fakeVaultRootHandle.asFileSystemDirectoryHandle()),
+      readStoredVaultFiles: () => readPapelizFakeVaultFolder(fakeVaultRootHandle),
+    }
+    const endToEndVaultAdapter = await makeEndToEndTestVault(testVault)
+    await endToEndVaultAdapter.createVaultNote('Good.md', 'good note')
+    await endToEndVaultAdapter.createVaultNote('Damaged.md', 'damaged note')
+    await rememberPapelizVaultEncryptionKeyOnThisDevice(endToEndVaultAdapter)
+    expect(await isPapelizVaultEncryptionKeyRememberedOnThisDevice(endToEndVaultAdapter.papelizEncryptedVaultId)).toBe(true)
+
+    const encryptedFilesFolderHandle = await fakeVaultRootHandle.getDirectoryHandle('papeliz-encrypted-files')
+    const encryptedFileHandles = [...encryptedFilesFolderHandle.fakeChildHandles.values()]
+    const damagedFileHandle = encryptedFileHandles.at(-1)
+    if (damagedFileHandle?.kind !== 'file') throw new Error('Missing encrypted file')
+    const corruptedHeaderBytes = new Uint8Array(await damagedFileHandle.fakeFileContents.arrayBuffer())
+    corruptedHeaderBytes[12] = (corruptedHeaderBytes[12] ?? 0) ^ 0xff
+    damagedFileHandle.fakeFileContents = new Blob([corruptedHeaderBytes])
+
+    const settingsBefore = (await testVault.readStoredVaultFiles())[`.papeliz/${papelizVaultEncryptionSettingsFileName}`]
+    const conversionResult = await changePapelizVaultToStandard({
+      endToEndVaultAdapter,
+      papelizVaultId: 'test-vault-row',
+      vaultPassphrase: testVaultPassphrase,
+    })
+    expect(conversionResult).toEqual({
+      vaultEncryptionKindChangeOutcome: 'failed',
+      vaultEncryptionFailureCode: 'Encrypted File Damaged',
+    })
+    expect((await testVault.readStoredVaultFiles())[`.papeliz/${papelizVaultEncryptionSettingsFileName}`]).toBe(settingsBefore)
+    expect(await isPapelizVaultEncryptionKeyRememberedOnThisDevice(endToEndVaultAdapter.papelizEncryptedVaultId)).toBe(true)
+    expect(endToEndVaultAdapter.isEndToEndVaultLocked()).toBe(false)
+
+    // Even when a resumed conversion starts with `unfinishedVaultEncryptionKindChange: 'to-standard'`
+    // and an unrecognized `.papeliz-encrypted` file sits in `papeliz-encrypted-files/`, completion is refused
+    // without overwriting settings or forgetting the remembered key.
+    await encryptedFilesFolderHandle.removeEntry(damagedFileHandle.name)
+    const strayFileHandle = await encryptedFilesFolderHandle.getFileHandle('stray-copy.papeliz-encrypted', { create: true })
+    strayFileHandle.fakeFileContents = new Blob(['unrecognized encrypted file'])
+    const settingsFolderHandle = await fakeVaultRootHandle.getDirectoryHandle('.papeliz')
+    const settingsFileHandle = await settingsFolderHandle.getFileHandle(papelizVaultEncryptionSettingsFileName)
+    const parsedSettings = JSON.parse(await settingsFileHandle.fakeFileContents.text()) as Record<string, unknown>
+    settingsFileHandle.fakeFileContents = new Blob([JSON.stringify({ ...parsedSettings, unfinishedVaultEncryptionKindChange: 'to-standard' })])
+
+    const resumedVaultAdapter = await unlockTestVault(testVault)
+    const resumedResult = await finishPapelizVaultEncryptionKindChange(resumedVaultAdapter, 'test-vault-row')
+    expect(resumedResult.vaultEncryptionKindChangeOutcome).toBe('stopped')
+    if (resumedResult.vaultEncryptionKindChangeOutcome === 'stopped') {
+      expect(resumedResult.vaultEncryptionFailureCode).toBe('Encrypted File Damaged')
+    }
+    expect(await isPapelizVaultEncryptionKeyRememberedOnThisDevice(resumedVaultAdapter.papelizEncryptedVaultId)).toBe(true)
+    expect(await readPapelizVaultEncryptionState(testVault.openStoredVaultAdapter())).toMatchObject({
+      vaultEncryptionStateReadOutcome: 'read',
+      papelizVaultEncryptionState: { vaultEncryptionKind: 'end-to-end', unfinishedVaultEncryptionKindChange: 'to-standard' },
+    })
+  })
+})
+
+describe('multi-tab encrypted index synchronization', () => {
+  it('prevents duplicate entry IDs and silent rename reversion across two adapters sharing backing storage', async () => {
+    const fakeVaultRootHandle = await createPapelizFakeVaultFolder('Field Notes', {})
+    const testVault: PapelizEncryptionTestVault = {
+      openStoredVaultAdapter: () => new PapelizFolderOnDiskVaultAdapter(fakeVaultRootHandle.asFileSystemDirectoryHandle()),
+      readStoredVaultFiles: () => readPapelizFakeVaultFolder(fakeVaultRootHandle),
+    }
+    const tabAAdapter = (await makeEndToEndTestVault(testVault)) as PapelizEndToEndEncryptingVaultAdapter
+    const tabBAdapter = (await unlockTestVault(testVault)) as PapelizEndToEndEncryptingVaultAdapter
+
+    // Tab A creates a note and settings file; Tab B (with a stale index) must see them instead of creating duplicate IDs.
+    await tabAAdapter.createVaultNote('Plan.md', '# From Tab A')
+    await tabAAdapter.writePapelizVaultSettingsFile('file-order.json', '["Plan.md"]')
+    expect(await readFailureCode(tabBAdapter.createVaultNote('Plan.md', '# Duplicate'))).toBe('Name Taken')
+    await tabBAdapter.writeVaultNoteText('Plan.md', '# Updated From Tab B')
+    await tabBAdapter.writePapelizVaultSettingsFile('file-order.json', '["Plan.md","Archive.md"]')
+
+    const encryptedFilesAfterConcurrentWrites = Object.keys(await testVault.readStoredVaultFiles()).filter((storedPath) =>
+      storedPath.startsWith('papeliz-encrypted-files/pzentry_'),
+    )
+    expect(encryptedFilesAfterConcurrentWrites).toHaveLength(2)
+    expect(await tabAAdapter.readVaultNoteText('Plan.md')).toBe('# Updated From Tab B')
+    expect(await tabAAdapter.readPapelizVaultSettingsFile('file-order.json')).toBe('["Plan.md","Archive.md"]')
+
+    // Tab A writes Plan.md (leaving storedFileByteLength === null), then Tab B renames Plan.md -> Archive.md
+    // within the same millisecond / identical padded size. Tab A must re-read the header rather than adopting
+    // remote `(size, mtime)` with stale path `Plan.md`, and writing `Plan.md` from Tab A must not revert Archive.md.
+    await tabAAdapter.writeVaultNoteText('Plan.md', '# Local write A')
+    await tabBAdapter.renameVaultEntry('Plan.md', 'Archive.md')
+    await tabAAdapter.writeVaultNoteText('Plan.md', '# Brand new Plan')
+
+    expect(await listTreeEntries(tabAAdapter)).toEqual(['note:Archive.md', 'note:Plan.md'])
+    expect(await tabAAdapter.readVaultNoteText('Archive.md')).toBe('# Local write A')
+    expect(await tabAAdapter.readVaultNoteText('Plan.md')).toBe('# Brand new Plan')
+    expect(await tabBAdapter.readVaultNoteText('Archive.md')).toBe('# Local write A')
+    expect(await tabBAdapter.readVaultNoteText('Plan.md')).toBe('# Brand new Plan')
+  })
+
+  it('handles pre-existing duplicate virtual paths deterministically and moves shadowed copies to trash without resurrection', async () => {
+    const fakeVaultRootHandle = await createPapelizFakeVaultFolder('Field Notes', {})
+    const testVault: PapelizEncryptionTestVault = {
+      openStoredVaultAdapter: () => new PapelizFolderOnDiskVaultAdapter(fakeVaultRootHandle.asFileSystemDirectoryHandle()),
+      readStoredVaultFiles: () => readPapelizFakeVaultFolder(fakeVaultRootHandle),
+    }
+    const endToEndVaultAdapter = (await makeEndToEndTestVault(testVault)) as PapelizEndToEndEncryptingVaultAdapter
+    const endToEndVaultKeys = endToEndVaultAdapter.readUnlockedVaultEncryptionKeyHolder().readEndToEndVaultKeys()
+    if (endToEndVaultKeys === null) throw new Error('Missing vault keys')
+
+    const storedVaultAdapter = endToEndVaultAdapter.readStoredVaultAdapterForEncryption()
+    const firstDuplicateEntryId = createPapelizEncryptedVaultEntryId()
+    const secondDuplicateEntryId = createPapelizEncryptedVaultEntryId()
+    const [smallerEntryId, largerEntryId] = firstDuplicateEntryId < secondDuplicateEntryId
+      ? [firstDuplicateEntryId, secondDuplicateEntryId]
+      : [secondDuplicateEntryId, firstDuplicateEntryId]
+
+    await storedVaultAdapter.writeStoredVaultFileBytes(
+      makePapelizEncryptedVaultFileRelativePath(largerEntryId),
+      await encryptPapelizVaultFile(endToEndVaultKeys, largerEntryId, 'Plan.md', new TextEncoder().encode('# Older copy')),
+    )
+    await storedVaultAdapter.writeStoredVaultFileBytes(
+      makePapelizEncryptedVaultFileRelativePath(smallerEntryId),
+      await encryptPapelizVaultFile(endToEndVaultKeys, smallerEntryId, 'Plan.md', new TextEncoder().encode('# Winning copy')),
+    )
+
+    await endToEndVaultAdapter.refreshEncryptedVaultIndex()
+    expect(endToEndVaultAdapter.listDuplicateEncryptedVaultFileRelativePaths()).toEqual(['Plan.md'])
+    const trashedPath = await endToEndVaultAdapter.moveVaultEntryToTrash('Plan.md')
+    expect(trashedPath).toBe('.trash/Plan.md')
+    expect(await listTreeEntries(endToEndVaultAdapter)).toEqual([])
+    const hiddenTreeEntries = await listTreeEntries(endToEndVaultAdapter, true)
+    expect(hiddenTreeEntries).toContain('note:.trash/Plan.md')
+    expect(hiddenTreeEntries).toContain('note:.trash/Plan 2.md')
+  })
+})
+
+describe('recovery draft cleanup on Standard to End-to-end completion', () => {
+  it('deletes every plaintext recovery draft for the vault when Standard to End-to-end conversion finishes', async () => {
+    const recoveryDraftsByKey = new Map<string, Record<string, unknown>>()
+    const originalIndexedDb = globalThis.indexedDB
+    const fakeIndexedDb = {
+      open: () => {
+        const fakeDatabase = {
+          objectStoreNames: { contains: () => true },
+          createObjectStore: () => undefined,
+          close: () => undefined,
+          onversionchange: null as (() => void) | null,
+          transaction: (_storeName: string, transactionMode: IDBTransactionMode) => {
+            const fakeTx = {
+              error: null as DOMException | null,
+              oncomplete: null as (() => void) | null,
+              onerror: null as (() => void) | null,
+              onabort: null as (() => void) | null,
+              objectStore: () => ({
+                getAll: () => {
+                  const req = { result: [...recoveryDraftsByKey.values()], error: null, onsuccess: null as (() => void) | null, onerror: null as (() => void) | null }
+                  queueMicrotask(() => req.onsuccess?.())
+                  return req
+                },
+                put: (record: Record<string, unknown>) => {
+                  const req = { result: record.noteRecoveryDraftKey, error: null, onsuccess: null as (() => void) | null, onerror: null as (() => void) | null }
+                  recoveryDraftsByKey.set(String(record.noteRecoveryDraftKey), record)
+                  queueMicrotask(() => {
+                    req.onsuccess?.()
+                    if (transactionMode === 'readwrite') fakeTx.oncomplete?.()
+                  })
+                  return req
+                },
+                delete: (key: string) => {
+                  const req = { result: undefined, error: null, onsuccess: null as (() => void) | null, onerror: null as (() => void) | null }
+                  recoveryDraftsByKey.delete(key)
+                  queueMicrotask(() => {
+                    req.onsuccess?.()
+                    if (transactionMode === 'readwrite') fakeTx.oncomplete?.()
+                  })
+                  return req
+                },
+              }),
+            }
+            return fakeTx
+          },
+        }
+        const openReq = { result: fakeDatabase, error: null, onupgradeneeded: null as (() => void) | null, onblocked: null as (() => void) | null, onsuccess: null as (() => void) | null, onerror: null as (() => void) | null }
+        queueMicrotask(() => openReq.onsuccess?.())
+        return openReq
+      },
+    }
+    Object.defineProperty(globalThis, 'indexedDB', { value: fakeIndexedDb, configurable: true, writable: true })
+    resetPapelizBrowserDatabaseConnectionForTests()
+    try {
+      await writePapelizNoteRecoveryDraft('vault-converted', 'Inbox.md', '# Unsaved secret', '# Base')
+      await writePapelizNoteRecoveryDraft('vault-converted', 'Deleted/Old.md', '# Orphaned draft', '# Old')
+      await writePapelizNoteRecoveryDraft('other-vault', 'Keep.md', '# Keep me', '# Base')
+      expect(await listPapelizNoteRecoveryDraftsOfVault('vault-converted')).toHaveLength(2)
+
+      const testVault = await createFolderOnDiskTestVault({ 'Inbox.md': '# Base' })
+      const conversionResult = await changePapelizVaultToEndToEnd({
+        standardVaultAdapter: testVault.openStoredVaultAdapter(),
+        papelizVaultId: 'vault-converted',
+        vaultPassphrase: testVaultPassphrase,
+      })
+      expect(conversionResult.vaultEncryptionKindChangeOutcome).toBe('changed')
+      expect(await listPapelizNoteRecoveryDraftsOfVault('vault-converted')).toEqual([])
+      expect([...recoveryDraftsByKey.keys()]).toEqual([buildPapelizNoteRecoveryDraftKey('other-vault', 'Keep.md')])
+      expect(papelizNoteRecoveryDraftsStoreName).toBe('papelizNoteRecoveryDrafts')
+    } finally {
+      Object.defineProperty(globalThis, 'indexedDB', { value: originalIndexedDb, configurable: true, writable: true })
+      resetPapelizBrowserDatabaseConnectionForTests()
+    }
+  })
 })
 
 describe('the words', () => {
@@ -922,6 +1230,42 @@ describe('the words', () => {
     expect(describePapelizVaultEncryptionFailureCode('Encryption Change Running')).toBe('This vault’s encryption is already being changed. Wait for that to finish.')
     expect(describePapelizVaultEncryptionFailureCode('Disk Full')).toBeNull()
     expect(describePapelizWrongVaultPassphrase('My Notes')).toBe('That passphrase doesn’t open My Notes.')
+  })
+
+  it('rejects .papeliz/browser-vault.json in entry and folder stored-file guards and reserves root About this Papeliz vault.txt as an encryption control path', () => {
+    expect(() => assertVaultEntryRelativePathCarriedByVaultEncryption('.papeliz/browser-vault.json')).toThrow('Hidden Folder')
+    expect(() => assertVaultEntryRelativePathCarriedByVaultEncryption('.PAPELIZ/BROWSER-VAULT.JSON')).toThrow('Hidden Folder')
+    expect(() => assertVaultFolderRelativePathCarriedByVaultEncryption('.papeliz/browser-vault.json')).toThrow('Hidden Folder')
+    expect(() => assertVaultFolderRelativePathCarriedByVaultEncryption('.papeliz/browser-vault.json/nested')).toThrow('Hidden Folder')
+
+    expect(isVaultRelativePathEncryptionControlPath(papelizEncryptedVaultAboutFileName)).toBe(true)
+    expect(isVaultRelativePathEncryptionControlPath(papelizEncryptedVaultAboutFileName.toUpperCase())).toBe(true)
+    expect(isVaultRelativePathEncryptionControlPath(`Notes/${papelizEncryptedVaultAboutFileName}`)).toBe(false)
+    expect(isVaultRelativePathEncryptionControlPath('.papeliz/vault-encryption.json')).toBe(true)
+    expect(isVaultRelativePathEncryptionControlPath('papeliz-encrypted-files/entry.papeliz-encrypted')).toBe(true)
+  })
+
+  it('refuses writing root About this Papeliz vault.txt into an End-to-end vault while allowing it inside a subfolder', async () => {
+    const testVault = await createFolderOnDiskTestVault({})
+    const endToEndVaultAdapter = await makeEndToEndTestVault(testVault)
+    await expect(
+      endToEndVaultAdapter.createVaultAttachmentFile(
+        papelizEncryptedVaultAboutFileName,
+        new Blob(['should not overwrite control file']),
+      ),
+    ).rejects.toThrow('Hidden Folder')
+    await endToEndVaultAdapter.createVaultFolder('Notes')
+    await endToEndVaultAdapter.createVaultAttachmentFile(
+      `Notes/${papelizEncryptedVaultAboutFileName}`,
+      new Blob(['nested copy is safe']),
+    )
+    const backToStandardResult = await changePapelizVaultToStandard({
+      papelizVaultId: 'test-vault-row',
+      endToEndVaultAdapter,
+      vaultPassphrase: testVaultPassphrase,
+    })
+    expect(backToStandardResult.vaultEncryptionKindChangeOutcome).toBe('changed')
+    expect((await testVault.readStoredVaultFiles())[`Notes/${papelizEncryptedVaultAboutFileName}`]).toBe('nested copy is safe')
   })
 })
 

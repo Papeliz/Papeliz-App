@@ -6,12 +6,16 @@ import {
   readAllPapelizBrowserDatabaseRecords,
   readPapelizBrowserDatabaseRecord,
 } from '../browser-database/papeliz-browser-database'
-import type { PapelizDesktopPlatform } from '../desktop/papeliz-desktop-platform-contract'
+import type { PapelizDesktopFileSystem, PapelizDesktopPlatform } from '../desktop/papeliz-desktop-platform-contract'
 import { loadPapelizDesktopPlatformOnce, usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platform-store'
+import { deleteAllPapelizNoteRecoveryDraftsForVault } from '../workspace/papeliz-note-recovery-drafts'
 import { deletePapelizRememberedNoteTabs } from './papeliz-remembered-note-tabs'
 import { describePapelizFailureCodeMessage, describePapelizFailureMessage } from './papeliz-failure-code-words'
 import { isPapelizVaultEntryMissingError } from './papeliz-vault-adapter'
+import { forgetPapelizVaultEncryptionDeviceRecordsForDeletedVault } from './papeliz-vault-encryption-device-store'
+import { papelizVaultEncryptionSettingsFileName, parsePapelizVaultEncryptionSettingsFile } from './papeliz-vault-encryption-settings-file'
 import { choosePapelizFolderVaultDisplayName, type PapelizFolderVaultOwnNameRead } from './papeliz-vault-own-name'
+import { papelizVaultSettingsFolderName } from './papeliz-vault-relative-paths'
 
 // What every row of `papelizVaultFolderHandles` holds: a folder the user opened, so the welcome
 // screen can offer it again.
@@ -200,6 +204,45 @@ export type PapelizVaultFolderDeleteResult =
   | { vaultFolderDeleteOutcome: 'deleted' }
   | { vaultFolderDeleteOutcome: 'failed'; vaultFolderDeleteFailureMessage: string }
 
+async function readEncryptedVaultIdFromVaultFolderHandle(papelizVaultFolderHandle: FileSystemDirectoryHandle): Promise<string | null> {
+  try {
+    const vaultSettingsFolderHandle = await papelizVaultFolderHandle.getDirectoryHandle(papelizVaultSettingsFolderName)
+    const vaultEncryptionSettingsFileHandle = await vaultSettingsFolderHandle.getFileHandle(papelizVaultEncryptionSettingsFileName)
+    const parsedVaultEncryptionSettings = parsePapelizVaultEncryptionSettingsFile(await (await vaultEncryptionSettingsFileHandle.getFile()).text())
+    if (
+      parsedVaultEncryptionSettings.vaultEncryptionSettingsReadOutcome === 'read' &&
+      parsedVaultEncryptionSettings.vaultEncryptionSettings.papelizVaultEncryptionKind === 'end-to-end'
+    ) {
+      return parsedVaultEncryptionSettings.vaultEncryptionSettings.papelizEncryptedVaultId
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+async function readEncryptedVaultIdFromDesktopVaultFolder(desktopFileSystem: PapelizDesktopFileSystem, desktopVaultFolderPath: string): Promise<string | null> {
+  try {
+    const encryptionSettingsFilePath = desktopFileSystem.joinDesktopPath(
+      desktopVaultFolderPath,
+      papelizVaultSettingsFolderName,
+      papelizVaultEncryptionSettingsFileName,
+    )
+    const encryptionSettingsEntry = await desktopFileSystem.readDesktopEntry(encryptionSettingsFilePath)
+    if (encryptionSettingsEntry === null || encryptionSettingsEntry.isDesktopEntryFolder) return null
+    const parsedVaultEncryptionSettings = parsePapelizVaultEncryptionSettingsFile(await desktopFileSystem.readDesktopFileText(encryptionSettingsFilePath))
+    if (
+      parsedVaultEncryptionSettings.vaultEncryptionSettingsReadOutcome === 'read' &&
+      parsedVaultEncryptionSettings.vaultEncryptionSettings.papelizVaultEncryptionKind === 'end-to-end'
+    ) {
+      return parsedVaultEncryptionSettings.vaultEncryptionSettings.papelizEncryptedVaultId
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 // Delete in the start screen's Hidden list: erases the vault's folder, with every note and file in
 // it, from the disk, then takes it off the list. The browser erases it for good; it does not go to
 // the Recycle Bin. Must run from a click: the browser may ask for permission to change the folder,
@@ -214,6 +257,7 @@ export async function deleteRememberedVaultFolderFromDisk(rememberedVaultFolder:
       vaultFolderDeleteFailureMessage: describePapelizFailureCodeMessage(`Couldn’t delete “${papelizVaultDisplayName}”`, 'Browser Can’t Delete'),
     }
   }
+  let deletedEncryptedVaultId: string | null = null
   try {
     if ((await ensureVaultFolderPermission(papelizVaultFolderHandle)) !== 'granted') {
       return {
@@ -221,6 +265,7 @@ export async function deleteRememberedVaultFolderFromDisk(rememberedVaultFolder:
         vaultFolderDeleteFailureMessage: describePapelizFailureCodeMessage(`Couldn’t delete “${papelizVaultDisplayName}”`, 'Permission Not Given'),
       }
     }
+    deletedEncryptedVaultId = await readEncryptedVaultIdFromVaultFolderHandle(papelizVaultFolderHandle)
     await papelizVaultFolderHandle.remove({ recursive: true })
   } catch (vaultFolderDeleteError) {
     // A folder that is already gone from the disk only needs to leave the list.
@@ -232,7 +277,9 @@ export async function deleteRememberedVaultFolderFromDisk(rememberedVaultFolder:
     }
   }
   await forgetRememberedVaultFolder(rememberedVaultFolder.papelizVaultId)
-  void deletePapelizRememberedNoteTabs(rememberedVaultFolder.papelizVaultId).catch(() => undefined)
+  await deletePapelizRememberedNoteTabs(rememberedVaultFolder.papelizVaultId).catch(() => undefined)
+  await deleteAllPapelizNoteRecoveryDraftsForVault(rememberedVaultFolder.papelizVaultId).catch(() => undefined)
+  await forgetPapelizVaultEncryptionDeviceRecordsForDeletedVault(rememberedVaultFolder.papelizVaultId, deletedEncryptedVaultId).catch(() => undefined)
   return { vaultFolderDeleteOutcome: 'deleted' }
 }
 
@@ -247,9 +294,11 @@ async function deleteRememberedDesktopVaultFolderFromDisk(rememberedVaultFolder:
       vaultFolderDeleteFailureMessage: describePapelizFailureCodeMessage(`Couldn’t delete “${papelizVaultDisplayName}”`, 'Not Supported Yet'),
     }
   }
+  let deletedEncryptedVaultId: string | null = null
   try {
     // A folder that is already gone from the disk only needs to leave the list.
     if ((await papelizDesktopPlatform.desktopFileSystem.readDesktopEntry(desktopVaultFolderPath)) !== null) {
+      deletedEncryptedVaultId = await readEncryptedVaultIdFromDesktopVaultFolder(papelizDesktopPlatform.desktopFileSystem, desktopVaultFolderPath)
       await papelizDesktopPlatform.desktopFileSystem.removeDesktopEntry(desktopVaultFolderPath)
     }
   } catch (vaultFolderDeleteError) {
@@ -261,7 +310,9 @@ async function deleteRememberedDesktopVaultFolderFromDisk(rememberedVaultFolder:
     }
   }
   await forgetRememberedVaultFolder(rememberedVaultFolder.papelizVaultId)
-  void deletePapelizRememberedNoteTabs(rememberedVaultFolder.papelizVaultId).catch(() => undefined)
+  await deletePapelizRememberedNoteTabs(rememberedVaultFolder.papelizVaultId).catch(() => undefined)
+  await deleteAllPapelizNoteRecoveryDraftsForVault(rememberedVaultFolder.papelizVaultId).catch(() => undefined)
+  await forgetPapelizVaultEncryptionDeviceRecordsForDeletedVault(rememberedVaultFolder.papelizVaultId, deletedEncryptedVaultId).catch(() => undefined)
   return { vaultFolderDeleteOutcome: 'deleted' }
 }
 

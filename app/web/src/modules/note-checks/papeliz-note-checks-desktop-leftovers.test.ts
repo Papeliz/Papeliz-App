@@ -23,6 +23,7 @@ import {
 import {
   applyPapelizNewerChanges,
   computePapelizDesktopSavingFileNameHash,
+  describePapelizSavingFileVaultRelativePath,
   setAsidePapelizNewerChanges,
   settlePapelizNoteChecksJudgesForTests,
 } from './papeliz-note-checks-workspace-watch'
@@ -644,21 +645,23 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     await expectSeedsCheckEndedWithSavingFileInTrash(desktopLeftoverTestVault, /: the note changed outside Papeliz after a save that never finished was found, so /)
   })
 
-  // The read after the copy is compared with the note as the judge accepted it, so a Sync write at any moment from
-  // the judge to the copy is caught.
-  it('a Sync write while the saving file is being read ends the check, and nothing is written', async () => {
+  // The read after the copy is compared with the note as the judge accepted it, so an outside change at any moment from
+  // the judge to the copy is caught before anything is written.
+  it('an outside write while the saving file is being read ends the check, and nothing is written', async () => {
     const desktopLeftoverTestVault = await openDesktopVaultWithLeftover()
     await vi.waitFor(() => expect(readNoteCheckKind(desktopLeftoverTestVault, 'Seeds.md')).toBe('newer-changes'))
     // The saving file's first read is the judge's own comparison of bytes; its second is the read of the newer typing.
     desktopLeftoverTestVault.afterBytesReadActions.push({
       readFileName: seedsLeftoverFileName,
       readNumberToActAfter: 2,
-      afterReadAction: () => createPapelizSyncLocalVaultFiles(desktopLeftoverTestVault.desktopVaultAdapter).writeVaultFileBytes('Seeds.md', textEncoder.encode('- From the phone, while the saving file was read\n')),
+      afterReadAction: async () => {
+        writeVaultFile(desktopLeftoverTestVault, 'Seeds.md', '- From another app, while the saving file was read\n')
+      },
     })
     await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
     expect(desktopLeftoverTestVault.bytesReadCountsByFileName.get(seedsLeftoverFileName)).toBeGreaterThanOrEqual(2)
-    expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe('- From the phone, while the saving file was read\n')
-    expect(desktopLeftoverTestVault.wholeFileWrites.map(({ desktopFileText }) => desktopFileText)).toEqual(['- From the phone, while the saving file was read\n'])
+    expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe('- From another app, while the saving file was read\n')
+    expect(desktopLeftoverTestVault.wholeFileWrites).toEqual([])
     await vi.waitFor(() => expect(readNoteCheckKind(desktopLeftoverTestVault, 'Seeds.md')).toBeNull())
     await vi.waitFor(() => expect(readVaultText(desktopLeftoverTestVault, '.trash', 'Seeds 2.md')).toBe(seedsNewerTypingText))
     expect(listSavingFilesLeftInVaultFolder(desktopLeftoverTestVault)).toEqual([])
@@ -669,17 +672,17 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
   })
 
   // The note is read again after the copy, right before the write.
-  it('a Sync write that lands during the copy to the trash is never written over', async () => {
+  it('an outside write that lands during the copy to the trash is never written over', async () => {
     const desktopLeftoverTestVault = await openDesktopVaultWithLeftover()
     await vi.waitFor(() => expect(readNoteCheckKind(desktopLeftoverTestVault, 'Seeds.md')).toBe('newer-changes'))
     desktopLeftoverTestVault.afterCopyActionsByFileName.set('Seeds.md', async () => {
-      await createPapelizSyncLocalVaultFiles(desktopLeftoverTestVault.desktopVaultAdapter).writeVaultFileBytes('Seeds.md', textEncoder.encode('- From the phone, during the copy\n'))
+      writeVaultFile(desktopLeftoverTestVault, 'Seeds.md', '- From another app, during the copy\n')
     })
     await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
-    expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe('- From the phone, during the copy\n')
-    expect(desktopLeftoverTestVault.wholeFileWrites.map(({ desktopFileText }) => desktopFileText)).toEqual(['- From the phone, during the copy\n'])
+    expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe('- From another app, during the copy\n')
+    expect(desktopLeftoverTestVault.wholeFileWrites).toEqual([])
     await vi.waitFor(() => expect(readNoteCheckKind(desktopLeftoverTestVault, 'Seeds.md')).toBeNull())
-    // The copy made before the phone's version landed stays in the trash, beside the saving file.
+    // The copy made before the outside version landed stays in the trash, beside the saving file.
     await vi.waitFor(() => expect(listVaultTrashNames(desktopLeftoverTestVault)).toEqual(['Seeds 2.md', 'Seeds.md']))
     expect(readVaultText(desktopLeftoverTestVault, '.trash', 'Seeds.md')).toBe(seedsNoteText)
     expect(readVaultText(desktopLeftoverTestVault, '.trash', 'Seeds 2.md')).toBe(seedsNewerTypingText)
@@ -688,6 +691,31 @@ describe('newer typing a stopped save kept, in a desktop folder vault in the wor
     expect(desktopLeftoverTestVault.deviceLogLines[0]).toMatch(
       /^leftover-save-moved-to-trash Vault “Garden \d+”, Seeds\.md: the note changed outside Papeliz after a save that never finished was found, so it went to the vault's trash as “Seeds 2\.md”\.$/,
     )
+  })
+
+  // Sync writes share the desktop folder's exclusive queue with workspace saves, so a Sync write that starts while
+  // Use Newer Changes is mid-copy waits its turn instead of racing the write.
+  it('a concurrent Sync write started during the copy waits for Use Newer Changes on the shared queue and lands afterwards', async () => {
+    const desktopLeftoverTestVault = await openDesktopVaultWithLeftover()
+    await vi.waitFor(() => expect(readNoteCheckKind(desktopLeftoverTestVault, 'Seeds.md')).toBe('newer-changes'))
+    let queuedSyncWritePromise: Promise<void> | null = null
+    desktopLeftoverTestVault.afterCopyActionsByFileName.set('Seeds.md', async () => {
+      queuedSyncWritePromise = createPapelizSyncLocalVaultFiles(desktopLeftoverTestVault.desktopVaultAdapter).writeVaultFileBytes(
+        'Seeds.md',
+        textEncoder.encode('- From the phone, queued behind the copy\n'),
+      )
+    })
+    await applyPapelizNewerChanges(desktopLeftoverTestVault.papelizVaultId, 'Seeds.md')
+    expect(queuedSyncWritePromise).not.toBeNull()
+    await queuedSyncWritePromise
+    expect(desktopLeftoverTestVault.wholeFileWrites.map(({ desktopFileText }) => desktopFileText)).toEqual([
+      seedsNewerTypingText,
+      '- From the phone, queued behind the copy\n',
+    ])
+    expect(readVaultText(desktopLeftoverTestVault, 'Seeds.md')).toBe('- From the phone, queued behind the copy\n')
+    expect(readVaultText(desktopLeftoverTestVault, '.trash', 'Seeds.md')).toBe(seedsNoteText)
+    expect(readVaultText(desktopLeftoverTestVault, '.trash', 'Seeds 2.md')).toBe(seedsNewerTypingText)
+    expect(listSavingFilesLeftInVaultFolder(desktopLeftoverTestVault)).toEqual([])
   })
 
   it('uses the newest of two saving files, and sends both to the trash', async () => {
@@ -999,5 +1027,63 @@ describe('a note Sync holds as zero bytes, in a desktop folder vault in the work
       usePapelizSyncEngineStore.setState({ papelizSyncEngine: null })
       setPapelizNoteChecksSyncHeldFiles({})
     }
+  })
+})
+
+describe('leftover trash naming bounds and Windows vault-relative device log paths', () => {
+  it('classifies huge unmatched leftover files as Stopped Save without reading their bytes into renderer RAM', async () => {
+    const hugeLeftoverFileName = nameSavingFileFor('Video.mp4', '0000000000aa')
+    const hugeReportedByteCount = 6 * 1024 * 1024
+    const desktopLeftoverTestVault = await openDesktopVaultWithLeftover({
+      prepareVaultFolder: (desktopTestDisk, desktopVaultFolderPath) => {
+        writeTestDiskFile(desktopTestDisk, joinTestDiskPath(desktopVaultFolderPath, hugeLeftoverFileName), textEncoder.encode('small stand-in'))
+      },
+      nativeFinderAnswer: (_desktopTestDisk, desktopVaultFolderPath) => ({
+        newerLeftoverSavingFiles: [],
+        otherLeftoverSavingFiles: [
+          {
+            leftoverSavingFilePath: joinTestDiskPath(desktopVaultFolderPath, hugeLeftoverFileName),
+            vaultFileRelativePath: null,
+            leftoverSavingFileKind: 'matches-no-file',
+            matchedVaultFileCount: 0,
+          },
+        ],
+      }),
+    })
+    // Simulate a 6 MiB entry stat on reopen without allocating a 6 MiB buffer in memory.
+    const originalReadDesktopEntry = desktopTestPlatformHolder.desktopTestPlatform!.desktopFileSystem.readDesktopEntry
+    desktopTestPlatformHolder.desktopTestPlatform!.desktopFileSystem.readDesktopEntry = async (desktopEntryPath) => {
+      const entry = await originalReadDesktopEntry(desktopEntryPath)
+      if (entry !== null && desktopEntryPath.endsWith(hugeLeftoverFileName)) {
+        return { ...entry, desktopFileByteCount: hugeReportedByteCount }
+      }
+      return entry
+    }
+    writeVaultFile(desktopLeftoverTestVault, hugeLeftoverFileName, textEncoder.encode('small stand-in'))
+    desktopLeftoverTestVault.bytesReadCountsByFileName.delete(hugeLeftoverFileName)
+    await openDesktopVaultAgain(desktopLeftoverTestVault)
+    await vi.waitFor(() => expect(listVaultTrashNames(desktopLeftoverTestVault)).toContain('Stopped Save'))
+    expect(desktopLeftoverTestVault.bytesReadCountsByFileName.get(hugeLeftoverFileName) ?? 0).toBe(0)
+  })
+
+  it('strips Windows vault prefixes case-insensitively with normalized separators and never leaks full paths on sibling mismatches', () => {
+    expect(
+      describePapelizSavingFileVaultRelativePath(
+        'C:\\Users\\Ada\\Garden',
+        'c:/users/ADA/garden/Notes/.0a1b2c3d-00112233aabb.papeliz-saving',
+      ),
+    ).toBe('Notes/.0a1b2c3d-00112233aabb.papeliz-saving')
+    expect(
+      describePapelizSavingFileVaultRelativePath(
+        'C:\\Users\\Ada\\Garden\\',
+        '\\\\?\\C:\\Users\\Ada\\Garden\\Sub\\.0a1b2c3d-00112233aabb.papeliz-saving',
+      ),
+    ).toBe('Sub/.0a1b2c3d-00112233aabb.papeliz-saving')
+    expect(
+      describePapelizSavingFileVaultRelativePath(
+        'C:\\Users\\Ada\\Garden',
+        'C:\\Users\\Ada\\Garden2\\Secret\\.0a1b2c3d-00112233aabb.papeliz-saving',
+      ),
+    ).toBe('.0a1b2c3d-00112233aabb.papeliz-saving')
   })
 })

@@ -1,6 +1,7 @@
 import { FolderOpen, FolderPlus, Library, type LucideIcon } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { detectPapelizBrowserVaultSupport } from '../vault/papeliz-browser-vault-support'
@@ -17,6 +18,9 @@ import {
 } from '../vault/papeliz-single-file-add-to-vault'
 import { isPapelizSingleFileReadOnlyVaultAdapter, type PapelizSingleFileReadOnlyVaultAdapter } from '../vault/papeliz-single-file-read-only-vault-adapter'
 import { usePapelizSingleFileAddToVaultRequestStore } from './papeliz-single-file-add-to-vault-request-store'
+import { showPapelizEyePreviewerPreviewOnlyNotice } from './papeliz-eye-previewer-notice'
+import { isPapelizEyePreviewerVaultId } from './papeliz-eye-previewer-vault-id'
+import { usePapelizVaultSwitcherPreviewStore } from './papeliz-vault-switcher-preview-store'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 // Add to a Vault…, for a file opened on its own, read only: three ways to edit it, each saying where edits go
@@ -107,7 +111,12 @@ function PapelizSingleFileAddToVaultDialogWindow({ singleFileAdapter }: { single
     addToVaultDialogRef.current?.showModal()
     let isRecentVaultReadingWanted = true
     const isBrowserVaultListRead = !isPapelizDesktopApp && detectPapelizBrowserVaultSupport().browserVaultOffReason === null
-    void listPapelizRecentVaults(isBrowserVaultListRead)
+    // The eye previewer's made-up file (development builds only) offers the made-up vaults the previewer holds, or none,
+    // and never reads this device's vaults.
+    const listedRecentVaults = isPapelizEyePreviewerVaultId(usePapelizWorkspaceStore.getState().openVault?.papelizVaultId ?? '')
+      ? Promise.resolve(usePapelizVaultSwitcherPreviewStore.getState().heldVaultSwitcherPreview?.previewRecentVaults ?? [])
+      : listPapelizRecentVaults(isBrowserVaultListRead)
+    void listedRecentVaults
       .catch((): PapelizStartScreenRecentVault[] => [])
       .then((listedRecentVaults) => {
         if (!isRecentVaultReadingWanted) return
@@ -126,6 +135,10 @@ function PapelizSingleFileAddToVaultDialogWindow({ singleFileAdapter }: { single
 
   // Runs from Continue's click: a folder window may open, and a folder may ask for permission.
   const continueAddingToVault = async () => {
+    if (isPapelizEyePreviewerVaultId(usePapelizWorkspaceStore.getState().openVault?.papelizVaultId ?? '')) {
+      showPapelizEyePreviewerPreviewOnlyNotice('Nothing added: this is only a preview.')
+      return
+    }
     setAddToVaultFailureMessage(null)
     setIsAddingToVault(true)
     let addToVaultResult: PapelizSingleFileAddToVaultResult
@@ -221,7 +234,7 @@ function PapelizSingleFileAddToVaultDialogWindow({ singleFileAdapter }: { single
             addToVaultWayLine={
               isPapelizDesktopApp
                 ? `A new vault named ${newVaultName}, in Documents › Papeliz. The original stays as it is.`
-                : `A new vault named ${newVaultName}, in this browser. The original stays as it is.`
+                : `A new vault named ${newVaultName}, ${isPapelizMobileApp ? 'in App Storage' : 'in this browser'}. The original stays as it is.`
             }
             isAddToVaultWayOffered
             addToVaultRadioGroupName={addToVaultRadioGroupName}

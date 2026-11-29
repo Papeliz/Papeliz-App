@@ -1,10 +1,25 @@
+import { CloudOff } from 'lucide-react'
 import { useCallback, useEffect, useId, useSyncExternalStore, type ReactNode } from 'react'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
+import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import type { PapelizSyncEngine, PapelizSyncEngineSnapshot } from './papeliz-sync-engine-contract'
 import { usePapelizSyncEnginePreviewStore } from './papeliz-sync-engine-preview-store'
 import { usePapelizSyncEngineSnapshot, usePapelizSyncEngineStore } from './papeliz-sync-engine-store'
 import { PapelizSyncDialogHost } from './papeliz-sync-dialog-host'
-import { PapelizSyncLoadingLine, PapelizSyncPageText, PapelizSyncTextButton } from './papeliz-sync-page-parts'
+import { PapelizSyncLoadingLine, PapelizSyncPageEmptyState, PapelizSyncPageText } from './papeliz-sync-page-parts'
+import { showPapelizEyePreviewerPreviewOnlyNotice } from '../workspace/papeliz-eye-previewer-notice'
+
+// The gear's Account and Sync pages when the engine didn't load, in the empty-state look, with Try Again.
+function PapelizSyncEngineLoadFailedState({ onSyncEngineLoadRetry }: { onSyncEngineLoadRetry: () => void }) {
+  return (
+    <PapelizSyncPageEmptyState SyncPageEmptyStateIcon={CloudOff} syncPageEmptyStateTitle="Papeliz Sync Didn’t Load" syncPageEmptyStateLine="Check your connection, then try again.">
+      <PapelizPillButton pillButtonVariant="primary" className="mt-2 pointer-coarse:h-10" onClick={onSyncEngineLoadRetry}>
+        Try Again
+      </PapelizPillButton>
+    </PapelizSyncPageEmptyState>
+  )
+}
 
 interface PapelizSyncEngineGateProps {
   renderSyncEnginePage: (papelizSyncEngine: PapelizSyncEngine, syncEngineSnapshot: PapelizSyncEngineSnapshot) => ReactNode
@@ -41,12 +56,20 @@ export function PapelizSyncEngineGate({ renderSyncEnginePage }: PapelizSyncEngin
   }, [loadPapelizSyncEngine])
 
   if (heldSyncEnginePreview !== null) {
+    // The previewer's loading and didn't-load looks, in the words the live gate uses; Try Again only says it's a preview.
+    if (heldSyncEnginePreview.previewSyncEngineGateLook === 'loading') return <PapelizSyncLoadingLine>Loading Sync…</PapelizSyncLoadingLine>
+    if (heldSyncEnginePreview.previewSyncEngineGateLook === 'failed-to-load') {
+      return <PapelizSyncEngineLoadFailedState onSyncEngineLoadRetry={() => showPapelizEyePreviewerPreviewOnlyNotice('Nothing loaded: this is only a preview.')} />
+    }
     return (
-      <PapelizSyncPreviewEnginePage
-        key={heldSyncEnginePreview.syncEnginePreviewNumber}
-        previewPapelizSyncEngine={heldSyncEnginePreview.previewPapelizSyncEngine}
-        renderSyncEnginePage={renderSyncEnginePage}
-      />
+      <>
+        <PapelizSyncPreviewEnginePage
+          key={heldSyncEnginePreview.syncEnginePreviewNumber}
+          previewPapelizSyncEngine={heldSyncEnginePreview.previewPapelizSyncEngine}
+          renderSyncEnginePage={renderSyncEnginePage}
+        />
+        {isStartPage && <PapelizSyncDialogHost isSyncDialogDrawnInPlace />}
+      </>
     )
   }
   if (syncEngineLoadState === 'not-in-this-build') {
@@ -56,18 +79,15 @@ export function PapelizSyncEngineGate({ renderSyncEnginePage }: PapelizSyncEngin
           Papeliz Sync is coming
         </h3>
         <PapelizSyncPageText className="mt-1">
-          Your vaults on every device, kept in step, with an account. Until then, your vaults stay in this browser or in your folders.
+          {isPapelizMobileApp
+            ? 'Your vaults on every device, kept in step, with an account. Until then, your vaults stay in App Storage on this phone.'
+            : 'Your vaults on every device, kept in step, with an account. Until then, your vaults stay in this browser or in your folders.'}
         </PapelizSyncPageText>
       </section>
     )
   }
   if (syncEngineLoadState === 'failed-to-load') {
-    return (
-      <PapelizSyncPageText className="py-2">
-        Papeliz Sync didn’t load. Check your connection, then{' '}
-        <PapelizSyncTextButton onClick={() => void loadPapelizSyncEngine()}>try again</PapelizSyncTextButton>.
-      </PapelizSyncPageText>
-    )
+    return <PapelizSyncEngineLoadFailedState onSyncEngineLoadRetry={() => void loadPapelizSyncEngine()} />
   }
   if (syncEngineReading === null) return <PapelizSyncLoadingLine>Loading Sync…</PapelizSyncLoadingLine>
   return (

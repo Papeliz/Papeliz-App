@@ -29,6 +29,17 @@ const PAPELIZ_SUBSCRIPTION_FOLDER_INSTRUCTION_FILE_NAMES: [&str; 3] =
 
 // A program command's output is read up to this size; the rest is dropped.
 const PAPELIZ_SUBSCRIPTION_PROGRAM_COMMAND_OUTPUT_BYTE_LIMIT: u64 = 1024 * 1024;
+// One stdout line from a running subscription program is capped at 16 MiB so an endless or
+// malformed line cannot exhaust desktop memory.
+pub const PAPELIZ_SUBSCRIPTION_PROGRAM_STDOUT_LINE_MAXIMUM_BYTE_COUNT: u64 = 16 * 1024 * 1024;
+
+// What the stdout reader thread reports for one started subscription program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PapelizSubscriptionProgramOutputEvent {
+    LineReceived(String),
+    ReadFailed(String),
+    StreamEnded,
+}
 
 #[cfg(windows)]
 const PAPELIZ_SUBSCRIPTION_CREATE_NO_WINDOW_FLAG: u32 = 0x0800_0000;
@@ -301,17 +312,17 @@ unsafe impl Send for PapelizSubscriptionProcessTreeJob {}
 
 #[cfg(windows)]
 impl PapelizSubscriptionProcessTreeJob {
-    fn hold_program_process(program_child: &Child) -> Option<Self> {
-        use std::os::windows::io::AsRawHandle;
-        use windows::Win32::Foundation::HANDLE;
+    fn create_kill_on_close_job() -> Result<Self, String> {
         use windows::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         };
 
         let process_tree_job_handle =
-            unsafe { CreateJobObjectW(None, windows::core::PCWSTR::null()) }.ok()?;
+            unsafe { CreateJobObjectW(None, windows::core::PCWSTR::null()) }.map_err(|_| {
+                "Papeliz couldn't create a Windows process-tree job object for the program."
+                    .to_string()
+            })?;
         let process_tree_job = PapelizSubscriptionProcessTreeJob(process_tree_job_handle);
         let mut process_tree_job_limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         process_tree_job_limits.BasicLimitInformation.LimitFlags =
@@ -324,12 +335,32 @@ impl PapelizSubscriptionProcessTreeJob {
                 std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
             )
         }
-        .ok()?;
-        unsafe {
-            AssignProcessToJobObject(process_tree_job.0, HANDLE(program_child.as_raw_handle()))
-        }
-        .ok()?;
-        Some(process_tree_job)
+        .map_err(|_| {
+            "Papeliz couldn't configure the Windows process-tree job object for the program."
+                .to_string()
+        })?;
+        Ok(process_tree_job)
+    }
+
+    fn assign_process_handle(
+        &self,
+        process_handle: windows::Win32::Foundation::HANDLE,
+    ) -> Result<(), String> {
+        use windows::Win32::System::JobObjects::AssignProcessToJobObject;
+
+        unsafe { AssignProcessToJobObject(self.0, process_handle) }.map_err(|_| {
+            "Papeliz couldn't attach the program to its Windows process-tree job object."
+                .to_string()
+        })
+    }
+
+    fn hold_program_process(program_child: &Child) -> Result<Self, String> {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+
+        let process_tree_job = Self::create_kill_on_close_job()?;
+        process_tree_job.assign_process_handle(HANDLE(program_child.as_raw_handle()))?;
+        Ok(process_tree_job)
     }
 
     fn end_process_tree(&self) {
@@ -344,12 +375,96 @@ impl Drop for PapelizSubscriptionProcessTreeJob {
     }
 }
 
+// Attaches a newly spawned process to a Windows Job Object; if job setup fails, immediately kills
+// and reaps the child so wrapper processes cannot be orphaned.
+#[cfg(windows)]
+fn hold_spawned_program_in_job_or_kill(
+    program_child: &mut Child,
+    hold_program_process: impl FnOnce(&Child) -> Result<PapelizSubscriptionProcessTreeJob, String>,
+) -> Result<PapelizSubscriptionProcessTreeJob, String> {
+    match hold_program_process(program_child) {
+        Ok(process_tree_job) => Ok(process_tree_job),
+        Err(job_setup_error) => {
+            let _ = program_child.kill();
+            let _ = program_child.wait();
+            Err(job_setup_error)
+        }
+    }
+}
+
+// Reads one UTF-8 line without its `\n` or `\r\n` ending, rejecting any line longer than
+// `line_maximum_byte_count` without allocating beyond the cap.
+pub fn read_papeliz_subscription_program_stdout_line_with_limit(
+    program_stdout_reader: &mut impl BufRead,
+    line_maximum_byte_count: u64,
+) -> Result<Option<String>, String> {
+    let mut line_bytes = Vec::new();
+    let read_byte_count = program_stdout_reader
+        .by_ref()
+        .take(line_maximum_byte_count.saturating_add(2))
+        .read_until(b'\n', &mut line_bytes)
+        .map_err(|_| "Couldn't read the program's output.".to_string())?;
+    if read_byte_count == 0 {
+        return Ok(None);
+    }
+    if line_bytes.last() == Some(&b'\n') {
+        line_bytes.pop();
+        if line_bytes.last() == Some(&b'\r') {
+            line_bytes.pop();
+        }
+    }
+    if line_bytes.len() as u64 > line_maximum_byte_count {
+        return Err(
+            "The program printed a single output line longer than Papeliz's output limit."
+                .to_string(),
+        );
+    }
+    String::from_utf8(line_bytes)
+        .map(Some)
+        .map_err(|_| "The program printed output that wasn't valid UTF-8.".to_string())
+}
+
+fn forward_papeliz_subscription_program_stdout_with_limit(
+    mut program_stdout_reader: impl BufRead,
+    program_output_sender: Sender<PapelizSubscriptionProgramOutputEvent>,
+    line_maximum_byte_count: u64,
+) {
+    loop {
+        match read_papeliz_subscription_program_stdout_line_with_limit(
+            &mut program_stdout_reader,
+            line_maximum_byte_count,
+        ) {
+            Ok(Some(program_output_line)) => {
+                if program_output_sender
+                    .send(PapelizSubscriptionProgramOutputEvent::LineReceived(
+                        program_output_line,
+                    ))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            Ok(None) => {
+                let _ =
+                    program_output_sender.send(PapelizSubscriptionProgramOutputEvent::StreamEnded);
+                return;
+            }
+            Err(output_read_error) => {
+                let _ = program_output_sender.send(
+                    PapelizSubscriptionProgramOutputEvent::ReadFailed(output_read_error),
+                );
+                return;
+            }
+        }
+    }
+}
+
 // One started program: its process, its job, and its stdin while open.
 pub struct PapelizSubscriptionProgramProcess {
     program_child: Child,
     program_stdin: Option<ChildStdin>,
     #[cfg(windows)]
-    process_tree_job: Option<PapelizSubscriptionProcessTreeJob>,
+    process_tree_job: PapelizSubscriptionProcessTreeJob,
 }
 
 fn build_papeliz_subscription_program_command(
@@ -381,14 +496,15 @@ fn build_papeliz_subscription_program_command(
 }
 
 impl PapelizSubscriptionProgramProcess {
-    // Starts the program with stdin and stdout as pipes. Each line it prints goes to `program_line_sender`
-    // as Some(line), and None once its output ends.
+    // Starts the program with stdin and stdout as pipes. Each bounded line it prints goes to
+    // `program_output_sender`, followed by StreamEnded (or ReadFailed if a line exceeds the
+    // output cap or is unreadable).
     pub fn start_papeliz_subscription_program(
         program_file_path: &Path,
         program_arguments: &[String],
         program_environment_additions: &[(String, String)],
         runner_working_folder_path: &Path,
-        program_line_sender: Sender<Option<String>>,
+        program_output_sender: Sender<PapelizSubscriptionProgramOutputEvent>,
     ) -> Result<Self, String> {
         let mut program_command = build_papeliz_subscription_program_command(
             program_file_path,
@@ -404,23 +520,19 @@ impl PapelizSubscriptionProgramProcess {
             .spawn()
             .map_err(|start_error| start_error.to_string())?;
         #[cfg(windows)]
-        let process_tree_job =
-            PapelizSubscriptionProcessTreeJob::hold_program_process(&program_child);
+        let process_tree_job = hold_spawned_program_in_job_or_kill(
+            &mut program_child,
+            PapelizSubscriptionProcessTreeJob::hold_program_process,
+        )?;
 
         let program_stdin = program_child.stdin.take();
         if let Some(program_stdout) = program_child.stdout.take() {
             std::thread::spawn(move || {
-                for program_output_line in BufReader::new(program_stdout).lines() {
-                    match program_output_line {
-                        Ok(program_output_line) => {
-                            if program_line_sender.send(Some(program_output_line)).is_err() {
-                                return;
-                            }
-                        }
-                        Err(_) => break,
-                    }
-                }
-                let _ = program_line_sender.send(None);
+                forward_papeliz_subscription_program_stdout_with_limit(
+                    BufReader::new(program_stdout),
+                    program_output_sender,
+                    PAPELIZ_SUBSCRIPTION_PROGRAM_STDOUT_LINE_MAXIMUM_BYTE_COUNT,
+                );
             });
         }
         // stderr is drained so the program never blocks on it, and dropped unread.
@@ -472,9 +584,7 @@ impl PapelizSubscriptionProgramProcess {
     pub fn end_program_process_tree(&mut self) {
         self.program_stdin = None;
         #[cfg(windows)]
-        if let Some(process_tree_job) = &self.process_tree_job {
-            process_tree_job.end_process_tree();
-        }
+        self.process_tree_job.end_process_tree();
         let _ = self.program_child.kill();
         let _ = self.program_child.wait();
     }
@@ -521,7 +631,10 @@ pub fn run_papeliz_subscription_program_command(
         .spawn()
         .map_err(|start_error| start_error.to_string())?;
     #[cfg(windows)]
-    let process_tree_job = PapelizSubscriptionProcessTreeJob::hold_program_process(&program_child);
+    let process_tree_job = hold_spawned_program_in_job_or_kill(
+        &mut program_child,
+        PapelizSubscriptionProcessTreeJob::hold_program_process,
+    )?;
 
     let (program_output_sender, program_output_receiver) = std::sync::mpsc::channel::<Vec<u8>>();
     if let Some(program_stdout) = program_child.stdout.take() {
@@ -543,9 +656,7 @@ pub fn run_papeliz_subscription_program_command(
             }
             Ok(None) => {
                 #[cfg(windows)]
-                if let Some(process_tree_job) = &process_tree_job {
-                    process_tree_job.end_process_tree();
-                }
+                process_tree_job.end_process_tree();
                 let _ = program_child.kill();
                 let _ = program_child.wait();
                 return Err(format!(
@@ -557,9 +668,7 @@ pub fn run_papeliz_subscription_program_command(
         }
     };
     #[cfg(windows)]
-    if let Some(process_tree_job) = &process_tree_job {
-        process_tree_job.end_process_tree();
-    }
+    process_tree_job.end_process_tree();
     let program_output_bytes = program_output_receiver
         .recv_timeout(Duration::from_secs(2))
         .unwrap_or_default();
@@ -710,7 +819,7 @@ mod tests {
         assert!(slow_answer.unwrap_err().contains("didn't answer"));
 
         // cmd reads lines from stdin and echoes each back; a child it starts goes with it.
-        let (program_line_sender, program_line_receiver) = std::sync::mpsc::channel();
+        let (program_output_sender, program_output_receiver) = std::sync::mpsc::channel();
         let mut command_processor =
             PapelizSubscriptionProgramProcess::start_papeliz_subscription_program(
                 &command_processor_path,
@@ -722,14 +831,19 @@ mod tests {
                 ],
                 &[],
                 &runner_folder,
-                program_line_sender,
+                program_output_sender,
             )
             .expect("cmd starts");
         command_processor
             .write_program_line("echo papeliz-line-one")
             .unwrap();
         let echoed_line_arrived = (0..40).any(|_| {
-            matches!(program_line_receiver.recv_timeout(Duration::from_millis(250)), Ok(Some(program_output_line)) if program_output_line.contains("papeliz-line-one") && !program_output_line.contains("echo"))
+            matches!(
+                program_output_receiver.recv_timeout(Duration::from_millis(250)),
+                Ok(PapelizSubscriptionProgramOutputEvent::LineReceived(program_output_line))
+                    if program_output_line.contains("papeliz-line-one")
+                        && !program_output_line.contains("echo")
+            )
         });
         assert!(echoed_line_arrived, "cmd echoed the line");
         command_processor
@@ -745,10 +859,164 @@ mod tests {
         // The output ends once the whole tree is gone, the ping included (it shares the pipe).
         let output_ended = (0..40).any(|_| {
             matches!(
-                program_line_receiver.recv_timeout(Duration::from_millis(250)),
-                Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+                program_output_receiver.recv_timeout(Duration::from_millis(250)),
+                Ok(PapelizSubscriptionProgramOutputEvent::StreamEnded)
+                    | Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
             )
         });
         assert!(output_ended, "the whole tree ended");
+    }
+
+    #[test]
+    fn bounded_stdout_reader_streams_normal_lines_and_strips_crlf_and_lf() {
+        let mut multi_line_reader = std::io::Cursor::new(
+            b"first line\r\nsecond line\n\nexact10chr\r\nfinal line without newline".to_vec(),
+        );
+        let mut read_lines = Vec::new();
+        while let Some(program_output_line) =
+            read_papeliz_subscription_program_stdout_line_with_limit(&mut multi_line_reader, 32)
+                .unwrap()
+        {
+            read_lines.push(program_output_line);
+        }
+        assert_eq!(
+            read_lines,
+            vec![
+                "first line",
+                "second line",
+                "",
+                "exact10chr",
+                "final line without newline",
+            ]
+        );
+
+        // Exact boundary at the cap (both LF and CRLF) succeeds.
+        let mut exact_cap_reader = std::io::Cursor::new(b"0123456789\r\nabcdefghij\n".to_vec());
+        assert_eq!(
+            read_papeliz_subscription_program_stdout_line_with_limit(&mut exact_cap_reader, 10)
+                .unwrap()
+                .as_deref(),
+            Some("0123456789")
+        );
+        assert_eq!(
+            read_papeliz_subscription_program_stdout_line_with_limit(&mut exact_cap_reader, 10)
+                .unwrap()
+                .as_deref(),
+            Some("abcdefghij")
+        );
+        assert_eq!(
+            read_papeliz_subscription_program_stdout_line_with_limit(&mut exact_cap_reader, 10)
+                .unwrap(),
+            None
+        );
+
+        let (program_output_sender, program_output_receiver) = std::sync::mpsc::channel();
+        forward_papeliz_subscription_program_stdout_with_limit(
+            std::io::Cursor::new(b"line-one\r\nline-two\n".to_vec()),
+            program_output_sender,
+            64,
+        );
+        let collected_events: Vec<PapelizSubscriptionProgramOutputEvent> =
+            program_output_receiver.try_iter().collect();
+        assert_eq!(
+            collected_events,
+            vec![
+                PapelizSubscriptionProgramOutputEvent::LineReceived("line-one".to_string()),
+                PapelizSubscriptionProgramOutputEvent::LineReceived("line-two".to_string()),
+                PapelizSubscriptionProgramOutputEvent::StreamEnded,
+            ]
+        );
+    }
+
+    #[test]
+    fn bounded_stdout_reader_rejects_over_cap_and_unbounded_lines_without_unbounded_allocation() {
+        // One byte over the cap with a newline is rejected cleanly and leaks no payload bytes.
+        let over_cap_secret = "SENSITIVE_LINE_BYTES_OVER_LIMIT";
+        let mut over_cap_reader = std::io::Cursor::new(format!("{over_cap_secret}\n").into_bytes());
+        let over_cap_error =
+            read_papeliz_subscription_program_stdout_line_with_limit(&mut over_cap_reader, 16)
+                .unwrap_err();
+        assert!(over_cap_error.contains("output limit"));
+        assert!(!over_cap_error.contains(over_cap_secret));
+
+        // An infinite stream with no newline fails promptly without unbounded allocation.
+        let mut endless_stdout_reader = BufReader::new(std::io::repeat(b'x'));
+        let endless_line_error = read_papeliz_subscription_program_stdout_line_with_limit(
+            &mut endless_stdout_reader,
+            1024,
+        )
+        .unwrap_err();
+        assert!(endless_line_error.contains("output limit"));
+
+        // Forwarding stops immediately with ReadFailed on an over-cap second line.
+        let (program_output_sender, program_output_receiver) = std::sync::mpsc::channel();
+        let streaming_input = std::io::Read::chain(
+            std::io::Cursor::new(b"valid-first-line\n".to_vec()),
+            std::io::repeat(b'z'),
+        );
+        forward_papeliz_subscription_program_stdout_with_limit(
+            BufReader::new(streaming_input),
+            program_output_sender,
+            64,
+        );
+        let collected_events: Vec<PapelizSubscriptionProgramOutputEvent> =
+            program_output_receiver.try_iter().collect();
+        assert_eq!(collected_events.len(), 2);
+        assert_eq!(
+            collected_events[0],
+            PapelizSubscriptionProgramOutputEvent::LineReceived("valid-first-line".to_string())
+        );
+        assert!(matches!(
+            &collected_events[1],
+            PapelizSubscriptionProgramOutputEvent::ReadFailed(failure_detail)
+                if failure_detail.contains("output limit")
+        ));
+
+        // Invalid UTF-8 fails cleanly with a non-secret error.
+        let mut invalid_utf8_reader = std::io::Cursor::new(vec![0xff, 0xfe, b'\n']);
+        let utf8_error =
+            read_papeliz_subscription_program_stdout_line_with_limit(&mut invalid_utf8_reader, 64)
+                .unwrap_err();
+        assert!(utf8_error.contains("UTF-8"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_job_object_setup_failure_kills_and_reaps_child_process() {
+        // Real Win32 AssignProcessToJobObject rejects an invalid handle with Err.
+        let process_tree_job =
+            PapelizSubscriptionProcessTreeJob::create_kill_on_close_job().expect("job created");
+        assert!(process_tree_job
+            .assign_process_handle(windows::Win32::Foundation::HANDLE::default())
+            .is_err());
+
+        // When job attachment fails, the spawned child is immediately killed and reaped.
+        let runner_folder = papeliz_test_temp_folder("job-setup-fail-closed");
+        let command_processor_path = PathBuf::from(
+            std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".to_string()),
+        );
+        let mut spawned_child = build_papeliz_subscription_program_command(
+            &command_processor_path,
+            &["/d".to_string(), "/k".to_string()],
+            &[],
+            &runner_folder,
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("cmd starts");
+        let job_setup_result = hold_spawned_program_in_job_or_kill(&mut spawned_child, |_| {
+            Err("simulated job object failure".to_string())
+        });
+        assert_eq!(
+            job_setup_result.err().as_deref(),
+            Some("simulated job object failure")
+        );
+        // Because the child was already killed and reaped, try_wait sees an exited status.
+        assert!(
+            matches!(spawned_child.try_wait(), Ok(Some(_))),
+            "spawned child must be terminated and reaped on job failure"
+        );
     }
 }

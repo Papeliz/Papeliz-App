@@ -58,6 +58,7 @@ interface PapelizVaultTextFileEditorProps {
   vaultTextFileLanguage: PapelizVaultTextFileLanguage
   editorStatesByLoadedNoteSessionId: Map<number, EditorState>
   isVaultTextFileEditingLocked: boolean
+  shouldRetainEditorStateForSession?: (loadedNoteSessionId: number) => boolean
   onVaultTextFileTextChange: (loadedNoteSessionId: number, vaultTextFileText: string) => void
 }
 
@@ -67,15 +68,18 @@ export function PapelizVaultTextFileEditor({
   vaultTextFileLanguage,
   editorStatesByLoadedNoteSessionId,
   isVaultTextFileEditingLocked,
+  shouldRetainEditorStateForSession,
   onVaultTextFileTextChange,
 }: PapelizVaultTextFileEditorProps) {
   const vaultTextFileEditorContainerRef = useRef<HTMLDivElement>(null)
   const vaultTextFileEditorViewRef = useRef<EditorView | null>(null)
   const onVaultTextFileTextChangeRef = useRef(onVaultTextFileTextChange)
+  const shouldRetainEditorStateForSessionRef = useRef(shouldRetainEditorStateForSession)
   const latestPropsRef = useRef({ vaultTextFileText, isVaultTextFileEditingLocked })
 
   useEffect(() => {
     onVaultTextFileTextChangeRef.current = onVaultTextFileTextChange
+    shouldRetainEditorStateForSessionRef.current = shouldRetainEditorStateForSession
     latestPropsRef.current = { vaultTextFileText, isVaultTextFileEditingLocked }
   })
 
@@ -92,7 +96,10 @@ export function PapelizVaultTextFileEditor({
         createVaultTextFileEditorState(mountProps.vaultTextFileText, vaultTextFileLanguage, mountProps.isVaultTextFileEditingLocked),
       dispatchTransactions: (editorTransactions, dispatchingEditorView) => {
         dispatchingEditorView.update(editorTransactions)
-        if (editorTransactions.some((editorTransaction) => editorTransaction.docChanged)) {
+        const hasLocalDocumentChange = editorTransactions.some(
+          (editorTransaction) => editorTransaction.docChanged && !editorTransaction.isUserEvent('input.papeliz-outside-change'),
+        )
+        if (hasLocalDocumentChange) {
           onVaultTextFileTextChangeRef.current(loadedNoteSessionId, dispatchingEditorView.state.doc.toString())
         }
       },
@@ -101,7 +108,12 @@ export function PapelizVaultTextFileEditor({
     applyVaultTextFileEditingLock(vaultTextFileEditorView, mountProps.isVaultTextFileEditingLocked)
     syncNoteEditorViewToText(vaultTextFileEditorView, mountProps.vaultTextFileText)
     return () => {
-      editorStatesByLoadedNoteSessionId.set(loadedNoteSessionId, vaultTextFileEditorView.state)
+      const shouldRetainState = shouldRetainEditorStateForSessionRef.current?.(loadedNoteSessionId) ?? true
+      if (shouldRetainState) {
+        editorStatesByLoadedNoteSessionId.set(loadedNoteSessionId, vaultTextFileEditorView.state)
+      } else {
+        editorStatesByLoadedNoteSessionId.delete(loadedNoteSessionId)
+      }
       vaultTextFileEditorView.destroy()
       vaultTextFileEditorViewRef.current = null
     }

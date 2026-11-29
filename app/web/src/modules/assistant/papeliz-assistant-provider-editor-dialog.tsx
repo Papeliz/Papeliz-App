@@ -38,13 +38,21 @@ import {
   isPapelizAssistantSubscriptionProviderId,
   papelizAssistantSubscriptionProviderPresets,
 } from './papeliz-assistant-subscription-providers'
+import { validatePapelizProviderBaseUrl } from './papeliz-assistant-provider-base-url'
 import { listPapelizProviderModelNames, testPapelizProviderConnection } from './papeliz-openai-compatible-client'
+import { showPapelizEyePreviewerPreviewOnlyNotice } from '../workspace/papeliz-eye-previewer-notice'
+import { isPapelizEyePreviewerVaultId } from '../workspace/papeliz-eye-previewer-vault-id'
+import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
+import { papelizDesktopAppDownloadPageUrl } from '../workspace/papeliz-new-version-check'
+import type { PapelizAssistantProviderEditorPreview } from './papeliz-assistant-provider-editor-preview-store'
 
 // Where a provider's key is kept and erased from, in the modal's words: this browser on the web; this
-// computer, and Papeliz itself, in the desktop app.
+// computer, and Papeliz itself, in the desktop app; this phone in the phone app.
 const papelizAssistantProviderKeyKeptPlaceWords = isPapelizDesktopApp
   ? { providerKeyKeptPlaceWords: 'on this computer', providerKeyErasedPlaceName: 'Papeliz' }
-  : { providerKeyKeptPlaceWords: 'in this browser', providerKeyErasedPlaceName: 'this browser' }
+  : isPapelizMobileApp
+    ? { providerKeyKeptPlaceWords: 'on this phone', providerKeyErasedPlaceName: 'this phone' }
+    : { providerKeyKeptPlaceWords: 'in this browser', providerKeyErasedPlaceName: 'this browser' }
 
 // What the provider modal opens for: Add Provider, or one saved provider's gear. A subscription's
 // gear can open with Checks open and one check marked, from a failed answer's Open Checks.
@@ -72,9 +80,6 @@ const papelizProviderListKindHelp: Record<PapelizProviderListKind, string> = {
   'api-key': 'Paste a key from the provider. The provider bills you for what the assistant uses.',
 }
 
-// Where the web app's Subscription side sends people for the desktop app.
-const papelizDesktopAppDownloadPageUrl = 'https://papeliz.com/download'
-
 function readPapelizProviderListKind(papelizAssistantProviderId: string | null): PapelizProviderListKind {
   if (papelizAssistantProviderId === null) return papelizFirstShownProviderListKind
   return isPapelizAssistantSubscriptionProviderId(papelizAssistantProviderId) ? 'subscription' : 'api-key'
@@ -82,9 +87,9 @@ function readPapelizProviderListKind(papelizAssistantProviderId: string | null):
 
 // Which check ran, so its answer shows under the field it belongs to: Test Connection under the API
 // key, Load Models under the models.
-type PapelizProviderCheckSubject = 'connection-test' | 'model-list'
+export type PapelizProviderCheckSubject = 'connection-test' | 'model-list'
 
-type PapelizProviderCheckState =
+export type PapelizProviderCheckState =
   | { providerCheckKind: 'idle' }
   | { providerCheckKind: 'running'; providerCheckSubject: PapelizProviderCheckSubject; providerCheckLabel: string }
   | { providerCheckKind: 'passed' | 'failed' | 'waiting'; providerCheckSubject: PapelizProviderCheckSubject; providerCheckMessage: string }
@@ -586,6 +591,7 @@ function PapelizAssistantProviderSettingsForm({
   providerDialogTitleId,
   onProviderPickerShow,
   onProviderDialogClose,
+  providerEditorPreview,
 }: {
   papelizAssistantProviderId: string
   providerEditorKind: 'add' | 'edit'
@@ -593,6 +599,8 @@ function PapelizAssistantProviderSettingsForm({
   // Add Provider's Change: back to the list of providers.
   onProviderPickerShow: () => void
   onProviderDialogClose: () => void
+  // The eye previewer's first look at the form (development builds only).
+  providerEditorPreview?: PapelizAssistantProviderEditorPreview
 }) {
   const providerFieldIdPrefix = useId()
   const savedProviderSettings = usePapelizAssistantProviderSettingsStore((settingsState) => settingsState.providerSettingsByProviderId[papelizAssistantProviderId])
@@ -603,7 +611,7 @@ function PapelizAssistantProviderSettingsForm({
 
   const [editedProviderSettings, setEditedProviderSettings] = useState<PapelizAssistantProviderSettingsRecord>(() =>
     savedProviderSettings === undefined
-      ? createDefaultPapelizAssistantProviderSettings(papelizAssistantProviderId)
+      ? { ...createDefaultPapelizAssistantProviderSettings(papelizAssistantProviderId), ...(providerEditorPreview === undefined ? {} : { providerApiKey: providerEditorPreview.firstProviderApiKey }) }
       : { ...savedProviderSettings, enabledProviderModelNames: listPapelizEnabledProviderModelNames(savedProviderSettings) },
   )
   const [isApiKeyShown, setIsApiKeyShown] = useState(false)
@@ -611,16 +619,20 @@ function PapelizAssistantProviderSettingsForm({
   const [loadedProviderModelNames, setLoadedProviderModelNames] = useState<string[] | null>(null)
   // The models on when the modal opened, and any typed in: listed first, in that order.
   const [savedOrTypedProviderModelNames, setSavedOrTypedProviderModelNames] = useState<string[]>(() => listPapelizEnabledProviderModelNames(editedProviderSettings))
-  const [providerCheckState, setProviderCheckState] = useState<PapelizProviderCheckState>({ providerCheckKind: 'idle' })
+  const [providerCheckState, setProviderCheckState] = useState<PapelizProviderCheckState>(providerEditorPreview?.firstProviderCheckState ?? { providerCheckKind: 'idle' })
   const [isConnectionTestPassed, setIsConnectionTestPassed] = useState(false)
   const [providerModelSearchText, setProviderModelSearchText] = useState('')
   const [typedCustomProviderModelName, setTypedCustomProviderModelName] = useState('')
   const [openPriceProviderModelName, setOpenPriceProviderModelName] = useState<string | null>(null)
-  const [isAdvancedOpen, setIsAdvancedOpen] = useState(false)
+  const [isAdvancedOpen, setIsAdvancedOpen] = useState(
+    () =>
+      (providerEditorPreview?.isAdvancedOpenFirst ?? false) ||
+      (!isCustomProvider && savedProviderSettings !== undefined && !validatePapelizProviderBaseUrl(savedProviderSettings.providerBaseUrl).isProviderBaseUrlValid),
+  )
   const [typedContextWindowText, setTypedContextWindowText] = useState(() => String(savedProviderSettings?.providerContextWindowTokenCount ?? ''))
   const [typedMaximumOutputText, setTypedMaximumOutputText] = useState(() => String(savedProviderSettings?.providerMaximumOutputTokenCount ?? ''))
   const [typedTemperatureText, setTypedTemperatureText] = useState(() => String(savedProviderSettings?.providerTemperature ?? ''))
-  const [isRemovalQuestionOpen, setIsRemovalQuestionOpen] = useState(false)
+  const [isRemovalQuestionOpen, setIsRemovalQuestionOpen] = useState(providerEditorPreview?.isRemovalQuestionOpenFirst ?? false)
   const userModelPrices = usePapelizAssistantModelPricesStore((modelPricesState) => modelPricesState.userModelPrices)
   const setUserModelPrice = usePapelizAssistantModelPricesStore((modelPricesState) => modelPricesState.setUserModelPrice)
   // Each model's price as typed, per model name; empty boxes mean the listed price.
@@ -629,6 +641,9 @@ function PapelizAssistantProviderSettingsForm({
   const enabledProviderModelNames = listPapelizEnabledProviderModelNames(editedProviderSettings)
   const isProviderApiKeyMissing = providerPreset.isProviderApiKeyRequired && editedProviderSettings.providerApiKey.trim().length === 0
   const isProviderBaseUrlMissing = editedProviderSettings.providerBaseUrl.trim().length === 0
+  const providerBaseUrlValidation = validatePapelizProviderBaseUrl(editedProviderSettings.providerBaseUrl)
+  const providerBaseUrlProblem = isProviderBaseUrlMissing || providerBaseUrlValidation.isProviderBaseUrlValid ? null : providerBaseUrlValidation.providerBaseUrlProblem
+  const isProviderBaseUrlInvalid = !providerBaseUrlValidation.isProviderBaseUrlValid
   // A saved provider needs a new test only when what the test checks, its address or key, changed.
   const isKeyOrAddressChanged =
     savedProviderSettings === undefined ||
@@ -655,6 +670,11 @@ function PapelizAssistantProviderSettingsForm({
     })
 
   const runProviderCheck = async (providerCheckSubject: PapelizProviderCheckSubject, providerCheckLabel: string, providerCheck: () => Promise<string>) => {
+    // The eye previewer's made-up vault (development builds only): no check reaches a provider from it.
+    if (isPapelizEyePreviewerVaultId(usePapelizWorkspaceStore.getState().openVault?.papelizVaultId ?? '')) {
+      showPapelizEyePreviewerPreviewOnlyNotice('Nothing sent: this is only a preview.')
+      return
+    }
     setProviderCheckState({ providerCheckKind: 'running', providerCheckSubject, providerCheckLabel })
     try {
       setProviderCheckState({ providerCheckKind: 'passed', providerCheckSubject, providerCheckMessage: await providerCheck() })
@@ -773,20 +793,22 @@ function PapelizAssistantProviderSettingsForm({
   // Why Save or Add Provider is off, or null when it can go.
   const providerSaveProblem = isProviderBaseUrlMissing
     ? 'Type the base URL first'
-    : isProviderApiKeyMissing
-      ? 'Paste the API key first'
-      : isKeyOrAddressChanged && !isConnectionTestPassed
-        ? 'Test the connection first'
-        : providerEditorKind === 'add' && enabledProviderModelNames.length === 0
-          ? 'Switch on a model first'
-          : isAnyTypedModelPriceHalfFilled
-            ? 'Fill in both prices, or leave both empty'
-            : !isAdvancedTypingValid
-              ? 'Fix the Advanced settings first'
-              : null
+    : providerBaseUrlProblem !== null
+      ? providerBaseUrlProblem
+      : isProviderApiKeyMissing
+        ? 'Paste the API key first'
+        : isKeyOrAddressChanged && !isConnectionTestPassed
+          ? 'Test the connection first'
+          : providerEditorKind === 'add' && enabledProviderModelNames.length === 0
+            ? 'Switch on a model first'
+            : isAnyTypedModelPriceHalfFilled
+              ? 'Fill in both prices, or leave both empty'
+              : !isAdvancedTypingValid
+                ? 'Fix the Advanced settings first'
+                : null
 
   const saveProviderSettings = () => {
-    if (providerSaveProblem !== null) return
+    if (providerSaveProblem !== null || !providerBaseUrlValidation.isProviderBaseUrlValid) return
     saveTypedModelPrices()
     const savedAdvancedSettings: Partial<PapelizAssistantProviderSettingsRecord> = {}
     if (typedContextWindow.typedNumber !== undefined) savedAdvancedSettings.providerContextWindowTokenCount = typedContextWindow.typedNumber
@@ -795,7 +817,7 @@ function PapelizAssistantProviderSettingsForm({
     void saveAssistantProviderSettings([
       {
         papelizAssistantProviderId,
-        providerBaseUrl: editedProviderSettings.providerBaseUrl,
+        providerBaseUrl: providerBaseUrlValidation.normalizedProviderBaseUrl,
         providerApiKey: editedProviderSettings.providerApiKey,
         enabledProviderModelNames,
         ...savedAdvancedSettings,
@@ -834,12 +856,22 @@ function PapelizAssistantProviderSettingsForm({
       <input
         id={`${providerFieldIdPrefix}-base-url`}
         type="url"
+        aria-invalid={providerBaseUrlProblem !== null}
         placeholder="https://…/v1"
         value={editedProviderSettings.providerBaseUrl}
         onChange={(changeEvent) => editProviderSetting({ providerBaseUrl: changeEvent.target.value })}
-        className={`mt-1.5 ${papelizProviderFieldClassName} font-mono text-[13px]`}
+        className={joinPapelizClassNames(
+          'mt-1.5 h-10 w-full rounded-full border bg-papeliz-surface px-4 font-mono text-[13px] text-papeliz-ink',
+          providerBaseUrlProblem !== null ? 'border-papeliz-diff-removed-ink' : 'border-papeliz-line-strong',
+        )}
       />
-      {providerBaseUrlFieldHelp !== null && <p className={papelizProviderFieldHelpClassName}>{providerBaseUrlFieldHelp}</p>}
+      {providerBaseUrlProblem !== null ? (
+        <p role="alert" className="mt-1.5 text-[12.5px] leading-snug text-papeliz-diff-removed-ink">
+          {providerBaseUrlProblem}
+        </p>
+      ) : (
+        providerBaseUrlFieldHelp !== null && <p className={papelizProviderFieldHelpClassName}>{providerBaseUrlFieldHelp}</p>
+      )}
     </>
   )
 
@@ -898,8 +930,16 @@ function PapelizAssistantProviderSettingsForm({
           <PapelizPillButton
             pillButtonVariant="outline"
             className="h-10 flex-[1_0_auto]"
-            disabled={providerCheckState.providerCheckKind === 'running' || isProviderApiKeyMissing || isProviderBaseUrlMissing}
-            title={isProviderBaseUrlMissing ? 'Type the base URL first' : isProviderApiKeyMissing ? 'Paste the API key first' : 'Send one tiny request with this key'}
+            disabled={providerCheckState.providerCheckKind === 'running' || isProviderApiKeyMissing || isProviderBaseUrlInvalid}
+            title={
+              isProviderBaseUrlMissing
+                ? 'Type the base URL first'
+                : providerBaseUrlProblem !== null
+                  ? providerBaseUrlProblem
+                  : isProviderApiKeyMissing
+                    ? 'Paste the API key first'
+                    : 'Send one tiny request with this key'
+            }
             onClick={testProviderConnection}
           >
             {providerCheckState.providerCheckKind === 'running' && providerCheckState.providerCheckSubject === 'connection-test' ? (
@@ -934,8 +974,16 @@ function PapelizAssistantProviderSettingsForm({
           <PapelizPillButton
             pillButtonVariant="outline"
             pillButtonSize="small"
-            disabled={providerCheckState.providerCheckKind === 'running' || isProviderApiKeyMissing || isProviderBaseUrlMissing}
-            title={isProviderApiKeyMissing ? 'Paste the API key first' : 'Ask the provider which models it serves'}
+            disabled={providerCheckState.providerCheckKind === 'running' || isProviderApiKeyMissing || isProviderBaseUrlInvalid}
+            title={
+              isProviderBaseUrlMissing
+                ? 'Type the base URL first'
+                : providerBaseUrlProblem !== null
+                  ? providerBaseUrlProblem
+                  : isProviderApiKeyMissing
+                    ? 'Paste the API key first'
+                    : 'Ask the provider which models it serves'
+            }
             onClick={loadProviderModelNames}
           >
             <RefreshCw
@@ -1207,9 +1255,12 @@ function PapelizAssistantProviderSettingsForm({
 export function PapelizAssistantProviderEditorDialog({
   providerEditorRequest,
   onProviderEditorClose,
+  providerEditorPreview,
 }: {
   providerEditorRequest: PapelizAssistantProviderEditorRequest
   onProviderEditorClose: () => void
+  // The eye previewer's first look (development builds only).
+  providerEditorPreview?: PapelizAssistantProviderEditorPreview
 }) {
   const providerDialogTitleId = useId()
   const providerPickerTitleId = useId()
@@ -1220,6 +1271,7 @@ export function PapelizAssistantProviderEditorDialog({
   // one is saved.
   const [chosenProviderId, setChosenProviderId] = useState<string | null>(() => {
     if (providerEditorRequest.providerEditorKind === 'edit') return providerEditorRequest.papelizAssistantProviderId
+    if (providerEditorPreview?.firstChosenProviderIdForAdd !== undefined) return providerEditorPreview.firstChosenProviderIdForAdd
     if (isPapelizAssistantSubscriptionAvailable) return null
     const { providerSettingsByProviderId } = usePapelizAssistantProviderSettingsStore.getState()
     const unsavedProviderPresets = listPapelizProviderPresetsInPlaceOrder().filter(
@@ -1230,7 +1282,9 @@ export function PapelizAssistantProviderEditorDialog({
   })
   // Add Provider's list: shown until a provider is picked, and again after Change. The picked provider's
   // settings stay under it meanwhile, so what was typed there is kept.
-  const [isProviderPickerShown, setIsProviderPickerShown] = useState(() => providerEditorRequest.providerEditorKind === 'add' && chosenProviderId === null)
+  const [isProviderPickerShown, setIsProviderPickerShown] = useState(
+    () => (providerEditorRequest.providerEditorKind === 'add' && chosenProviderId === null) || providerEditorPreview?.isProviderPickerShownFirst === true,
+  )
 
   // The Provider row's Change button, to put the cursor back on it.
   const focusProviderChoiceButton = () =>
@@ -1277,6 +1331,7 @@ export function PapelizAssistantProviderEditorDialog({
         highlightedSubscriptionCheckName={providerEditorRequest.providerEditorKind === 'edit' ? (providerEditorRequest.highlightedSubscriptionCheckName ?? null) : null}
         isSubscriptionChecksOpenAtStart={providerEditorRequest.providerEditorKind === 'edit' && providerEditorRequest.isSubscriptionChecksOpenAtStart === true}
         onProviderDialogClose={onProviderEditorClose}
+        providerEditorPreview={providerEditorPreview}
       />
     )
   }
@@ -1319,6 +1374,7 @@ export function PapelizAssistantProviderEditorDialog({
               providerDialogTitleId={providerDialogTitleId}
               onProviderPickerShow={showProviderPicker}
               onProviderDialogClose={onProviderEditorClose}
+              providerEditorPreview={providerEditorPreview}
             />
           )}
         </div>

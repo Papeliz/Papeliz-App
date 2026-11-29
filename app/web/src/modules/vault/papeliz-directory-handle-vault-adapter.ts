@@ -280,6 +280,12 @@ export abstract class PapelizDirectoryHandleVaultAdapter implements PapelizVault
     return vaultAttachmentFileHandle.getFile()
   }
 
+  async readVaultAttachmentFileByteLength(vaultAttachmentFileRelativePath: string): Promise<number | null> {
+    const vaultParentFolderHandle = await this.getVaultFolderHandle(getVaultEntryParentFolderRelativePath(vaultAttachmentFileRelativePath))
+    const vaultAttachmentFileHandle = await vaultParentFolderHandle.getFileHandle(getVaultEntryName(vaultAttachmentFileRelativePath))
+    return (await vaultAttachmentFileHandle.getFile()).size
+  }
+
   async createVaultFolder(vaultFolderRelativePath: string): Promise<void> {
     assertVaultPathWritableByPapeliz(vaultFolderRelativePath)
     const vaultFolderName = getVaultEntryName(vaultFolderRelativePath)
@@ -297,9 +303,10 @@ export abstract class PapelizDirectoryHandleVaultAdapter implements PapelizVault
     const fromVaultEntryName = getVaultEntryName(fromVaultEntryRelativePath)
     const toVaultEntryName = getVaultEntryName(toVaultEntryRelativePath)
 
-    // "inbox.md" and "Inbox.md" are the same file here, so the rename goes through a temporary name.
+    // "inbox.md" and "Inbox.md" are the same file here, so the rename goes through a unique temporary name.
     if (isVaultRenameCaseOnly(fromVaultEntryRelativePath, toVaultEntryRelativePath)) {
-      const temporaryVaultEntryName = pickVaultCaseOnlyRenameTemporaryName(fromVaultEntryName)
+      const existingParentEntryNames = await listVaultFolderEntryNames(toVaultParentFolderHandle)
+      const temporaryVaultEntryName = pickVaultCaseOnlyRenameTemporaryName(fromVaultEntryName, existingParentEntryNames)
       await this.moveVaultEntryHandle(fromVaultParentFolderHandle, fromVaultEntryName, toVaultParentFolderHandle, temporaryVaultEntryName)
       await this.moveVaultEntryHandle(toVaultParentFolderHandle, temporaryVaultEntryName, toVaultParentFolderHandle, toVaultEntryName)
       this.noteVaultChanged()
@@ -373,22 +380,24 @@ export abstract class PapelizDirectoryHandleVaultAdapter implements PapelizVault
     sourceVaultEntryHandle: PapelizVaultEntryHandle,
     targetVaultParentFolderHandle: FileSystemDirectoryHandle,
     targetVaultEntryName: string,
+    onTopLevelTargetEntryCreated?: () => void,
   ): Promise<void> {
     if (sourceVaultEntryHandle.kind === 'file') {
       const targetVaultFileHandle = await targetVaultParentFolderHandle.getFileHandle(targetVaultEntryName, { create: true })
+      onTopLevelTargetEntryCreated?.()
       await this.writeVaultFileContents(targetVaultFileHandle, await sourceVaultEntryHandle.getFile())
       return
     }
     const targetVaultFolderHandle = await targetVaultParentFolderHandle.getDirectoryHandle(targetVaultEntryName, { create: true })
+    onTopLevelTargetEntryCreated?.()
     for await (const [childVaultEntryName, childVaultEntryHandle] of sourceVaultEntryHandle.entries()) {
       await this.copyVaultEntryHandle(asPapelizVaultEntryHandle(childVaultEntryHandle), targetVaultFolderHandle, childVaultEntryName)
     }
   }
 
   // Copies the entry (a file, or a folder with everything in it) to its new place first, and removes
-  // the original only once the copy is complete. A failed copy leaves the original where it was and
-  // takes back its own half-made copy; the target name was checked free before, so nothing else is
-  // ever there.
+  // the original only once the copy is complete. Verifies the target name is free beforehand and
+  // removes only a target entry created by this operation when copying fails.
   private async moveVaultEntryHandle(
     sourceVaultParentFolderHandle: FileSystemDirectoryHandle,
     sourceVaultEntryName: string,
@@ -396,10 +405,16 @@ export abstract class PapelizDirectoryHandleVaultAdapter implements PapelizVault
     targetVaultEntryName: string,
   ): Promise<void> {
     const sourceVaultEntryHandle = await findVaultEntryHandle(sourceVaultParentFolderHandle, sourceVaultEntryName)
+    await assertVaultEntryNameIsFree(targetVaultParentFolderHandle, targetVaultEntryName)
+    let hasCreatedTargetVaultEntry = false
     try {
-      await this.copyVaultEntryHandle(sourceVaultEntryHandle, targetVaultParentFolderHandle, targetVaultEntryName)
+      await this.copyVaultEntryHandle(sourceVaultEntryHandle, targetVaultParentFolderHandle, targetVaultEntryName, () => {
+        hasCreatedTargetVaultEntry = true
+      })
     } catch (vaultCopyError) {
-      await targetVaultParentFolderHandle.removeEntry(targetVaultEntryName, { recursive: true }).catch(() => undefined)
+      if (hasCreatedTargetVaultEntry) {
+        await targetVaultParentFolderHandle.removeEntry(targetVaultEntryName, { recursive: true }).catch(() => undefined)
+      }
       throw vaultCopyError
     }
     await sourceVaultParentFolderHandle.removeEntry(sourceVaultEntryName, { recursive: sourceVaultEntryHandle.kind === 'directory' })
@@ -433,10 +448,14 @@ export async function writeVaultFileContentsThroughWritableStream(vaultFileHandl
   }
 }
 
-async function assertVaultEntryNameIsFree(vaultFolderHandle: FileSystemDirectoryHandle, vaultEntryName: string): Promise<void> {
+async function listVaultFolderEntryNames(vaultFolderHandle: FileSystemDirectoryHandle): Promise<string[]> {
   const existingVaultEntryNames: string[] = []
   for await (const existingVaultEntryName of vaultFolderHandle.keys()) existingVaultEntryNames.push(existingVaultEntryName)
-  assertVaultEntryNameIsFreeAmongNames(existingVaultEntryNames, vaultEntryName)
+  return existingVaultEntryNames
+}
+
+async function assertVaultEntryNameIsFree(vaultFolderHandle: FileSystemDirectoryHandle, vaultEntryName: string): Promise<void> {
+  assertVaultEntryNameIsFreeAmongNames(await listVaultFolderEntryNames(vaultFolderHandle), vaultEntryName)
 }
 
 async function findVaultEntryHandle(vaultFolderHandle: FileSystemDirectoryHandle, vaultEntryName: string): Promise<PapelizVaultEntryHandle> {

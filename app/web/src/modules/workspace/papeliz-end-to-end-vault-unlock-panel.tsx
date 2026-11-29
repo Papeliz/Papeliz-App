@@ -1,12 +1,13 @@
-import { Lock, TriangleAlert } from 'lucide-react'
+import { Lock } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { PapelizSyncPassphraseField } from '../sync/papeliz-sync-passphrase-fields'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
-import { PapelizLoadingCoverCard } from '../ui/papeliz-loading-cover-card'
+import { PapelizFormNotReadyLine } from '../ui/papeliz-form-not-ready-line'
 import { PapelizLoadingWords } from '../ui/papeliz-loading-dots'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { usePapelizFooterEqualButtonWidthRef } from '../ui/papeliz-footer-equal-button-width'
 import type { PapelizOpenVault } from '../vault/papeliz-open-vault'
+import type { PapelizVaultAdapter } from '../vault/papeliz-vault-adapter'
 import {
   describePapelizWrongVaultPassphrase,
   finishPapelizVaultEncryptionKindChange,
@@ -16,6 +17,7 @@ import {
   type PapelizVaultEncryptionKindChangeProgress,
 } from '../vault/papeliz-vault-encryption'
 import { newVaultFormFooterActionButtonColorClassName, newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName } from './papeliz-new-vault-form'
+import { PapelizStartCardPanelMessage } from './papeliz-start-card-panel-message'
 import {
   describePapelizVaultEncryptionFailureMessage,
   PapelizEndToEndVaultBadge,
@@ -59,10 +61,23 @@ interface PapelizEndToEndVaultUnlockPanelProps {
   // opens it.
   onEndToEndVaultUnlocked: (unlockedOpenVault: PapelizOpenVault) => void
   onEndToEndVaultUnlockCancel: () => void
+  // The eye previewer's first look (development builds only): the stage Unlock starts in, what's typed and ticked. Unlock
+  // then reaches no vault and no key: it only says it's a preview.
+  endToEndVaultUnlockPreview?: PapelizEndToEndVaultUnlockPanelPreview
 }
 
-type PapelizEndToEndVaultUnlockStage =
+export interface PapelizEndToEndVaultUnlockPanelPreview {
+  firstEndToEndVaultUnlockStage: PapelizEndToEndVaultUnlockStage
+  firstTypedVaultPassphrase: string
+  isVaultPassphraseShownFirst: boolean
+  isRememberOnThisDeviceTickedFirst: boolean
+  onEndToEndVaultUnlockPressedInPreview: () => void
+}
+
+export type PapelizEndToEndVaultUnlockStage =
   | { endToEndVaultUnlockStageKind: 'typing' }
+  // Unlock pressed with nothing typed: the field says so until something is.
+  | { endToEndVaultUnlockStageKind: 'passphrase-not-typed' }
   | { endToEndVaultUnlockStageKind: 'unlocking' }
   | { endToEndVaultUnlockStageKind: 'wrong-passphrase' }
   | { endToEndVaultUnlockStageKind: 'failed'; endToEndVaultUnlockFailureMessage: string }
@@ -70,7 +85,7 @@ type PapelizEndToEndVaultUnlockStage =
   | { endToEndVaultUnlockStageKind: 'finishing-kind-change'; vaultEncryptionKindChangeProgress: PapelizVaultEncryptionKindChangeProgress | null }
 
 // Unlock, in the start card in place of Recent Vaults: the vault's name, place and badge, its
-// passphrase, Remember on This Device (off at first, with what it means here) and the line about a
+// passphrase, Keep the Key on This Device (off at first, with what it means here) and the line about a
 // forgotten passphrase. Unlock shows "Unlocking…" while the passphrase becomes its key (about a
 // second, on purpose); a wrong one says so under the box, with no lockout. A change of kind that had
 // stopped part-way carries on, with its progress, before the vault opens. Esc cancels.
@@ -83,28 +98,95 @@ export function PapelizEndToEndVaultUnlockPanel({
   rememberedKeyUnlockedOpenVault,
   onEndToEndVaultUnlocked,
   onEndToEndVaultUnlockCancel,
+  endToEndVaultUnlockPreview,
 }: PapelizEndToEndVaultUnlockPanelProps) {
   const endToEndVaultUnlockIdPrefix = useId()
   const endToEndVaultUnlockFooterRef = usePapelizFooterEqualButtonWidthRef(128)
-  const [typedVaultPassphrase, setTypedVaultPassphrase] = useState('')
-  const [isVaultPassphraseShown, setIsVaultPassphraseShown] = useState(false)
-  const [isRememberOnThisDeviceTicked, setIsRememberOnThisDeviceTicked] = useState(false)
-  const [endToEndVaultUnlockStage, setEndToEndVaultUnlockStage] = useState<PapelizEndToEndVaultUnlockStage>({ endToEndVaultUnlockStageKind: 'typing' })
+  const [typedVaultPassphrase, setTypedVaultPassphrase] = useState(endToEndVaultUnlockPreview?.firstTypedVaultPassphrase ?? '')
+  const [isVaultPassphraseShown, setIsVaultPassphraseShown] = useState(endToEndVaultUnlockPreview?.isVaultPassphraseShownFirst ?? false)
+  const [isRememberOnThisDeviceTicked, setIsRememberOnThisDeviceTicked] = useState(endToEndVaultUnlockPreview?.isRememberOnThisDeviceTickedFirst ?? false)
+  const [endToEndVaultUnlockStage, setEndToEndVaultUnlockStage] = useState<PapelizEndToEndVaultUnlockStage>(
+    endToEndVaultUnlockPreview?.firstEndToEndVaultUnlockStage ?? { endToEndVaultUnlockStageKind: 'typing' },
+  )
   const { papelizVaultDisplayName } = papelizLockedEndToEndVault
   const isEndToEndVaultUnlockRunning =
     endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'unlocking' || endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'finishing-kind-change'
   const vaultPassphraseProblemId = `${endToEndVaultUnlockIdPrefix}-passphrase-problem`
+  const isVaultPassphraseProblemShown =
+    endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'wrong-passphrase' || endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'passphrase-not-typed'
+  const endToEndVaultUnlockFormRef = useRef<HTMLFormElement>(null)
+
+  // While Unlock shows, its vault is open as far as Unlock: a browser vault holds its open lock from then on
+  // (papeliz-browser-vaults.ts). Unlock that goes without opening the vault (cancelled, replaced by another vault's, or
+  // the start card showing another panel or closing) lets the vault go, so the lock isn't held for the rest of the tab's
+  // life. A press still unlocking, or a change of kind still carrying on, lets it go once it ends, in place of opening it.
+  const shownLockedEndToEndVaultRef = useRef<PapelizLockedEndToEndVault | null>(null)
+  const openedLockedEndToEndVaultRef = useRef<PapelizLockedEndToEndVault | null>(null)
+  const runningLockedEndToEndVaultsRef = useRef(new Set<PapelizLockedEndToEndVault>())
+  const letGoOfLeftEndToEndVault = (leftLockedEndToEndVault: PapelizLockedEndToEndVault, heldVaultAdapter: PapelizVaultAdapter) => {
+    if (endToEndVaultUnlockPreview !== undefined) return
+    if (shownLockedEndToEndVaultRef.current === leftLockedEndToEndVault || openedLockedEndToEndVaultRef.current === leftLockedEndToEndVault) return
+    if (runningLockedEndToEndVaultsRef.current.has(leftLockedEndToEndVault)) return
+    heldVaultAdapter.closeVaultAdapter?.()
+  }
+  useEffect(() => {
+    const shownLockedEndToEndVault = papelizLockedEndToEndVault
+    shownLockedEndToEndVaultRef.current = shownLockedEndToEndVault
+    return () => {
+      shownLockedEndToEndVaultRef.current = null
+      // Looked at once this commit is done: React's second run of effects in development, or the same vault shown again,
+      // has shown it again by then.
+      queueMicrotask(() => letGoOfLeftEndToEndVault(shownLockedEndToEndVault, shownLockedEndToEndVault.lockedStoredVaultAdapter))
+    }
+    // Only a new vault to unlock moves the vault held.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [papelizLockedEndToEndVault])
+
+  // The vault, unlocked, goes to the start screen to open, unless Unlock has gone meanwhile: then the step that unlocked it
+  // lets it go.
+  const openEndToEndVaultFromUnlock = (unlockedOpenVault: PapelizOpenVault, unlockedLockedEndToEndVault: PapelizLockedEndToEndVault) => {
+    if (shownLockedEndToEndVaultRef.current !== unlockedLockedEndToEndVault) return
+    openedLockedEndToEndVaultRef.current = unlockedLockedEndToEndVault
+    onEndToEndVaultUnlocked(unlockedOpenVault)
+  }
 
   const unlockEndToEndVault = async () => {
-    if (isEndToEndVaultUnlockRunning || typedVaultPassphrase === '') return
+    if (isEndToEndVaultUnlockRunning) return
+    // Unlock stays blue with nothing typed: a press says so under the field, and puts focus there.
+    if (typedVaultPassphrase === '') {
+      setEndToEndVaultUnlockStage({ endToEndVaultUnlockStageKind: 'passphrase-not-typed' })
+      endToEndVaultUnlockFormRef.current?.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')?.focus()
+      return
+    }
+    if (endToEndVaultUnlockPreview !== undefined) {
+      endToEndVaultUnlockPreview.onEndToEndVaultUnlockPressedInPreview()
+      return
+    }
     setEndToEndVaultUnlockStage({ endToEndVaultUnlockStageKind: 'unlocking' })
-    const endToEndVaultUnlockResult = await unlockPapelizEndToEndVault(papelizLockedEndToEndVault, {
+    const unlockingLockedEndToEndVault = papelizLockedEndToEndVault
+    runningLockedEndToEndVaultsRef.current.add(unlockingLockedEndToEndVault)
+    let heldVaultAdapter: PapelizVaultAdapter = unlockingLockedEndToEndVault.lockedStoredVaultAdapter
+    try {
+      heldVaultAdapter = await unlockAndOpenEndToEndVault(unlockingLockedEndToEndVault)
+    } finally {
+      runningLockedEndToEndVaultsRef.current.delete(unlockingLockedEndToEndVault)
+      letGoOfLeftEndToEndVault(unlockingLockedEndToEndVault, heldVaultAdapter)
+    }
+  }
+
+  // Unlock's press, once something is typed: the passphrase becomes the key, then the vault opens. Gives back the adapter
+  // that holds the vault by the end, for letting it go when Unlock has gone meanwhile.
+  const unlockAndOpenEndToEndVault = async (unlockingLockedEndToEndVault: PapelizLockedEndToEndVault): Promise<PapelizVaultAdapter> => {
+    const endToEndVaultUnlockResult = await unlockPapelizEndToEndVault(unlockingLockedEndToEndVault, {
       vaultPassphrase: typedVaultPassphrase,
       isVaultKeyRememberedOnThisDevice: isRememberOnThisDeviceTicked,
     })
+    if (endToEndVaultUnlockResult.endToEndVaultUnlockOutcome === 'unlocked' && shownLockedEndToEndVaultRef.current !== unlockingLockedEndToEndVault) {
+      return endToEndVaultUnlockResult.papelizOpenVault.papelizVaultAdapter
+    }
     if (endToEndVaultUnlockResult.endToEndVaultUnlockOutcome === 'wrong-passphrase') {
       setEndToEndVaultUnlockStage({ endToEndVaultUnlockStageKind: 'wrong-passphrase' })
-      return
+      return unlockingLockedEndToEndVault.lockedStoredVaultAdapter
     }
     if (endToEndVaultUnlockResult.endToEndVaultUnlockOutcome !== 'unlocked') {
       setEndToEndVaultUnlockStage({
@@ -114,26 +196,30 @@ export function PapelizEndToEndVaultUnlockPanel({
             ? describePapelizVaultEncryptionFailureMessage(`Couldn’t unlock “${papelizVaultDisplayName}”`, endToEndVaultUnlockResult.vaultEncryptionFailureCode)
             : `Couldn’t unlock “${papelizVaultDisplayName}”.`,
       })
-      return
+      return unlockingLockedEndToEndVault.lockedStoredVaultAdapter
     }
     setTypedVaultPassphrase('')
-    await carryOnUnfinishedKindChangeThenOpen(endToEndVaultUnlockResult.papelizOpenVault)
+    return carryOnUnfinishedKindChangeThenOpen(endToEndVaultUnlockResult.papelizOpenVault, unlockingLockedEndToEndVault)
   }
 
   // A change of kind that had stopped part-way carries on, with its progress, before the vault opens. It takes the
   // vault's lock, so while another tab's change of this vault runs it's refused: nothing opens, and the key is dropped.
-  const carryOnUnfinishedKindChangeThenOpen = async (unlockedOpenVault: PapelizUnlockedEndToEndOpenVault) => {
+  // Gives back the adapter that holds the vault by the end.
+  const carryOnUnfinishedKindChangeThenOpen = async (
+    unlockedOpenVault: PapelizUnlockedEndToEndOpenVault,
+    unlockedLockedEndToEndVault: PapelizLockedEndToEndVault,
+  ): Promise<PapelizVaultAdapter> => {
     if (unlockedOpenVault.papelizVaultAdapter.unfinishedVaultEncryptionKindChange === null) {
-      onEndToEndVaultUnlocked(unlockedOpenVault)
-      return
+      openEndToEndVaultFromUnlock(unlockedOpenVault, unlockedLockedEndToEndVault)
+      return unlockedOpenVault.papelizVaultAdapter
     }
     setEndToEndVaultUnlockStage({ endToEndVaultUnlockStageKind: 'finishing-kind-change', vaultEncryptionKindChangeProgress: null })
     const vaultEncryptionKindChangeResult = await finishPapelizVaultEncryptionKindChange(unlockedOpenVault.papelizVaultAdapter, unlockedOpenVault.papelizVaultId, (vaultEncryptionKindChangeProgress) =>
       setEndToEndVaultUnlockStage({ endToEndVaultUnlockStageKind: 'finishing-kind-change', vaultEncryptionKindChangeProgress }),
     )
     if (vaultEncryptionKindChangeResult.vaultEncryptionKindChangeOutcome === 'changed') {
-      onEndToEndVaultUnlocked({ ...unlockedOpenVault, papelizVaultAdapter: vaultEncryptionKindChangeResult.changedVaultAdapter })
-      return
+      openEndToEndVaultFromUnlock({ ...unlockedOpenVault, papelizVaultAdapter: vaultEncryptionKindChangeResult.changedVaultAdapter }, unlockedLockedEndToEndVault)
+      return vaultEncryptionKindChangeResult.changedVaultAdapter
     }
     unlockedOpenVault.papelizVaultAdapter.lockEndToEndVault()
     setEndToEndVaultUnlockStage({
@@ -143,13 +229,24 @@ export function PapelizEndToEndVaultUnlockPanel({
           ? describePapelizVaultEncryptionFailureMessage(`Couldn’t finish changing “${papelizVaultDisplayName}”`, vaultEncryptionKindChangeResult.vaultEncryptionFailureCode)
           : `Couldn’t finish changing “${papelizVaultDisplayName}”.`,
     })
+    return unlockedOpenVault.papelizVaultAdapter
   }
 
   const isRememberedKeyCarryOnStartedRef = useRef(false)
   useEffect(() => {
     if (rememberedKeyUnlockedOpenVault === null || isRememberedKeyCarryOnStartedRef.current) return
     isRememberedKeyCarryOnStartedRef.current = true
-    void carryOnUnfinishedKindChangeThenOpen(rememberedKeyUnlockedOpenVault)
+    const carryingLockedEndToEndVault = papelizLockedEndToEndVault
+    runningLockedEndToEndVaultsRef.current.add(carryingLockedEndToEndVault)
+    let heldVaultAdapter: PapelizVaultAdapter = rememberedKeyUnlockedOpenVault.papelizVaultAdapter
+    void carryOnUnfinishedKindChangeThenOpen(rememberedKeyUnlockedOpenVault, carryingLockedEndToEndVault)
+      .then((carriedOnVaultAdapter) => {
+        heldVaultAdapter = carriedOnVaultAdapter
+      })
+      .finally(() => {
+        runningLockedEndToEndVaultsRef.current.delete(carryingLockedEndToEndVault)
+        letGoOfLeftEndToEndVault(carryingLockedEndToEndVault, heldVaultAdapter)
+      })
     // Once, as Unlock shows.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -190,110 +287,127 @@ export function PapelizEndToEndVaultUnlockPanel({
       </div>
 
       <form
+        ref={endToEndVaultUnlockFormRef}
         onSubmit={(submitEvent) => {
           submitEvent.preventDefault()
           void unlockEndToEndVault()
         }}
         className="relative flex min-h-0 flex-1 flex-col"
       >
-        {endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'unlocking' && (
-          <PapelizLoadingCoverCard loadingWords={`Unlocking ${papelizVaultDisplayName}`} loadingCoverPlacement="over-pane" />
-        )}
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-2 pb-3">
-          {endToEndVaultUnlockTopLine !== null && <p className="text-[12.5px] leading-snug text-papeliz-ink-muted">{endToEndVaultUnlockTopLine}</p>}
+        {endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'unlocking' ? (
+          <PapelizStartCardPanelMessage
+            startCardPanelMessageTone="waiting"
+            startCardPanelMessageTitle={`Unlocking ${papelizVaultDisplayName}`}
+            startCardPanelMessageLine="Every try takes about a second."
+            onStartCardPanelMessageCancel={null}
+          />
+        ) : endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'failed' ? (
+          <PapelizStartCardPanelMessage
+            startCardPanelMessageTone="error"
+            startCardPanelMessageTitle="Couldn’t Unlock"
+            startCardPanelMessageLine={endToEndVaultUnlockStage.endToEndVaultUnlockFailureMessage}
+            startCardPanelMessageActions={
+              typedVaultPassphrase === ''
+                ? []
+                : [{ startCardPanelMessageActionLabel: 'Try Again', startCardPanelMessageActionVariant: 'primary', onStartCardPanelMessageAction: () => void unlockEndToEndVault() }]
+            }
+            onStartCardPanelMessageCancel={() => setEndToEndVaultUnlockStage({ endToEndVaultUnlockStageKind: 'typing' })}
+          />
+        ) : (
+          // The passphrase and its footer; while it unlocks, or once it couldn't, the panel says so in their place.
+          <>
+            <div className="papeliz-start-card-panel-scroller flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-2 pb-3">
+              {endToEndVaultUnlockTopLine !== null && <p className="text-[12.5px] leading-snug text-papeliz-ink-muted">{endToEndVaultUnlockTopLine}</p>}
 
-          <div className="flex items-center gap-3 rounded-xl border border-papeliz-line px-2.5 py-2">
-            <PapelizVaultLetterTile papelizVaultDisplayName={papelizVaultDisplayName} isEndToEndVault />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-[13.5px] font-semibold">{papelizVaultDisplayName}</span>
-              <span className="truncate text-[11.5px] text-papeliz-ink-subtle" dir="ltr">
-                {endToEndVaultPlaceLine}
-              </span>
-            </span>
-            <PapelizEndToEndVaultBadge className="max-sm:hidden" />
-          </div>
-
-          {endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'finishing-kind-change' ? (
-            <PapelizVaultEncryptionChangeProgressBlock
-              papelizVaultDisplayName={papelizVaultDisplayName}
-              vaultEncryptionKindChangeDirection={papelizLockedEndToEndVault.unfinishedVaultEncryptionKindChange ?? 'to-end-to-end'}
-              vaultEncryptionKindChangeProgress={endToEndVaultUnlockStage.vaultEncryptionKindChangeProgress}
-            >
-              <p className="text-[12px] leading-snug text-papeliz-ink-subtle">{papelizVaultEncryptionChangeKeepOpenLine}</p>
-            </PapelizVaultEncryptionChangeProgressBlock>
-          ) : (
-            <>
-              <div>
-                <PapelizSyncPassphraseField
-                  syncPassphraseFieldLabel="Passphrase"
-                  syncPassphrase={typedVaultPassphrase}
-                  onSyncPassphraseChange={(changedVaultPassphrase) => {
-                    setTypedVaultPassphrase(changedVaultPassphrase)
-                    if (endToEndVaultUnlockStage.endToEndVaultUnlockStageKind !== 'unlocking') setEndToEndVaultUnlockStage({ endToEndVaultUnlockStageKind: 'typing' })
-                  }}
-                  isSyncPassphraseShown={isVaultPassphraseShown}
-                  onSyncPassphraseShownToggle={() => setIsVaultPassphraseShown(!isVaultPassphraseShown)}
-                  syncPassphraseAutoComplete="current-password"
-                  isSyncPassphraseFieldFocusedFirst
-                />
-                {endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'wrong-passphrase' && (
-                  <div id={vaultPassphraseProblemId} role="alert">
-                    <p className="mt-1.5 text-[12px] leading-snug font-medium text-papeliz-diff-removed-ink">{describePapelizWrongVaultPassphrase(papelizVaultDisplayName)}</p>
-                    <p className="mt-0.5 text-[12px] leading-snug text-papeliz-ink-subtle">{papelizEndToEndVaultWrongPassphraseHintLine}</p>
-                  </div>
-                )}
-                {endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'failed' && (
-                  <p id={vaultPassphraseProblemId} role="alert" className="mt-1.5 flex items-start gap-2 rounded-lg bg-papeliz-diff-removed px-2.5 py-1.5 text-[12px] leading-snug font-medium text-papeliz-diff-removed-ink">
-                    <TriangleAlert className="mt-px size-3.5 flex-none" aria-hidden="true" />
-                    <span>{endToEndVaultUnlockStage.endToEndVaultUnlockFailureMessage}</span>
-                  </p>
-                )}
+              <div className="flex items-center gap-3 rounded-xl border border-papeliz-line px-2.5 py-2">
+                <PapelizVaultLetterTile papelizVaultDisplayName={papelizVaultDisplayName} isEndToEndVault />
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="truncate text-[13.5px] font-semibold">{papelizVaultDisplayName}</span>
+                  <span className="truncate text-[11.5px] text-papeliz-ink-subtle" dir="ltr">
+                    {endToEndVaultPlaceLine}
+                  </span>
+                </span>
+                <PapelizEndToEndVaultBadge className="max-sm:hidden" />
               </div>
 
-              <label className="flex cursor-pointer items-start gap-2.5">
-                <input
-                  type="checkbox"
-                  checked={isRememberOnThisDeviceTicked}
-                  disabled={isEndToEndVaultUnlockRunning}
-                  onChange={(changeEvent) => setIsRememberOnThisDeviceTicked(changeEvent.target.checked)}
-                  className="mt-0.5 size-4 flex-none cursor-pointer accent-papeliz-blue"
-                />
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-[13px] leading-tight font-semibold text-papeliz-ink">{papelizRememberEndToEndVaultSwitchLabel}</span>
-                  <span className="text-[12px] leading-snug text-papeliz-ink-subtle">{readPapelizRememberEndToEndVaultLine()}</span>
-                </span>
-              </label>
+              {endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'finishing-kind-change' ? (
+                <PapelizVaultEncryptionChangeProgressBlock
+                  papelizVaultDisplayName={papelizVaultDisplayName}
+                  vaultEncryptionKindChangeDirection={papelizLockedEndToEndVault.unfinishedVaultEncryptionKindChange ?? 'to-end-to-end'}
+                  vaultEncryptionKindChangeProgress={endToEndVaultUnlockStage.vaultEncryptionKindChangeProgress}
+                >
+                  <p className="text-[12px] leading-snug text-papeliz-ink-subtle">{papelizVaultEncryptionChangeKeepOpenLine}</p>
+                </PapelizVaultEncryptionChangeProgressBlock>
+              ) : (
+                <>
+                  <div>
+                    <PapelizSyncPassphraseField
+                      syncPassphraseFieldLabel="Passphrase"
+                      syncPassphrase={typedVaultPassphrase}
+                      onSyncPassphraseChange={(changedVaultPassphrase) => {
+                        setTypedVaultPassphrase(changedVaultPassphrase)
+                        setEndToEndVaultUnlockStage({ endToEndVaultUnlockStageKind: 'typing' })
+                      }}
+                      isSyncPassphraseShown={isVaultPassphraseShown}
+                      onSyncPassphraseShownToggle={() => setIsVaultPassphraseShown(!isVaultPassphraseShown)}
+                      syncPassphraseAutoComplete="current-password"
+                      isSyncPassphraseFieldFocusedFirst
+                    />
+                    {endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'wrong-passphrase' && (
+                      <div id={vaultPassphraseProblemId} role="alert">
+                        <p className="mt-1.5 text-[12px] leading-snug font-medium text-papeliz-diff-removed-ink">{describePapelizWrongVaultPassphrase(papelizVaultDisplayName)}</p>
+                        <p className="mt-0.5 text-[12px] leading-snug text-papeliz-ink-subtle">{papelizEndToEndVaultWrongPassphraseHintLine}</p>
+                      </div>
+                    )}
+                    {endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'passphrase-not-typed' && (
+                      <PapelizFormNotReadyLine formNotReadyLineId={vaultPassphraseProblemId} formNotReadyLineWords="Type the vault’s passphrase first." className="mt-1.5" />
+                    )}
+                  </div>
 
-              <p className="text-[12px] leading-snug text-papeliz-ink-subtle">{papelizEndToEndVaultForgottenPassphraseLine}</p>
-            </>
-          )}
-        </div>
+                  <label className="flex cursor-pointer items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={isRememberOnThisDeviceTicked}
+                      disabled={isEndToEndVaultUnlockRunning}
+                      onChange={(changeEvent) => setIsRememberOnThisDeviceTicked(changeEvent.target.checked)}
+                      className="mt-0.5 size-4 flex-none cursor-pointer accent-papeliz-blue"
+                    />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-[13px] leading-tight font-semibold text-papeliz-ink">{papelizRememberEndToEndVaultSwitchLabel}</span>
+                      <span className="text-[12px] leading-snug text-papeliz-ink-subtle">{readPapelizRememberEndToEndVaultLine()}</span>
+                    </span>
+                  </label>
 
-        <div ref={endToEndVaultUnlockFooterRef} className="flex items-center justify-between gap-2 border-t border-papeliz-line p-3">
-          <button
-            type="button"
-            disabled={isEndToEndVaultUnlockRunning}
-            onClick={onEndToEndVaultUnlockCancel}
-            className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName)}
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={isEndToEndVaultUnlockRunning || typedVaultPassphrase === ''}
-            aria-describedby={endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'wrong-passphrase' || endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'failed' ? vaultPassphraseProblemId : undefined}
-            className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterActionButtonColorClassName)}
-          >
-            {isEndToEndVaultUnlockRunning ? <PapelizLoadingRing loadingRingTone="on-blue" /> : <Lock className="size-3.5" aria-hidden="true" />}
-            {endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'unlocking' ? (
-              <PapelizLoadingWords loadingWords="Unlocking…" />
-            ) : endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'finishing-kind-change' ? (
-              <PapelizLoadingWords loadingWords="Changing…" />
-            ) : (
-              'Unlock'
-            )}
-          </button>
-        </div>
+                  <p className="text-[12px] leading-snug text-papeliz-ink-subtle">{papelizEndToEndVaultForgottenPassphraseLine}</p>
+                </>
+              )}
+            </div>
+
+            <div ref={endToEndVaultUnlockFooterRef} className="flex items-center justify-between gap-2 border-t border-papeliz-line p-3">
+              <button
+                type="button"
+                disabled={isEndToEndVaultUnlockRunning}
+                onClick={onEndToEndVaultUnlockCancel}
+                className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isEndToEndVaultUnlockRunning}
+                aria-describedby={isVaultPassphraseProblemShown ? vaultPassphraseProblemId : undefined}
+                className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterActionButtonColorClassName)}
+              >
+                {isEndToEndVaultUnlockRunning ? <PapelizLoadingRing loadingRingTone="on-blue" /> : <Lock className="size-3.5" aria-hidden="true" />}
+                {endToEndVaultUnlockStage.endToEndVaultUnlockStageKind === 'finishing-kind-change' ? (
+                  <PapelizLoadingWords loadingWords="Changing…" />
+                ) : (
+                  'Unlock'
+                )}
+              </button>
+            </div>
+          </>
+        )}
       </form>
     </div>
   )

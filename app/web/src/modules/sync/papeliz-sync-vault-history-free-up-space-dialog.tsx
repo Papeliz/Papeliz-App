@@ -3,6 +3,7 @@ import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizListboxSelect } from '../ui/papeliz-listbox-select'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
 import type { PapelizSyncAccountVaultReading, PapelizSyncActionOutcome, PapelizSyncVaultHistoryDeletionReading } from './papeliz-sync-engine-contract'
+import { readPapelizSyncActionPreviewFirstLook } from './papeliz-sync-engine-preview-store'
 import {
   describePapelizSyncActionFailureNow,
   describePapelizSyncVaultHistorySpace,
@@ -50,7 +51,10 @@ export function PapelizSyncVaultHistoryFreeUpSpaceDialog({
   const [chosenVaultHistoryAgeChoice, setChosenVaultHistoryAgeChoice] = useState<PapelizSyncVaultHistoryAgeChoice>('30-days')
   // What each vault and age would free, read once each.
   const [vaultHistorySpaceOutcomesByKey, setVaultHistorySpaceOutcomesByKey] = useState<ReadonlyMap<string, PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading>>>(new Map())
-  const [isFreeUpSpaceRunning, setIsFreeUpSpaceRunning] = useState(false)
+  // A held preview (development builds only) can start it deleting.
+  const [isFreeUpSpaceRunning, setIsFreeUpSpaceRunning] = useState(() => readPapelizSyncActionPreviewFirstLook('free-up-space').isSyncActionRunningFirst)
+  // Held deleting in a preview, it still puts away, so the previewer stays in reach.
+  const [isFreeUpSpaceRunningHeldInPreview] = useState(() => readPapelizSyncActionPreviewFirstLook('free-up-space').isSyncActionRunningFirst)
   const chosenAgeChoice =
     papelizSyncVaultHistoryAgeChoices.find((vaultHistoryAgeChoice) => vaultHistoryAgeChoice.vaultHistoryAgeChoice === chosenVaultHistoryAgeChoice) ?? papelizSyncVaultHistoryAgeChoices[0]!
   const syncVaultHistoryDeletedBeforeTime = readPapelizSyncVaultHistoryDeletedBeforeTime(chosenAgeChoice.vaultHistoryAgeDayCount, freeUpSpaceOpenedAt)
@@ -86,7 +90,7 @@ export function PapelizSyncVaultHistoryFreeUpSpaceDialog({
   return (
     <PapelizSyncEscapeKeyBoundary
       onEscapeKey={() => {
-        if (!isFreeUpSpaceRunning) onFreeUpSpaceCancel()
+        if (!isFreeUpSpaceRunning || isFreeUpSpaceRunningHeldInPreview) onFreeUpSpaceCancel()
       }}
     >
       <PapelizConfirmDialog
@@ -148,7 +152,7 @@ export function PapelizSyncVaultHistoryFreeUpSpaceDialog({
         isConfirmButtonDisabled={isFreeUpSpaceRunning || isNothingToDelete}
         onConfirm={() => void freeUpSpace()}
         onCancel={() => {
-          if (!isFreeUpSpaceRunning) onFreeUpSpaceCancel()
+          if (!isFreeUpSpaceRunning || isFreeUpSpaceRunningHeldInPreview) onFreeUpSpaceCancel()
         }}
       />
     </PapelizSyncEscapeKeyBoundary>

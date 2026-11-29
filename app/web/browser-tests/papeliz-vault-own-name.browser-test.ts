@@ -147,7 +147,10 @@ test('New Vault: the folder name follows the vault name until changed, and a fol
   await expect(newVaultForm).toContainText('A folder named “Garden” is already there.')
   await expect(newVaultForm.getByRole('button', { name: 'Use “Garden 2”' })).toBeVisible()
   await expect(newVaultForm.getByRole('button', { name: 'Open It' })).toHaveCount(0)
-  await expect(createVaultButton).toBeDisabled()
+  // Create Vault there makes nothing: the line under Location already says why.
+  await createVaultButton.click()
+  await expect(newVaultForm).toContainText('A folder named “Garden” is already there.')
+  await expect(newVaultForm).toBeVisible()
 
   // A vault already there: Open It opens it as it is.
   await vaultNameField.fill('My Notes')

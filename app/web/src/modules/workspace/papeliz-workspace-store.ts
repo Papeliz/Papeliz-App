@@ -1,7 +1,9 @@
 import { useMemo } from 'react'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import { create } from 'zustand'
 import { papelizHiddenVaultEntriesShownSettingName, readPapelizUserSetting, writePapelizUserSetting } from '../settings/papeliz-user-settings'
-import { getVaultNoteRelativePathForNewWikilinkTarget } from '../links/papeliz-wikilink-targets'
+import { createPapelizWikilinkTargetResolver, getVaultNoteRelativePathForNewWikilinkTarget } from '../links/papeliz-wikilink-targets'
+import { rewritePapelizVaultNoteWikilinksForRenames, type PapelizVaultNotePathRename } from '../links/papeliz-wikilink-rename-rewrite'
 import type { PapelizNoteViewMode } from '../note-editor/papeliz-note-editor'
 import type { PapelizOpenVault } from '../vault/papeliz-open-vault'
 import {
@@ -17,6 +19,7 @@ import {
   describePapelizErrorSentence,
   describePapelizFailureCode,
   describePapelizFailureMessage,
+  papelizUnknownFailureSentence,
 } from '../vault/papeliz-failure-code-words'
 import {
   describeVaultEntryNameProblem,
@@ -25,9 +28,12 @@ import {
   getVaultNoteTitle,
   isVaultFileRelativePathSyncable,
   isVaultNoteFileName,
+  isVaultRelativePathHidden,
   isVaultRelativePathInsideFolder,
+  isVaultRelativePathInTrash,
   joinVaultRelativePath,
   papelizVaultChatSessionFolderName,
+  papelizVaultEarlierChatSessionFolderName,
   papelizVaultNoteFileExtension,
   papelizVaultRootFolderRelativePath,
   papelizVaultSettingsFolderName,
@@ -67,7 +73,15 @@ import {
   type PapelizVaultEntryOrder,
   type PapelizVaultEntryPlacement,
 } from './papeliz-vault-entry-order'
+import { readPapelizBrowserVaultPreviewStandIn } from './papeliz-browser-vault-backup-reminder-store'
+import { isPapelizEyePreviewerVaultId } from './papeliz-eye-previewer-vault-id'
 import { usePapelizWorkspacePanelWidthsStore } from './papeliz-workspace-panel-widths-store'
+import { runPapelizWorkspaceVaultCloseResetListeners } from './papeliz-workspace-vault-close-reset-listeners'
+import {
+  reindexPapelizVaultKnowledgeNotes,
+  usePapelizVaultKnowledgeStore,
+  type PapelizReindexedVaultNote,
+} from './papeliz-vault-knowledge-store'
 import {
   findVaultTrashEntryRestorePath,
   formatPapelizTrashOriginsFile,
@@ -100,7 +114,9 @@ import {
 } from './papeliz-vault-entry-looks'
 import { mergePapelizVaultNoteText, resolvePapelizVaultNoteMerge, type PapelizVaultNoteMergeChoice, type PapelizVaultNoteMergeResult } from '../vault/papeliz-vault-note-merge'
 import {
+  carryPapelizNoteRecoveryDraftsThroughMove,
   deletePapelizNoteRecoveryDraft,
+  deletePapelizNoteRecoveryDraftsInside,
   listPapelizNoteRecoveryDraftsOfVault,
   papelizNoteRecoveryDraftAfterTypingStopsMilliseconds,
   papelizNoteRecoveryDraftWhileTypingMilliseconds,
@@ -180,6 +196,25 @@ export function selectShownNoteViewMode(workspaceState: Pick<PapelizWorkspaceSta
 export function selectActiveVaultNoteLockingEntry(workspaceState: Pick<PapelizWorkspaceState, 'lockedVaultEntryRelativePaths' | 'activeVaultNoteRelativePath'>): string | null {
   return findLockingVaultEntry(workspaceState.lockedVaultEntryRelativePaths, workspaceState.activeVaultNoteRelativePath)
 }
+// Maps an editing lock into the workspace failure code used across note and media writes.
+export function describePapelizVaultNoteEditingLockFailureCode(
+  vaultNoteEditingLock: PapelizVaultNoteEditingLock,
+  vaultEntryRelativePath: string,
+): string {
+  switch (vaultNoteEditingLock.vaultNoteEditingLockKind) {
+    case 'single-file-read-only':
+      return 'Read Only File'
+    case 'hidden-folder':
+      return 'Hidden Folder'
+    case 'whole-vault':
+      return 'All Notes Locked'
+    case 'vault-entry':
+      return vaultNoteEditingLock.lockingVaultEntryRelativePath === vaultEntryRelativePath && isVaultNoteFileName(vaultEntryRelativePath)
+        ? 'Note Locked'
+        : 'Folder Locked'
+  }
+}
+
 // What keeps the open note from being edited, or null: a hidden folder, the whole vault's lock, or
 // its own or a folder's lock.
 export function usePapelizActiveVaultNoteEditingLock(): PapelizVaultNoteEditingLock | null {
@@ -370,16 +405,23 @@ interface PapelizWorkspaceState {
     vaultNoteRelativePath: string,
     newVaultNoteText: string,
     assistantVaultNoteWritePurpose?: PapelizAssistantVaultNoteWritePurpose,
+    expectedPapelizVaultId?: string,
+  ) => Promise<void>
+  // Computes and writes an accepted assistant edit atomically against the latest text of an open or closed note.
+  editVaultNoteTextFromAssistant: (
+    vaultNoteRelativePath: string,
+    computeEditedVaultNoteText: (currentVaultNoteText: string) => string,
+    expectedPapelizVaultId?: string,
   ) => Promise<void>
   createVaultNoteFromAssistant: (
     vaultNoteRelativePath: string,
     vaultNoteText: string,
     assistantVaultNoteWritePurpose?: PapelizAssistantVaultNoteWritePurpose,
+    expectedPapelizVaultId?: string,
   ) => Promise<void>
-  // For an accepted AI Assistant proposal to move notes and folders into `.trash`: one after another,
-  // with one notice for all. The caller checks first that each may go
-  // (papeliz-assistant-vault-entry-trash.ts). Throws on the first that fails.
-  moveVaultEntriesToTrashFromAssistant: (vaultEntryRelativePaths: readonly string[]) => Promise<void>
+  // For an accepted AI Assistant proposal to move notes and folders into `.trash`: validated together
+  // inside the vault's exclusive turn before moving any entry, with one notice for all.
+  moveVaultEntriesToTrashFromAssistant: (vaultEntryRelativePaths: readonly string[], expectedPapelizVaultId?: string) => Promise<void>
   // Saves a picture added to an AI Assistant chat beside the chats, in `.csessions/attachments/`,
   // under a free name made from `preferredAttachmentFileName`. Gives back where it went.
   createChatAttachmentFileFromAssistant: (preferredAttachmentFileName: string, attachmentFileBlob: Blob) => Promise<string>
@@ -618,6 +660,9 @@ let vaultOperationQueueTail: Promise<unknown> = Promise.resolve()
 // sets it from inside the queue, so whatever was queued before it still runs first.
 let isOpenVaultHeldForEncryptionChange = false
 const papelizVaultHeldForEncryptionChangeFailureCode = 'Encryption Change Running'
+export function isPapelizOpenVaultHeldForEncryptionChange(): boolean {
+  return isOpenVaultHeldForEncryptionChange
+}
 function refuseVaultWriteWhileHeldForEncryptionChange(): Promise<never> {
   return Promise.reject(new PapelizVaultOperationError(papelizVaultHeldForEncryptionChangeFailureCode))
 }
@@ -698,11 +743,57 @@ async function countOtherTabsWithVaultOpen(papelizVaultId: string): Promise<numb
 
 const papelizVaultOpenInAnotherTabFailureCode = 'Open In Another Tab'
 
-function runVaultOperationInOrder<VaultOperationResult>(vaultOperation: () => Promise<VaultOperationResult>): Promise<VaultOperationResult> {
+const papelizWindowsReservedDeviceStemPattern = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
+// eslint-disable-next-line no-control-regex
+const papelizChatAttachmentControlAndBlockedCharactersPattern = /[\u0000-\u001f\u007f\\/:*?"<>|]+/g
+const papelizAssistantLegacyChatSessionFolderNames: readonly string[] = [
+  papelizVaultChatSessionFolderName.toLowerCase(),
+  papelizVaultEarlierChatSessionFolderName.toLowerCase(),
+  'chat sessions',
+]
+
+// Turns a user- or provider-supplied attachment name into a cross-platform safe base name and extension.
+export function sanitizePapelizChatAttachmentFileName(preferredAttachmentFileName: string): {
+  attachmentBaseName: string
+  attachmentExtension: string
+} {
+  const cleanedAttachmentFileName = preferredAttachmentFileName
+    .replace(papelizChatAttachmentControlAndBlockedCharactersPattern, '-')
+    .replace(/^[\s.]+/, '')
+    .replace(/[\s.]+$/, '')
+  const attachmentExtensionMatch = /(\.[a-z0-9]{1,8})$/i.exec(cleanedAttachmentFileName)
+  const attachmentExtension = attachmentExtensionMatch?.[1] ?? ''
+  let attachmentBaseName = cleanedAttachmentFileName
+    .slice(0, cleanedAttachmentFileName.length - attachmentExtension.length)
+    .replace(/^[\s.]+/, '')
+    .replace(/[\s.]+$/, '')
+    .slice(0, 120)
+    .replace(/[\s.]+$/, '')
+  if (attachmentBaseName.length === 0) attachmentBaseName = 'attachment'
+  if (papelizWindowsReservedDeviceStemPattern.test(attachmentBaseName)) {
+    attachmentBaseName = `attachment-${attachmentBaseName}`.slice(0, 120).replace(/[\s.]+$/, '')
+  }
+  if (describeVaultEntryNameProblem(`${attachmentBaseName}${attachmentExtension}`) !== null) {
+    attachmentBaseName = 'attachment'
+  }
+  return { attachmentBaseName, attachmentExtension }
+}
+
+function isVaultEntryPathInSavedChatSessionFolder(vaultEntryRelativePath: string): boolean {
+  const firstPathSegment = splitVaultRelativePath(vaultEntryRelativePath)[0]?.toLowerCase() ?? ''
+  return papelizAssistantLegacyChatSessionFolderNames.includes(firstPathSegment)
+}
+
+function runVaultOperationInOrder<VaultOperationResult>(
+  vaultOperation: () => Promise<VaultOperationResult>,
+  targetVaultAdapter?: PapelizVaultAdapter,
+): Promise<VaultOperationResult> {
   const runVaultOperationExclusively = () => {
-    if (isOpenVaultHeldForEncryptionChange) return refuseVaultWriteWhileHeldForEncryptionChange()
     const openVaultAdapter = usePapelizWorkspaceStore.getState().openVault?.papelizVaultAdapter
-    return openVaultAdapter?.runVaultChangeExclusively === undefined ? vaultOperation() : openVaultAdapter.runVaultChangeExclusively(vaultOperation)
+    const isTargetOpenVault = targetVaultAdapter === undefined || openVaultAdapter === targetVaultAdapter
+    if (isOpenVaultHeldForEncryptionChange && isTargetOpenVault) return refuseVaultWriteWhileHeldForEncryptionChange()
+    const exclusiveVaultAdapter = targetVaultAdapter ?? openVaultAdapter
+    return exclusiveVaultAdapter?.runVaultChangeExclusively === undefined ? vaultOperation() : exclusiveVaultAdapter.runVaultChangeExclusively(vaultOperation)
   }
   const vaultOperationResult = vaultOperationQueueTail.then(runVaultOperationExclusively, runVaultOperationExclusively)
   vaultOperationQueueTail = vaultOperationResult.catch(() => undefined)
@@ -817,13 +908,21 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
   // Recovery copies of unsaved typing (papeliz-note-recovery-drafts.ts): 1 s after typing stops, at
   // least every 2 s while it goes on, at once when the tab is hidden; a folder's or a browser vault's
   // notes, not the sample's.
+  const noteRecoveryDraftStorage = {
+    listPapelizNoteRecoveryDraftsOfVault,
+    writePapelizNoteRecoveryDraft,
+    deletePapelizNoteRecoveryDraft,
+  }
   const noteRecoveryDraftTimersByLoadedNoteSessionId = new Map<number, { recoveryDraftTimer: ReturnType<typeof setTimeout>; firstUnwrittenChangeAt: number }>()
-  // The copy is read from the note as it is at the call, so its write may finish after the note is gone; the promise
-  // gives back when it has.
-  const writeNoteRecoveryDraftNow = (loadedNoteSessionId: number): Promise<void> => {
+  const cancelNoteRecoveryDraftTimer = (loadedNoteSessionId: number) => {
     const pendingRecoveryDraft = noteRecoveryDraftTimersByLoadedNoteSessionId.get(loadedNoteSessionId)
     if (pendingRecoveryDraft !== undefined) clearTimeout(pendingRecoveryDraft.recoveryDraftTimer)
     noteRecoveryDraftTimersByLoadedNoteSessionId.delete(loadedNoteSessionId)
+  }
+  // The copy is read from the note as it is at the call, so its write may finish after the note is gone; the promise
+  // gives back when it has.
+  const writeNoteRecoveryDraftNow = (loadedNoteSessionId: number): Promise<void> => {
+    cancelNoteRecoveryDraftTimer(loadedNoteSessionId)
     const { openVault, loadedVaultNotesByRelativePath } = getWorkspaceState()
     if (openVault === null || !isOpenVaultRememberedInBrowserDatabase(openVault)) return Promise.resolve()
     const vaultNoteRelativePath = findVaultNoteRelativePathForSession(loadedVaultNotesByRelativePath, loadedNoteSessionId)
@@ -895,7 +994,6 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
   // - A copy that can't be taken in (its note can't be read, the copies can't be listed) stops the change, with its
   //   failure code: changing the vault with the copy left behind would leave it in plain, never offered again.
   const vaultNoteRelativePathsTakingInRecoveryDraft = new Set<string>()
-  const papelizUnknownTakeInFailureCode = 'Unknown Error'
   const takeInVaultNoteRecoveryDraftsBeforeEndToEnd = async (changedOpenVault: PapelizOpenVault): Promise<string | null> => {
     if (!isOpenVaultRememberedInBrowserDatabase(changedOpenVault)) return null
     let noteRecoveryDrafts: Awaited<ReturnType<typeof listPapelizNoteRecoveryDraftsOfVault>>
@@ -924,7 +1022,13 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         if (vaultNoteReadFailure !== null) return vaultNoteReadFailure
         await getWorkspaceState().openVaultNote(vaultNoteRelativePath)
         const takenInVaultNote = getWorkspaceState().loadedVaultNotesByRelativePath[vaultNoteRelativePath]
-        if (takenInVaultNote?.noteLoadState !== 'loaded') return papelizUnknownTakeInFailureCode
+        if (takenInVaultNote?.noteLoadState !== 'loaded') {
+          const noteLoadFailureDetail =
+            takenInVaultNote?.noteLoadErrorMessage !== undefined && takenInVaultNote.noteLoadErrorMessage !== null && takenInVaultNote.noteLoadErrorMessage.length > 0
+              ? takenInVaultNote.noteLoadErrorMessage
+              : papelizUnknownFailureSentence
+          return `“${getVaultNoteTitle(vaultNoteRelativePath)}” couldn’t be loaded to bring in its unsaved changes. ${noteLoadFailureDetail}`
+        }
         if (takenInVaultNote.savedVaultNoteText === noteRecoveryDraft.recoveryDraftVaultNoteText) {
           await deletePapelizNoteRecoveryDraft(changedOpenVault.papelizVaultId, vaultNoteRelativePath)
           continue
@@ -971,7 +1075,26 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     )
   }
 
-  const saveLoadedVaultNote = (loadedNoteSessionId: number): Promise<void> => {
+  const isLoadedVaultNoteEditingProtected = (
+    workspaceState: Pick<PapelizWorkspaceState, 'openVault' | 'isWholeVaultEditingLocked' | 'lockedVaultEntryRelativePaths'>,
+    vaultNoteRelativePath: string,
+  ): boolean => {
+    const openVault = workspaceState.openVault
+    if (openVault === null) return true
+    const vaultNoteEditingLock = findVaultNoteEditingLock(
+      workspaceState.isWholeVaultEditingLocked,
+      workspaceState.lockedVaultEntryRelativePaths,
+      vaultNoteRelativePath,
+      openVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only',
+    )
+    if (vaultNoteEditingLock !== null) return true
+    return isPapelizNoteHeldAsZeroBytes(usePapelizNoteChecksStore.getState(), openVault.papelizVaultId, vaultNoteRelativePath)
+  }
+
+  const saveLoadedVaultNote = (
+    loadedNoteSessionId: number,
+    saveLoadedNoteOptions?: { bypassEditingLockForSavedChatSession?: boolean },
+  ): Promise<void> => {
     cancelAutosaveTimer(loadedNoteSessionId)
     return runVaultOperationInOrder(async () => {
       const workspaceState = getWorkspaceState()
@@ -980,6 +1103,9 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       if (openVault === null || vaultNoteRelativePath === null) return
       const loadedVaultNote = workspaceState.loadedVaultNotesByRelativePath[vaultNoteRelativePath]
       if (loadedVaultNote === undefined || loadedVaultNote.noteLoadState !== 'loaded') return
+      if (!saveLoadedNoteOptions?.bypassEditingLockForSavedChatSession && isLoadedVaultNoteEditingProtected(workspaceState, vaultNoteRelativePath)) {
+        return
+      }
       // A clash stands until it's settled: nothing is written over the other version meanwhile, and the note stays in the
       // clash, with Settle in the status bar, however it's typed on. Its typing waits in the editor and its recovery copy.
       if (getWorkspaceState().vaultNoteSaveConflictsByLoadedNoteSessionId[loadedNoteSessionId] !== undefined) {
@@ -1037,6 +1163,9 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
           }
           vaultNoteTextBeingSaved = vaultNoteMergeResult.mergedVaultNoteText
         }
+        if (!saveLoadedNoteOptions?.bypassEditingLockForSavedChatSession && isLoadedVaultNoteEditingProtected(getWorkspaceState(), vaultNoteRelativePath)) {
+          return
+        }
         await openVault.papelizVaultAdapter.writeVaultNoteText(vaultNoteRelativePath, vaultNoteTextBeingSaved)
         // A save that took in another app's change (merged above) is no save of Papeliz's own alone: a note asking
         // about newer typing a stop kept ends its question at its next judging (note-checks/).
@@ -1064,8 +1193,11 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         })
         if (needsAnotherSave) scheduleAutosave(loadedNoteSessionId)
         // Saved as typed: its recovery copy is no longer needed.
-        else if (isPapelizVaultKeptBeyondThisTab(openVault.papelizVaultAdapter.papelizVaultKind)) {
-          void deletePapelizNoteRecoveryDraft(openVault.papelizVaultId, vaultNoteRelativePath).catch(() => undefined)
+        else {
+          cancelNoteRecoveryDraftTimer(loadedNoteSessionId)
+          if (isPapelizVaultKeptBeyondThisTab(openVault.papelizVaultAdapter.papelizVaultKind)) {
+            await deletePapelizNoteRecoveryDraft(openVault.papelizVaultId, vaultNoteRelativePath).catch(() => undefined)
+          }
         }
       } catch (vaultSaveError) {
         updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => ({
@@ -1092,6 +1224,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     new Date(storedMoment).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
   // Where the issue ran, for the start of its full log: the vault open in this tab, if any.
+  // For an End-to-end vault, the plaintext display name is omitted from log lines.
   const describeIssueLogVaultLines = (issueShownAt: number): PapelizWorkspaceIssueLogLine[] => {
     const openVault = getWorkspaceState().openVault
     if (openVault === null) return []
@@ -1099,16 +1232,21 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       openVault.papelizVaultAdapter.papelizVaultKind === 'folder-on-disk'
         ? ', from a folder on this computer'
         : openVault.papelizVaultAdapter.papelizVaultKind === 'browser-vault-in-opfs'
-          ? ', kept in this browser'
+          ? isPapelizMobileApp
+            ? ', kept in App Storage'
+            : ', kept in this browser'
           : openVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only'
             ? ', a file opened on its own, read only'
             : ', the sample vault'
+    const openVaultDescriptionWords = isPapelizEndToEndVaultAdapter(openVault.papelizVaultAdapter)
+      ? `An End-to-end vault is open in this tab${vaultKindWords}`
+      : `Vault “${openVault.papelizVaultDisplayName}” is open in this tab${vaultKindWords}`
     return [
       {
         issueLogLineAt: issueShownAt,
         issueLogLineLevel: 'info',
         issueLogLineSource: 'vaults',
-        issueLogLineWords: `Vault “${openVault.papelizVaultDisplayName}” is open in this tab${vaultKindWords}`,
+        issueLogLineWords: openVaultDescriptionWords,
         issueLogLineKind: 'event',
         isIssueLogLineInShortLog: false,
       },
@@ -1122,9 +1260,22 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     workspaceNoticeAction: PapelizWorkspaceNoticeAction | undefined,
     workspaceNoticeId: number,
   ): string => {
+    const openVault = getWorkspaceState().openVault
+    const isOpenVaultEndToEnd = openVault !== null && isPapelizEndToEndVaultAdapter(openVault.papelizVaultAdapter)
+    const redactEndToEndIssueText = (issueText: string): string => {
+      if (!isOpenVaultEndToEnd || openVault === null) return issueText
+      if (openVault.papelizVaultDisplayName.length === 0) return issueText
+      return issueText.split(openVault.papelizVaultDisplayName).join('End-to-end vault')
+    }
     const issueShownAt = Date.now()
     const workspaceIssueLogEntryId = `${issueShownAt.toString(36)}-${workspaceNoticeId}`
-    const recordedIssueLogLines = issueLogRecorder.recordedIssueLogLines
+    const recordedIssueLogLines = isOpenVaultEndToEnd
+      ? issueLogRecorder.recordedIssueLogLines.map((issueLogLine) =>
+          issueLogLine.issueLogLineKind === 'files'
+            ? { ...issueLogLine, issueLogLineWords: '[End-to-end vault path omitted]' }
+            : { ...issueLogLine, issueLogLineWords: redactEndToEndIssueText(issueLogLine.issueLogLineWords) },
+        )
+      : issueLogRecorder.recordedIssueLogLines
     const firstRecordedAt = recordedIssueLogLines[0]?.issueLogLineAt ?? issueShownAt
     const closingIssueLogLine = (issueLogLineWords: string): PapelizWorkspaceIssueLogLine => ({
       issueLogLineAt: issueShownAt,
@@ -1134,24 +1285,26 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       issueLogLineKind: 'event',
       isIssueLogLineInShortLog: false,
     })
+    const loggedWorkspaceNoticeWords = redactEndToEndIssueText(workspaceNoticeContent.workspaceNoticeWords)
     usePapelizWorkspaceIssueLogStore.getState().addWorkspaceIssueLogEntry(
       {
         workspaceIssueLogEntryId,
         workspaceNoticeTone: workspaceNoticeContent.workspaceNoticeTone,
-        workspaceNoticeWords: workspaceNoticeContent.workspaceNoticeWords,
-        issueWindowTitle: workspaceNoticeContent.issueWindowTitle,
-        issueWindowLine: workspaceNoticeContent.issueWindowLine,
-        issueFixSteps: workspaceNoticeContent.issueFixSteps,
+        workspaceNoticeWords: loggedWorkspaceNoticeWords,
+        issueWindowTitle: redactEndToEndIssueText(workspaceNoticeContent.issueWindowTitle),
+        issueWindowLine: workspaceNoticeContent.issueWindowLine === null ? null : redactEndToEndIssueText(workspaceNoticeContent.issueWindowLine),
+        issueFixSteps: workspaceNoticeContent.issueFixSteps.map(redactEndToEndIssueText),
         ...(workspaceNoticeContent.issueFixStepsHeading === undefined ? {} : { issueFixStepsHeading: workspaceNoticeContent.issueFixStepsHeading }),
         issueFailure: issueLogRecorder.recordedIssueFailure,
         issueActionLabel: workspaceNoticeAction?.workspaceNoticeActionLabel ?? null,
         issueLogLines: [
           ...describeIssueLogVaultLines(firstRecordedAt),
           ...recordedIssueLogLines,
-          closingIssueLogLine(`Showed the notice: ${workspaceNoticeContent.workspaceNoticeWords}`),
+          closingIssueLogLine(`Showed the notice: ${loggedWorkspaceNoticeWords}`),
           closingIssueLogLine(workspaceNoticeAction === undefined ? 'Nothing else is waiting on this issue' : `Offered ${workspaceNoticeAction.workspaceNoticeActionLabel} in the window`),
         ],
         issueShownAt,
+        ...(isOpenVaultEndToEnd ? { isEndToEndVaultIssueLogEntry: true } : {}),
       },
       workspaceNoticeAction?.onWorkspaceNoticeAction ?? null,
     )
@@ -1193,7 +1346,16 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
   // folder other than `.csessions/`. Its own saved chats are kept up to date whatever is locked.
   const assertAssistantMayWriteVaultNote = (vaultNoteRelativePath: string, assistantVaultNoteWritePurpose: PapelizAssistantVaultNoteWritePurpose) => {
     const workspaceState = getWorkspaceState()
-    const vaultNoteEditingLock = findVaultNoteEditingLock(workspaceState.isWholeVaultEditingLocked, workspaceState.lockedVaultEntryRelativePaths, vaultNoteRelativePath)
+    const isOpenVaultSingleFileReadOnly = workspaceState.openVault?.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only'
+    const vaultNoteEditingLock = findVaultNoteEditingLock(
+      workspaceState.isWholeVaultEditingLocked,
+      workspaceState.lockedVaultEntryRelativePaths,
+      vaultNoteRelativePath,
+      isOpenVaultSingleFileReadOnly,
+    )
+    if (vaultNoteEditingLock?.vaultNoteEditingLockKind === 'single-file-read-only') {
+      throw new PapelizVaultOperationError('Read Only File')
+    }
     if (vaultNoteEditingLock?.vaultNoteEditingLockKind === 'hidden-folder') {
       throw new PapelizVaultOperationError('Hidden Folder')
     }
@@ -1204,11 +1366,174 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     if (openVaultOfNote !== null && isPapelizNoteHeldAsZeroBytes(usePapelizNoteChecksStore.getState(), openVaultOfNote.papelizVaultId, vaultNoteRelativePath)) {
       throw new PapelizVaultOperationError('Note Damaged')
     }
-    if (vaultNoteEditingLock?.vaultNoteEditingLockKind === 'whole-vault') {
-      throw new PapelizVaultOperationError('All Notes Locked')
+    if (vaultNoteEditingLock !== null) {
+      throw new PapelizVaultOperationError(describePapelizVaultNoteEditingLockFailureCode(vaultNoteEditingLock, vaultNoteRelativePath))
     }
-    if (vaultNoteEditingLock?.vaultNoteEditingLockKind === 'vault-entry') {
-      throw new PapelizVaultOperationError(vaultNoteEditingLock.lockingVaultEntryRelativePath === vaultNoteRelativePath ? 'Note Locked' : 'Folder Locked')
+  }
+
+  // Applies an accepted assistant write or computed edit to either an open tab or a closed note.
+  // Closed notes execute read, edit, lock/tab re-checks, and write inside one exclusive vault turn;
+  // open notes compute edits against the latest draft and roll back if the disk save fails or clashes.
+  const applyVaultNoteWriteFromAssistant = async ({
+    vaultNoteRelativePath,
+    computeNextVaultNoteText,
+    shouldReadCurrentDiskTextForClosedNote,
+    assistantVaultNoteWritePurpose,
+    expectedPapelizVaultId,
+  }: {
+    vaultNoteRelativePath: string
+    computeNextVaultNoteText: (currentVaultNoteText: string) => string
+    shouldReadCurrentDiskTextForClosedNote: boolean
+    assistantVaultNoteWritePurpose: PapelizAssistantVaultNoteWritePurpose
+    expectedPapelizVaultId?: string
+  }): Promise<void> => {
+    const openVault = getWorkspaceState().openVault
+    if (openVault === null) throw new PapelizVaultOperationError('No Vault Open')
+    if (expectedPapelizVaultId !== undefined && openVault.papelizVaultId !== expectedPapelizVaultId) {
+      throw new PapelizVaultOperationError('This proposal belongs to another vault.')
+    }
+    if (isOpenVaultHeldForEncryptionChange) throw new PapelizVaultOperationError(papelizVaultHeldForEncryptionChangeFailureCode)
+    assertAssistantMayWriteVaultNote(vaultNoteRelativePath, assistantVaultNoteWritePurpose)
+
+    const applyToOpenLoadedNote = async (loadedVaultNoteAtStart: PapelizLoadedVaultNote): Promise<void> => {
+      const loadedNoteSessionId = loadedVaultNoteAtStart.loadedNoteSessionId
+      if (loadedVaultNoteAtStart.noteSaveState === 'saving') {
+        await runVaultOperationInOrder(async () => undefined, openVault.papelizVaultAdapter)
+      }
+      const currentWorkspaceState = getWorkspaceState()
+      if (currentWorkspaceState.openVault !== openVault) throw new PapelizVaultOperationError('No Vault Open')
+      if (expectedPapelizVaultId !== undefined && currentWorkspaceState.openVault.papelizVaultId !== expectedPapelizVaultId) {
+        throw new PapelizVaultOperationError('This proposal belongs to another vault.')
+      }
+      if (isOpenVaultHeldForEncryptionChange) throw new PapelizVaultOperationError(papelizVaultHeldForEncryptionChangeFailureCode)
+      assertAssistantMayWriteVaultNote(vaultNoteRelativePath, assistantVaultNoteWritePurpose)
+      const currentVaultNoteRelativePath = findVaultNoteRelativePathForSession(currentWorkspaceState.loadedVaultNotesByRelativePath, loadedNoteSessionId)
+      const latestLoadedVaultNote =
+        currentVaultNoteRelativePath === null ? undefined : currentWorkspaceState.loadedVaultNotesByRelativePath[currentVaultNoteRelativePath]
+      if (latestLoadedVaultNote === undefined || latestLoadedVaultNote.noteLoadState !== 'loaded') {
+        throw new PapelizVaultOperationError('Not In Vault')
+      }
+      // A note waiting on a clash or failed save is left untouched so unsaved user edits are never overwritten.
+      const standingVaultNoteSaveConflictCode = readVaultNoteSaveConflictCode(loadedNoteSessionId)
+      if (standingVaultNoteSaveConflictCode !== null) throw new PapelizVaultOperationError(standingVaultNoteSaveConflictCode)
+      if (latestLoadedVaultNote.noteSaveState === 'save-failed') {
+        throw new PapelizVaultOperationError(latestLoadedVaultNote.noteSaveErrorMessage ?? 'Not Saved')
+      }
+
+      const preApplyDraftVaultNoteText = latestLoadedVaultNote.draftVaultNoteText
+      const preApplyNoteSaveErrorMessage = latestLoadedVaultNote.noteSaveErrorMessage
+      const nextVaultNoteText = computeNextVaultNoteText(preApplyDraftVaultNoteText)
+
+      const rollBackOpenNoteDraftBeforeDiskWrite = () => {
+        setWorkspaceState((workspaceState) => {
+          if (workspaceState.vaultNoteSaveConflictsByLoadedNoteSessionId[loadedNoteSessionId] === undefined) return workspaceState
+          const nextSaveConflicts = { ...workspaceState.vaultNoteSaveConflictsByLoadedNoteSessionId }
+          delete nextSaveConflicts[loadedNoteSessionId]
+          return { vaultNoteSaveConflictsByLoadedNoteSessionId: nextSaveConflicts }
+        })
+        updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => {
+          if (note.draftVaultNoteText !== nextVaultNoteText) return note
+          return {
+            ...note,
+            draftVaultNoteText: preApplyDraftVaultNoteText,
+            noteSaveState: preApplyDraftVaultNoteText === note.savedVaultNoteText ? 'saved' : 'unsaved',
+            noteSaveErrorMessage: preApplyNoteSaveErrorMessage,
+          }
+        })
+      }
+
+      updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => ({
+        ...note,
+        draftVaultNoteText: nextVaultNoteText,
+        noteSaveState: readNoteSaveStateAfterTyping(loadedNoteSessionId, note, nextVaultNoteText),
+      }))
+
+      try {
+        await saveLoadedVaultNote(loadedNoteSessionId, {
+          bypassEditingLockForSavedChatSession: assistantVaultNoteWritePurpose === 'saved-chat-session',
+        })
+      } catch (saveRejectedError) {
+        rollBackOpenNoteDraftBeforeDiskWrite()
+        throw saveRejectedError
+      }
+
+      const savedVaultNoteRelativePath = findVaultNoteRelativePathForSession(getWorkspaceState().loadedVaultNotesByRelativePath, loadedNoteSessionId)
+      const savedLoadedVaultNote = savedVaultNoteRelativePath === null ? undefined : getWorkspaceState().loadedVaultNotesByRelativePath[savedVaultNoteRelativePath]
+      if (savedLoadedVaultNote?.noteSaveState === 'save-failed') {
+        const failedSaveErrorCode = savedLoadedVaultNote.noteSaveErrorMessage ?? 'Not Saved'
+        rollBackOpenNoteDraftBeforeDiskWrite()
+        throw new PapelizVaultOperationError(failedSaveErrorCode)
+      }
+      const vaultNoteSaveConflictCode = readVaultNoteSaveConflictCode(loadedNoteSessionId)
+      if (vaultNoteSaveConflictCode !== null) {
+        rollBackOpenNoteDraftBeforeDiskWrite()
+        throw new PapelizVaultOperationError(vaultNoteSaveConflictCode)
+      }
+    }
+
+    const loadedVaultNoteNow = getWorkspaceState().loadedVaultNotesByRelativePath[vaultNoteRelativePath]
+    if (loadedVaultNoteNow?.noteLoadState === 'loaded') {
+      await applyToOpenLoadedNote(loadedVaultNoteNow)
+      return
+    }
+    if (loadedVaultNoteNow?.noteLoadState === 'loading') {
+      throw new PapelizVaultOperationError('The note is still opening. Try again in a moment.')
+    }
+
+    let openedLoadedNoteDuringQueue: PapelizLoadedVaultNote | null = null
+    let writtenClosedVaultNoteText: string | null = null
+    await runVaultOperationInOrder(async () => {
+      const stateAtTurnStart = getWorkspaceState()
+      if (stateAtTurnStart.openVault !== openVault) throw new PapelizVaultOperationError('No Vault Open')
+      if (expectedPapelizVaultId !== undefined && stateAtTurnStart.openVault.papelizVaultId !== expectedPapelizVaultId) {
+        throw new PapelizVaultOperationError('This proposal belongs to another vault.')
+      }
+      assertAssistantMayWriteVaultNote(vaultNoteRelativePath, assistantVaultNoteWritePurpose)
+      const loadedNoteAtTurnStart = stateAtTurnStart.loadedVaultNotesByRelativePath[vaultNoteRelativePath]
+      if (loadedNoteAtTurnStart?.noteLoadState === 'loaded') {
+        openedLoadedNoteDuringQueue = loadedNoteAtTurnStart
+        return
+      }
+      if (loadedNoteAtTurnStart?.noteLoadState === 'loading') {
+        throw new PapelizVaultOperationError('The note is still opening. Try again in a moment.')
+      }
+      const currentDiskVaultNoteText = shouldReadCurrentDiskTextForClosedNote
+        ? await openVault.papelizVaultAdapter.readVaultNoteText(vaultNoteRelativePath)
+        : ''
+      const stateAfterDiskRead = getWorkspaceState()
+      if (stateAfterDiskRead.openVault !== openVault) throw new PapelizVaultOperationError('No Vault Open')
+      if (expectedPapelizVaultId !== undefined && stateAfterDiskRead.openVault.papelizVaultId !== expectedPapelizVaultId) {
+        throw new PapelizVaultOperationError('This proposal belongs to another vault.')
+      }
+      assertAssistantMayWriteVaultNote(vaultNoteRelativePath, assistantVaultNoteWritePurpose)
+      const loadedNoteAfterDiskRead = stateAfterDiskRead.loadedVaultNotesByRelativePath[vaultNoteRelativePath]
+      if (loadedNoteAfterDiskRead?.noteLoadState === 'loaded') {
+        openedLoadedNoteDuringQueue = loadedNoteAfterDiskRead
+        return
+      }
+      if (loadedNoteAfterDiskRead?.noteLoadState === 'loading') {
+        throw new PapelizVaultOperationError('The note is still opening. Try again in a moment.')
+      }
+      const nextVaultNoteText = computeNextVaultNoteText(currentDiskVaultNoteText)
+      await openVault.papelizVaultAdapter.writeVaultNoteText(vaultNoteRelativePath, nextVaultNoteText)
+      notePapelizOwnNoteSave(openVault.papelizVaultId, vaultNoteRelativePath, nextVaultNoteText)
+      reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, vaultNoteRelativePath)
+      announceVaultChangeHere([vaultNoteRelativePath])
+      writtenClosedVaultNoteText = nextVaultNoteText
+    }, openVault.papelizVaultAdapter)
+
+    if (openedLoadedNoteDuringQueue !== null) {
+      await applyToOpenLoadedNote(openedLoadedNoteDuringQueue)
+      return
+    }
+    if (
+      writtenClosedVaultNoteText !== null &&
+      assistantVaultNoteWritePurpose !== 'saved-chat-session' &&
+      !isVaultRelativePathHidden(vaultNoteRelativePath) &&
+      isVaultNoteFileName(getVaultEntryName(vaultNoteRelativePath)) &&
+      getWorkspaceState().openVault === openVault
+    ) {
+      reindexPapelizVaultKnowledgeNotes(openVault, [{ vaultNoteRelativePath, vaultNoteText: writtenClosedVaultNoteText }])
     }
   }
 
@@ -1303,7 +1628,8 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
   const startWatchingVaultChangesElsewhere = (openVault: PapelizOpenVault) => {
     stopWatchingVaultChangesElsewhere?.()
     stopWatchingVaultChangesElsewhere = null
-    if (!isPapelizVaultKeptBeyondThisTab(openVault.papelizVaultAdapter.papelizVaultKind)) return
+    // The eye previewer's made-up vault is held as it is: nothing on disk to look at, nothing to keep.
+    if (!isPapelizVaultKeptBeyondThisTab(openVault.papelizVaultAdapter.papelizVaultKind) || isPapelizEyePreviewerVaultId(openVault.papelizVaultId)) return
     const vaultReloadScheduler = createPapelizVaultChangeReloadScheduler((changedVaultNoteRelativePaths) => void reloadVaultChangedElsewhere(changedVaultNoteRelativePaths))
     const stopListeningToVaultChanges = subscribeToPapelizVaultChanges((vaultChangeMessage) => {
       if (vaultChangeMessage.papelizVaultId === getWorkspaceState().openVault?.papelizVaultId) {
@@ -1356,6 +1682,161 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     }
   }
 
+  const canRewriteWikilinksInVaultNote = (openVault: PapelizOpenVault, vaultNoteRelativePath: string): boolean => {
+    if (isVaultRelativePathInTrash(vaultNoteRelativePath) || isVaultRelativePathHidden(vaultNoteRelativePath)) return false
+    const workspaceState = getWorkspaceState()
+    const isOpenVaultSingleFileReadOnly = openVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only'
+    if (
+      findVaultNoteEditingLock(
+        workspaceState.isWholeVaultEditingLocked,
+        workspaceState.lockedVaultEntryRelativePaths,
+        vaultNoteRelativePath,
+        isOpenVaultSingleFileReadOnly,
+      ) !== null
+    ) {
+      return false
+    }
+    if (isPapelizNoteHeldAsZeroBytes(usePapelizNoteChecksStore.getState(), openVault.papelizVaultId, vaultNoteRelativePath)) {
+      return false
+    }
+    return true
+  }
+
+  // Updates wikilinks across the open vault after a note or folder rename or move. Clean open tabs
+  // save immediately; dirty open tabs keep their unsaved edits for autosave; closed notes rewrite in
+  // vault operation order and report to Sync, other tabs and the vault knowledge index.
+  const rewriteVaultWikilinksAfterRename = async (
+    openVault: PapelizOpenVault,
+    vaultNoteRelativePathsBeforeRename: readonly string[],
+    vaultNoteRelativePathsAfterRename: readonly string[],
+    renamedVaultNotePaths: readonly PapelizVaultNotePathRename[],
+  ): Promise<void> => {
+    if (renamedVaultNotePaths.length === 0) return
+    if (getWorkspaceState().openVault !== openVault || isOpenVaultHeldForEncryptionChange) return
+
+    const resolveWikilinkTargetBeforeRename = createPapelizWikilinkTargetResolver(vaultNoteRelativePathsBeforeRename)
+    const resolveWikilinkTargetAfterRename = createPapelizWikilinkTargetResolver(vaultNoteRelativePathsAfterRename)
+    const beforePathByAfterPath = new Map<string, string>()
+    for (const { fromVaultNoteRelativePath, toVaultNoteRelativePath } of renamedVaultNotePaths) {
+      beforePathByAfterPath.set(toVaultNoteRelativePath, fromVaultNoteRelativePath)
+    }
+
+    const workspaceStateAtStart = getWorkspaceState()
+    const knowledgeStateAtStart = usePapelizVaultKnowledgeStore.getState()
+    const isVaultKnowledgeIndexReady =
+      knowledgeStateAtStart.indexedOpenVault === openVault && knowledgeStateAtStart.vaultKnowledgeBuildState === 'ready'
+
+    const candidateVaultNoteRelativePaths = vaultNoteRelativePathsAfterRename.filter((candidateVaultNoteRelativePath) => {
+      if (!canRewriteWikilinksInVaultNote(openVault, candidateVaultNoteRelativePath)) return false
+      if (!isVaultKnowledgeIndexReady) return true
+      if (beforePathByAfterPath.has(candidateVaultNoteRelativePath)) return true
+      if (workspaceStateAtStart.loadedVaultNotesByRelativePath[candidateVaultNoteRelativePath] !== undefined) return true
+      const vaultNoteIndexEntry = knowledgeStateAtStart.vaultNoteIndexEntriesByRelativePath[candidateVaultNoteRelativePath]
+      if (vaultNoteIndexEntry === undefined) return true
+      return vaultNoteIndexEntry.outgoingWikilinkTargetNames.length > 0
+    })
+
+    const reindexedVaultNotes: PapelizReindexedVaultNote[] = []
+
+    const rewriteLoadedVaultNoteTab = async (candidateVaultNoteRelativePath: string, sourceVaultNoteRelativePathBeforeRename: string): Promise<boolean> => {
+      const workspaceState = getWorkspaceState()
+      if (workspaceState.openVault !== openVault || isOpenVaultHeldForEncryptionChange) return true
+      if (!canRewriteWikilinksInVaultNote(openVault, candidateVaultNoteRelativePath)) return true
+      const loadedVaultNote = workspaceState.loadedVaultNotesByRelativePath[candidateVaultNoteRelativePath]
+      if (loadedVaultNote === undefined) return false
+      if (loadedVaultNote.noteLoadState !== 'loaded') return true
+      if (
+        loadedVaultNote.noteSaveState === 'save-conflict' ||
+        loadedVaultNote.noteSaveState === 'save-failed' ||
+        readVaultNoteSaveConflictCode(loadedVaultNote.loadedNoteSessionId) !== null
+      ) {
+        return true
+      }
+
+      const { rewrittenVaultNoteText, updatedWikilinkCount } = rewritePapelizVaultNoteWikilinksForRenames({
+        vaultNoteText: loadedVaultNote.draftVaultNoteText,
+        sourceVaultNoteRelativePathBeforeRename,
+        sourceVaultNoteRelativePathAfterRename: candidateVaultNoteRelativePath,
+        vaultNoteRelativePathsBeforeRename,
+        vaultNoteRelativePathsAfterRename,
+        renamedVaultNotePaths,
+        resolveWikilinkTargetBeforeRename,
+        resolveWikilinkTargetAfterRename,
+      })
+      if (updatedWikilinkCount === 0) return true
+
+      const hadNoUnsavedUserEdits =
+        loadedVaultNote.noteSaveState === 'saved' && loadedVaultNote.draftVaultNoteText === loadedVaultNote.savedVaultNoteText
+
+      updateLoadedVaultNoteForSession(loadedVaultNote.loadedNoteSessionId, (note) => ({
+        ...note,
+        draftVaultNoteText: rewrittenVaultNoteText,
+        noteSaveState: readNoteSaveStateAfterTyping(loadedVaultNote.loadedNoteSessionId, note, rewrittenVaultNoteText),
+      }))
+      reindexedVaultNotes.push({ vaultNoteRelativePath: candidateVaultNoteRelativePath, vaultNoteText: rewrittenVaultNoteText })
+
+      if (hadNoUnsavedUserEdits) {
+        await saveLoadedVaultNote(loadedVaultNote.loadedNoteSessionId)
+      } else {
+        scheduleAutosave(loadedVaultNote.loadedNoteSessionId)
+        scheduleNoteRecoveryDraft(loadedVaultNote.loadedNoteSessionId)
+      }
+      return true
+    }
+
+    for (const candidateVaultNoteRelativePath of candidateVaultNoteRelativePaths) {
+      if (getWorkspaceState().openVault !== openVault || isOpenVaultHeldForEncryptionChange) break
+      if (!canRewriteWikilinksInVaultNote(openVault, candidateVaultNoteRelativePath)) continue
+      const sourceVaultNoteRelativePathBeforeRename = beforePathByAfterPath.get(candidateVaultNoteRelativePath) ?? candidateVaultNoteRelativePath
+      try {
+        if (await rewriteLoadedVaultNoteTab(candidateVaultNoteRelativePath, sourceVaultNoteRelativePathBeforeRename)) continue
+
+        let openedWhileWaitingForTurn = false
+        await runVaultOperationInOrder(async () => {
+          const currentWorkspaceState = getWorkspaceState()
+          if (currentWorkspaceState.openVault !== openVault) return
+          if (!canRewriteWikilinksInVaultNote(openVault, candidateVaultNoteRelativePath)) return
+          if (currentWorkspaceState.loadedVaultNotesByRelativePath[candidateVaultNoteRelativePath] !== undefined) {
+            openedWhileWaitingForTurn = true
+            return
+          }
+          const diskVaultNoteText = await openVault.papelizVaultAdapter.readVaultNoteText(candidateVaultNoteRelativePath)
+          if (getWorkspaceState().openVault !== openVault) return
+          if (getWorkspaceState().loadedVaultNotesByRelativePath[candidateVaultNoteRelativePath] !== undefined) {
+            openedWhileWaitingForTurn = true
+            return
+          }
+          const { rewrittenVaultNoteText, updatedWikilinkCount } = rewritePapelizVaultNoteWikilinksForRenames({
+            vaultNoteText: diskVaultNoteText,
+            sourceVaultNoteRelativePathBeforeRename,
+            sourceVaultNoteRelativePathAfterRename: candidateVaultNoteRelativePath,
+            vaultNoteRelativePathsBeforeRename,
+            vaultNoteRelativePathsAfterRename,
+            renamedVaultNotePaths,
+            resolveWikilinkTargetBeforeRename,
+            resolveWikilinkTargetAfterRename,
+          })
+          if (updatedWikilinkCount === 0) return
+          await openVault.papelizVaultAdapter.writeVaultNoteText(candidateVaultNoteRelativePath, rewrittenVaultNoteText)
+          notePapelizOwnNoteSave(openVault.papelizVaultId, candidateVaultNoteRelativePath, rewrittenVaultNoteText)
+          reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, candidateVaultNoteRelativePath)
+          announceVaultChangeHere([candidateVaultNoteRelativePath])
+          reindexedVaultNotes.push({ vaultNoteRelativePath: candidateVaultNoteRelativePath, vaultNoteText: rewrittenVaultNoteText })
+        })
+
+        if (openedWhileWaitingForTurn) {
+          await rewriteLoadedVaultNoteTab(candidateVaultNoteRelativePath, sourceVaultNoteRelativePathBeforeRename)
+        }
+      } catch {
+        // One unreadable or unwritable note never fails an already-completed rename or stops the rest.
+      }
+    }
+
+    if (reindexedVaultNotes.length > 0 && getWorkspaceState().openVault === openVault) {
+      reindexPapelizVaultKnowledgeNotes(openVault, reindexedVaultNotes)
+    }
+  }
+
   // Moves or renames an entry in the vault and carries along every open tab, loaded note and
   // expanded folder inside it; changes waiting inside it are saved first. Gives back what went wrong,
   // or null.
@@ -1365,14 +1846,50 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     toVaultEntryRelativePath: string,
   ): Promise<string | null> => {
     await saveVaultNotesInside(fromVaultEntryRelativePath)
+    let vaultNoteRelativePathsBeforeRename: string[] = []
+    let vaultNoteRelativePathsAfterRename: string[] = []
+    let renamedVaultNotePaths: PapelizVaultNotePathRename[] = []
     try {
       await runVaultOperationInOrder(async () => {
+        const workspaceStateBeforeRename = getWorkspaceState()
+        vaultNoteRelativePathsBeforeRename = workspaceStateBeforeRename.vaultTreeEntries
+          .filter(
+            (vaultTreeEntry) =>
+              vaultTreeEntry.vaultEntryKind === 'note' &&
+              !isVaultRelativePathInTrash(vaultTreeEntry.vaultEntryRelativePath) &&
+              !isVaultRelativePathHidden(vaultTreeEntry.vaultEntryRelativePath),
+          )
+          .map((vaultTreeEntry) => vaultTreeEntry.vaultEntryRelativePath)
+        vaultNoteRelativePathsAfterRename = []
+        renamedVaultNotePaths = []
+        for (const vaultNoteRelativePath of vaultNoteRelativePathsBeforeRename) {
+          const movedVaultNoteRelativePath = replaceVaultRelativePathPrefix(
+            vaultNoteRelativePath,
+            fromVaultEntryRelativePath,
+            toVaultEntryRelativePath,
+          )
+          vaultNoteRelativePathsAfterRename.push(movedVaultNoteRelativePath)
+          if (movedVaultNoteRelativePath !== vaultNoteRelativePath) {
+            renamedVaultNotePaths.push({
+              fromVaultNoteRelativePath: vaultNoteRelativePath,
+              toVaultNoteRelativePath: movedVaultNoteRelativePath,
+            })
+          }
+        }
         // Papeliz's own saves of the notes it carries, read before the vault renames and carried after it
         // (papeliz-own-note-saves.ts).
         const ownNoteSavesBeforeRename = await readPapelizOwnNoteSavesBeforeRename(openVault.papelizVaultId, openVault.papelizVaultAdapter, fromVaultEntryRelativePath)
         await openVault.papelizVaultAdapter.renameVaultEntry(fromVaultEntryRelativePath, toVaultEntryRelativePath)
         reportPapelizSyncVaultEntryRenamed(openVault.papelizVaultId, fromVaultEntryRelativePath, toVaultEntryRelativePath)
         await carryPapelizOwnNoteSavesAfterRename(ownNoteSavesBeforeRename, toVaultEntryRelativePath).catch(() => undefined)
+        if (isOpenVaultRememberedInBrowserDatabase(openVault)) {
+          await carryPapelizNoteRecoveryDraftsThroughMove(
+            openVault.papelizVaultId,
+            fromVaultEntryRelativePath,
+            toVaultEntryRelativePath,
+            noteRecoveryDraftStorage,
+          ).catch(() => undefined)
+        }
         // Every path inside the moved entry changes in the same step, before the next queued save
         // looks up its note's path.
         setWorkspaceState((workspaceState) => {
@@ -1416,36 +1933,39 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       await loadVaultTreeEntriesAfterChange()
       return describePapelizErrorSentence(vaultMoveError)
     }
+    if (renamedVaultNotePaths.length > 0) {
+      await rewriteVaultWikilinksAfterRename(
+        openVault,
+        vaultNoteRelativePathsBeforeRename,
+        vaultNoteRelativePathsAfterRename,
+        renamedVaultNotePaths,
+      )
+    }
     await loadVaultTreeEntriesAfterChange()
     return null
   }
 
-  // Writes one of Papeliz's files to the vault's `.papeliz/` folder, one write after another so an
-  // older version never lands after a newer one.
+  // Writes one of Papeliz's files to the vault's `.papeliz/` folder through the vault's exclusive
+  // operation queue, so workspace settings writes stay serialized with note saves and Sync writes.
   let papelizVaultSettingsFileWrites: Promise<void> = Promise.resolve()
   const writePapelizVaultSettingsFileInOrder = (papelizVaultSettingsFileName: string, papelizVaultSettingsFileText: string, savedThingDescription: string) => {
     const openVault = getWorkspaceState().openVault
     if (openVault === null) return
-    papelizVaultSettingsFileWrites = papelizVaultSettingsFileWrites
-      .then(() =>
-        isOpenVaultHeldForEncryptionChange
-          ? refuseVaultWriteWhileHeldForEncryptionChange()
-          : openVault.papelizVaultAdapter.writePapelizVaultSettingsFile(papelizVaultSettingsFileName, papelizVaultSettingsFileText),
-      )
-      .then(() => {
-        reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, `${papelizVaultSettingsFolderName}/${papelizVaultSettingsFileName}`)
-        announceVaultChangeHere(null)
-      })
-      .catch((vaultSettingsWriteError: unknown) => {
-        if (getWorkspaceState().openVault === openVault) {
-          const vaultSettingsIssueLog = startPapelizWorkspaceIssueLog('vaults')
-          const vaultSettingsFailureReason = readPapelizWorkspaceNoticeFailureReason(vaultSettingsWriteError)
-          vaultSettingsIssueLog.addIssueStep(`Saving ${savedThingDescription}`)
-          vaultSettingsIssueLog.addIssueDetail(`${papelizVaultSettingsFolderName}/${papelizVaultSettingsFileName}`, 'files')
-          addPapelizWorkspaceNoticeFailureToIssueLog(vaultSettingsIssueLog, 'write', vaultSettingsFailureReason)
-          showWorkspaceIssueNotice(describePapelizVaultSettingsSaveFailedNotice(savedThingDescription, vaultSettingsFailureReason), vaultSettingsIssueLog)
-        }
-      })
+    const vaultSettingsWrite = runVaultOperationInOrder(async () => {
+      await openVault.papelizVaultAdapter.writePapelizVaultSettingsFile(papelizVaultSettingsFileName, papelizVaultSettingsFileText)
+      reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, `${papelizVaultSettingsFolderName}/${papelizVaultSettingsFileName}`)
+      announceVaultChangeHere(null)
+    }, openVault.papelizVaultAdapter).catch((vaultSettingsWriteError: unknown) => {
+      if (getWorkspaceState().openVault === openVault) {
+        const vaultSettingsIssueLog = startPapelizWorkspaceIssueLog('vaults')
+        const vaultSettingsFailureReason = readPapelizWorkspaceNoticeFailureReason(vaultSettingsWriteError)
+        vaultSettingsIssueLog.addIssueStep(`Saving ${savedThingDescription}`)
+        vaultSettingsIssueLog.addIssueDetail(`${papelizVaultSettingsFolderName}/${papelizVaultSettingsFileName}`, 'files')
+        addPapelizWorkspaceNoticeFailureToIssueLog(vaultSettingsIssueLog, 'write', vaultSettingsFailureReason)
+        showWorkspaceIssueNotice(describePapelizVaultSettingsSaveFailedNotice(savedThingDescription, vaultSettingsFailureReason), vaultSettingsIssueLog)
+      }
+    })
+    papelizVaultSettingsFileWrites = papelizVaultSettingsFileWrites.then(() => vaultSettingsWrite)
   }
 
   // The open vault when `papelizVaultAdapter` is its adapter, or null for a vault closed since.
@@ -1690,6 +2210,9 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         recordVaultEntryMovedToTrash(vaultTrashRecord, vaultEntryRelativePath, vaultTrashRelativePath, lockedPathsWhenTrashed, looksWhenTrashed),
       )
       closeTabsInside(vaultEntryRelativePath)
+      if (isPapelizVaultKeptBeyondThisTab(openVault.papelizVaultAdapter.papelizVaultKind)) {
+        await deletePapelizNoteRecoveryDraftsInside(openVault.papelizVaultId, vaultEntryRelativePath, noteRecoveryDraftStorage).catch(() => undefined)
+      }
       const copiedVaultEntryBeforeTrash = getWorkspaceState().copiedVaultEntry
       if (copiedVaultEntryBeforeTrash !== null && isVaultRelativePathInsideFolder(copiedVaultEntryBeforeTrash.vaultEntryRelativePath, vaultEntryRelativePath)) {
         setWorkspaceState({ copiedVaultEntry: null })
@@ -1718,7 +2241,10 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       const loadedVaultNotesByRelativePath = Object.fromEntries(
         Object.entries(workspaceState.loadedVaultNotesByRelativePath).filter(([vaultNoteRelativePath, loadedVaultNote]) => {
           const isInside = isVaultRelativePathInsideFolder(vaultNoteRelativePath, vaultEntryRelativePath)
-          if (isInside) cancelAutosaveTimer(loadedVaultNote.loadedNoteSessionId)
+          if (isInside) {
+            cancelAutosaveTimer(loadedVaultNote.loadedNoteSessionId)
+            cancelNoteRecoveryDraftTimer(loadedVaultNote.loadedNoteSessionId)
+          }
           return !isInside
         }),
       )
@@ -1733,18 +2259,47 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
   }
 
   // Creates any folders a new note's path names, then the note itself.
-  const createVaultNoteWithItsFolders = async (papelizOpenVault: PapelizOpenVault, newVaultNoteRelativePath: string, newVaultNoteText: string) => {
-    // Papeliz's own `.csessions` folder is the one name here that may start with a dot.
-    const vaultPathProblem = splitVaultRelativePath(newVaultNoteRelativePath)
-      .filter((vaultPathSegment, vaultPathSegmentIndex) => !(vaultPathSegmentIndex === 0 && vaultPathSegment === papelizVaultChatSessionFolderName))
-      .map((vaultPathSegment) => describeVaultEntryNameProblem(vaultPathSegment))
-      .find((vaultPathSegmentProblem) => vaultPathSegmentProblem !== null)
+  const createVaultNoteWithItsFolders = async (
+    papelizOpenVault: PapelizOpenVault,
+    newVaultNoteRelativePath: string,
+    newVaultNoteText: string,
+    createNoteOptions?: { enforceEditingLock?: boolean; disallowDotPrefixedSegments?: boolean },
+  ) => {
+    // Papeliz's own `.csessions` folder is the one name here that may start with a dot when allowed.
+    const rawVaultPathSegments = newVaultNoteRelativePath.split('/')
+    const hasEmptyVaultPathSegment = newVaultNoteRelativePath.length === 0 || rawVaultPathSegments.some((vaultPathSegment) => vaultPathSegment.length === 0)
+    if (createNoteOptions?.disallowDotPrefixedSegments && rawVaultPathSegments.some((vaultPathSegment) => vaultPathSegment.startsWith('.'))) {
+      throw new PapelizVaultOperationError('Hidden Folder')
+    }
+    const vaultPathProblem = hasEmptyVaultPathSegment
+      ? 'Has A Blocked Character'
+      : rawVaultPathSegments
+          .filter(
+            (vaultPathSegment, vaultPathSegmentIndex) =>
+              !(createNoteOptions?.disallowDotPrefixedSegments !== true && vaultPathSegmentIndex === 0 && vaultPathSegment === papelizVaultChatSessionFolderName),
+          )
+          .map((vaultPathSegment) => describeVaultEntryNameProblem(vaultPathSegment))
+          .find((vaultPathSegmentProblem) => vaultPathSegmentProblem !== null)
     if (vaultPathProblem !== undefined) throw new PapelizVaultOperationError(vaultPathProblem)
     await runVaultOperationInOrder(async () => {
+      const currentWorkspaceState = getWorkspaceState()
+      if (currentWorkspaceState.openVault !== papelizOpenVault) throw new PapelizVaultOperationError('No Vault Open')
+      if (createNoteOptions?.enforceEditingLock) {
+        const newNoteEditingLock = findVaultNoteEditingLock(
+          currentWorkspaceState.isWholeVaultEditingLocked,
+          currentWorkspaceState.lockedVaultEntryRelativePaths,
+          newVaultNoteRelativePath,
+          papelizOpenVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only',
+        )
+        if (newNoteEditingLock !== null) {
+          throw new PapelizVaultOperationError(describePapelizVaultNoteEditingLockFailureCode(newNoteEditingLock, newVaultNoteRelativePath))
+        }
+      }
       await createMissingVaultFolders(papelizOpenVault, getVaultEntryParentFolderRelativePath(newVaultNoteRelativePath))
       await papelizOpenVault.papelizVaultAdapter.createVaultNote(newVaultNoteRelativePath, newVaultNoteText)
+      notePapelizOwnNoteSave(papelizOpenVault.papelizVaultId, newVaultNoteRelativePath, newVaultNoteText)
       reportPapelizSyncVaultFileSaved(papelizOpenVault.papelizVaultId, newVaultNoteRelativePath)
-    })
+    }, papelizOpenVault.papelizVaultAdapter)
     await loadVaultTreeEntriesAfterChange()
   }
 
@@ -1917,6 +2472,9 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     closeVaultInWorkspace: async () => {
       const closingOpenVault = getWorkspaceState().openVault
       if (closingOpenVault === null) return
+      const isClosingEndToEndVault = isPapelizEndToEndVaultAdapter(closingOpenVault.papelizVaultAdapter)
+      // Abort any in-flight assistant, imagine, or inline runs and clear their vault state immediately.
+      runPapelizWorkspaceVaultCloseResetListeners()
       stopWatchingVaultChangesElsewhere?.()
       stopWatchingVaultChangesElsewhere = null
       await getWorkspaceState().saveAllVaultNotesNow()
@@ -1931,6 +2489,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       closingOpenVault.papelizVaultAdapter.closeVaultAdapter?.()
       letGoOfVaultOpenInWorkspaceLock()
       isOpenVaultHeldForEncryptionChange = false
+      if (isClosingEndToEndVault) usePapelizWorkspaceIssueLogStore.getState().purgeEndToEndVaultWorkspaceIssueLogEntries()
       setWorkspaceState({
         isOpenVaultEncryptionChanging: false,
         openVault: null,
@@ -1952,6 +2511,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         isWholeVaultEditingLocked: false,
         copiedVaultEntry: null,
       })
+      runPapelizWorkspaceVaultCloseResetListeners()
     },
 
     lockOpenEndToEndVault: async () => {
@@ -1969,6 +2529,8 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         // too drops the key even where closing an adapter does nothing more.
         await getWorkspaceState().closeVaultInWorkspace()
         lockingVaultAdapter.lockEndToEndVault()
+        usePapelizWorkspaceIssueLogStore.getState().purgeEndToEndVaultWorkspaceIssueLogEntries()
+        runPapelizWorkspaceVaultCloseResetListeners()
       }
       // An End-to-end vault keeps no recovery copy, so a note that can't be saved would be lost: Lock Now asks first.
       await getWorkspaceState().askBeforeVaultClose('lock-vault', { continueVaultClose: lockOpenVaultNow })
@@ -2232,7 +2794,8 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         await getWorkspaceState().openVaultNote(wikilinkTargetVaultNoteRelativePath)
         return
       }
-      const openVault = getWorkspaceState().openVault
+      const workspaceState = getWorkspaceState()
+      const openVault = workspaceState.openVault
       if (openVault === null) return
       const newVaultNoteRelativePath = getVaultNoteRelativePathForNewWikilinkTarget(wikilinkTargetNoteName)
       const newVaultNoteFolderRelativePath = getVaultEntryParentFolderRelativePath(newVaultNoteRelativePath)
@@ -2241,7 +2804,22 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       createIssueLog.addIssueStep(`Asked to create “${getVaultNoteTitle(newVaultNoteRelativePath)}” from a link`)
       createIssueLog.addIssueDetail(newVaultNoteRelativePath, 'files')
       try {
-        await createVaultNoteWithItsFolders(openVault, newVaultNoteRelativePath, '')
+        if (newVaultNoteRelativePath.split('/').some((vaultPathSegment) => vaultPathSegment.startsWith('.'))) {
+          throw new PapelizVaultOperationError('Hidden Folder')
+        }
+        const wikilinkNoteEditingLock = findVaultNoteEditingLock(
+          workspaceState.isWholeVaultEditingLocked,
+          workspaceState.lockedVaultEntryRelativePaths,
+          newVaultNoteRelativePath,
+          openVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only',
+        )
+        if (wikilinkNoteEditingLock !== null) {
+          throw new PapelizVaultOperationError(describePapelizVaultNoteEditingLockFailureCode(wikilinkNoteEditingLock, newVaultNoteRelativePath))
+        }
+        await createVaultNoteWithItsFolders(openVault, newVaultNoteRelativePath, '', {
+          enforceEditingLock: true,
+          disallowDotPrefixedSegments: true,
+        })
       } catch (vaultCreateError) {
         const createFailureReason = readPapelizWorkspaceNoticeFailureReason(vaultCreateError)
         addPapelizWorkspaceNoticeFailureToIssueLog(createIssueLog, 'write', createFailureReason)
@@ -2309,6 +2887,9 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     },
 
     updateVaultNoteDraftText: (loadedNoteSessionId, draftVaultNoteText) => {
+      const workspaceState = getWorkspaceState()
+      const vaultNoteRelativePath = findVaultNoteRelativePathForSession(workspaceState.loadedVaultNotesByRelativePath, loadedNoteSessionId)
+      if (vaultNoteRelativePath === null || isLoadedVaultNoteEditingProtected(workspaceState, vaultNoteRelativePath)) return
       updateLoadedVaultNoteForSession(loadedNoteSessionId, (note) => ({
         ...note,
         draftVaultNoteText,
@@ -2384,11 +2965,11 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       if (openVault === null || newVaultFolderParentRelativePath === null) {
         return { newVaultFolderNamingOutcome: 'refused', newVaultFolderNameProblem: describePapelizFailureCode('No Vault Open'), newVaultFolderNameFailure: 'No Vault Open' }
       }
-      const vaultFolderNameProblem = describeVaultEntryNameProblem(typedVaultFolderName)
+      const newVaultFolderName = typedVaultFolderName.trim()
+      const vaultFolderNameProblem = describeVaultEntryNameProblem(newVaultFolderName)
       if (vaultFolderNameProblem !== null) {
         return { newVaultFolderNamingOutcome: 'refused', newVaultFolderNameProblem: describePapelizFailureCode(vaultFolderNameProblem), newVaultFolderNameFailure: vaultFolderNameProblem }
       }
-      const newVaultFolderName = typedVaultFolderName.trim()
       if (isVaultEntryNameTakenInFolder(getWorkspaceState().vaultTreeEntries, newVaultFolderParentRelativePath, newVaultFolderName)) {
         return {
           newVaultFolderNamingOutcome: 'refused',
@@ -2417,13 +2998,13 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
     renameVaultEntry: async (vaultEntryRelativePath, typedVaultEntryName) => {
       const openVault = getWorkspaceState().openVault
       if (openVault === null) return { vaultEntryRenameOutcome: 'unchanged', renamedVaultEntryRelativePath: vaultEntryRelativePath }
-      const vaultEntryNameProblem = describeVaultEntryNameProblem(typedVaultEntryName)
+      const trimmedVaultEntryName = typedVaultEntryName.trim()
+      const vaultEntryNameProblem = describeVaultEntryNameProblem(trimmedVaultEntryName)
       if (vaultEntryNameProblem !== null) {
         return { vaultEntryRenameOutcome: 'refused', vaultEntryRenameProblem: describePapelizFailureCode(vaultEntryNameProblem), vaultEntryRenameFailure: vaultEntryNameProblem }
       }
 
       const isRenamingNote = isVaultNoteFileName(getVaultEntryName(vaultEntryRelativePath))
-      const trimmedVaultEntryName = typedVaultEntryName.trim()
       // The note list shows names without ".md"; the extension is added back here.
       const newVaultEntryName =
         isRenamingNote && !isVaultNoteFileName(trimmedVaultEntryName) ? `${trimmedVaultEntryName}${papelizVaultNoteFileExtension}` : trimmedVaultEntryName
@@ -2714,41 +3295,37 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       })
     },
 
-    writeVaultNoteTextFromAssistant: async (vaultNoteRelativePath, newVaultNoteText, assistantVaultNoteWritePurpose = 'accepted-change') => {
-      const openVault = getWorkspaceState().openVault
-      if (openVault === null) throw new PapelizVaultOperationError('No Vault Open')
-      assertAssistantMayWriteVaultNote(vaultNoteRelativePath, assistantVaultNoteWritePurpose)
-      const loadedVaultNote = getWorkspaceState().loadedVaultNotesByRelativePath[vaultNoteRelativePath]
-      // A note that isn't open is written as it is; an open one saves through its tab, which tells Sync.
-      if (loadedVaultNote?.noteLoadState !== 'loaded') {
-        await runVaultOperationInOrder(() => openVault.papelizVaultAdapter.writeVaultNoteText(vaultNoteRelativePath, newVaultNoteText))
-        notePapelizOwnNoteSave(openVault.papelizVaultId, vaultNoteRelativePath, newVaultNoteText)
-        reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, vaultNoteRelativePath)
-        return
-      }
-      // A note waiting on a clash is left as it is: the change would wait in it unsaved and go in with Settle, so a
-      // failure that says to try again would put it in twice.
-      const standingVaultNoteSaveConflictCode = readVaultNoteSaveConflictCode(loadedVaultNote.loadedNoteSessionId)
-      if (standingVaultNoteSaveConflictCode !== null) throw new PapelizVaultOperationError(standingVaultNoteSaveConflictCode)
-      updateLoadedVaultNoteForSession(loadedVaultNote.loadedNoteSessionId, (note) => ({
-        ...note,
-        draftVaultNoteText: newVaultNoteText,
-        noteSaveState: readNoteSaveStateAfterTyping(loadedVaultNote.loadedNoteSessionId, note, newVaultNoteText),
-      }))
-      await saveLoadedVaultNote(loadedVaultNote.loadedNoteSessionId)
-      const savedVaultNoteRelativePath = findVaultNoteRelativePathForSession(getWorkspaceState().loadedVaultNotesByRelativePath, loadedVaultNote.loadedNoteSessionId)
-      const savedLoadedVaultNote = savedVaultNoteRelativePath === null ? undefined : getWorkspaceState().loadedVaultNotesByRelativePath[savedVaultNoteRelativePath]
-      if (savedLoadedVaultNote?.noteSaveState === 'save-failed') {
-        throw new PapelizVaultOperationError(savedLoadedVaultNote.noteSaveErrorMessage ?? 'Not Saved')
-      }
-      // Held by a clash, the change waits in the note's editor, unsaved, until the clash is settled: it isn't saved yet.
-      const vaultNoteSaveConflictCode = readVaultNoteSaveConflictCode(loadedVaultNote.loadedNoteSessionId)
-      if (vaultNoteSaveConflictCode !== null) throw new PapelizVaultOperationError(vaultNoteSaveConflictCode)
+    writeVaultNoteTextFromAssistant: async (
+      vaultNoteRelativePath,
+      newVaultNoteText,
+      assistantVaultNoteWritePurpose = 'accepted-change',
+      expectedPapelizVaultId,
+    ) => {
+      await applyVaultNoteWriteFromAssistant({
+        vaultNoteRelativePath,
+        computeNextVaultNoteText: () => newVaultNoteText,
+        shouldReadCurrentDiskTextForClosedNote: false,
+        assistantVaultNoteWritePurpose,
+        expectedPapelizVaultId,
+      })
     },
 
-    createVaultNoteFromAssistant: async (vaultNoteRelativePath, vaultNoteText, assistantVaultNoteWritePurpose = 'accepted-change') => {
+    editVaultNoteTextFromAssistant: async (vaultNoteRelativePath, computeEditedVaultNoteText, expectedPapelizVaultId) => {
+      await applyVaultNoteWriteFromAssistant({
+        vaultNoteRelativePath,
+        computeNextVaultNoteText: computeEditedVaultNoteText,
+        shouldReadCurrentDiskTextForClosedNote: true,
+        assistantVaultNoteWritePurpose: 'accepted-change',
+        expectedPapelizVaultId,
+      })
+    },
+
+    createVaultNoteFromAssistant: async (vaultNoteRelativePath, vaultNoteText, assistantVaultNoteWritePurpose = 'accepted-change', expectedPapelizVaultId) => {
       const openVault = getWorkspaceState().openVault
       if (openVault === null) throw new PapelizVaultOperationError('No Vault Open')
+      if (expectedPapelizVaultId !== undefined && openVault.papelizVaultId !== expectedPapelizVaultId) {
+        throw new PapelizVaultOperationError('This proposal belongs to another vault.')
+      }
       assertAssistantMayWriteVaultNote(vaultNoteRelativePath, assistantVaultNoteWritePurpose)
       await createVaultNoteWithItsFolders(openVault, vaultNoteRelativePath, vaultNoteText)
     },
@@ -2757,13 +3334,25 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       const openVault = getWorkspaceState().openVault
       if (openVault === null) throw new PapelizVaultOperationError('No Vault Open')
       const attachmentsFolderRelativePath = `${papelizVaultChatSessionFolderName}/attachments`
-      // Characters a file name can't hold become dashes.
-      const safeAttachmentFileName = preferredAttachmentFileName.replace(/[\\/:*?"<>|]+/g, '-').replace(/^\.+/, '').trim() || 'attachment'
-      const attachmentExtensionMatch = /(\.[a-z0-9]{1,8})$/i.exec(safeAttachmentFileName)
-      const attachmentExtension = attachmentExtensionMatch?.[1] ?? ''
-      const attachmentBaseName = safeAttachmentFileName.slice(0, safeAttachmentFileName.length - attachmentExtension.length).slice(0, 120)
+      const assertChatAttachmentsWritable = () => {
+        const workspaceState = getWorkspaceState()
+        const currentOpenVault = workspaceState.openVault
+        if (currentOpenVault !== openVault) throw new PapelizVaultOperationError('No Vault Open')
+        const attachmentEditingLock = findVaultNoteEditingLock(
+          workspaceState.isWholeVaultEditingLocked,
+          workspaceState.lockedVaultEntryRelativePaths,
+          attachmentsFolderRelativePath,
+          currentOpenVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only',
+        )
+        if (attachmentEditingLock !== null) {
+          throw new PapelizVaultOperationError(describePapelizVaultNoteEditingLockFailureCode(attachmentEditingLock, attachmentsFolderRelativePath))
+        }
+      }
+      assertChatAttachmentsWritable()
+      const { attachmentBaseName, attachmentExtension } = sanitizePapelizChatAttachmentFileName(preferredAttachmentFileName)
       let attachmentFileRelativePath = ''
       await runVaultOperationInOrder(async () => {
+        assertChatAttachmentsWritable()
         await createMissingVaultFolders(openVault, attachmentsFolderRelativePath)
         const takenAttachmentNames = new Set(
           (await openVault.papelizVaultAdapter.listVaultTreeEntries({ isEveryHiddenVaultEntryListed: true }))
@@ -2775,29 +3364,31 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         attachmentFileRelativePath = `${attachmentsFolderRelativePath}/${attachmentFileName}`
         await openVault.papelizVaultAdapter.createVaultAttachmentFile(attachmentFileRelativePath, attachmentFileBlob)
         reportPapelizSyncVaultFileSaved(openVault.papelizVaultId, attachmentFileRelativePath)
-      })
+      }, openVault.papelizVaultAdapter)
       // The folders it made show in the list, so the next save finds them there.
-      await loadVaultTreeEntriesAfterChange()
+      if (getWorkspaceState().openVault === openVault) await loadVaultTreeEntriesAfterChange()
       return attachmentFileRelativePath
     },
 
     writePapelizVaultSettingsFileFromAssistant: (papelizVaultAdapter, papelizVaultSettingsFileName, papelizVaultSettingsFileText) => {
       const writtenOpenVault = findOpenVaultWithAdapter(papelizVaultAdapter)
-      const vaultSettingsFileWrite = papelizVaultSettingsFileWrites.then(async () => {
-        if (isOpenVaultHeldForEncryptionChange) await refuseVaultWriteWhileHeldForEncryptionChange()
+      const vaultSettingsFileWrite = runVaultOperationInOrder(async () => {
         await papelizVaultAdapter.writePapelizVaultSettingsFile(papelizVaultSettingsFileName, papelizVaultSettingsFileText)
         if (writtenOpenVault !== null) {
           reportPapelizSyncVaultFileSaved(writtenOpenVault.papelizVaultId, `${papelizVaultSettingsFolderName}/${papelizVaultSettingsFileName}`)
         }
-      })
-      papelizVaultSettingsFileWrites = vaultSettingsFileWrite.catch(() => undefined)
+      }, papelizVaultAdapter)
+      papelizVaultSettingsFileWrites = papelizVaultSettingsFileWrites.then(() => vaultSettingsFileWrite.catch(() => undefined))
       return vaultSettingsFileWrite
     },
 
     moveVaultEntryFromAssistant: async (papelizVaultAdapter, vaultEntryKind, fromVaultEntryRelativePath, toVaultEntryRelativePath) => {
       const movingOpenVault = findOpenVaultWithAdapter(papelizVaultAdapter)
       if (movingOpenVault === null) {
-        await papelizVaultAdapter.renameVaultEntry(fromVaultEntryRelativePath, toVaultEntryRelativePath)
+        const renameOutsideOpenVault = () => papelizVaultAdapter.renameVaultEntry(fromVaultEntryRelativePath, toVaultEntryRelativePath)
+        await (papelizVaultAdapter.runVaultChangeExclusively === undefined
+          ? renameOutsideOpenVault()
+          : papelizVaultAdapter.runVaultChangeExclusively(renameOutsideOpenVault))
         return
       }
       await runVaultOperationInOrder(async () => {
@@ -2805,6 +3396,14 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         await papelizVaultAdapter.renameVaultEntry(fromVaultEntryRelativePath, toVaultEntryRelativePath)
         // Papeliz's own saves of the notes it carries go along, whether or not Sync carries the path.
         await carryPapelizOwnNoteSavesAfterRename(ownNoteSavesBeforeRename, toVaultEntryRelativePath).catch(() => undefined)
+        if (isOpenVaultRememberedInBrowserDatabase(movingOpenVault)) {
+          await carryPapelizNoteRecoveryDraftsThroughMove(
+            movingOpenVault.papelizVaultId,
+            fromVaultEntryRelativePath,
+            toVaultEntryRelativePath,
+            noteRecoveryDraftStorage,
+          ).catch(() => undefined)
+        }
         if (isVaultFileRelativePathSyncable(fromVaultEntryRelativePath)) {
           reportPapelizSyncVaultEntryRenamed(movingOpenVault.papelizVaultId, fromVaultEntryRelativePath, toVaultEntryRelativePath)
           return
@@ -2812,7 +3411,7 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
         // Sync never carried where it was (the earlier `.chatsession/`), so what arrives is new to it.
         if (vaultEntryKind !== 'folder') reportPapelizSyncVaultFileSaved(movingOpenVault.papelizVaultId, toVaultEntryRelativePath)
         else reportPapelizSyncVaultFolderCopied(movingOpenVault.papelizVaultId, papelizVaultAdapter, toVaultEntryRelativePath)
-      })
+      }, papelizVaultAdapter)
     },
 
     setVaultEntryLook: (vaultEntryRelativePath, vaultEntryLook) => {
@@ -2820,18 +3419,85 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       saveVaultEntryLooks()
     },
 
-    moveVaultEntriesToTrashFromAssistant: async (vaultEntryRelativePaths) => {
+    moveVaultEntriesToTrashFromAssistant: async (vaultEntryRelativePaths, expectedPapelizVaultId) => {
       const openVault = getWorkspaceState().openVault
       if (openVault === null) throw new PapelizVaultOperationError('No Vault Open')
+      if (expectedPapelizVaultId !== undefined && openVault.papelizVaultId !== expectedPapelizVaultId) {
+        throw new PapelizVaultOperationError('This proposal belongs to another vault.')
+      }
       const assistantTrashIssueLog = startPapelizWorkspaceIssueLog('assistant')
       assistantTrashIssueLog.addIssueStep(`The Assistant asked to move ${vaultEntryRelativePaths.length === 1 ? 'a note' : `${vaultEntryRelativePaths.length} notes and folders`} to the trash`)
+      for (const vaultEntryRelativePath of vaultEntryRelativePaths) {
+        await saveVaultNotesInside(vaultEntryRelativePath)
+      }
+      let didTrashAnyEntry = false
       try {
-        for (const vaultEntryRelativePath of vaultEntryRelativePaths) {
-          const assistantTrashRelativePath = await trashVaultEntryAndTidyUp(openVault, vaultEntryRelativePath)
-          assistantTrashIssueLog.addIssueDetail(`${vaultEntryRelativePath} → ${assistantTrashRelativePath}`, 'files')
-        }
+        await runVaultOperationInOrder(async () => {
+          const currentWorkspaceState = getWorkspaceState()
+          if (currentWorkspaceState.openVault !== openVault) throw new PapelizVaultOperationError('No Vault Open')
+          if (expectedPapelizVaultId !== undefined && currentWorkspaceState.openVault.papelizVaultId !== expectedPapelizVaultId) {
+            throw new PapelizVaultOperationError('This proposal belongs to another vault.')
+          }
+          const isOpenVaultSingleFileReadOnly = openVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only'
+          // Validate every target entry before moving the first one so multi-entry trash fails cleanly without partial moves.
+          for (const vaultEntryRelativePath of vaultEntryRelativePaths) {
+            if (isOpenVaultSingleFileReadOnly) throw new PapelizVaultOperationError('Read Only File')
+            if (isVaultEntryPathInSavedChatSessionFolder(vaultEntryRelativePath)) {
+              throw new PapelizVaultOperationError('Saved chats cannot be moved to the trash.')
+            }
+            const vaultEntryEditingLock = findVaultNoteEditingLock(
+              currentWorkspaceState.isWholeVaultEditingLocked,
+              currentWorkspaceState.lockedVaultEntryRelativePaths,
+              vaultEntryRelativePath,
+              isOpenVaultSingleFileReadOnly,
+            )
+            if (vaultEntryEditingLock !== null) {
+              throw new PapelizVaultOperationError(describePapelizVaultNoteEditingLockFailureCode(vaultEntryEditingLock, vaultEntryRelativePath))
+            }
+            if (
+              currentWorkspaceState.lockedVaultEntryRelativePaths.some((lockedVaultEntryRelativePath) =>
+                isVaultRelativePathInsideFolder(lockedVaultEntryRelativePath, vaultEntryRelativePath),
+              )
+            ) {
+              throw new PapelizVaultOperationError('A note inside this folder is locked. Unlock it, then try again.')
+            }
+            const unsavedVaultNoteCodeInTurn = readUnsavedVaultNoteCodeInside(vaultEntryRelativePath)
+            if (unsavedVaultNoteCodeInTurn !== null) throw new PapelizVaultOperationError(unsavedVaultNoteCodeInTurn)
+          }
+
+          for (const vaultEntryRelativePath of vaultEntryRelativePaths) {
+            const assistantTrashRelativePath = await openVault.papelizVaultAdapter.moveVaultEntryToTrash(vaultEntryRelativePath)
+            didTrashAnyEntry = true
+            reportPapelizSyncVaultEntryMovedToTrash(openVault.papelizVaultId, vaultEntryRelativePath, assistantTrashRelativePath)
+            const { lockedVaultEntryRelativePaths: lockedPathsWhenTrashed, vaultEntryLooks: looksWhenTrashed } = getWorkspaceState()
+            void updateVaultTrashRecord(openVault, (vaultTrashRecord) =>
+              recordVaultEntryMovedToTrash(vaultTrashRecord, vaultEntryRelativePath, assistantTrashRelativePath, lockedPathsWhenTrashed, looksWhenTrashed),
+            )
+            closeTabsInside(vaultEntryRelativePath)
+            if (isPapelizVaultKeptBeyondThisTab(openVault.papelizVaultAdapter.papelizVaultKind)) {
+              await deletePapelizNoteRecoveryDraftsInside(openVault.papelizVaultId, vaultEntryRelativePath, noteRecoveryDraftStorage).catch(() => undefined)
+            }
+            const copiedVaultEntryBeforeTrash = getWorkspaceState().copiedVaultEntry
+            if (copiedVaultEntryBeforeTrash !== null && isVaultRelativePathInsideFolder(copiedVaultEntryBeforeTrash.vaultEntryRelativePath, vaultEntryRelativePath)) {
+              setWorkspaceState({ copiedVaultEntry: null })
+            }
+            const lockedPathsBeforeTrash = getWorkspaceState().lockedVaultEntryRelativePaths
+            const lockedPathsAfterTrash = removeVaultEntryLocksInside(lockedPathsBeforeTrash, vaultEntryRelativePath)
+            if (lockedPathsAfterTrash.length !== lockedPathsBeforeTrash.length) {
+              setWorkspaceState({ lockedVaultEntryRelativePaths: lockedPathsAfterTrash })
+              saveLockedVaultEntries()
+            }
+            const looksBeforeTrash = getWorkspaceState().vaultEntryLooks
+            const looksAfterTrash = removeVaultEntryLooksInside(looksBeforeTrash, vaultEntryRelativePath)
+            if (Object.keys(looksAfterTrash).length !== Object.keys(looksBeforeTrash).length) {
+              setWorkspaceState({ vaultEntryLooks: looksAfterTrash })
+              saveVaultEntryLooks()
+            }
+            assistantTrashIssueLog.addIssueDetail(`${vaultEntryRelativePath} → ${assistantTrashRelativePath}`, 'files')
+          }
+        }, openVault.papelizVaultAdapter)
       } finally {
-        await loadVaultTreeEntriesAfterChange()
+        if (didTrashAnyEntry && getWorkspaceState().openVault === openVault) await loadVaultTreeEntriesAfterChange()
       }
       assistantTrashIssueLog.addIssueStep('Moved them to this vault’s trash')
       const trashedNoteCount = vaultEntryRelativePaths.filter(isVaultNoteFileName).length
@@ -2864,7 +3530,10 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       const failureHeadline = `Couldn’t import into “${vaultFolderImportPlan.suggestedVaultFolderName}”`
       if (openVault === null) return importFailure(failureHeadline, new PapelizVaultOperationError('No Vault Open'))
       if (openVault.papelizVaultAdapter.papelizVaultKind === 'browser-vault-in-opfs') {
-        const browserStorageEstimate = await readPapelizBrowserStorageEstimate()
+        // The eye previewer's made-up browser vault measures the stand-in's storage, never the browser's.
+        const browserVaultPreviewStandIn = readPapelizBrowserVaultPreviewStandIn()
+        const browserStorageEstimate =
+          browserVaultPreviewStandIn !== null ? browserVaultPreviewStandIn.readStandInBrowserStorageState().browserStorageEstimate : await readPapelizBrowserStorageEstimate()
         if (
           browserStorageEstimate !== null &&
           browserStorageEstimate.browserStorageQuotaByteCount - browserStorageEstimate.browserStorageUsedByteCount < vaultFolderImportPlan.importTotalByteCount
@@ -3188,6 +3857,24 @@ export const usePapelizWorkspaceStore = create<PapelizWorkspaceState>()((setWork
       }
       await loadVaultTreeEntriesAfterChange()
     },
+  }
+})
+
+// Whenever the open vault closes, locks, or switches to another vault or adapter, immediately reset
+// registered ephemeral stores and purge End-to-end vault issue-log entries.
+usePapelizWorkspaceStore.subscribe((workspaceState, previousWorkspaceState) => {
+  const previousOpenVault = previousWorkspaceState.openVault
+  const currentOpenVault = workspaceState.openVault
+  if (
+    previousOpenVault !== null &&
+    (currentOpenVault === null ||
+      currentOpenVault.papelizVaultId !== previousOpenVault.papelizVaultId ||
+      currentOpenVault.papelizVaultAdapter !== previousOpenVault.papelizVaultAdapter)
+  ) {
+    if (isPapelizEndToEndVaultAdapter(previousOpenVault.papelizVaultAdapter)) {
+      usePapelizWorkspaceIssueLogStore.getState().purgeEndToEndVaultWorkspaceIssueLogEntries()
+    }
+    runPapelizWorkspaceVaultCloseResetListeners()
   }
 })
 

@@ -1,9 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { PapelizDesktopFolderPickAnswer, PapelizDesktopPlatform, PapelizDesktopVaultFolderState } from '../desktop/papeliz-desktop-platform-contract'
+import { usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platform-store'
+import { createPapelizDesktopFolderVaultAdapter } from '../vault/papeliz-desktop-folder-vault-adapter'
+import { PapelizFakeDesktopFileSystem } from '../vault/papeliz-fake-desktop-file-system.test-support'
 import { createPapelizFakeVaultFolder, readPapelizFakeVaultFolder, type PapelizFakeDirectoryHandle } from '../vault/papeliz-fake-file-system-access.test-support'
 import { PapelizFolderOnDiskVaultAdapter } from '../vault/papeliz-folder-on-disk-vault-adapter'
 import { PapelizInMemoryVaultAdapter } from '../vault/papeliz-in-memory-vault-adapter'
-import type { PapelizOpenVault } from '../vault/papeliz-open-vault'
-import type { PapelizRecentVault } from '../vault/papeliz-recent-vaults'
+import {
+  papelizDownloadSyncedVaultDesktopFolderPickerTitle,
+  papelizRefusedAppFolderSentence,
+  papelizRefusedAppFolderTitle,
+  type PapelizOpenVault,
+} from '../vault/papeliz-open-vault'
+import type { PapelizRecentDesktopFolderVault, PapelizRecentVault } from '../vault/papeliz-recent-vaults'
 import { selectNewestWorkspaceNotice, usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import { usePapelizSyncEngineStore } from './papeliz-sync-engine-store'
 import { createPapelizSyncFakeEngine, papelizSyncFakeEngineVaultPassphrase, type PapelizSyncFakeEngine } from './papeliz-sync-fake-engine'
@@ -20,8 +29,9 @@ import {
   usePapelizSyncStartScreenDownloadStore,
 } from './papeliz-sync-start-screen-download-store'
 
-// Which folders are remembered for Recent Vaults, by name: the real remembering, watched.
+// Which folders are remembered for Recent Vaults, by name or path: the real remembering, watched.
 const rememberedTestVaultFolderNames = vi.hoisted((): string[] => [])
+const rememberedTestDesktopVaultFolderPaths = vi.hoisted((): string[] => [])
 vi.mock('../vault/papeliz-remembered-vault-folders', async (importOriginal) => {
   const rememberedVaultFoldersModule = await importOriginal<typeof import('../vault/papeliz-remembered-vault-folders')>()
   return {
@@ -29,6 +39,10 @@ vi.mock('../vault/papeliz-remembered-vault-folders', async (importOriginal) => {
     rememberVaultFolder: (papelizVaultFolderHandle: FileSystemDirectoryHandle) => {
       rememberedTestVaultFolderNames.push(papelizVaultFolderHandle.name)
       return rememberedVaultFoldersModule.rememberVaultFolder(papelizVaultFolderHandle)
+    },
+    rememberDesktopVaultFolderPath: (desktopVaultFolderPath: string) => {
+      rememberedTestDesktopVaultFolderPaths.push(desktopVaultFolderPath)
+      return rememberedVaultFoldersModule.rememberDesktopVaultFolderPath(desktopVaultFolderPath)
     },
   }
 })
@@ -131,6 +145,8 @@ describe('a download from the start screen', () => {
     expect(stoppedDownload?.syncStartScreenDownloadStopWords).toBe('Can’t reach Sync.')
     expect(stoppedDownload?.syncTransferredFileCount).toBe(745)
     expect(stoppedDownload?.syncTransferFileCount).toBe(1482)
+    expect(stoppedDownload?.syncTransferByteCount).toBe(310e6)
+    expect(stoppedDownload?.syncTransferredByteCount).toBe(Math.round((310e6 * 745) / 1482))
     expect(await readPapelizFakeVaultFolder(fakeVaultRootHandle)).toEqual({})
 
     await retryPapelizSyncStartScreenDownload('stopped-vault')
@@ -169,6 +185,45 @@ describe('a download from the start screen', () => {
     })
     expect(readStartScreenDownload('refused-vault')?.syncStartScreenDownloadStage).toBe('stopped')
     expect(readStartScreenDownload('refused-vault')?.syncStartScreenDownloadStopWords).not.toBeNull()
+  })
+
+  it('requires explicit confirmation before linking and downloading an unlinked Standard vault', async () => {
+    const papelizSyncFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'new-device' })
+    papelizSyncFakeEngine.startSyncSignIn({ papelizSyncStoragePlaceForNewAccount: null })
+    papelizSyncFakeEngine.finishFakeSyncSignIn()
+    const accountVaultsOutcome = await papelizSyncFakeEngine.listSyncedVaultsOnAccount()
+    if (accountVaultsOutcome.syncActionOutcome !== 'done') throw new Error('The fake didn’t list account vaults')
+    const standardAccountVault = accountVaultsOutcome.syncActionDoneValue.find((accountVault) => accountVault.syncVaultEncryptionKind === 'standard')
+    if (standardAccountVault === undefined) throw new Error('The fake has no Standard vault')
+
+    const { papelizOpenVault } = await createEmptyTestVault('standard-vault')
+    await startPapelizSyncStartScreenDownload({
+      papelizSyncEngine: papelizSyncFakeEngine,
+      papelizOpenVault,
+      papelizSyncVaultId: standardAccountVault.papelizSyncVaultId,
+      isSyncDownloadCopyOnly: false,
+      syncVaultEncryptionKind: 'standard',
+      isStandardVaultFirstLinkConfirmed: false,
+    })
+    expect(papelizSyncFakeEngine.fakeEngineCallNames).not.toContain('downloadSyncedVaultInto')
+    expect(readStartScreenDownload('standard-vault')).toBeUndefined()
+    expect(papelizSyncFakeEngine.getSyncEngineSnapshot().syncLinkedLocalVaults).toEqual([])
+
+    await startPapelizSyncStartScreenDownload({
+      papelizSyncEngine: papelizSyncFakeEngine,
+      papelizOpenVault,
+      papelizSyncVaultId: standardAccountVault.papelizSyncVaultId,
+      isSyncDownloadCopyOnly: false,
+      syncVaultEncryptionKind: 'standard',
+      isStandardVaultFirstLinkConfirmed: true,
+    })
+    expect(papelizSyncFakeEngine.fakeEngineCallNames).toContain('downloadSyncedVaultInto')
+    await vi.waitFor(() => expect(readStartScreenDownload('standard-vault')).toBeUndefined())
+    expect(
+      papelizSyncFakeEngine
+        .getSyncEngineSnapshot()
+        .syncLinkedLocalVaults.some((syncLinkedLocalVault) => syncLinkedLocalVault.papelizSyncVaultId === standardAccountVault.papelizSyncVaultId),
+    ).toBe(true)
   })
 })
 
@@ -272,6 +327,8 @@ describe('a download that closing the tab left unfinished', () => {
     await resumePapelizSyncStartScreenDownloads(nextPageFakeEngine, [createTestRecentFolderVault('closed-tab-vault', fakeVaultRootHandle)])
     expect(readStartScreenDownload('closed-tab-vault')).toMatchObject({ syncStartScreenDownloadStage: 'downloading', isSyncDownloadCopyOnly: true })
     expect(readStartScreenDownload('closed-tab-vault')?.syncTransferredFileCount).toBe(298)
+    expect(readStartScreenDownload('closed-tab-vault')?.syncTransferByteCount).toBe(310e6)
+    expect(readStartScreenDownload('closed-tab-vault')?.syncTransferredByteCount).toBe(Math.round((310e6 * 298) / 1482))
     await vi.advanceTimersByTimeAsync(400 * 9)
     await vi.waitFor(() => expect(readStartScreenDownload('closed-tab-vault')).toBeUndefined())
     expect(Object.keys(await readPapelizFakeVaultFolder(fakeVaultRootHandle))).toContain('Sources/Interviews.md')
@@ -337,6 +394,246 @@ describe('the folder for a download', () => {
     const syncDownloadFolderPickResult = await pickEmptyPapelizVaultFolderForSyncDownload()
     expect('papelizOpenVault' in syncDownloadFolderPickResult && syncDownloadFolderPickResult.papelizOpenVault.papelizVaultDisplayName).toBe('New place')
     expect(rememberedTestVaultFolderNames).toEqual(['New place'])
+  })
+})
+
+describe('desktop folder vaults for start-screen Sync downloads', () => {
+  const desktopTestHomeFolderPath = 'C:\\Users\\Ada'
+  const desktopTestEmptyFolderPath = 'C:\\Users\\Ada\\Synced Research'
+  const desktopTestFilledFolderPath = 'C:\\Users\\Ada\\Old Notes'
+  const desktopTestAppFolderPath = 'C:\\Users\\Ada\\AppData\\Roaming\\com.papeliz.desktop\\Notes'
+
+  function createTestDesktopDownloadPlatform(initialDesktopPickAnswer: PapelizDesktopFolderPickAnswer = { desktopFolderPickAnswer: 'cancelled' }) {
+    const fakeDesktopFileSystem = new PapelizFakeDesktopFileSystem([desktopTestHomeFolderPath])
+    fakeDesktopFileSystem.addFakeDesktopFiles(desktopTestEmptyFolderPath, {})
+    fakeDesktopFileSystem.addFakeDesktopFiles(desktopTestFilledFolderPath, { 'Inbox.md': '# Existing note' })
+    const desktopDownloadState = {
+      fakeDesktopFileSystem,
+      nextDesktopPickAnswer: initialDesktopPickAnswer,
+      shownPickerTitles: [] as string[],
+      nativelyRememberedDesktopFolderPaths: [] as string[],
+      desktopVaultFolderStatesByPath: {} as Record<string, PapelizDesktopVaultFolderState>,
+    }
+    const desktopPlatform = {
+      desktopFileSystem: fakeDesktopFileSystem,
+      pickDesktopFolder: async (desktopFolderPickerTitle: string) => {
+        desktopDownloadState.shownPickerTitles.push(desktopFolderPickerTitle)
+        return desktopDownloadState.nextDesktopPickAnswer
+      },
+      readDesktopVaultFolderStates: async (desktopVaultFolderPaths: readonly string[]) =>
+        desktopVaultFolderPaths.map((desktopVaultFolderPath) => desktopDownloadState.desktopVaultFolderStatesByPath[desktopVaultFolderPath] ?? 'remembered'),
+      rememberDesktopVaultFolderPath: async (desktopVaultFolderPath: string) => {
+        desktopDownloadState.nativelyRememberedDesktopFolderPaths.push(desktopVaultFolderPath)
+      },
+      desktopWindow: { bringForwardDesktopWindowWithVault: async () => false },
+    } as unknown as PapelizDesktopPlatform
+    usePapelizDesktopPlatformStore.setState({ papelizDesktopPlatform: desktopPlatform })
+    return { desktopDownloadState, desktopPlatform }
+  }
+
+  function createTestRecentDesktopFolderVault(papelizVaultId: string, desktopVaultFolderPath: string, papelizVaultDisplayName: string): PapelizRecentDesktopFolderVault {
+    return {
+      papelizRecentVaultKind: 'desktop-folder-on-disk',
+      papelizRememberedVaultFolderKind: 'desktop-folder-path',
+      papelizVaultId,
+      papelizVaultDisplayName,
+      desktopVaultFolderPath,
+      papelizVaultLastOpenedAt: 0,
+    }
+  }
+
+  beforeEach(() => {
+    rememberedTestDesktopVaultFolderPaths.length = 0
+    vi.stubGlobal('localStorage', createTestBrowserStorage())
+  })
+
+  afterEach(() => {
+    usePapelizDesktopPlatformStore.setState({ papelizDesktopPlatform: null })
+    vi.unstubAllGlobals()
+  })
+
+  it('picks an empty desktop folder, opens it, and remembers it natively and in Recent Vaults', async () => {
+    const { desktopDownloadState } = createTestDesktopDownloadPlatform({
+      desktopFolderPickAnswer: 'picked',
+      pickedDesktopFolderPath: desktopTestEmptyFolderPath,
+    })
+    const pickResult = await pickEmptyPapelizVaultFolderForSyncDownload()
+    expect(desktopDownloadState.shownPickerTitles).toEqual([papelizDownloadSyncedVaultDesktopFolderPickerTitle])
+    expect('papelizOpenVault' in pickResult && pickResult.papelizOpenVault.papelizVaultDisplayName).toBe('Synced Research')
+    expect(desktopDownloadState.nativelyRememberedDesktopFolderPaths).toEqual([desktopTestEmptyFolderPath])
+    expect(rememberedTestDesktopVaultFolderPaths).toEqual([desktopTestEmptyFolderPath])
+  })
+
+  it('refuses a non-empty desktop folder without calling rememberDesktopVaultFolderPath or adding to Recent Vaults', async () => {
+    const { desktopDownloadState } = createTestDesktopDownloadPlatform({
+      desktopFolderPickAnswer: 'picked',
+      pickedDesktopFolderPath: desktopTestFilledFolderPath,
+    })
+    expect(await pickEmptyPapelizVaultFolderForSyncDownload()).toEqual({
+      syncDownloadFolderRefusalWords: '“Old Notes” isn’t empty. Pick an empty folder, or make a new one in the folder window.',
+    })
+    expect(desktopDownloadState.nativelyRememberedDesktopFolderPaths).toEqual([])
+    expect(rememberedTestDesktopVaultFolderPaths).toEqual([])
+  })
+
+  it('refuses a folder inside Papeliz’s own folders cleanly without remembering it', async () => {
+    const { desktopDownloadState } = createTestDesktopDownloadPlatform({
+      desktopFolderPickAnswer: 'inside-papeliz-app-folders',
+      refusedDesktopFolderPath: desktopTestAppFolderPath,
+    })
+    expect(await pickEmptyPapelizVaultFolderForSyncDownload()).toEqual({
+      syncDownloadFolderRefusalWords: `${papelizRefusedAppFolderTitle}. ${papelizRefusedAppFolderSentence}`,
+    })
+    expect(desktopDownloadState.nativelyRememberedDesktopFolderPaths).toEqual([])
+    expect(rememberedTestDesktopVaultFolderPaths).toEqual([])
+  })
+
+  it('automatically resumes an unfinished download into a remembered desktop folder vault', async () => {
+    vi.useFakeTimers()
+    const { desktopDownloadState } = createTestDesktopDownloadPlatform()
+    const fakeEngineKeptStateStorage = createTestBrowserStorage()
+    const firstRunFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'new-device', fakeCallDelayMilliseconds: 10, fakeEngineKeptStateStorage })
+    firstRunFakeEngine.startSyncSignIn({ papelizSyncStoragePlaceForNewAccount: null })
+    firstRunFakeEngine.finishFakeSyncSignIn()
+    const unlockPromise = unlockTestResearchNotes(firstRunFakeEngine)
+    await vi.advanceTimersByTimeAsync(10)
+    await unlockPromise
+    const desktopOpenVault: PapelizOpenVault = {
+      papelizVaultId: 'desktop-closed-vault',
+      papelizVaultDisplayName: 'Synced Research',
+      papelizVaultAdapter: createPapelizDesktopFolderVaultAdapter(desktopTestEmptyFolderPath, desktopDownloadState.fakeDesktopFileSystem),
+    }
+    const startedDownload = startPapelizSyncStartScreenDownload({
+      papelizSyncEngine: firstRunFakeEngine,
+      papelizOpenVault: desktopOpenVault,
+      papelizSyncVaultId: researchNotesSyncVaultId,
+      isSyncDownloadCopyOnly: false,
+    })
+    await vi.advanceTimersByTimeAsync(10)
+    await startedDownload
+    await vi.advanceTimersByTimeAsync(400 * 2)
+    expect(readStartScreenDownload('desktop-closed-vault')?.syncTransferredFileCount).toBe(298)
+    vi.clearAllTimers()
+    resetPapelizSyncStartScreenDownloadsForTests()
+
+    const nextRunFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'new-device', fakeCallDelayMilliseconds: 10, fakeEngineKeptStateStorage })
+    desktopDownloadState.desktopVaultFolderStatesByPath[desktopTestEmptyFolderPath] = 'remembered'
+    await resumePapelizSyncStartScreenDownloads(nextRunFakeEngine, [
+      createTestRecentDesktopFolderVault('desktop-closed-vault', desktopTestEmptyFolderPath, 'Synced Research'),
+    ])
+    expect(readStartScreenDownload('desktop-closed-vault')?.syncStartScreenDownloadStage).toBe('downloading')
+    await vi.advanceTimersByTimeAsync(400 * 9)
+    await vi.waitFor(() => expect(readStartScreenDownload('desktop-closed-vault')).toBeUndefined())
+    expect(desktopDownloadState.fakeDesktopFileSystem.readFakeDesktopFolder(desktopTestEmptyFolderPath)['Sources/Interviews.md']).toContain('# Interviews')
+  })
+
+  it('marks an unfinished desktop folder download stopped waiting to reopen when not-remembered or inside-papeliz-app-folders', async () => {
+    vi.useFakeTimers()
+    const { desktopDownloadState } = createTestDesktopDownloadPlatform()
+    const fakeEngineKeptStateStorage = createTestBrowserStorage()
+    const firstRunFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'new-device', fakeCallDelayMilliseconds: 10, fakeEngineKeptStateStorage })
+    firstRunFakeEngine.startSyncSignIn({ papelizSyncStoragePlaceForNewAccount: null })
+    firstRunFakeEngine.finishFakeSyncSignIn()
+    const unlockPromise = unlockTestResearchNotes(firstRunFakeEngine)
+    await vi.advanceTimersByTimeAsync(10)
+    await unlockPromise
+    const desktopOpenVault: PapelizOpenVault = {
+      papelizVaultId: 'desktop-unremembered-vault',
+      papelizVaultDisplayName: 'Synced Research',
+      papelizVaultAdapter: createPapelizDesktopFolderVaultAdapter(desktopTestEmptyFolderPath, desktopDownloadState.fakeDesktopFileSystem),
+    }
+    const startedDownload = startPapelizSyncStartScreenDownload({
+      papelizSyncEngine: firstRunFakeEngine,
+      papelizOpenVault: desktopOpenVault,
+      papelizSyncVaultId: researchNotesSyncVaultId,
+      isSyncDownloadCopyOnly: false,
+    })
+    await vi.advanceTimersByTimeAsync(10)
+    await startedDownload
+    await vi.advanceTimersByTimeAsync(400 * 2)
+    vi.clearAllTimers()
+    resetPapelizSyncStartScreenDownloadsForTests()
+
+    const notRememberedEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'new-device', fakeCallDelayMilliseconds: 10, fakeEngineKeptStateStorage })
+    desktopDownloadState.desktopVaultFolderStatesByPath[desktopTestEmptyFolderPath] = 'not-remembered'
+    await resumePapelizSyncStartScreenDownloads(notRememberedEngine, [
+      createTestRecentDesktopFolderVault('desktop-unremembered-vault', desktopTestEmptyFolderPath, 'Synced Research'),
+    ])
+    expect(readStartScreenDownload('desktop-unremembered-vault')).toMatchObject({
+      syncStartScreenDownloadStage: 'stopped',
+      syncStartScreenDownloadStopWords: 'Papeliz closed before it finished.',
+    })
+
+    resetPapelizSyncStartScreenDownloadsForTests()
+    const refusedAppFolderEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'new-device', fakeCallDelayMilliseconds: 10, fakeEngineKeptStateStorage })
+    desktopDownloadState.desktopVaultFolderStatesByPath[desktopTestEmptyFolderPath] = 'inside-papeliz-app-folders'
+    await resumePapelizSyncStartScreenDownloads(refusedAppFolderEngine, [
+      createTestRecentDesktopFolderVault('desktop-unremembered-vault', desktopTestEmptyFolderPath, 'Synced Research'),
+    ])
+    expect(readStartScreenDownload('desktop-unremembered-vault')).toMatchObject({
+      syncStartScreenDownloadStage: 'stopped',
+      syncStartScreenDownloadStopWords: `${papelizRefusedAppFolderTitle}. ${papelizRefusedAppFolderSentence}`,
+    })
+  })
+
+  it('guides the user on Try again for not-remembered and app-folder desktop downloads without reopening, then resumes once remembered', async () => {
+    vi.useFakeTimers()
+    const { desktopDownloadState } = createTestDesktopDownloadPlatform()
+    const fakeEngineKeptStateStorage = createTestBrowserStorage()
+    const firstRunFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'new-device', fakeCallDelayMilliseconds: 10, fakeEngineKeptStateStorage })
+    firstRunFakeEngine.startSyncSignIn({ papelizSyncStoragePlaceForNewAccount: null })
+    firstRunFakeEngine.finishFakeSyncSignIn()
+    const unlockPromise = unlockTestResearchNotes(firstRunFakeEngine)
+    await vi.advanceTimersByTimeAsync(10)
+    await unlockPromise
+    const desktopOpenVault: PapelizOpenVault = {
+      papelizVaultId: 'desktop-retry-vault',
+      papelizVaultDisplayName: 'Synced Research',
+      papelizVaultAdapter: createPapelizDesktopFolderVaultAdapter(desktopTestEmptyFolderPath, desktopDownloadState.fakeDesktopFileSystem),
+    }
+    const startedDownload = startPapelizSyncStartScreenDownload({
+      papelizSyncEngine: firstRunFakeEngine,
+      papelizOpenVault: desktopOpenVault,
+      papelizSyncVaultId: researchNotesSyncVaultId,
+      isSyncDownloadCopyOnly: false,
+    })
+    await vi.advanceTimersByTimeAsync(10)
+    await startedDownload
+    await vi.advanceTimersByTimeAsync(400 * 2)
+    vi.clearAllTimers()
+    resetPapelizSyncStartScreenDownloadsForTests()
+
+    const recentDesktopVault = createTestRecentDesktopFolderVault('desktop-retry-vault', desktopTestEmptyFolderPath, 'Synced Research')
+    const nextRunFakeEngine = createPapelizSyncFakeEngine({ fakeEngineScenario: 'new-device', fakeCallDelayMilliseconds: 10, fakeEngineKeptStateStorage })
+    desktopDownloadState.desktopVaultFolderStatesByPath[desktopTestEmptyFolderPath] = 'not-remembered'
+    await resumePapelizSyncStartScreenDownloads(nextRunFakeEngine, [recentDesktopVault])
+
+    // Retrying while still not-remembered shows calm guidance and makes zero filesystem reopen calls.
+    const desktopCallsBeforeNotRememberedRetry = desktopDownloadState.fakeDesktopFileSystem.fakeDesktopCalls.length
+    await retryPapelizSyncStartScreenDownload('desktop-retry-vault')
+    expect(desktopDownloadState.fakeDesktopFileSystem.fakeDesktopCalls).toHaveLength(desktopCallsBeforeNotRememberedRetry)
+    expect(readStartScreenDownload('desktop-retry-vault')).toMatchObject({
+      syncStartScreenDownloadStage: 'stopped',
+      syncStartScreenDownloadStopWords: 'Papeliz needs you to choose this folder again from Recent Vaults before the download can continue.',
+    })
+
+    // Retrying when inside Papeliz's own folders keeps the refused-app-folder message with zero filesystem calls.
+    desktopDownloadState.desktopVaultFolderStatesByPath[desktopTestEmptyFolderPath] = 'inside-papeliz-app-folders'
+    await retryPapelizSyncStartScreenDownload('desktop-retry-vault')
+    expect(desktopDownloadState.fakeDesktopFileSystem.fakeDesktopCalls).toHaveLength(desktopCallsBeforeNotRememberedRetry)
+    expect(readStartScreenDownload('desktop-retry-vault')).toMatchObject({
+      syncStartScreenDownloadStage: 'stopped',
+      syncStartScreenDownloadStopWords: `${papelizRefusedAppFolderTitle}. ${papelizRefusedAppFolderSentence}`,
+    })
+
+    // Once the user chooses the folder again (state becomes 'remembered'), Try again reopens and finishes cleanly.
+    desktopDownloadState.desktopVaultFolderStatesByPath[desktopTestEmptyFolderPath] = 'remembered'
+    await retryPapelizSyncStartScreenDownload('desktop-retry-vault')
+    expect(desktopDownloadState.fakeDesktopFileSystem.fakeDesktopCalls.length).toBeGreaterThan(desktopCallsBeforeNotRememberedRetry)
+    expect(readStartScreenDownload('desktop-retry-vault')?.syncStartScreenDownloadStage).toBe('downloading')
+    await vi.advanceTimersByTimeAsync(400 * 9)
+    await vi.waitFor(() => expect(readStartScreenDownload('desktop-retry-vault')).toBeUndefined())
+    expect(desktopDownloadState.fakeDesktopFileSystem.readFakeDesktopFolder(desktopTestEmptyFolderPath)['Sources/Interviews.md']).toContain('# Interviews')
   })
 })
 

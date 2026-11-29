@@ -1,10 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
 // The gear panel is its list's height, and that height never changes from page to page:
-// - 314 px in the web app's workspace, 190 px on its start screen, and 370 px with touch-sized rows (a tablet side by
-//   side, a phone with the list alone and each page opened over it at the same height);
-// - in Papeliz for Windows (`msedge-desktop`, a direct download), 390 px in the workspace and 276 px on the start screen.
-// The list never scrolls: Update to … takes the Updates row's place, and Lock Now sits at the end of Close Vault's row.
+// - 314 px in the web app's workspace, and 370 px with touch-sized rows (a tablet side by side, a phone with the list
+//   alone and each page opened over it at the same height);
+// - in Papeliz for Windows (`msedge-desktop`, a direct download), 352 px in the workspace.
+// On the start screen Settings fills the start card's right-hand panel instead, at that panel's size, on every page.
+// The list never scrolls: Lock Now sits at the end of Close Vault's row.
 // Every line in the list has 6 px of room above it and 6 px below. A longer page (Accessibility, Sync) scrolls inside
 // the page's own area, and the list stays where it is. The list and the page sit side by side from 490 px wide.
 
@@ -143,15 +144,22 @@ test('the web app’s panel is 314 px on every page, its list never scrolls, and
   }
 })
 
-test('the web app’s start screen gear is 190 px on every page, with no line under its last row', async ({ page }) => {
+test('the web app’s start screen gear fills the start card’s panel on every page, with no line under its last row', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/')
   const settingsPanel = await openSettingsGearPanel(page)
+  const startCardPanelBox = (await page.locator('[data-papeliz-start-card-settings-panel-host]').boundingBox())!
+  expect(await settingsPanel.boundingBox()).toEqual(startCardPanelBox)
   expect(await readSettingsGearListLineGaps(settingsPanel)).toEqual(['6|1|6', '6|1|6'])
   const startScreenPageRowNames = ['Account', 'Sync', 'Accessibility', 'Logs']
   const readingsByRowName = await readEachSideBySidePage(settingsPanel, startScreenPageRowNames)
   for (const settingsGearRowName of startScreenPageRowNames) {
-    expect(readingsByRowName[settingsGearRowName], settingsGearRowName).toMatchObject({ panelHeight: 190, isSideBySide: true, listOverflow: 0 })
+    expect(readingsByRowName[settingsGearRowName], settingsGearRowName).toMatchObject({
+      panelWidth: Math.round(startCardPanelBox.width),
+      panelHeight: Math.round(startCardPanelBox.height),
+      isSideBySide: true,
+      listOverflow: 0,
+    })
   }
 })
 
@@ -227,7 +235,7 @@ test('an End-to-end vault’s Lock Now sits at the end of Close Vault’s row: a
   const browserStorageTile = newVaultForm.getByRole('radio', { name: /^Browser Storage/ })
   if ((await browserStorageTile.count()) > 0) await browserStorageTile.check()
   await newVaultForm.getByLabel('Vault Name').fill('Locked Notes')
-  await newVaultForm.getByRole('radio', { name: /^End-to-end/ }).check()
+  await newVaultForm.getByRole('radio', { name: /^End-to-End/ }).check()
   await newVaultForm.getByLabel('Vault passphrase').fill('maple river cloud lantern')
   await newVaultForm.getByLabel('Type it again').fill('maple river cloud lantern')
   await newVaultForm.getByRole('button', { name: 'Create Vault' }).click()
@@ -270,8 +278,8 @@ test('an End-to-end vault’s Lock Now sits at the end of Close Vault’s row: a
   await expect(page.getByRole('region', { name: 'Unlock Locked Notes' })).toBeVisible()
 })
 
-// Papeliz for Windows, a direct download: Updates after Logs, and New Window above Close Vault. The stand-in native side
-// says it came from the Microsoft Store, so the test changes only that word once it has loaded.
+// Papeliz for Windows, a direct download: the same pages as the Store copy, and New Window above Close Vault. The
+// stand-in native side says it came from the Microsoft Store, so the test changes only that word once it has loaded.
 async function makeThisADirectDownloadOfPapelizForWindows(page: Page) {
   await page.evaluate(async () => {
     const { usePapelizDesktopPlatformStore } = await import('/src/modules/desktop/papeliz-desktop-platform-store.ts')
@@ -284,40 +292,35 @@ async function makeThisADirectDownloadOfPapelizForWindows(page: Page) {
   })
 }
 
-async function makeADesktopAppUpdateReady(page: Page, readyDesktopAppUpdateVersion: string) {
-  await page.evaluate(async (desktopAppUpdateVersion) => {
-    const { usePapelizDesktopAppUpdateStore } = await import('/src/modules/desktop/papeliz-desktop-app-update-store.ts')
-    usePapelizDesktopAppUpdateStore.setState({ desktopAppUpdateCheckState: 'update-ready', readyDesktopAppUpdate: { desktopAppUpdateVersion, installDesktopAppUpdate: async () => undefined } })
-  }, readyDesktopAppUpdateVersion)
-}
-
-const windowsWorkspacePageRowNames = [...webWorkspacePageRowNames, 'Updates'] as const
-
-test('in Papeliz for Windows the panel is 390 px on every page and 276 px on the start screen, and Update to … takes the Updates row’s place', { tag: '@papeliz-desktop-app' }, async ({ page }, testInfo) => {
+test('in Papeliz for Windows the panel is 352 px on every page and fills the start card’s panel on the start screen, with no Updates row in a direct download either', { tag: '@papeliz-desktop-app' }, async ({ page }, testInfo) => {
   test.skip(!isPapelizDesktopBrowserTestProject(testInfo.project.name), 'The desktop build only.')
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/?papeliz-sync-fake-engine=on')
   await makeThisADirectDownloadOfPapelizForWindows(page)
 
-  // The start screen: Account | Sync | Accessibility, Logs, Updates | New Window.
+  // The start screen: Account | Sync | Accessibility, Logs | New Window. No copy updates itself, so no Updates row.
   let settingsPanel = await openSettingsGearPanel(page)
   await expect(findSettingsGearRow(settingsPanel, 'New Window')).toBeVisible()
+  const startCardPanelBox = (await page.locator('[data-papeliz-start-card-settings-panel-host]').boundingBox())!
+  expect(await settingsPanel.boundingBox()).toEqual(startCardPanelBox)
   expect(await readSettingsGearListLineGaps(settingsPanel)).toEqual(everyListLineWithItsRoom)
-  const startScreenPageRowNames = ['Account', 'Sync', 'Accessibility', 'Logs', 'Updates']
+  await expect(findSettingsGearRow(settingsPanel, 'Updates')).toHaveCount(0)
+  const startScreenPageRowNames = ['Account', 'Sync', 'Accessibility', 'Logs']
   const startScreenReadingsByRowName = await readEachSideBySidePage(settingsPanel, startScreenPageRowNames)
   for (const settingsGearRowName of startScreenPageRowNames) {
-    expect(startScreenReadingsByRowName[settingsGearRowName], settingsGearRowName).toMatchObject({ panelHeight: 276, isSideBySide: true, listOverflow: 0 })
+    expect(startScreenReadingsByRowName[settingsGearRowName], settingsGearRowName).toMatchObject({ panelHeight: Math.round(startCardPanelBox.height), isSideBySide: true, listOverflow: 0 })
   }
   await page.keyboard.press('Escape')
 
-  // The workspace: 390 px, whichever page.
+  // The workspace: 352 px, whichever page.
   await page.getByRole('button', { name: 'Try Sample' }).first().click()
   await expect(page.locator('.cm-content').first()).toContainText('Welcome to the sample vault.')
   settingsPanel = await openSettingsGearPanel(page)
   expect(await readSettingsGearListLineGaps(settingsPanel)).toEqual(everyListLineWithItsRoom)
-  const workspaceReadingsByRowName = await readEachSideBySidePage(settingsPanel, windowsWorkspacePageRowNames)
-  for (const settingsGearRowName of windowsWorkspacePageRowNames) {
-    expect(workspaceReadingsByRowName[settingsGearRowName], settingsGearRowName).toMatchObject({ panelWidth: 474, panelHeight: 390, isSideBySide: true, listOverflow: 0 })
+  await expect(findSettingsGearRow(settingsPanel, 'Updates')).toHaveCount(0)
+  const workspaceReadingsByRowName = await readEachSideBySidePage(settingsPanel, webWorkspacePageRowNames)
+  for (const settingsGearRowName of webWorkspacePageRowNames) {
+    expect(workspaceReadingsByRowName[settingsGearRowName], settingsGearRowName).toMatchObject({ panelWidth: 474, panelHeight: 352, isSideBySide: true, listOverflow: 0 })
   }
   for (const longerPageRowName of ['Accessibility', 'Sync']) {
     await findSettingsGearRow(settingsPanel, longerPageRowName).click()
@@ -327,24 +330,9 @@ test('in Papeliz for Windows the panel is 390 px on every page and 276 px on the
     expect(scrolledToItsEnd, longerPageRowName).toMatchObject({ hasListStayed: true, hasPanelKeptItsHeight: true })
   }
   await page.keyboard.press('Escape')
-
-  // An update ready: the Updates row says so, with the gear's amber dot, and no row is added.
-  await makeADesktopAppUpdateReady(page, '1.0.0')
-  settingsPanel = await openSettingsGearPanel(page)
-  const updateReadyRow = findSettingsGearRow(settingsPanel, 'Update to 1.0.0')
-  await expect(updateReadyRow).toBeVisible()
-  await expect(updateReadyRow.locator('[data-papeliz-settings-gear-update-dot]')).toHaveCSS('background-color', 'rgb(255, 176, 32)')
-  await expect(findSettingsGearRow(settingsPanel, 'Updates')).toHaveCount(0)
-  expect(await readSettingsGearPanel(settingsPanel)).toMatchObject({ panelHeight: 390, listOverflow: 0 })
-  expect(await readSettingsGearListLineGaps(settingsPanel)).toEqual(everyListLineWithItsRoom)
-  // It opens the Updates page, where Restart to Update installs it.
-  await updateReadyRow.click()
-  await expect(updateReadyRow).toHaveAttribute('aria-current', 'page')
-  await expect(settingsPanel.getByRole('button', { name: 'Restart to Update' })).toBeVisible()
-  expect(await readSettingsGearPanel(settingsPanel)).toMatchObject({ panelHeight: 390, listOverflow: 0 })
 })
 
-test('in Papeliz for Windows a 560 px window keeps the list and the page side by side, and a 480 px one shows the list alone, all at 390 px', { tag: '@papeliz-desktop-app' }, async ({ page }, testInfo) => {
+test('in Papeliz for Windows a 560 px window keeps the list and the page side by side, and a 480 px one shows the list alone, all at 352 px', { tag: '@papeliz-desktop-app' }, async ({ page }, testInfo) => {
   test.skip(!isPapelizDesktopBrowserTestProject(testInfo.project.name), 'The desktop build only.')
   await page.setViewportSize({ width: 560, height: 800 })
   await page.goto('/?papeliz-sync-fake-engine=on')
@@ -352,16 +340,16 @@ test('in Papeliz for Windows a 560 px window keeps the list and the page side by
   await page.getByRole('button', { name: 'Try Sample' }).first().click()
   await expect(page.locator('.cm-content').first()).toContainText('Welcome to the sample vault.')
   let settingsPanel = await openSettingsGearPanel(page)
-  expect(await readSettingsGearPanel(settingsPanel)).toMatchObject({ panelWidth: 474, panelHeight: 390, isSideBySide: true, listOverflow: 0 })
+  expect(await readSettingsGearPanel(settingsPanel)).toMatchObject({ panelWidth: 474, panelHeight: 352, isSideBySide: true, listOverflow: 0 })
   await page.keyboard.press('Escape')
 
   await page.setViewportSize({ width: 480, height: 800 })
   settingsPanel = await openSettingsGearPanel(page)
-  expect(await readSettingsGearPanel(settingsPanel)).toEqual({ panelWidth: 360, panelHeight: 390, isSideBySide: false, listOverflow: 0, pageScrollRange: null })
+  expect(await readSettingsGearPanel(settingsPanel)).toEqual({ panelWidth: 360, panelHeight: 352, isSideBySide: false, listOverflow: 0, pageScrollRange: null })
   await findSettingsGearRow(settingsPanel, 'Sync').click()
   await waitForSettingsGearPanelToSettle(settingsPanel)
   const syncOverTheList = await readSettingsGearPanel(settingsPanel)
-  expect(syncOverTheList).toMatchObject({ panelHeight: 390, listOverflow: 0 })
+  expect(syncOverTheList).toMatchObject({ panelHeight: 352, listOverflow: 0 })
   expect(syncOverTheList.pageScrollRange).toBeGreaterThan(0)
 })
 
@@ -421,7 +409,7 @@ test('AI Provider with saved providers keeps the web app’s 314 px panel and sc
   await expect(settingsPanel.getByRole('region', { name: 'Models for Transcribe and Draw' })).toBeAttached()
 })
 
-test('in Papeliz for Windows AI Provider with saved providers keeps the 390 px panel and scrolls inside it', { tag: '@papeliz-desktop-app' }, async ({ page }, testInfo) => {
+test('in Papeliz for Windows AI Provider with saved providers keeps the 352 px panel and scrolls inside it', { tag: '@papeliz-desktop-app' }, async ({ page }, testInfo) => {
   test.skip(!isPapelizDesktopBrowserTestProject(testInfo.project.name), 'The desktop build only.')
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/')
@@ -432,6 +420,6 @@ test('in Papeliz for Windows AI Provider with saved providers keeps the 390 px p
   const settingsPanel = await openSettingsGearPanel(page)
   const aiProviderPage = await readAiProviderPageWithSavedProviders(settingsPanel)
   console.log(`Windows AI Provider with 3 saved providers: ${JSON.stringify(aiProviderPage)}`)
-  expect(aiProviderPage).toMatchObject({ panelHeight: 390, savedProviderRowCount: 3 })
+  expect(aiProviderPage).toMatchObject({ panelHeight: 352, savedProviderRowCount: 3 })
   expect((await readSettingsGearPanel(settingsPanel)).listOverflow).toBe(0)
 })

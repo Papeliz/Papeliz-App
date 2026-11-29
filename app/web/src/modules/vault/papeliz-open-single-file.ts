@@ -116,13 +116,21 @@ async function readDesktopSingleFilePath(desktopSingleFilePath: string): Promise
   const singleFileName = readDesktopVaultFolderName(desktopSingleFilePath)
   if (papelizDesktopPlatform === null) return { openVaultOutcome: 'failed', openVaultFailureMessage: describePapelizFailureCodeMessage(`Couldn’t open “${singleFileName}”`, 'Not Supported Yet') }
   const { desktopFileSystem } = papelizDesktopPlatform
+  const readSingleFileEntry = () =>
+    papelizDesktopPlatform.readDesktopSingleFileEntry !== undefined
+      ? papelizDesktopPlatform.readDesktopSingleFileEntry(desktopSingleFilePath)
+      : desktopFileSystem.readDesktopEntry(desktopSingleFilePath)
+  const readSingleFileText = () =>
+    papelizDesktopPlatform.readDesktopSingleFileText !== undefined
+      ? papelizDesktopPlatform.readDesktopSingleFileText(desktopSingleFilePath)
+      : desktopFileSystem.readDesktopFileText(desktopSingleFilePath)
   try {
-    const desktopSingleFileEntry = await desktopFileSystem.readDesktopEntry(desktopSingleFilePath)
+    const desktopSingleFileEntry = await readSingleFileEntry()
     if (desktopSingleFileEntry === null || desktopSingleFileEntry.isDesktopEntryFolder) {
       return { openVaultOutcome: 'failed', openVaultFailureMessage: describePapelizFailureCodeMessage(`Couldn’t open “${singleFileName}”`, 'File Not Found') }
     }
     if ((desktopSingleFileEntry.desktopFileByteCount ?? 0) > papelizVaultTextFileOpenByteLimit) return describeSingleFileTooBigFailure(singleFileName)
-    await desktopFileSystem.readDesktopFileText(desktopSingleFilePath)
+    await readSingleFileText()
   } catch (singleFileReadError) {
     return describeSingleFileOpenFailure(singleFileName, singleFileReadError)
   }
@@ -130,7 +138,7 @@ async function readDesktopSingleFilePath(desktopSingleFilePath: string): Promise
   return {
     singleFilePickOutcome: 'picked',
     pickedSingleFile: {
-      singleFileSource: { singleFileName, singleFileWholePath: desktopSingleFilePath, readSingleFileText: () => desktopFileSystem.readDesktopFileText(desktopSingleFilePath) },
+      singleFileSource: { singleFileName, singleFileWholePath: desktopSingleFilePath, readSingleFileText },
       recentSingleFile,
     },
   }
@@ -181,6 +189,12 @@ export async function pickPapelizSingleFile(): Promise<PapelizSingleFilePickResu
       return {
         openVaultOutcome: 'failed',
         openVaultFailureMessage: `Couldn’t open “${readDesktopVaultFolderName(desktopSingleFilePickAnswer.refusedDesktopSingleFilePath)}”. It’s inside the folder where Papeliz keeps its settings.`,
+      }
+    }
+    if (desktopSingleFilePickAnswer.desktopSingleFilePickAnswer === 'unsupported-file-type') {
+      return {
+        openVaultOutcome: 'failed',
+        openVaultFailureMessage: `Couldn’t open “${readDesktopVaultFolderName(desktopSingleFilePickAnswer.refusedDesktopSingleFilePath)}”. Papeliz opens .md, .markdown and .txt files on their own.`,
       }
     }
     return readDesktopSingleFilePath(desktopSingleFilePickAnswer.pickedDesktopSingleFilePath)

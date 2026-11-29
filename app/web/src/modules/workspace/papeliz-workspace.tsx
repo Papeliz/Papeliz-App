@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { PapelizMobileWorkspaceLayout } from 'virtual:papeliz-mobile-platform'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import { movePapelizEarlierChatSessionsIntoChatSessionsFolder } from '../assistant/papeliz-assistant-chat-session-folder-move'
 import { usePapelizAssistantConversationStore } from '../assistant/papeliz-assistant-conversation-store'
 import { PapelizAssistantPanel } from '../assistant/papeliz-assistant-panel'
@@ -45,11 +46,13 @@ import {
   type PapelizWorkspaceSidePanel,
 } from './papeliz-workspace-store'
 
-// Where Close Vault leads, in the Close dialog's words: the web app's start page, the desktop app's
-// start screen.
-const papelizCloseVaultStartPlaceName = isPapelizDesktopApp ? 'start screen' : 'start page'
-// Where the sample vault lives, in the Close dialog's words: a browser tab, or the desktop app's memory.
-const papelizCloseVaultSampleVaultPlaceWords = isPapelizDesktopApp ? 'in memory' : 'in this browser tab'
+// Where Close Vault leads, in the Close dialog's words: the web app's start page, the desktop and phone
+// apps' start screen.
+const papelizCloseVaultStartPlaceName = isPapelizDesktopApp || isPapelizMobileApp ? 'start screen' : 'start page'
+// Where the sample vault lives, in the Close dialog's words: a browser tab, or the desktop or phone app's memory.
+const papelizCloseVaultSampleVaultPlaceWords = isPapelizDesktopApp || isPapelizMobileApp ? 'in memory' : 'in this browser tab'
+// Where a browser vault's notes stay: this browser on the web, App Storage in the phone app.
+const papelizCloseVaultBrowserVaultPlaceWords = isPapelizMobileApp ? 'in App Storage' : 'in this browser'
 
 // The words of the window a close opens while a note can't be saved, all in one place.
 const papelizVaultCloseQuestionWords = {
@@ -210,8 +213,9 @@ const papelizChatSessionMoveCheckedVaultIds = new Set<string>()
 // them the files on the left, the note (with its open-notes strip on top) in the middle and the
 // Assistant on the right, both docked beside the note. They work as an accordion: the note keeps
 // at least 480 px, so opening one closes the other when both won't fit (and when the window gets too
-// narrow, the one opened first closes). Below 768 px both open as drawers, one at a time. Docked or
-// as drawers, both are resized by dragging their inner edge, and share one width each.
+// narrow, the one opened first closes). Below 768 px both open as drawers, one at a time; the file list's opens under
+// the top bar, whose button closes it as it closes the docked list. Docked or as drawers, both are resized by dragging
+// their inner edge, and share one width each.
 export function PapelizWorkspace() {
   const isExplorerPanelOpen = usePapelizWorkspaceStore((workspaceState) => workspaceState.isExplorerPanelOpen)
   const isAssistantPanelOpen = usePapelizWorkspaceStore((workspaceState) => workspaceState.isAssistantPanelOpen)
@@ -357,7 +361,10 @@ export function PapelizWorkspace() {
               <p>The file stays as it is. You go back to the {papelizCloseVaultStartPlaceName}, where Recent Files opens it again.</p>
             ) : openVault.papelizVaultAdapter.papelizVaultKind === 'browser-vault-in-opfs' ? (
               <>
-                <p>Your notes are saved and stay in this browser. You go back to the {papelizCloseVaultStartPlaceName}, where you can open it again.</p>
+                <p>
+                  Your notes are saved and stay {papelizCloseVaultBrowserVaultPlaceWords}. You go back to the {papelizCloseVaultStartPlaceName}, where you can open it
+                  again.
+                </p>
                 <PapelizBrowserVaultChangesSinceBackupLine />
               </>
             ) : (
@@ -396,6 +403,7 @@ export function PapelizWorkspace() {
           sidePanelWidth={explorerPanelWidth}
           sidePanelMaximumWidth={isWideScreen ? '40vw' : '86vw'}
           onSidePanelBackdropClick={() => setExplorerPanelOpen(false)}
+          isSidePanelDrawerUnderTopBar
         >
           <PapelizFileExplorer fileListFootSection={<PapelizFileListThisNoteSection noteEditorSessionCache={noteEditorSessionCache} />} />
           <PapelizPanelResizeHandle

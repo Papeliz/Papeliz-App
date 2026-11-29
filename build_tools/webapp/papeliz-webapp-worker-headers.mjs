@@ -30,43 +30,62 @@ import { papelizWebappSiteOriginVariableName } from './papeliz-sync-engine-vite-
 
 const papelizRepositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const webappWorkerAssetsDirectory = path.join(papelizRepositoryRoot, 'app', 'web', 'dist')
-const webappWorkerIndexHtmlPath = path.join(webappWorkerAssetsDirectory, 'index.html')
 const papelizWebappProductionOrigin = 'https://app.papeliz.com'
 const papelizSiteProductionOrigin = 'https://papeliz.com'
 
-const papelizWebappWorkerHeadersText = `# Response headers for the webapp's Worker (app/web/wrangler.jsonc). Written by
+export function buildPapelizWebappWorkerHeadersText() {
+  return `# Response headers for the webapp's Worker (app/web/wrangler.jsonc). Written by
 # build_tools/webapp/papeliz-webapp-worker-headers.mjs after each build.
 
 /*
   X-Content-Type-Options: nosniff
-  Referrer-Policy: strict-origin-when-cross-origin
-  Content-Security-Policy: ${buildPapelizWebappContentSecurityPolicy()}; frame-ancestors 'self'
+  Referrer-Policy: no-referrer
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Content-Security-Policy: ${buildPapelizWebappContentSecurityPolicy()}; frame-ancestors 'none'
   Permissions-Policy: camera=(), microphone=(self), geolocation=()
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
-`
 
-const papelizWebappWorkerRedirectsText = `# Redirects for the webapp's Worker (app/web/wrangler.jsonc). Written by
+/papeliz-web-app-version.json
+  Cache-Control: no-cache
+`
+}
+
+export function buildPapelizWebappWorkerRedirectsText() {
+  return `# Redirects for the webapp's Worker (app/web/wrangler.jsonc). Written by
 # build_tools/webapp/papeliz-webapp-worker-headers.mjs after each build.
 /app ${papelizWebappProductionOrigin}/ 301
 /app/* ${papelizWebappProductionOrigin}/ 301
 `
+}
 
-// The web build loads its files from the root (/assets/), never from /app/assets/, which is the desktop
-// and mobile builds' layout (app/web/vite.config.ts).
-if (!existsSync(webappWorkerIndexHtmlPath) || !readFileSync(webappWorkerIndexHtmlPath, 'utf8').includes('"/assets/')) {
-  console.error(' [error] app/web/dist/index.html is missing or does not load its files from /assets/; build the webapp first (pnpm run webapp:build).')
-  process.exit(1)
+export function writePapelizWebappWorkerHeadersAndRedirects({
+  assetsDirectory = webappWorkerAssetsDirectory,
+  builtSiteOrigin = process.env[papelizWebappSiteOriginVariableName],
+} = {}) {
+  const indexHtmlPath = path.join(assetsDirectory, 'index.html')
+  // The web build loads its files from the root (/assets/), never from /app/assets/, which is the desktop
+  // and mobile builds' layout (app/web/vite.config.ts).
+  if (!existsSync(indexHtmlPath) || !readFileSync(indexHtmlPath, 'utf8').includes('"/assets/')) {
+    console.error(' [error] app/web/dist/index.html is missing or does not load its files from /assets/; build the webapp first (pnpm run webapp:build).')
+    process.exit(1)
+  }
+  // The build just made ran with this script's environment, and Vite builds any VITE_ variable into the
+  // app. This build is for app.papeliz.com, which signs in on papeliz.com, so a local site address (the
+  // launcher hands one only to its dev servers) must not be in it.
+  if (builtSiteOrigin !== undefined && builtSiteOrigin !== '' && builtSiteOrigin !== papelizSiteProductionOrigin) {
+    console.error(` [error] ${papelizWebappSiteOriginVariableName} is set to another address than ${papelizSiteProductionOrigin}, so this build would sign in there. Clear it and build again.`)
+    process.exit(1)
+  }
+  writeFileSync(path.join(assetsDirectory, '_headers'), buildPapelizWebappWorkerHeadersText())
+  writeFileSync(path.join(assetsDirectory, '_redirects'), buildPapelizWebappWorkerRedirectsText())
+  console.log(' [ready] app/web/dist/_headers and _redirects written for the webapp Worker.')
 }
-// The build just made ran with this script's environment, and Vite builds any VITE_ variable into the
-// app. This build is for app.papeliz.com, which signs in on papeliz.com, so a local site address (the
-// launcher hands one only to its dev servers) must not be in it.
-const builtSiteOrigin = process.env[papelizWebappSiteOriginVariableName]
-if (builtSiteOrigin !== undefined && builtSiteOrigin !== '' && builtSiteOrigin !== papelizSiteProductionOrigin) {
-  console.error(` [error] ${papelizWebappSiteOriginVariableName} is set to another address than ${papelizSiteProductionOrigin}, so this build would sign in there. Clear it and build again.`)
-  process.exit(1)
+
+const isDirectWorkerHeadersScriptExecution =
+  process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+
+if (isDirectWorkerHeadersScriptExecution) {
+  writePapelizWebappWorkerHeadersAndRedirects()
 }
-writeFileSync(path.join(webappWorkerAssetsDirectory, '_headers'), papelizWebappWorkerHeadersText)
-writeFileSync(path.join(webappWorkerAssetsDirectory, '_redirects'), papelizWebappWorkerRedirectsText)
-console.log(' [ready] app/web/dist/_headers and _redirects written for the webapp Worker.')

@@ -10,7 +10,12 @@ import { expect, test, type Page } from '@playwright/test'
 //   note's Version History titled alone; Done closes the flow, and the notice and the bell's count go;
 // - on a phone, one note in conflict still shows the list, and Version History sits under the note's name.
 
+// Fixed mid-afternoon local time so an hour-old version stays on the same calendar day ("· 1 hr ago")
+// even when the suite runs between midnight and 01:00 local time.
+const papelizConflictFlowFixedLocalTime = new Date(2026, 10, 28, 14, 30, 0)
+
 async function openConflictVault(page: Page, fakeEngineScenario: 'to-settle' | 'to-settle-three') {
+  await page.clock.setFixedTime(papelizConflictFlowFixedLocalTime)
   await page.goto(`/?papeliz-sync-fake-engine=${fakeEngineScenario}`)
   await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ }).click()
   const newVaultForm = page.getByRole('region', { name: 'New Vault' })

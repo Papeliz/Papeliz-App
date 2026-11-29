@@ -22,6 +22,14 @@ export interface PapelizVaultSearchResult {
   searchResultMatchedWords: string[]
 }
 
+export const papelizVaultSearchMaxResultLimit = 200
+
+function clampVaultSearchResultLimit(requestedSearchResultLimit: number): number {
+  if (Number.isNaN(requestedSearchResultLimit) || requestedSearchResultLimit <= 0) return 0
+  if (!Number.isFinite(requestedSearchResultLimit)) return papelizVaultSearchMaxResultLimit
+  return Math.min(papelizVaultSearchMaxResultLimit, Math.floor(requestedSearchResultLimit))
+}
+
 function createPapelizMiniSearch() {
   return new MiniSearch<PapelizVaultSearchNote>({
     idField: 'vaultNoteRelativePath',
@@ -40,8 +48,13 @@ export class PapelizVaultSearchCore {
   replaceAllVaultSearchNotes(vaultSearchNotes: readonly PapelizVaultSearchNote[]): void {
     this.papelizMiniSearch = createPapelizMiniSearch()
     this.vaultNoteSnippetTextsByRelativePath.clear()
-    this.papelizMiniSearch.addAll(vaultSearchNotes)
-    for (const vaultSearchNote of vaultSearchNotes) this.rememberVaultNoteSnippetText(vaultSearchNote)
+    const uniqueVaultSearchNotesByRelativePath = new Map<string, PapelizVaultSearchNote>()
+    for (const vaultSearchNote of vaultSearchNotes) {
+      uniqueVaultSearchNotesByRelativePath.set(vaultSearchNote.vaultNoteRelativePath, vaultSearchNote)
+    }
+    const deduplicatedVaultSearchNotes = [...uniqueVaultSearchNotesByRelativePath.values()]
+    this.papelizMiniSearch.addAll(deduplicatedVaultSearchNotes)
+    for (const vaultSearchNote of deduplicatedVaultSearchNotes) this.rememberVaultNoteSnippetText(vaultSearchNote)
   }
 
   upsertVaultSearchNote(vaultSearchNote: PapelizVaultSearchNote): void {
@@ -58,10 +71,11 @@ export class PapelizVaultSearchCore {
   }
 
   searchVaultNotes(searchQueryText: string, searchResultLimit: number): PapelizVaultSearchResult[] {
-    if (searchQueryText.trim().length === 0) return []
+    const clampedSearchResultLimit = clampVaultSearchResultLimit(searchResultLimit)
+    if (clampedSearchResultLimit === 0 || searchQueryText.trim().length === 0) return []
     return this.papelizMiniSearch
       .search(searchQueryText)
-      .slice(0, searchResultLimit)
+      .slice(0, clampedSearchResultLimit)
       .map((miniSearchResult) => {
         const vaultNoteRelativePath = String(miniSearchResult.id)
         return {

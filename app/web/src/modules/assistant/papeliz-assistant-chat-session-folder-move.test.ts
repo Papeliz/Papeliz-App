@@ -137,4 +137,41 @@ describe('what Papeliz Sync hears of moving earlier chats into .csessions', () =
     expect(papelizSyncFakeEngine.fakeReportedSyncVaultFileSaves.every((reportedSave) => reportedSave.papelizVaultId === chatSessionMoveTestVaultId)).toBe(true)
     expect(papelizSyncFakeEngine.fakeReportedSyncVaultEntryRenames).toEqual([])
   })
+
+  it('routes folder creation and empty-folder trash through the vault exclusive operation gate', async () => {
+    const exclusiveOperations: string[] = []
+    class PapelizExclusiveTrackingVaultAdapter extends PapelizInMemoryVaultAdapter {
+      private exclusiveDepth = 0
+
+      async runVaultChangeExclusively<VaultChangeResult>(vaultChange: () => Promise<VaultChangeResult>): Promise<VaultChangeResult> {
+        this.exclusiveDepth += 1
+        try {
+          return await vaultChange()
+        } finally {
+          this.exclusiveDepth -= 1
+        }
+      }
+
+      override async createVaultFolder(vaultFolderRelativePath: string): Promise<void> {
+        exclusiveOperations.push(`createVaultFolder:${vaultFolderRelativePath}:exclusive=${this.exclusiveDepth > 0}`)
+        return super.createVaultFolder(vaultFolderRelativePath)
+      }
+
+      override async moveVaultEntryToTrash(vaultEntryRelativePath: string): Promise<string> {
+        exclusiveOperations.push(`moveVaultEntryToTrash:${vaultEntryRelativePath}:exclusive=${this.exclusiveDepth > 0}`)
+        return super.moveVaultEntryToTrash(vaultEntryRelativePath)
+      }
+    }
+
+    const vaultAdapter = new PapelizExclusiveTrackingVaultAdapter([
+      { vaultNoteRelativePath: '.chatsession/2026-10-21 0900 Legacy.md', vaultNoteText: formatTestChatSessionFile('legacy') },
+      { vaultNoteRelativePath: '.chatsession/My own note.md', vaultNoteText: '# Not a chat' },
+      { vaultNoteRelativePath: 'Chat Sessions/2026-10-20 0900 Old.md', vaultNoteText: formatTestChatSessionFile('old') },
+    ])
+    await openChatSessionMoveTestVault(vaultAdapter)
+    await movePapelizEarlierChatSessionsIntoChatSessionsFolder(vaultAdapter)
+
+    expect(exclusiveOperations).toContain('createVaultFolder:.csessions:exclusive=true')
+    expect(exclusiveOperations).toContain('moveVaultEntryToTrash:Chat Sessions:exclusive=true')
+  })
 })

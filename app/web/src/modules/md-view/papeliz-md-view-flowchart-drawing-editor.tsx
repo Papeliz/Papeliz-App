@@ -489,6 +489,20 @@ function PapelizFlowchartDeleteQuestion({ deleteQuestionWords, deleteQuestionPla
   )
 }
 
+// Decides whether focus should move back to the flowchart drawing canvas after an Undo or Redo toolbar
+// button action. Pointer clicks always return focus to the canvas so shortcuts keep working; keyboard
+// activations return focus only when the button just became disabled so focus never drops to document.body.
+export function shouldRestorePapelizFlowchartCanvasFocus(focusCheckInput: {
+  wasHistoryButtonClickedByPointer: boolean
+  isActivatedHistoryButtonNowDisabled: boolean
+  isActiveElementInsideEditor: boolean
+  isActiveElementTheDisabledHistoryButton: boolean
+}): boolean {
+  if (focusCheckInput.wasHistoryButtonClickedByPointer) return true
+  if (!focusCheckInput.isActivatedHistoryButtonNowDisabled) return false
+  return focusCheckInput.isActiveElementTheDisabledHistoryButton || !focusCheckInput.isActiveElementInsideEditor
+}
+
 export function PapelizMdViewFlowchartDrawingEditor({
   mermaidDiagramSource,
   onFlowchartSourceChange,
@@ -497,8 +511,12 @@ export function PapelizMdViewFlowchartDrawingEditor({
   onFlowchartUndo,
   onFlowchartRedo,
 }: PapelizMdViewFlowchartDrawingEditorProps) {
+  const drawingEditorRootRef = useRef<HTMLDivElement>(null)
   const drawingCanvasRef = useRef<HTMLDivElement>(null)
   const drawingHostRef = useRef<HTMLDivElement>(null)
+  const undoToolbarButtonRef = useRef<HTMLButtonElement>(null)
+  const redoToolbarButtonRef = useRef<HTMLButtonElement>(null)
+  const activatedHistoryToolbarButtonRef = useRef<'undo' | 'redo' | null>(null)
   const flowchart = useMemo(() => readPapelizFlowchart(mermaidDiagramSource) ?? { flowchartBoxes: [], flowchartArrows: [] }, [mermaidDiagramSource])
   const [drawnMermaidDiagramSource, setDrawnMermaidDiagramSource] = useState<string | null>(null)
   const [pickedFlowchartItemState, setPickedFlowchartItem] = useState<PapelizFlowchartPickedItem | null>(null)
@@ -582,6 +600,25 @@ export function PapelizMdViewFlowchartDrawingEditor({
   }, [undoNotice])
 
   const focusDrawingCanvas = () => drawingCanvasRef.current?.focus({ preventScroll: true })
+
+  useEffect(() => {
+    const activatedHistoryButton = activatedHistoryToolbarButtonRef.current
+    const isUndoButtonDisabledAfterUse = !canUndoFlowchartChange && (activatedHistoryButton === 'undo' || document.activeElement === undoToolbarButtonRef.current)
+    const isRedoButtonDisabledAfterUse = !canRedoFlowchartChange && (activatedHistoryButton === 'redo' || document.activeElement === redoToolbarButtonRef.current)
+    if (!isUndoButtonDisabledAfterUse && !isRedoButtonDisabledAfterUse) return
+    activatedHistoryToolbarButtonRef.current = null
+    const disabledHistoryButtonElement = isUndoButtonDisabledAfterUse ? undoToolbarButtonRef.current : redoToolbarButtonRef.current
+    if (
+      shouldRestorePapelizFlowchartCanvasFocus({
+        wasHistoryButtonClickedByPointer: false,
+        isActivatedHistoryButtonNowDisabled: true,
+        isActiveElementInsideEditor: drawingEditorRootRef.current?.contains(document.activeElement) === true,
+        isActiveElementTheDisabledHistoryButton: document.activeElement === disabledHistoryButtonElement,
+      })
+    ) {
+      focusDrawingCanvas()
+    }
+  }, [canUndoFlowchartChange, canRedoFlowchartChange])
 
   const changeFlowchartSource = (changedMermaidDiagramSource: string) => {
     if (changedMermaidDiagramSource !== mermaidDiagramSource) onFlowchartSourceChange(changedMermaidDiagramSource)
@@ -736,7 +773,7 @@ export function PapelizMdViewFlowchartDrawingEditor({
   const isUndoNoticeShown = undoNotice !== null && undoNotice.mermaidDiagramSourceAfterDelete === mermaidDiagramSource
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" onKeyDown={handleEditorKeyDown}>
+    <div ref={drawingEditorRootRef} className="flex min-h-0 flex-1 flex-col" onKeyDown={handleEditorKeyDown}>
       <div className="flex items-center gap-1.5" role="toolbar" aria-label="Diagram tools">
         <div className="relative">
           <button
@@ -811,10 +848,56 @@ export function PapelizMdViewFlowchartDrawingEditor({
           )}
         </div>
         <span className="flex-1" />
-        <button type="button" aria-label="Undo" title="Undo" disabled={!canUndoFlowchartChange} onClick={onFlowchartUndo} className={papelizFlowchartIconToolButtonClassName}>
+        <button
+          ref={undoToolbarButtonRef}
+          type="button"
+          aria-label="Undo"
+          title="Undo"
+          disabled={!canUndoFlowchartChange}
+          onClick={(clickEvent) => {
+            onFlowchartUndo()
+            if (
+              shouldRestorePapelizFlowchartCanvasFocus({
+                wasHistoryButtonClickedByPointer: clickEvent.detail !== 0,
+                isActivatedHistoryButtonNowDisabled: false,
+                isActiveElementInsideEditor: true,
+                isActiveElementTheDisabledHistoryButton: false,
+              })
+            ) {
+              activatedHistoryToolbarButtonRef.current = null
+              focusDrawingCanvas()
+              return
+            }
+            activatedHistoryToolbarButtonRef.current = 'undo'
+          }}
+          className={papelizFlowchartIconToolButtonClassName}
+        >
           <Undo2 className="size-4" aria-hidden="true" />
         </button>
-        <button type="button" aria-label="Redo" title="Redo" disabled={!canRedoFlowchartChange} onClick={onFlowchartRedo} className={papelizFlowchartIconToolButtonClassName}>
+        <button
+          ref={redoToolbarButtonRef}
+          type="button"
+          aria-label="Redo"
+          title="Redo"
+          disabled={!canRedoFlowchartChange}
+          onClick={(clickEvent) => {
+            onFlowchartRedo()
+            if (
+              shouldRestorePapelizFlowchartCanvasFocus({
+                wasHistoryButtonClickedByPointer: clickEvent.detail !== 0,
+                isActivatedHistoryButtonNowDisabled: false,
+                isActiveElementInsideEditor: true,
+                isActiveElementTheDisabledHistoryButton: false,
+              })
+            ) {
+              activatedHistoryToolbarButtonRef.current = null
+              focusDrawingCanvas()
+              return
+            }
+            activatedHistoryToolbarButtonRef.current = 'redo'
+          }}
+          className={papelizFlowchartIconToolButtonClassName}
+        >
           <Redo2 className="size-4" aria-hidden="true" />
         </button>
         <button

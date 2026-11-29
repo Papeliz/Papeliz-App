@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { loadPapelizDesktopPlatformOnce } from './modules/desktop/papeliz-desktop-platform-store'
-import { usePapelizDesktopAppUpdateStore } from './modules/desktop/papeliz-desktop-app-update-store'
 import { sendPapelizDesktopExternalLinksToSystemBrowser } from './modules/desktop/papeliz-desktop-external-links'
 import { usePapelizLoadingStartedAtMilliseconds } from './modules/ui/papeliz-loading-clock'
 import { PapelizLoadingOpeningScreen } from './modules/ui/papeliz-loading-opening-screen'
@@ -105,9 +104,6 @@ export function PapelizWebapp() {
             .askBeforeDesktopWindowCloses(() => papelizDesktopPlatform.desktopWindow.closeDesktopWindow())
           if (!isDesktopWindowCloseLetThrough) throw new Error('A note isn’t saved yet, so the window stays open.')
         })
-        // A direct download looks for a newer version once, unless that's switched off in Updates.
-        const { isDesktopAppUpdateCheckAtStartOn, checkForDesktopAppUpdateNow } = usePapelizDesktopAppUpdateStore.getState()
-        if (isDesktopAppUpdateCheckAtStartOn) void checkForDesktopAppUpdateNow(papelizDesktopPlatform)
       })
       .catch(() => null)
     return () => {

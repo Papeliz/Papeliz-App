@@ -176,18 +176,26 @@ test('Templates opens on the built-in P1-Workflow, with everything the Templates
   await expect(page.getByText('Top 100 is Coming Soon')).toBeVisible()
   await page.getByRole('button', { name: 'See Featured' }).click()
 
-  // Its page: Recheck, the votes and Report stay in place, greyed. Recheck says Coming Soon itself, the
-  // votes in their name, and Report beside it.
+  // Its page: Recheck, the votes and Report stay in place, looking like any other action. A press on one says in
+  // place of the panel's content that it's coming, with Cancel alone, which brings the page back.
   await p1WorkflowRowButton.click()
   await expect(page.getByRole('heading', { name: 'P1-Workflow', exact: true })).toBeVisible()
   await expect(page.getByText(/^Checked .+ · commit 64bf461$/)).toBeVisible()
-  const recheckButton = page.getByRole('button', { name: 'Recheck · Coming Soon' })
-  await expect(recheckButton).toHaveAttribute('aria-disabled', 'true')
-  await expect(recheckButton).toHaveAttribute('title', 'Recheck needs the Templates server, which opens later.')
   await expect(page.getByRole('group', { name: 'Votes for P1-Workflow: Coming Soon' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Report' })).toHaveAttribute('aria-disabled', 'true')
-  await expect(page.getByText('Coming Soon', { exact: true })).toHaveCount(1)
-  await recheckButton.click({ force: true })
+  await expect(page.getByText('Coming Soon', { exact: true })).toHaveCount(0)
+  for (const [pressedButtonName, comingSoonTitle] of [
+    ['Recheck', 'Recheck Is Coming Soon'],
+    ['Vote Up', 'Votes Are Coming Soon'],
+    ['Report', 'Report Is Coming Soon'],
+  ] as const) {
+    const pressedButton = page.getByRole('button', { name: pressedButtonName, exact: true })
+    await expect(pressedButton).not.toHaveAttribute('aria-disabled', 'true')
+    await pressedButton.click()
+    await expect(page.getByText(comingSoonTitle, { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'P1-Workflow', exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'P1-Workflow', exact: true })).toBeVisible()
+  }
   await expect(page.getByText('Rechecking…')).toHaveCount(0)
   expect(templatesServerRequestUrls).toEqual([])
 })
@@ -220,7 +228,7 @@ test('Templates lists a template, shows its page and Preview, and makes a browse
   await page.getByRole('button', { name: /^Garden Journal/ }).click()
   await expect(page.getByRole('heading', { name: 'Garden Journal', exact: true })).toBeVisible()
   await expect(page.getByRole('article', { name: 'MD View' }).getByRole('heading', { name: 'Start here' })).toBeVisible()
-  await expect(page.getByRole('region', { name: /What’s inside/ })).toContainText('Crops')
+  await expect(page.getByRole('region', { name: /What’s Inside/ })).toContainText('Crops')
 
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Preview · Garden Journal' })).toBeVisible()
@@ -308,23 +316,26 @@ test('Templates shows each author’s GitHub picture, or the name alone, and a t
   expect(templatesServerRequestUrls).toEqual([])
 })
 
-test('Submit Template checks a repository, and Submit stays Coming Soon', async ({ page }) => {
+test('Submit Template checks a repository, and a press on Submit says it’s coming', async ({ page }) => {
   const { templatesServerRequestUrls } = await stubTemplateNetwork(page)
   await page.goto('/')
   await openTemplates(page)
   await page.getByRole('button', { name: 'Submit Template' }).click()
   await expect(page.getByRole('heading', { name: 'Submit Template' })).toBeVisible()
   const repositoryLinkField = page.getByRole('textbox', { name: 'Repository link' })
-  const submitButton = page.getByRole('button', { name: /^Submit/ }).filter({ hasText: 'Coming Soon' })
-  await expect(submitButton).toHaveAttribute('aria-disabled', 'true')
+  const submitButton = page.getByRole('button', { name: 'Submit', exact: true })
+  await expect(submitButton).not.toHaveAttribute('aria-disabled', 'true')
 
   await repositoryLinkField.fill('https://github.com/garden-notes/Garden-Journal')
   await page.getByRole('button', { name: 'Check', exact: true }).click()
   const templateCheckList = page.getByRole('list', { name: 'Checks' })
   await expect(templateCheckList).toContainText('Its license is MIT.')
   await expect(page.getByRole('status').filter({ hasText: 'Every check passed, so this repository is ready for when submitting opens.' })).toBeVisible()
-  await submitButton.click({ force: true })
-  await expect(submitButton).toHaveAttribute('aria-disabled', 'true')
+  // Submit says in place of the page that submitting is coming; Cancel brings the page back as it was.
+  await submitButton.click()
+  await expect(page.getByText('Submit Is Coming Soon', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(templateCheckList).toContainText('Its license is MIT.')
 
   await repositoryLinkField.fill('garden-notes/Scripted-Journal')
   await expect(templateCheckList).toHaveCount(0)
@@ -407,7 +418,7 @@ test('A template that contains scripts says so, and its files and scripts open i
   await scriptedGardenRowButton.click()
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Preview · Garden Journal' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Recheck · Coming Soon' })).toHaveAttribute('aria-disabled', 'true')
+  await expect(page.getByRole('button', { name: 'Recheck', exact: true })).toBeVisible()
   await expect(page.getByText('Coming Soon', { exact: true })).toHaveCount(0)
   const previewFileTree = page.getByRole('navigation', { name: 'Files' })
   await previewFileTree.getByRole('button', { name: 'scripts' }).click()
@@ -444,9 +455,13 @@ test('A template that contains scripts says so, and its files and scripts open i
   await expect(settingsCodeViewer).toHaveCount(0)
   expect(templateFileRequestUrls.length).toBe(templateFileRequestCountAfterChecks)
 
+  // Continue stays blue: pressed before the box is ticked, it says so next to the box, and puts focus on it.
   const continueButton = page.getByRole('button', { name: 'Continue' })
-  await expect(continueButton).toBeDisabled()
+  await continueButton.click()
+  await expect(page.getByText('Read the scripts above, then tick the box.')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'I’ve read these scripts.' })).toBeFocused()
   await page.getByRole('checkbox', { name: 'I’ve read these scripts.' }).check()
+  await expect(page.getByText('Read the scripts above, then tick the box.')).toHaveCount(0)
   await expect(continueButton).toBeEnabled()
   expect(templatesServerRequestUrls).toEqual([])
 })

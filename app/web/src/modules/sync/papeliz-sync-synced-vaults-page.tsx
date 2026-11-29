@@ -4,6 +4,8 @@ import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { usePapelizFooterEqualButtonWidthRef } from '../ui/papeliz-footer-equal-button-width'
 import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
+import { PapelizFormNotReadyLine } from '../ui/papeliz-form-not-ready-line'
+import { PapelizGroupTooltip } from '../ui/papeliz-hover-tooltip'
 import { PapelizPopoverMenu, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
 import { createPapelizBrowserVault, openPapelizBrowserVault, pickFreePapelizBrowserVaultName, type PapelizBrowserVaultRecord } from '../vault/papeliz-browser-vaults'
 import type { PapelizOpenVault } from '../vault/papeliz-open-vault'
@@ -12,7 +14,6 @@ import { usePapelizBrowserStorageStore } from '../workspace/papeliz-browser-stor
 import {
   newVaultFormFooterActionButtonColorClassName,
   newVaultFormFooterButtonClassName,
-  newVaultFormFooterCancelButtonColorClassName,
 } from '../workspace/papeliz-new-vault-form'
 import type { PapelizSyncAccountVaultReading, PapelizSyncActionOutcome, PapelizSyncEngine, PapelizSyncEngineSnapshot } from './papeliz-sync-engine-contract'
 import {
@@ -56,6 +57,10 @@ import {
 import { isPapelizSyncVaultCopiedHere, mapPapelizSyncVaultIdsToCopiesHere } from './papeliz-sync-fetched-copies'
 import { requestPapelizSettingsGearSyncPage } from './papeliz-sync-settings-gear-request-store'
 import { PapelizSyncStartScreenDownloadProgressLines, readPapelizSyncStartScreenDownloadPercent } from './papeliz-sync-start-screen-download-progress'
+import {
+  doesPapelizSyncVaultFirstLinkNeedStandardConfirmation,
+  PapelizSyncStandardVaultFirstLinkConfirmDialog,
+} from './papeliz-sync-standard-vault-first-link'
 import {
   pickEmptyPapelizVaultFolderForSyncDownload,
   retryPapelizSyncStartScreenDownload,
@@ -175,7 +180,7 @@ export function PapelizSyncSyncedVaultsSignInStep({
   return (
     <PapelizSyncSyncedVaultsPageCenteredStep
       SyncedVaultsPageStepIcon={syncedVaultsSignInStep === 'waiting-for-fetch' ? CloudDownload : Cloud}
-      syncedVaultsPageStepTitle={syncedVaultsSignInStep === 'waiting-for-fetch' ? 'Synced Vaults' : 'Sign in to see your synced vaults'}
+      syncedVaultsPageStepTitle={syncedVaultsSignInStep === 'waiting-for-fetch' ? 'Synced Vaults' : 'Sign In to See Your Synced Vaults'}
     >
       {syncedVaultsSignInStep === 'device-removed' && <PapelizSyncSyncedVaultsPageStepText>This device was signed out of Sync.</PapelizSyncSyncedVaultsPageStepText>}
       {blockedSyncSignInPageUrl !== null ? (
@@ -193,8 +198,8 @@ export function PapelizSyncSyncedVaultsSignInStep({
   )
 }
 
-// Before sign-in the page has no footer (Esc and the sidebar leave it); afterwards Close sits at the
-// footer's left edge in every step.
+// Before sign-in the page has no footer; afterwards a step with an action (Unlock, Pick Folder, Download) has it at the
+// footer's right edge. Esc and the sidebar leave the page from any step.
 export function isPapelizSyncSyncedVaultsPageFooterShown(syncedVaultsPageStep: PapelizSyncSyncedVaultsPageStep): boolean {
   return !['waiting-for-fetch', 'signed-out', 'device-removed', 'waiting-for-sign-in'].includes(syncedVaultsPageStep)
 }
@@ -208,10 +213,11 @@ export function isPapelizSyncSyncedVaultsPageSubtitleShown(syncedVaultsPageStep:
 // picks whether the vault keeps syncing or comes down as a copy (which asks first).
 function PapelizSyncDownloadOptionsButton({ isSyncDownloadCopyOnly, onKeepInSyncChoose, onCopyOnlyChoose }: { isSyncDownloadCopyOnly: boolean; onKeepInSyncChoose: () => void; onCopyOnlyChoose: () => void }) {
   const syncDownloadOptionsButtonRef = useRef<HTMLButtonElement>(null)
+  const syncDownloadOptionsGroupRef = useRef<HTMLDivElement>(null)
   const syncDownloadOptionsTooltipId = useId()
   const [syncDownloadOptionsMenuPosition, setSyncDownloadOptionsMenuPosition] = useState<PapelizPopoverMenuPosition | null>(null)
   return (
-    <div className="group/download-options relative flex-none">
+    <div ref={syncDownloadOptionsGroupRef} className="relative flex-none">
       <button
         ref={syncDownloadOptionsButtonRef}
         type="button"
@@ -228,15 +234,19 @@ function PapelizSyncDownloadOptionsButton({ isSyncDownloadCopyOnly, onKeepInSync
       >
         <Ellipsis className="size-4" aria-hidden="true" />
       </button>
+      {/* Under the button, their right edges lined up, on the app's tooltip layer, so the vault list never covers it. */}
       {syncDownloadOptionsMenuPosition === null && (
-        <span
-          id={syncDownloadOptionsTooltipId}
-          role="tooltip"
-          className="pointer-events-none absolute top-full right-0 z-20 mt-1.5 w-[220px] rounded-lg bg-papeliz-ink px-2.5 py-1.5 text-[11.5px] leading-snug text-papeliz-surface opacity-0 shadow-papeliz-pop transition-opacity duration-150 group-focus-within/download-options:opacity-100 group-hover/download-options:opacity-100"
+        <PapelizGroupTooltip
+          tooltipGroupRef={syncDownloadOptionsGroupRef}
+          tooltipGroupPlacement="under-right-edge"
+          tooltipGapPx={6}
+          tooltipWidthPx={220}
+          tooltipId={syncDownloadOptionsTooltipId}
+          className="rounded-lg bg-papeliz-ink px-2.5 py-1.5 text-[11.5px] leading-snug text-papeliz-surface shadow-papeliz-pop"
         >
           <b className="block font-semibold">Sync Options</b>
           It keeps syncing after it downloads. Choose Download a copy only to keep it off Sync.
-        </span>
+        </PapelizGroupTooltip>
       )}
       {syncDownloadOptionsMenuPosition !== null && (
         <PapelizPopoverMenu
@@ -272,7 +282,7 @@ interface PapelizSyncSyncedVaultsPageProps {
 
 export function PapelizSyncSyncedVaultsPage({
   syncedVaultsPageHeadingId,
-  isFolderStorageOn,
+  isFolderStorageOn: isFolderStorageOnHere,
   isBrowserStorageOn,
   existingBrowserVaultRecords,
   papelizVaultIdsOnThisDevice,
@@ -286,9 +296,12 @@ export function PapelizSyncSyncedVaultsPage({
   const syncEngineReading = usePapelizSyncEngineSnapshot()
   const syncedVaultsPageFooterRef = usePapelizFooterEqualButtonWidthRef(128)
   const syncedVaultsPageIdPrefix = useId()
+  const syncVaultPassphraseFormId = `${syncedVaultsPageIdPrefix}-vault-passphrase`
   // A held preview (development builds only) stands in for the engine: the page shows its step,
   // account and vaults, and its buttons reach no engine.
   const heldSyncedVaultsPagePreview = usePapelizSyncSyncedVaultsPagePreviewStore((syncedVaultsPagePreviewState) => syncedVaultsPagePreviewState.heldSyncedVaultsPagePreview)
+  // A held preview can turn folder storage off, as a browser with no folder access has it.
+  const isFolderStorageOn = isFolderStorageOnHere && heldSyncedVaultsPagePreview?.isPreviewFolderStorageOff !== true
   // Fetch pressed since the page opened, or not needed: a device signed in to Sync before (or on the
   // dev fake engine) reads its vaults at once. Until then the page reads nothing.
   const [isSyncedVaultFetchStarted, setSyncedVaultFetchStarted] = useState(() => isPapelizSyncUsedOnThisDevice() || readPapelizSyncDevFakeEngineScenarioText() !== null)
@@ -301,11 +314,18 @@ export function PapelizSyncSyncedVaultsPage({
   const liveWaitingSyncSignInPageUrl = usePapelizSyncWaitingSignInPageUrl()
   const waitingSyncSignInPageUrl = heldSyncedVaultsPagePreview === null ? liveWaitingSyncSignInPageUrl : null
   // Why the sign-in the first step's Sign In started didn't happen, when it didn't.
-  const [syncedVaultsPageActionWords, setSyncedVaultsPageActionWords] = useState<string | null>(null)
-  const [isSyncedVaultsPageActionRunning, setSyncedVaultsPageActionRunning] = useState(false)
+  // A held preview can start with the page's action running, or with the words it ended with.
+  const [syncedVaultsPageActionWords, setSyncedVaultsPageActionWords] = useState<string | null>(
+    () => heldSyncedVaultsPagePreview?.previewSyncedVaultsPageActionLook?.syncedVaultsPageActionWords ?? null,
+  )
+  const [isSyncedVaultsPageActionRunning, setSyncedVaultsPageActionRunning] = useState(
+    () => heldSyncedVaultsPagePreview?.previewSyncedVaultsPageActionLook?.isSyncedVaultsPageActionRunning ?? false,
+  )
   const [isSyncAccountRefreshRunning, setSyncAccountRefreshRunning] = useState(false)
   // The chosen End-to-end vault's passphrase, kept only while typed.
   const [typedSyncVaultPassphrase, setTypedSyncVaultPassphrase] = useState('')
+  // Unlock pressed with no passphrase typed: the field says so until something is typed or another vault is picked.
+  const [isSyncVaultPassphraseMissingShown, setIsSyncVaultPassphraseMissingShown] = useState(heldSyncedVaultsPagePreview?.isPreviewSyncVaultPassphraseMissingShown === true)
   // End-to-end vaults unlocked on this page since the list was read, so they read as unlocked without
   // reading the list again.
   const [syncVaultIdsUnlockedHere, setSyncVaultIdsUnlockedHere] = useState<ReadonlySet<string>>(() => new Set())
@@ -319,6 +339,8 @@ export function PapelizSyncSyncedVaultsPage({
   const [chosenDownloadPlace, setChosenDownloadPlace] = useState<PapelizSyncDownloadPlace>(isFolderStorageOn ? 'folder-on-disk' : 'browser-vault-in-opfs')
   const [isSyncDownloadCopyOnly, setSyncDownloadCopyOnly] = useState(false)
   const [isCopyOnlyWarningShown, setCopyOnlyWarningShown] = useState(false)
+  // A first link to a Standard vault asks for confirmation before picking a folder or downloading.
+  const [pendingStandardSyncVaultToConfirm, setPendingStandardSyncVaultToConfirm] = useState<PapelizSyncAccountVaultReading | null>(null)
 
   // Once fetching, the engine loads; also when the browser blocked Fetch's tab, so the page goes on to
   // Sign in or the vaults.
@@ -345,18 +367,28 @@ export function PapelizSyncSyncedVaultsPage({
   const accountVaults = accountVaultsOutcome?.syncActionOutcome === 'done' ? accountVaultsOutcome.syncActionDoneValue : null
   // A synced vault is never offered again once it's here: syncing, downloaded as a copy (which isn't
   // linked to Sync, so only this device's own record knows it), or downloading now.
-  const syncVaultCopiesHere = useMemo(() => mapPapelizSyncVaultIdsToCopiesHere(papelizVaultIdsOnThisDevice), [papelizVaultIdsOnThisDevice])
+  // A held preview's made-up copies count as this device's.
+  const previewSyncVaultCopiesHere = heldSyncedVaultsPagePreview?.previewSyncVaultCopiesHere
+  const syncVaultCopiesHere = useMemo(() => {
+    const liveSyncVaultCopiesHere = mapPapelizSyncVaultIdsToCopiesHere(papelizVaultIdsOnThisDevice)
+    return previewSyncVaultCopiesHere === undefined ? liveSyncVaultCopiesHere : new Map([...liveSyncVaultCopiesHere, ...Object.entries(previewSyncVaultCopiesHere)])
+  }, [papelizVaultIdsOnThisDevice, previewSyncVaultCopiesHere])
   // A copy whose download finished while the page was open reads as a copy at once, without Refresh.
   const isAccountVaultCopiedHere = (accountVault: PapelizSyncAccountVaultReading) =>
     isPapelizSyncVaultCopiedHere(accountVault.papelizSyncVaultId, accountVault.papelizVaultIdOnThisDevice, syncVaultCopiesHere)
   // The downloads from the start screen, as their Recent Vaults rows show them, by the synced vault.
   const syncStartScreenDownloadsByVaultId = usePapelizSyncStartScreenDownloadStore((syncStartScreenDownloadState) => syncStartScreenDownloadState.syncStartScreenDownloadsByVaultId)
+  // A held preview shows its own made-up downloads in their place.
+  const previewSyncStartScreenDownloads = heldSyncedVaultsPagePreview?.previewSyncStartScreenDownloads
   const syncStartScreenDownloadsBySyncVaultId = useMemo(
     () =>
       new Map<string, PapelizSyncStartScreenDownload>(
-        Object.values(syncStartScreenDownloadsByVaultId).map((syncStartScreenDownload) => [syncStartScreenDownload.papelizSyncVaultId, syncStartScreenDownload]),
+        (previewSyncStartScreenDownloads ?? Object.values(syncStartScreenDownloadsByVaultId)).map((syncStartScreenDownload) => [
+          syncStartScreenDownload.papelizSyncVaultId,
+          syncStartScreenDownload,
+        ]),
       ),
-    [syncStartScreenDownloadsByVaultId],
+    [syncStartScreenDownloadsByVaultId, previewSyncStartScreenDownloads],
   )
   const accountVaultsToDownload =
     accountVaults?.filter(
@@ -375,8 +407,8 @@ export function PapelizSyncSyncedVaultsPage({
   const isDownloadPlaceChoiceShown = isFolderStorageOn && isBrowserStorageOn
   const syncAccount = heldSyncedVaultsPagePreview === null ? (syncEngineReading?.syncEngineSnapshot.syncAccount ?? null) : heldSyncedVaultsPagePreview.previewSyncAccount
 
-  // Leaving the page while it waits for a sign-in cancels that sign-in, whichever way it's left: Close,
-  // Esc, the sidebar, the logo or a vault opening. The check runs just after the page
+  // Leaving the page while it waits for a sign-in cancels that sign-in, whichever way it’s left: Esc,
+  // the sidebar, the logo or a vault opening. The check runs just after the page
   // goes, so a page that comes straight back (React's development double mount) keeps its sign-in.
   const isSyncedVaultsPageWaitingForSignInRef = useRef(false)
   const isSyncedVaultsPageMountedRef = useRef(false)
@@ -444,7 +476,12 @@ export function PapelizSyncSyncedVaultsPage({
   // Unlock, for the chosen End-to-end vault: its key comes to this device, then Pick Folder or
   // Download shows (the folder window needs a click of its own).
   const unlockChosenAccountVault = () => {
-    if (papelizSyncEngine === null || chosenAccountVault === null || typedSyncVaultPassphrase === '') return
+    if (typedSyncVaultPassphrase === '') {
+      setIsSyncVaultPassphraseMissingShown(true)
+      document.getElementById(syncVaultPassphraseFormId)?.querySelector('input')?.focus()
+      return
+    }
+    if (papelizSyncEngine === null || chosenAccountVault === null) return
     const syncVaultPassphrase = typedSyncVaultPassphrase
     const papelizSyncVaultIdToUnlock = chosenAccountVault.papelizSyncVaultId
     void runSyncedVaultsPageAction(async () => {
@@ -456,9 +493,13 @@ export function PapelizSyncSyncedVaultsPage({
     })
   }
 
-  // Makes the new vault, then hands it to the download store. Runs from Pick Folder's or Download's
-  // click: the folder window needs it.
-  const downloadChosenAccountVault = (chosenSyncEngine: PapelizSyncEngine, accountVaultToDownload: PapelizSyncAccountVaultReading) => {
+  // Makes the new vault, then hands it to the download store. Runs from Pick Folder's, Download's,
+  // or the Standard-vault confirmation's Continue click: the folder window needs a click gesture.
+  const downloadChosenAccountVault = (
+    chosenSyncEngine: PapelizSyncEngine,
+    accountVaultToDownload: PapelizSyncAccountVaultReading,
+    isStandardVaultFirstLinkConfirmed: boolean,
+  ) => {
     const syncVaultName = accountVaultToDownload.syncVaultName
     void runSyncedVaultsPageAction(async () => {
       let papelizOpenVault: PapelizOpenVault
@@ -477,7 +518,14 @@ export function PapelizSyncSyncedVaultsPage({
           return describePapelizFailureMessage(`Couldn’t make “${syncVaultName}”`, browserVaultCreateError, { failedEntryName: syncVaultName, failedEntryKind: 'vault' })
         }
       }
-      void startPapelizSyncStartScreenDownload({ papelizSyncEngine: chosenSyncEngine, papelizOpenVault, papelizSyncVaultId: accountVaultToDownload.papelizSyncVaultId, isSyncDownloadCopyOnly })
+      void startPapelizSyncStartScreenDownload({
+        papelizSyncEngine: chosenSyncEngine,
+        papelizOpenVault,
+        papelizSyncVaultId: accountVaultToDownload.papelizSyncVaultId,
+        isSyncDownloadCopyOnly,
+        syncVaultEncryptionKind: accountVaultToDownload.syncVaultEncryptionKind,
+        isStandardVaultFirstLinkConfirmed,
+      })
       onSyncDownloadStarted()
       return null
     })
@@ -509,7 +557,7 @@ export function PapelizSyncSyncedVaultsPage({
       break
     case 'engine-not-loaded':
       syncedVaultsPageBody = (
-        <PapelizSyncSyncedVaultsPageCenteredStep SyncedVaultsPageStepIcon={CloudOff} syncedVaultsPageStepTitle="Papeliz Sync didn’t load">
+        <PapelizSyncSyncedVaultsPageCenteredStep SyncedVaultsPageStepIcon={CloudOff} syncedVaultsPageStepTitle="Papeliz Sync Didn’t Load">
           <PapelizSyncSyncedVaultsPageStepText>Check your connection, then try again.</PapelizSyncSyncedVaultsPageStepText>
         </PapelizSyncSyncedVaultsPageCenteredStep>
       )
@@ -525,7 +573,7 @@ export function PapelizSyncSyncedVaultsPage({
       break
     case 'no-subscription':
       syncedVaultsPageBody = (
-        <PapelizSyncSyncedVaultsPageCenteredStep SyncedVaultsPageStepIcon={Cloud} syncedVaultsPageStepTitle="No Sync subscription on this account">
+        <PapelizSyncSyncedVaultsPageCenteredStep SyncedVaultsPageStepIcon={Cloud} syncedVaultsPageStepTitle="No Sync Subscription on This Account">
           <PapelizSyncSyncedVaultsPageStepText>Papeliz Sync is a paid add-on. Choose a plan, then turn Sync on for a vault on another device to fetch it here.</PapelizSyncSyncedVaultsPageStepText>
         </PapelizSyncSyncedVaultsPageCenteredStep>
       )
@@ -533,7 +581,7 @@ export function PapelizSyncSyncedVaultsPage({
       break
     case 'subscription-held':
       syncedVaultsPageBody = (
-        <PapelizSyncSyncedVaultsPageCenteredStep SyncedVaultsPageStepIcon={CloudOff} syncedVaultsPageStepTitle="Your subscription ended">
+        <PapelizSyncSyncedVaultsPageCenteredStep SyncedVaultsPageStepIcon={CloudOff} syncedVaultsPageStepTitle="Your Subscription Ended">
           <PapelizSyncSyncedVaultsPageStepText>
             {describePapelizSyncHeldCopyPhrase(syncAccount?.syncSyncedCopyDeletedAt ?? null, syncClockTime)}.{' '}
             Subscribe again to download it.
@@ -546,7 +594,12 @@ export function PapelizSyncSyncedVaultsPage({
       // The gear's Sync page's words and Sign Out; the footer keeps only Close.
       syncedVaultsPageBody =
         papelizSyncEngine === null ? (
-          <PapelizSyncAccountBannedStep isSignOutRunning={false} signOutFailureWords={null} onSignOutClick={() => undefined} accountBannedStepClassName={papelizSyncAccountBannedStepPlaceClassName} />
+          <PapelizSyncAccountBannedStep
+            isSignOutRunning={isSyncedVaultsPageActionRunning}
+            signOutFailureWords={syncedVaultsPageActionWords}
+            onSignOutClick={() => undefined}
+            accountBannedStepClassName={papelizSyncAccountBannedStepPlaceClassName}
+          />
         ) : (
           <PapelizSyncAccountBannedPage papelizSyncEngine={papelizSyncEngine} accountBannedStepClassName={papelizSyncAccountBannedStepPlaceClassName} />
         )
@@ -558,7 +611,7 @@ export function PapelizSyncSyncedVaultsPage({
       }
       if (accountVaultsOutcome.syncActionOutcome === 'failed') {
         syncedVaultsPageBody = (
-          <PapelizSyncSyncedVaultsPageCenteredStep SyncedVaultsPageStepIcon={CloudOff} syncedVaultsPageStepTitle="Couldn’t read your synced vaults">
+          <PapelizSyncSyncedVaultsPageCenteredStep SyncedVaultsPageStepIcon={CloudOff} syncedVaultsPageStepTitle="Couldn’t Read Your Synced Vaults">
             <PapelizSyncSyncedVaultsPageStepText>{describePapelizSyncActionFailureNow(accountVaultsOutcome)}</PapelizSyncSyncedVaultsPageStepText>
           </PapelizSyncSyncedVaultsPageCenteredStep>
         )
@@ -569,7 +622,7 @@ export function PapelizSyncSyncedVaultsPage({
       if (accountVaultCount === 0) {
         syncedVaultsPageSubtitle = 'No synced vaults on your account yet.'
         syncedVaultsPageBody = (
-          <PapelizSyncSyncedVaultsPageCenteredStep SyncedVaultsPageStepIcon={Cloud} syncedVaultsPageStepTitle="No synced vaults yet">
+          <PapelizSyncSyncedVaultsPageCenteredStep SyncedVaultsPageStepIcon={Cloud} syncedVaultsPageStepTitle="No Synced Vaults Yet">
             <PapelizSyncSyncedVaultsPageStepText>Turn Sync on for a vault in Settings, on this device or another one.</PapelizSyncSyncedVaultsPageStepText>
           </PapelizSyncSyncedVaultsPageCenteredStep>
         )
@@ -606,7 +659,9 @@ export function PapelizSyncSyncedVaultsPage({
               const isAccountVaultOpenable =
                 syncStartScreenDownload === undefined &&
                 papelizVaultIdOfAccountVaultHere !== null &&
-                (heldSyncedVaultsPagePreview !== null || papelizVaultIdsOnThisDevice.has(papelizVaultIdOfAccountVaultHere))
+                (heldSyncedVaultsPagePreview !== null
+                  ? heldSyncedVaultsPagePreview.previewSyncVaultIdsNotInRecentVaults?.includes(accountVault.papelizSyncVaultId) !== true
+                  : papelizVaultIdsOnThisDevice.has(papelizVaultIdOfAccountVaultHere))
               const isAccountVaultChosen = !isAccountVaultHere && accountVault.papelizSyncVaultId === chosenAccountVault?.papelizSyncVaultId
               const accountVaultName = accountVault.syncVaultName
               const isAccountVaultEndToEnd = accountVault.syncVaultEncryptionKind === 'end-to-end'
@@ -662,7 +717,7 @@ export function PapelizSyncSyncedVaultsPage({
               const accountVaultHereBadge = (
                 <span className="inline-flex h-5 flex-none items-center gap-1 rounded-full bg-papeliz-surface-gray px-2 text-[11px] font-semibold text-papeliz-ink-muted">
                   {isAccountVaultCopy ? <CloudOff className="size-3" aria-hidden="true" /> : <Check className="size-3" aria-hidden="true" />}
-                  {isAccountVaultCopy ? 'Copy on this device' : 'On this device'}
+                  {isAccountVaultCopy ? 'Copy on This Device' : 'On This Device'}
                 </span>
               )
               if (syncStartScreenDownload !== undefined) {
@@ -732,7 +787,9 @@ export function PapelizSyncSyncedVaultsPage({
                     onChange={() => {
                       setChosenPapelizSyncVaultId(accountVault.papelizSyncVaultId)
                       setTypedSyncVaultPassphrase('')
+                      setIsSyncVaultPassphraseMissingShown(false)
                       setSyncedVaultsPageActionWords(null)
+                      setPendingStandardSyncVaultToConfirm(null)
                     }}
                     className="size-4 flex-none cursor-pointer accent-papeliz-blue"
                   />
@@ -742,6 +799,7 @@ export function PapelizSyncSyncedVaultsPage({
           </div>
           {isChosenVaultPassphraseAsked && chosenAccountVault !== null && (
             <form
+              id={syncVaultPassphraseFormId}
               className="mt-1"
               onSubmit={(submitEvent) => {
                 submitEvent.preventDefault()
@@ -752,11 +810,17 @@ export function PapelizSyncSyncedVaultsPage({
                 key={chosenAccountVault.papelizSyncVaultId}
                 syncPassphraseFieldLabel={`Passphrase for “${chosenAccountVault.syncVaultName}”`}
                 syncPassphrase={typedSyncVaultPassphrase}
-                onSyncPassphraseChange={setTypedSyncVaultPassphrase}
+                onSyncPassphraseChange={(changedSyncVaultPassphrase) => {
+                  setTypedSyncVaultPassphrase(changedSyncVaultPassphrase)
+                  setIsSyncVaultPassphraseMissingShown(false)
+                }}
                 isSyncPassphraseShown={false}
                 syncPassphraseAutoComplete="current-password"
                 isSyncPassphraseFieldFocusedFirst
               />
+              {isSyncVaultPassphraseMissingShown && typedSyncVaultPassphrase === '' && (
+                <PapelizFormNotReadyLine formNotReadyLineWords={`Type the passphrase for “${chosenAccountVault.syncVaultName}” first.`} className="px-0.5" />
+              )}
               <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
               <p className="mt-1.5 px-0.5 text-[12px] leading-[1.45] text-papeliz-ink-subtle">
                 It’s End-to-End, so it’s asked once on this device. {papelizSyncForgottenVaultPassphraseWords.forgottenPassphraseOpening}{' '}
@@ -838,17 +902,23 @@ export function PapelizSyncSyncedVaultsPage({
       if (isChosenVaultPassphraseAsked) {
         syncedVaultsPagePrimaryAction = {
           primaryActionLabel: 'Unlock',
-          isPrimaryActionDisabled: typedSyncVaultPassphrase === '' || isSyncedVaultsPageActionRunning,
+          isPrimaryActionDisabled: isSyncedVaultsPageActionRunning,
           onPrimaryActionSelect: unlockChosenAccountVault,
         }
         break
       }
       const isFolderPickedNext = chosenDownloadPlace === 'folder-on-disk' && isFolderStorageOn
+      const syncLinkedLocalVaults = syncEngineReading?.syncEngineSnapshot.syncLinkedLocalVaults ?? []
       syncedVaultsPagePrimaryAction = {
         primaryActionLabel: isFolderPickedNext ? 'Pick Folder' : 'Download',
         isPrimaryActionDisabled: chosenAccountVault === null || isSyncedVaultsPageActionRunning,
         onPrimaryActionSelect: () => {
-          if (chosenAccountVault !== null && papelizSyncEngine !== null) downloadChosenAccountVault(papelizSyncEngine, chosenAccountVault)
+          if (chosenAccountVault === null || papelizSyncEngine === null) return
+          if (doesPapelizSyncVaultFirstLinkNeedStandardConfirmation(chosenAccountVault, syncLinkedLocalVaults)) {
+            setPendingStandardSyncVaultToConfirm(chosenAccountVault)
+            return
+          }
+          downloadChosenAccountVault(papelizSyncEngine, chosenAccountVault, false)
         },
       }
       break
@@ -865,7 +935,9 @@ export function PapelizSyncSyncedVaultsPage({
   const isSignInStepShown = syncedVaultsPageStep === 'signed-out' || syncedVaultsPageStep === 'device-removed' || syncedVaultsPageStep === 'waiting-for-sign-in'
   const isSyncedVaultsPageFooterShown = isPapelizSyncSyncedVaultsPageFooterShown(syncedVaultsPageStep)
   const syncedVaultsPageSignInFailureWords = usePapelizSyncSignInFailureWords('synced-vaults-page')
-  const shownSyncedVaultsPageFailureWords = syncedVaultsPageActionWords ?? (isSignInStepShown ? syncedVaultsPageSignInFailureWords : null)
+  // A closed account's step shows its own Sign Out failure under its button, so the foot doesn't repeat it.
+  const shownSyncedVaultsPageFailureWords =
+    syncedVaultsPageStep === 'account-banned' ? null : (syncedVaultsPageActionWords ?? (isSignInStepShown ? syncedVaultsPageSignInFailureWords : null))
   const chosenAccountVaultName = chosenAccountVault?.syncVaultName ?? 'This vault'
 
   return (
@@ -917,29 +989,37 @@ export function PapelizSyncSyncedVaultsPage({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 pt-2.5 pb-3">
+      <div className="papeliz-start-card-panel-scroller flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 pt-2.5 pb-3">
         {syncedVaultsPageBody}
         {shownSyncedVaultsPageFailureWords !== null && <PapelizSyncFailureLine className="mt-1 px-0.5">{shownSyncedVaultsPageFailureWords}</PapelizSyncFailureLine>}
       </div>
 
-      {/* Once signed in, Close at the left edge, the action at the right, as in New Vault's form. */}
-      {isSyncedVaultsPageFooterShown && (
-        <div ref={syncedVaultsPageFooterRef} className="flex items-center justify-between gap-2 border-t border-papeliz-line p-3">
-          <button type="button" onClick={onSyncedVaultsPageClose} className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName)}>
-            Close
+      {/* Once signed in, the step's action at the right edge, as in New Vault's form. There's no Close: as with Recent
+          Vaults and Templates, the sidebar is the way back (and Esc). */}
+      {isSyncedVaultsPageFooterShown && syncedVaultsPagePrimaryAction !== null && (
+        <div ref={syncedVaultsPageFooterRef} className="flex items-center justify-end gap-2 border-t border-papeliz-line p-3">
+          <button
+            type="button"
+            disabled={syncedVaultsPagePrimaryAction.isPrimaryActionDisabled}
+            onClick={syncedVaultsPagePrimaryAction.onPrimaryActionSelect}
+            className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterActionButtonColorClassName)}
+          >
+            {isSyncedVaultsPageActionRunning && <PapelizLoadingRing loadingRingTone="on-blue" />}
+            {syncedVaultsPagePrimaryAction.primaryActionLabel}
           </button>
-          {syncedVaultsPagePrimaryAction !== null && (
-            <button
-              type="button"
-              disabled={syncedVaultsPagePrimaryAction.isPrimaryActionDisabled}
-              onClick={syncedVaultsPagePrimaryAction.onPrimaryActionSelect}
-              className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterActionButtonColorClassName)}
-            >
-              {isSyncedVaultsPageActionRunning && <PapelizLoadingRing loadingRingTone="on-blue" />}
-              {syncedVaultsPagePrimaryAction.primaryActionLabel}
-            </button>
-          )}
         </div>
+      )}
+
+      {pendingStandardSyncVaultToConfirm !== null && isSyncedVaultListShown && papelizSyncEngine !== null && (
+        <PapelizSyncStandardVaultFirstLinkConfirmDialog
+          syncVaultName={pendingStandardSyncVaultToConfirm.syncVaultName}
+          onConfirm={() => {
+            const confirmedStandardAccountVault = pendingStandardSyncVaultToConfirm
+            setPendingStandardSyncVaultToConfirm(null)
+            downloadChosenAccountVault(papelizSyncEngine, confirmedStandardAccountVault, true)
+          }}
+          onCancel={() => setPendingStandardSyncVaultToConfirm(null)}
+        />
       )}
 
       {isCopyOnlyWarningShown && (

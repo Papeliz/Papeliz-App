@@ -21,15 +21,15 @@ sites still do not accept WebP. No file carries metadata.
 
 ## Which one to use
 
-- **Link previews** (Open Graph, X): `papeliz-social-banner-1200x630.png`, the copy in
-  `site/main/public/`.
+- **Link previews** (Open Graph, X): `papeliz-social-banner-1200x630.png`, served from the website's
+  public assets folder.
 - **A page that shows the banner**: the `.webp` of the size you need.
 - **Video, slides, a 16 : 9 screen**: the 1080p or 4K copy.
 
 ## Rebuilding
 
-The banner is drawn by `source/papeliz-social-banner-source.html` with the site's Figtree font
-(`site/main` must have its packages installed) and the app tile from `branding/logo/svg/`. Render it
+The banner is drawn by `source/papeliz-social-banner-source.html` with the Figtree font (installed
+in the website workspace) and the app tile from `branding/logo/svg/`. Render it
 in a Chromium browser with a 1200-pixel-wide window and a device scale factor: 1200 × 630 at 1× and
 2×, and 1200 × 675 at 1.6× (1080p) and 3.2× (4K). For example, with Edge on Windows:
 
@@ -37,9 +37,9 @@ in a Chromium browser with a 1200-pixel-wide window and a device scale factor: 1
 msedge --headless=new --hide-scrollbars --window-size=1200,630 --force-device-scale-factor=2 --screenshot=papeliz-social-banner-2400x1260.png branding/social-banner/source/papeliz-social-banner-source.html
 ```
 
-Then compress each picture losslessly (PNG and lossless WebP), copy the 1200 × 630 PNG into
-`site/main/public/`, and strip every new picture:
+Then compress each picture losslessly (PNG and lossless WebP), copy the 1200 × 630 PNG into the
+website's public assets folder, and strip every new picture:
 
 ```text
-node build_tools/shared/image-metadata/papeliz-strip-image-metadata.mjs branding/social-banner site/main/public
+node build_tools/shared/image-metadata/papeliz-strip-image-metadata.mjs branding/social-banner
 ```

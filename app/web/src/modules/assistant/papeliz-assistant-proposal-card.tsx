@@ -83,11 +83,13 @@ export function PapelizAssistantProposalCard({ assistantProposalId }: PapelizAss
   if (assistantProposal === undefined) return null
   const isCreateProposal = assistantProposal.assistantProposalKind === 'create-note'
   const isTrashProposal = assistantProposal.assistantProposalKind === 'trash-entries'
+  const isProposalApplying = assistantProposal.proposalStatus === 'applying'
+  const isProposalWaiting = assistantProposal.proposalStatus === 'pending' || isProposalApplying
   const ProposalIcon = isTrashProposal ? Trash2 : isCreateProposal ? FilePlus : FileText
   const trashedEntryCount = assistantProposal.trashedVaultEntryRelativePaths.length
 
   return (
-    <div className={joinPapelizClassNames(papelizAssistantPaperCardClassName, 'flex-none', readPapelizAssistantPaperCardFrameClassName(assistantProposal.proposalStatus === 'pending'))}>
+    <div className={joinPapelizClassNames(papelizAssistantPaperCardClassName, 'flex-none', readPapelizAssistantPaperCardFrameClassName(isProposalWaiting))}>
       <div className="flex items-center gap-2 px-3.5 pt-3 pb-1 text-[13px] text-papeliz-ink-muted">
         <ProposalIcon className={isTrashProposal ? 'size-4 flex-none text-papeliz-error-notice-icon' : 'size-4 flex-none text-papeliz-blue'} aria-hidden="true" />
         {isTrashProposal ? (
@@ -108,9 +110,10 @@ export function PapelizAssistantProposalCard({ assistantProposalId }: PapelizAss
             </button>
           </span>
         )}
-        {!isTrashProposal && assistantProposal.proposalStatus === 'pending' && (
+        {!isTrashProposal && isProposalWaiting && (
           <button
             type="button"
+            disabled={isProposalApplying}
             onClick={() => previewAssistantProposal(assistantProposalId)}
             title="See the whole note as it would be, read-only"
             className="ml-auto flex flex-none items-center gap-1 rounded-full px-2 py-0.5 text-[12.5px] font-medium text-papeliz-blue hover:bg-papeliz-blue-soft"
@@ -136,17 +139,18 @@ export function PapelizAssistantProposalCard({ assistantProposalId }: PapelizAss
         )}
       </div>
       <div className={joinPapelizClassNames('flex flex-wrap items-center gap-2', papelizAssistantPaperCardFootClassName)}>
-        {assistantProposal.proposalStatus === 'pending' && (
+        {isProposalWaiting && (
           <>
             <PapelizPillButton
               pillButtonVariant={isTrashProposal ? 'red-primary' : 'primary'}
               pillButtonSize="small"
+              disabled={isProposalApplying}
               onClick={() => void acceptAssistantProposal(assistantProposalId)}
             >
               {isTrashProposal ? <Trash2 className="size-3.5" aria-hidden="true" /> : <Check className="size-3.5" aria-hidden="true" />}
               {isTrashProposal ? 'Move to Trash' : isCreateProposal ? 'Create Note' : 'Accept'}
             </PapelizPillButton>
-            <PapelizPillButton pillButtonSize="small" onClick={() => rejectAssistantProposal(assistantProposalId)}>
+            <PapelizPillButton pillButtonSize="small" disabled={isProposalApplying} onClick={() => rejectAssistantProposal(assistantProposalId)}>
               Reject
             </PapelizPillButton>
           </>

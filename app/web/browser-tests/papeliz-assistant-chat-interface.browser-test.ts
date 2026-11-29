@@ -168,6 +168,39 @@ function readContextRing(page: Page): Locator {
   return page.getByRole('button', { name: /^Context: .*\. Show details$/ })
 }
 
+// Reads the saved context window token count from a fresh IndexedDB readonly transaction so reload waits
+// until the provider settings write transaction has committed to disk.
+async function readPersistedTestProviderContextWindowTokenCount(page: Page): Promise<number | null> {
+  return page.evaluate(
+    (expectedProviderBaseUrl) =>
+      new Promise<number | null>((resolveTokenCount, rejectTokenCount) => {
+        const databaseOpenRequest = indexedDB.open('papeliz-browser-database')
+        databaseOpenRequest.onerror = () => rejectTokenCount(databaseOpenRequest.error ?? new Error('Could not open browser database'))
+        databaseOpenRequest.onsuccess = () => {
+          const browserDatabase = databaseOpenRequest.result
+          if (!browserDatabase.objectStoreNames.contains('papelizAssistantProviderKeys')) {
+            browserDatabase.close()
+            resolveTokenCount(null)
+            return
+          }
+          const readTransaction = browserDatabase.transaction('papelizAssistantProviderKeys', 'readonly')
+          const getAllRequest = readTransaction.objectStore('papelizAssistantProviderKeys').getAll()
+          getAllRequest.onerror = () => {
+            browserDatabase.close()
+            rejectTokenCount(getAllRequest.error ?? new Error('Could not read provider settings'))
+          }
+          getAllRequest.onsuccess = () => {
+            const savedProviders = getAllRequest.result as Array<{ providerBaseUrl?: string; providerContextWindowTokenCount?: number }>
+            const matchingProvider = savedProviders.find((savedProvider) => savedProvider.providerBaseUrl === expectedProviderBaseUrl)
+            browserDatabase.close()
+            resolveTokenCount(typeof matchingProvider?.providerContextWindowTokenCount === 'number' ? matchingProvider.providerContextWindowTokenCount : null)
+          }
+        }
+      }),
+    testProviderBaseUrl,
+  )
+}
+
 test('the context ring is always there, opens its card on hover and from the keyboard, and takes a window size', async ({ page }) => {
   const testProviderPlay = await playTestProvider(page)
   await openSampleVaultWithTestProvider(page)
@@ -207,6 +240,7 @@ test('the context ring is always there, opens its card on hover and from the key
   await page.keyboard.press('Escape')
   await expect(contextWindowCard).toBeHidden()
   await expect(readContextRing(page)).toBeFocused()
+  await expect.poll(() => readPersistedTestProviderContextWindowTokenCount(page)).toBe(131_072)
 
   await page.reload()
   await openSampleVaultWithAssistantPanel(page)

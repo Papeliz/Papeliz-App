@@ -9,6 +9,7 @@ import {
 } from './papeliz-note-checks-store'
 import { describePapelizNoteCheckSyncFailureReason } from './papeliz-note-checks-words'
 import { readPapelizNoteAgainAfterNoteCheck } from './papeliz-note-checks-workspace-watch'
+import { isPapelizEyePreviewerVaultId } from '../workspace/papeliz-eye-previewer-vault-id'
 
 // Sync's held files, for the notes to check. Started once, when the Sync engine loads
 // (papeliz-sync-engine-store.ts), it mirrors each synced vault's held files into the note-check store as they
@@ -59,8 +60,14 @@ async function bringBackPapelizZeroByteHeldFile(papelizSyncEngine: PapelizSyncEn
 
 function followPapelizSyncHeldFiles(papelizSyncEngine: PapelizSyncEngine): void {
   const syncHeldFilesByVaultId = readSyncHeldFilesByVaultId(papelizSyncEngine.getSyncEngineSnapshot())
-  if (describeSyncHeldFiles(syncHeldFilesByVaultId) !== describeSyncHeldFiles(usePapelizNoteChecksStore.getState().syncHeldFilesByVaultId)) {
-    setPapelizNoteChecksSyncHeldFiles(syncHeldFilesByVaultId)
+  // The eye previewer's made-up vault (development builds only) keeps the held files its state set: the engine knows
+  // nothing of it.
+  const previewSyncHeldFilesByVaultId = Object.fromEntries(
+    Object.entries(usePapelizNoteChecksStore.getState().syncHeldFilesByVaultId).filter(([papelizVaultId]) => isPapelizEyePreviewerVaultId(papelizVaultId)),
+  )
+  const keptSyncHeldFilesByVaultId = { ...previewSyncHeldFilesByVaultId, ...syncHeldFilesByVaultId }
+  if (describeSyncHeldFiles(keptSyncHeldFilesByVaultId) !== describeSyncHeldFiles(usePapelizNoteChecksStore.getState().syncHeldFilesByVaultId)) {
+    setPapelizNoteChecksSyncHeldFiles(keptSyncHeldFilesByVaultId)
   }
   for (const [papelizVaultId, syncHeldFiles] of Object.entries(syncHeldFilesByVaultId)) {
     for (const syncHeldFile of syncHeldFiles) {

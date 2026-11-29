@@ -1,6 +1,16 @@
 import { create } from 'zustand'
+import { isPapelizNoteHeldAsZeroBytes, usePapelizNoteChecksStore } from '../note-checks/papeliz-note-checks-store'
+import { describePapelizFailureCode } from '../vault/papeliz-failure-code-words'
+import { PapelizVaultOperationError } from '../vault/papeliz-vault-adapter'
 import { getVaultNoteTitle } from '../vault/papeliz-vault-relative-paths'
-import { selectActiveVaultMarkdownNoteRelativePath, selectActiveVaultNoteLockingEntry, usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
+import { findVaultNoteEditingLock } from '../workspace/papeliz-vault-entry-locks'
+import {
+  describePapelizVaultNoteEditingLockFailureCode,
+  isPapelizOpenVaultHeldForEncryptionChange,
+  selectActiveVaultMarkdownNoteRelativePath,
+  usePapelizWorkspaceStore,
+} from '../workspace/papeliz-workspace-store'
+import { registerPapelizWorkspaceVaultCloseResetListener } from '../workspace/papeliz-workspace-vault-close-reset-listeners'
 import { generatePapelizAssistantImages } from './papeliz-assistant-image-and-audio-client'
 import { PapelizAssistantProviderError } from './papeliz-openai-compatible-client'
 import {
@@ -33,6 +43,8 @@ import { findPapelizAssistantProviderPreset } from './papeliz-assistant-provider
 
 export interface PapelizImaginePicture {
   imaginePictureId: string
+  // The vault open when this picture was created or brought in, so it cannot save across vaults.
+  papelizVaultId?: string | null
   imaginePictureOrigin: 'generated' | 'brought-in'
   // As it arrived, metadata included.
   imaginePictureBlob: Blob
@@ -54,6 +66,7 @@ export interface PapelizImaginePicture {
 // Put in Note's change, shown as a diff until it is accepted or rejected.
 export interface PapelizImaginePictureInsertion {
   imaginePictureId: string
+  papelizVaultId?: string
   vaultNoteRelativePath: string
   // The note as it was when the diff was made; Accept is refused if it changed since.
   vaultNoteTextWhenProposed: string
@@ -122,6 +135,7 @@ export const papelizImagineMaximumGeneratedPictureCount = 4
 let nextImaginePictureNumber = 1
 let nextImagineThreadEntryNumber = 1
 let activeImagineGenerationAbortController: AbortController | null = null
+let imagineVaultResetGeneration = 0
 
 function createImagineThreadEntryId(): string {
   return `papeliz-imagine-thread-entry-${nextImagineThreadEntryNumber++}`
@@ -163,11 +177,13 @@ async function createImaginePicture(
   imaginePictureDescriptionText: string,
   imaginePictureModelLabel: string | null,
 ): Promise<PapelizImaginePicture | null> {
+  const openPapelizVaultId = usePapelizWorkspaceStore.getState().openVault?.papelizVaultId ?? null
   const imagePictureBytes = new Uint8Array(await imaginePictureBlob.arrayBuffer())
   const imaginePictureFormat = detectPapelizAssistantImageFileFormat(imagePictureBytes)
   if (imaginePictureFormat === null) return null
   return {
     imaginePictureId: `papeliz-imagine-picture-${nextImaginePictureNumber++}`,
+    papelizVaultId: openPapelizVaultId,
     imaginePictureOrigin,
     imaginePictureBlob,
     imaginePicturePreviewUrl: URL.createObjectURL(imaginePictureBlob),
@@ -237,6 +253,7 @@ export const usePapelizImagineStore = create<PapelizImagineState>()((setImagineS
       if (sentPromptText.length === 0 || selectIsPapelizImagineMaking(getImagineState())) return
       const imagineGenerationAbortController = new AbortController()
       activeImagineGenerationAbortController = imagineGenerationAbortController
+      const runVaultResetGeneration = imagineVaultResetGeneration
       const imagineThreadEntryId = createImagineThreadEntryId()
       setImagineState((imagineState) => ({
         imaginePromptText: '',
@@ -264,12 +281,14 @@ export const usePapelizImagineStore = create<PapelizImagineState>()((setImagineS
           abortSignal: imagineGenerationAbortController.signal,
           imaginePromptPlace: 'imagine',
         })
+        if (imagineVaultResetGeneration !== runVaultResetGeneration) return
         if (madeImaginePictures.length === 0) throw new PapelizAssistantProviderError('The provider sent a picture Papeliz can’t read.', null)
         updateImaginePromptEntry(imagineThreadEntryId, {
           imaginePromptStage: 'made',
           imaginePictureIds: madeImaginePictures.map((imaginePicture) => imaginePicture.imaginePictureId),
         })
       } catch (imagineGenerationError) {
+        if (imagineVaultResetGeneration !== runVaultResetGeneration) return
         // Stop has already marked the entry.
         if (imagineGenerationError instanceof DOMException && imagineGenerationError.name === 'AbortError') return
         updateImaginePromptEntry(imagineThreadEntryId, { imaginePromptStage: 'failed', imaginePromptProblem: describePapelizAssistantMediaProblem(imagineGenerationError) })
@@ -292,12 +311,18 @@ export const usePapelizImagineStore = create<PapelizImagineState>()((setImagineS
 
     // Each file joins the thread as its own entry: the picture, or why it was turned away.
     bringInImaginePictureFiles: async (pictureFiles) => {
+      const bringInVaultResetGeneration = imagineVaultResetGeneration
       const broughtInPictures: PapelizImaginePicture[] = []
       const broughtInThreadEntries: PapelizImagineThreadEntry[] = []
       for (const pictureFile of pictureFiles) {
         const broughtInPictureFileName = pictureFile.name || 'picture'
         const broughtInPicture =
           pictureFile.size > papelizImagineBroughtInPictureByteLimit ? null : await createImaginePicture(pictureFile, 'brought-in', broughtInPictureFileName, null)
+        if (imagineVaultResetGeneration !== bringInVaultResetGeneration) {
+          if (broughtInPicture !== null) URL.revokeObjectURL(broughtInPicture.imaginePicturePreviewUrl)
+          for (const queuedPicture of broughtInPictures) URL.revokeObjectURL(queuedPicture.imaginePicturePreviewUrl)
+          return
+        }
         if (broughtInPicture !== null) broughtInPictures.push(broughtInPicture)
         broughtInThreadEntries.push({
           imagineThreadEntryId: createImagineThreadEntryId(),
@@ -333,9 +358,22 @@ export const usePapelizImagineStore = create<PapelizImagineState>()((setImagineS
     saveImaginePictureToVault: async (imaginePictureId) => {
       const imaginePicture = findImaginePicture(imaginePictureId)
       if (imaginePicture === undefined) return
+      const saveVaultResetGeneration = imagineVaultResetGeneration
+      const openVault = usePapelizWorkspaceStore.getState().openVault
+      if (openVault === null) {
+        updateImaginePicture(imaginePictureId, { imaginePictureProblem: describePapelizFailureCode('No Vault Open') })
+        return
+      }
+      if (imaginePicture.papelizVaultId !== undefined && imaginePicture.papelizVaultId !== null && openVault.papelizVaultId !== imaginePicture.papelizVaultId) {
+        updateImaginePicture(imaginePictureId, { imaginePictureProblem: 'This picture belongs to another vault.' })
+        return
+      }
       try {
-        await savePapelizImaginePictureAt(imaginePictureId, await pickPapelizImaginePictureFileRelativePath(imaginePictureId))
+        const plannedPictureVaultFileRelativePath = await pickPapelizImaginePictureFileRelativePath(imaginePictureId)
+        if (imagineVaultResetGeneration !== saveVaultResetGeneration) return
+        await savePapelizImaginePictureAt(imaginePictureId, plannedPictureVaultFileRelativePath)
       } catch (pictureSaveError) {
+        if (imagineVaultResetGeneration !== saveVaultResetGeneration) return
         updateImaginePicture(imaginePictureId, { imaginePictureProblem: describePapelizAssistantMediaProblem(pictureSaveError) })
       }
     },
@@ -343,14 +381,36 @@ export const usePapelizImagineStore = create<PapelizImagineState>()((setImagineS
     proposeImaginePictureInNote: async (imaginePictureId) => {
       const imaginePicture = findImaginePicture(imaginePictureId)
       if (imaginePicture === undefined) return
+      const proposeVaultResetGeneration = imagineVaultResetGeneration
       const workspaceState = usePapelizWorkspaceStore.getState()
       const vaultNoteRelativePath = selectActiveVaultMarkdownNoteRelativePath(workspaceState)
       if (workspaceState.openVault === null || vaultNoteRelativePath === null) {
         updateImaginePicture(imaginePictureId, { imaginePictureProblem: 'Open a note first: the picture goes in at its cursor.' })
         return
       }
-      if (selectActiveVaultNoteLockingEntry(workspaceState) !== null) {
-        updateImaginePicture(imaginePictureId, { imaginePictureProblem: 'This note is locked. Unlock it to put a picture in.' })
+      if (
+        imaginePicture.papelizVaultId !== undefined &&
+        imaginePicture.papelizVaultId !== null &&
+        workspaceState.openVault.papelizVaultId !== imaginePicture.papelizVaultId
+      ) {
+        updateImaginePicture(imaginePictureId, { imaginePictureProblem: 'This picture belongs to another vault.' })
+        return
+      }
+      const isSingleFileReadOnly = workspaceState.openVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only'
+      const targetNoteEditingLock = findVaultNoteEditingLock(
+        workspaceState.isWholeVaultEditingLocked,
+        workspaceState.lockedVaultEntryRelativePaths,
+        vaultNoteRelativePath,
+        isSingleFileReadOnly,
+      )
+      if (targetNoteEditingLock !== null) {
+        updateImaginePicture(imaginePictureId, {
+          imaginePictureProblem: describePapelizFailureCode(describePapelizVaultNoteEditingLockFailureCode(targetNoteEditingLock, vaultNoteRelativePath)),
+        })
+        return
+      }
+      if (isPapelizNoteHeldAsZeroBytes(usePapelizNoteChecksStore.getState(), workspaceState.openVault.papelizVaultId, vaultNoteRelativePath)) {
+        updateImaginePicture(imaginePictureId, { imaginePictureProblem: describePapelizFailureCode('Note Damaged') })
         return
       }
       const vaultNoteTextWhenProposed = readPapelizCurrentVaultNoteText(vaultNoteRelativePath)
@@ -361,10 +421,26 @@ export const usePapelizImagineStore = create<PapelizImagineState>()((setImagineS
       try {
         // The saved copy keeps the picture's own format, so its file name and link are known now.
         const plannedPictureVaultFileRelativePath = imaginePicture.savedVaultFileRelativePath ?? (await pickPapelizImaginePictureFileRelativePath(imaginePictureId))
+        if (imagineVaultResetGeneration !== proposeVaultResetGeneration) return
+        const latestWorkspaceState = usePapelizWorkspaceStore.getState()
+        if (latestWorkspaceState.openVault?.papelizVaultId !== workspaceState.openVault.papelizVaultId) return
+        const attachmentEditingLock = findVaultNoteEditingLock(
+          latestWorkspaceState.isWholeVaultEditingLocked,
+          latestWorkspaceState.lockedVaultEntryRelativePaths,
+          plannedPictureVaultFileRelativePath,
+          isSingleFileReadOnly,
+        )
+        if (attachmentEditingLock !== null) {
+          updateImaginePicture(imaginePictureId, {
+            imaginePictureProblem: describePapelizFailureCode(describePapelizVaultNoteEditingLockFailureCode(attachmentEditingLock, plannedPictureVaultFileRelativePath)),
+          })
+          return
+        }
         const pictureLinkMarkdown = buildPapelizImaginePictureLinkMarkdown(imaginePicture, vaultNoteRelativePath, plannedPictureVaultFileRelativePath)
         setImagineState({
           imaginePictureInsertion: {
             imaginePictureId,
+            papelizVaultId: workspaceState.openVault.papelizVaultId,
             vaultNoteRelativePath,
             vaultNoteTextWhenProposed,
             plannedPictureVaultFileRelativePath,
@@ -375,6 +451,7 @@ export const usePapelizImagineStore = create<PapelizImagineState>()((setImagineS
         })
         updateImaginePicture(imaginePictureId, { imaginePictureProblem: null })
       } catch (pictureInsertionError) {
+        if (imagineVaultResetGeneration !== proposeVaultResetGeneration) return
         updateImaginePicture(imaginePictureId, { imaginePictureProblem: describePapelizAssistantMediaProblem(pictureInsertionError) })
       }
     },
@@ -382,23 +459,92 @@ export const usePapelizImagineStore = create<PapelizImagineState>()((setImagineS
     acceptImaginePictureInsertion: async () => {
       const imaginePictureInsertion = getImagineState().imaginePictureInsertion
       if (imaginePictureInsertion === null || imaginePictureInsertion.insertionStage === 'accepting') return
+      const acceptVaultResetGeneration = imagineVaultResetGeneration
       const imaginePicture = findImaginePicture(imaginePictureInsertion.imaginePictureId)
-      const failInsertion = (insertionProblem: string) =>
+      const failInsertion = (insertionProblem: string) => {
+        if (imagineVaultResetGeneration !== acceptVaultResetGeneration) return
         setImagineState({ imaginePictureInsertion: { ...imaginePictureInsertion, insertionStage: 'failed', insertionProblem } })
+      }
       if (imaginePicture === undefined) return failInsertion('The picture was removed.')
+      const workspaceState = usePapelizWorkspaceStore.getState()
+      const openVault = workspaceState.openVault
+      if (openVault === null) return failInsertion(describePapelizFailureCode('No Vault Open'))
+      const expectedPapelizVaultId = imaginePictureInsertion.papelizVaultId ?? imaginePicture.papelizVaultId ?? undefined
+      if (expectedPapelizVaultId !== undefined && expectedPapelizVaultId !== null && openVault.papelizVaultId !== expectedPapelizVaultId) {
+        return failInsertion('This picture belongs to another vault.')
+      }
+      if (isPapelizOpenVaultHeldForEncryptionChange()) {
+        return failInsertion(describePapelizFailureCode('Encryption Change Running'))
+      }
+      const isSingleFileReadOnly = openVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only'
+      const targetNoteEditingLock = findVaultNoteEditingLock(
+        workspaceState.isWholeVaultEditingLocked,
+        workspaceState.lockedVaultEntryRelativePaths,
+        imaginePictureInsertion.vaultNoteRelativePath,
+        isSingleFileReadOnly,
+      )
+      if (targetNoteEditingLock !== null) {
+        return failInsertion(describePapelizFailureCode(describePapelizVaultNoteEditingLockFailureCode(targetNoteEditingLock, imaginePictureInsertion.vaultNoteRelativePath)))
+      }
+      const attachmentEditingLock = findVaultNoteEditingLock(
+        workspaceState.isWholeVaultEditingLocked,
+        workspaceState.lockedVaultEntryRelativePaths,
+        imaginePictureInsertion.plannedPictureVaultFileRelativePath,
+        isSingleFileReadOnly,
+      )
+      if (attachmentEditingLock !== null) {
+        return failInsertion(
+          describePapelizFailureCode(describePapelizVaultNoteEditingLockFailureCode(attachmentEditingLock, imaginePictureInsertion.plannedPictureVaultFileRelativePath)),
+        )
+      }
+      if (isPapelizNoteHeldAsZeroBytes(usePapelizNoteChecksStore.getState(), openVault.papelizVaultId, imaginePictureInsertion.vaultNoteRelativePath)) {
+        return failInsertion(describePapelizFailureCode('Note Damaged'))
+      }
+      const loadedTargetVaultNote = workspaceState.loadedVaultNotesByRelativePath[imaginePictureInsertion.vaultNoteRelativePath]
+      if (loadedTargetVaultNote?.noteLoadState === 'loading') {
+        return failInsertion('The note is still opening. Try again in a moment.')
+      }
+      if (loadedTargetVaultNote !== undefined) {
+        const targetVaultNoteSaveConflict = workspaceState.vaultNoteSaveConflictsByLoadedNoteSessionId[loadedTargetVaultNote.loadedNoteSessionId]
+        if (targetVaultNoteSaveConflict !== undefined) {
+          const conflictCode = targetVaultNoteSaveConflict.vaultNoteSaveConflictKind === 'same-lines-changed' ? 'Changed Elsewhere Too' : 'Moved Or Deleted Elsewhere'
+          return failInsertion(describePapelizFailureCode(conflictCode))
+        }
+        if (loadedTargetVaultNote.noteSaveState === 'save-failed') {
+          return failInsertion(describePapelizFailureCode(loadedTargetVaultNote.noteSaveErrorMessage ?? 'Not Saved'))
+        }
+      }
       if (readPapelizCurrentVaultNoteText(imaginePictureInsertion.vaultNoteRelativePath) !== imaginePictureInsertion.vaultNoteTextWhenProposed) {
         return failInsertion(`“${getVaultNoteTitle(imaginePictureInsertion.vaultNoteRelativePath)}” changed since. Press Put in Note again.`)
       }
       setImagineState({ imaginePictureInsertion: { ...imaginePictureInsertion, insertionStage: 'accepting', insertionProblem: null } })
+      let didWriteNewPictureAttachment = false
       try {
         if (imaginePicture.savedVaultFileRelativePath !== imaginePictureInsertion.plannedPictureVaultFileRelativePath) {
           await savePapelizImaginePictureAt(imaginePicture.imaginePictureId, imaginePictureInsertion.plannedPictureVaultFileRelativePath)
+          didWriteNewPictureAttachment = true
         }
+        if (imagineVaultResetGeneration !== acceptVaultResetGeneration) return
         await usePapelizWorkspaceStore
           .getState()
-          .writeVaultNoteTextFromAssistant(imaginePictureInsertion.vaultNoteRelativePath, imaginePictureInsertion.pictureNoteTextInsertion.editedVaultNoteText)
+          .writeVaultNoteTextFromAssistant(
+            imaginePictureInsertion.vaultNoteRelativePath,
+            imaginePictureInsertion.pictureNoteTextInsertion.editedVaultNoteText,
+            'accepted-change',
+            expectedPapelizVaultId ?? openVault.papelizVaultId,
+          )
+        if (imagineVaultResetGeneration !== acceptVaultResetGeneration) return
         setImagineState({ imaginePictureInsertion: null })
       } catch (pictureInsertionError) {
+        if (didWriteNewPictureAttachment && usePapelizWorkspaceStore.getState().openVault === openVault) {
+          await usePapelizWorkspaceStore
+            .getState()
+            .runVaultWriteInWorkspaceOrder(() => openVault.papelizVaultAdapter.moveVaultEntryToTrash(imaginePictureInsertion.plannedPictureVaultFileRelativePath))
+            .catch(() => undefined)
+          if (imagineVaultResetGeneration === acceptVaultResetGeneration) {
+            updateImaginePicture(imaginePicture.imaginePictureId, { savedVaultFileRelativePath: null, removedMetadataNamesWhenSaved: null })
+          }
+        }
         failInsertion(describePapelizAssistantMediaProblem(pictureInsertionError))
       }
     },
@@ -468,9 +614,14 @@ export async function addPapelizMadeImaginePictures(
   imageModelLabel: string,
   imaginePromptPlace: PapelizImaginePromptPlace,
 ): Promise<PapelizImaginePicture[]> {
+  const addVaultResetGeneration = imagineVaultResetGeneration
   const madeImaginePictures = (
     await Promise.all(madePictureBlobs.map((madePictureBlob) => createImaginePicture(madePictureBlob, 'generated', madePictureDescriptionText.trim(), imageModelLabel)))
   ).filter((imaginePicture): imaginePicture is PapelizImaginePicture => imaginePicture !== null)
+  if (imagineVaultResetGeneration !== addVaultResetGeneration) {
+    for (const madeImaginePicture of madeImaginePictures) URL.revokeObjectURL(madeImaginePicture.imaginePicturePreviewUrl)
+    return []
+  }
   usePapelizImagineStore.setState((imagineState) => ({
     imaginePictures: [...madeImaginePictures, ...imagineState.imaginePictures],
     imagineThreadEntries:
@@ -514,8 +665,17 @@ export function buildPapelizImaginePictureLinkMarkdown(imaginePicture: PapelizIm
 export async function savePapelizImaginePictureAt(imaginePictureId: string, pictureVaultFileRelativePath: string): Promise<void> {
   const imaginePicture = findImaginePictureById(imaginePictureId)
   if (imaginePicture === undefined) throw new PapelizAssistantProviderError('The picture was removed.', null)
+  const openVault = usePapelizWorkspaceStore.getState().openVault
+  if (openVault === null) throw new PapelizVaultOperationError('No Vault Open')
+  const expectedPapelizVaultId = imaginePicture.papelizVaultId ?? undefined
+  if (expectedPapelizVaultId !== undefined && expectedPapelizVaultId !== null && openVault.papelizVaultId !== expectedPapelizVaultId) {
+    throw new PapelizAssistantProviderError('This picture belongs to another vault.', null)
+  }
+  const saveVaultResetGeneration = imagineVaultResetGeneration
   const { savedPictureBlob, removedMetadataNames } = await readImaginePictureBytesToSave(imaginePicture)
-  await writePapelizMediaFileToVault(pictureVaultFileRelativePath, savedPictureBlob)
+  if (imagineVaultResetGeneration !== saveVaultResetGeneration) return
+  await writePapelizMediaFileToVault(pictureVaultFileRelativePath, savedPictureBlob, expectedPapelizVaultId ?? openVault.papelizVaultId)
+  if (imagineVaultResetGeneration !== saveVaultResetGeneration) return
   const savedPicturePreviewUrl = savedPictureBlob === imaginePicture.imaginePictureBlob ? imaginePicture.imaginePicturePreviewUrl : URL.createObjectURL(savedPictureBlob)
   if (savedPicturePreviewUrl !== imaginePicture.imaginePicturePreviewUrl) URL.revokeObjectURL(imaginePicture.imaginePicturePreviewUrl)
   updateImaginePictureById(imaginePictureId, {
@@ -526,3 +686,20 @@ export async function savePapelizImaginePictureAt(imaginePictureId: string, pict
     imaginePictureProblem: null,
   })
 }
+
+registerPapelizWorkspaceVaultCloseResetListener(() => {
+  imagineVaultResetGeneration += 1
+  activeImagineGenerationAbortController?.abort()
+  activeImagineGenerationAbortController = null
+  for (const imaginePicture of usePapelizImagineStore.getState().imaginePictures) {
+    URL.revokeObjectURL(imaginePicture.imaginePicturePreviewUrl)
+  }
+  usePapelizImagineStore.setState({
+    imaginePromptText: '',
+    imagineImageAspectRatio: null,
+    imagineGeneratedPictureCount: 1,
+    imaginePictures: [],
+    imagineThreadEntries: [],
+    imaginePictureInsertion: null,
+  })
+})

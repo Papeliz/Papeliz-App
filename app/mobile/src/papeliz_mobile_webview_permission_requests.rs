@@ -31,7 +31,10 @@ impl PapelizMobileShownPage {
     }
 
     fn read_shown_page_url(&self) -> Option<Url> {
-        self.shown_page_url.lock().ok().and_then(|shown_page_url| shown_page_url.clone())
+        self.shown_page_url
+            .lock()
+            .ok()
+            .and_then(|shown_page_url| shown_page_url.clone())
     }
 }
 
@@ -45,7 +48,10 @@ pub fn answer_papeliz_mobile_webview_permission_request<R: Runtime>(
         .map(|shown_page_url| crate::is_papeliz_mobile_app_origin(app_handle, &shown_page_url))
         .unwrap_or(false);
 
-    choose_papeliz_mobile_webview_permission_response(requested_permission_kind, is_requested_from_papeliz_page)
+    choose_papeliz_mobile_webview_permission_response(
+        requested_permission_kind,
+        is_requested_from_papeliz_page,
+    )
 }
 
 fn choose_papeliz_mobile_webview_permission_response(
@@ -60,9 +66,9 @@ fn choose_papeliz_mobile_webview_permission_response(
         PermissionKind::Microphone => PermissionResponse::Allow,
         // Left to the web view: Paste in the note's menu reads the clipboard right after a tap, and a
         // video in a note may play and decrypt.
-        PermissionKind::ClipboardRead | PermissionKind::Autoplay | PermissionKind::MediaKeySystemAccess => {
-            PermissionResponse::Default
-        }
+        PermissionKind::ClipboardRead
+        | PermissionKind::Autoplay
+        | PermissionKind::MediaKeySystemAccess => PermissionResponse::Default,
         // The camera, location, notifications, sensors, MIDI and any kind added later.
         _ => PermissionResponse::Deny,
     }
@@ -86,7 +92,10 @@ mod tests {
 
     #[test]
     fn the_camera_and_location_are_refused() {
-        assert_eq!(choose_papeliz_mobile_webview_permission_response(PermissionKind::Camera, true), PermissionResponse::Deny);
+        assert_eq!(
+            choose_papeliz_mobile_webview_permission_response(PermissionKind::Camera, true),
+            PermissionResponse::Deny
+        );
         assert_eq!(
             choose_papeliz_mobile_webview_permission_response(PermissionKind::Geolocation, true),
             PermissionResponse::Deny
@@ -99,6 +108,9 @@ mod tests {
         assert_eq!(papeliz_mobile_shown_page.read_shown_page_url(), None);
         let papeliz_page_url = Url::parse("https://tauri.localhost/app/").unwrap();
         papeliz_mobile_shown_page.remember_shown_page_url(&papeliz_page_url);
-        assert_eq!(papeliz_mobile_shown_page.read_shown_page_url(), Some(papeliz_page_url));
+        assert_eq!(
+            papeliz_mobile_shown_page.read_shown_page_url(),
+            Some(papeliz_page_url)
+        );
     }
 }

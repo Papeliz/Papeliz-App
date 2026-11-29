@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const papelizStripImageMetadataUsage = `Papeliz image metadata remover
 
@@ -50,9 +51,21 @@ node ${papelizStripImageMetadataScriptPath} --staged || exit 1
 exec node ${papelizCodeChatQuoteCheckScriptPath} --staged
 `
 
-const skippedFolderNames = new Set(['node_modules', '.git', '.next', 'out', 'dist', 'build', 'coverage', '.turbo'])
+const skippedFolderNames = new Set(['node_modules', '.git', '.next', 'out', 'dist', 'build', 'coverage', '.turbo', 'target'])
 const imageFormatByExtension = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.webp': 'webp', '.svg': 'svg' }
-const unsupportedImageExtensions = new Set(['.gif', '.ico', '.avif', '.heic', '.heif', '.tif', '.tiff', '.bmp'])
+// Formats that can hold EXIF, XMP, C2PA or comment metadata and have no stripper here:
+// refused in --check and --staged so unstripped metadata cannot enter the repository.
+const blockedUnsupportedImageExtensions = new Set(['.avif', '.heic', '.heif', '.tif', '.tiff', '.gif'])
+// Icon and bitmap assets kept for desktop/mobile installers and app icons.
+const skippedUnsupportedImageExtensions = new Set(['.ico', '.bmp'])
+
+export function classifyPapelizImageExtension(imageFilePath) {
+  const imageExtension = path.extname(imageFilePath).toLowerCase()
+  if (imageFormatByExtension[imageExtension]) return { imageSupportKind: 'supported', imageFormat: imageFormatByExtension[imageExtension] }
+  if (blockedUnsupportedImageExtensions.has(imageExtension)) return { imageSupportKind: 'blocked-unsupported', imageFormat: null }
+  if (skippedUnsupportedImageExtensions.has(imageExtension)) return { imageSupportKind: 'skipped-unsupported', imageFormat: null }
+  return { imageSupportKind: 'other', imageFormat: null }
+}
 
 // ---------------------------------------------------------------- PNG
 
@@ -60,25 +73,41 @@ const unsupportedImageExtensions = new Set(['.gif', '.ico', '.avif', '.heic', '.
 // caBX for C2PA, and anything unknown) is metadata.
 const pngImageChunkTypes = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'iCCP', 'sBIT', 'pHYs', 'bKGD', 'acTL', 'fcTL', 'fdAT'])
 
-function stripPngMetadata(pngFileBytes) {
+export function stripPngMetadata(pngFileBytes) {
   const pngSignatureBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
-  if (!pngFileBytes.subarray(0, 8).equals(pngSignatureBytes)) throw new Error('not a PNG file')
+  if (pngFileBytes.length < 8 || !pngFileBytes.subarray(0, 8).equals(pngSignatureBytes)) throw new Error('not a PNG file')
   const keptParts = [pngSignatureBytes]
   const removedMetadataNames = []
   const originalImageDataParts = []
   let chunkOffset = 8
+  let hasImageData = false
+  let hasEndChunk = false
   while (chunkOffset < pngFileBytes.length) {
+    if (chunkOffset + 12 > pngFileBytes.length) throw new Error('truncated PNG chunk')
     const chunkLength = pngFileBytes.readUInt32BE(chunkOffset)
+    const chunkEndOffset = chunkOffset + 12 + chunkLength
+    if (chunkEndOffset > pngFileBytes.length) throw new Error('PNG chunk runs past end of file')
     const chunkType = pngFileBytes.toString('latin1', chunkOffset + 4, chunkOffset + 8)
-    const wholeChunk = pngFileBytes.subarray(chunkOffset, chunkOffset + 12 + chunkLength)
+    if (chunkOffset === 8 && chunkType !== 'IHDR') throw new Error('PNG does not start with IHDR')
+    const wholeChunk = pngFileBytes.subarray(chunkOffset, chunkEndOffset)
     if (pngImageChunkTypes.has(chunkType)) {
       keptParts.push(wholeChunk)
-      if (chunkType === 'IDAT' || chunkType === 'fdAT') originalImageDataParts.push(wholeChunk)
+      if (chunkType === 'IDAT' || chunkType === 'fdAT') {
+        originalImageDataParts.push(wholeChunk)
+        hasImageData = true
+      }
     } else {
       removedMetadataNames.push(chunkType === 'caBX' ? 'C2PA (caBX)' : chunkType)
     }
-    chunkOffset += 12 + chunkLength
-    if (chunkType === 'IEND') break
+    chunkOffset = chunkEndOffset
+    if (chunkType === 'IEND') {
+      hasEndChunk = true
+      break
+    }
+  }
+  if (!hasImageData || !hasEndChunk) throw new Error('PNG is missing image data or IEND')
+  if (chunkOffset < pngFileBytes.length) {
+    removedMetadataNames.push('trailing data')
   }
   const strippedBytes = Buffer.concat(keptParts)
   return { strippedBytes, removedMetadataNames, imageDataCheck: () => readPngImageData(strippedBytes).equals(Buffer.concat(originalImageDataParts)) }
@@ -88,19 +117,24 @@ function readPngImageData(pngFileBytes) {
   const imageDataParts = []
   let chunkOffset = 8
   while (chunkOffset < pngFileBytes.length) {
+    if (chunkOffset + 12 > pngFileBytes.length) throw new Error('truncated PNG chunk')
     const chunkLength = pngFileBytes.readUInt32BE(chunkOffset)
+    const chunkEndOffset = chunkOffset + 12 + chunkLength
+    if (chunkEndOffset > pngFileBytes.length) throw new Error('PNG chunk runs past end of file')
     const chunkType = pngFileBytes.toString('latin1', chunkOffset + 4, chunkOffset + 8)
-    if (chunkType === 'IDAT' || chunkType === 'fdAT') imageDataParts.push(pngFileBytes.subarray(chunkOffset, chunkOffset + 12 + chunkLength))
-    chunkOffset += 12 + chunkLength
+    if (chunkType === 'IDAT' || chunkType === 'fdAT') imageDataParts.push(pngFileBytes.subarray(chunkOffset, chunkEndOffset))
+    chunkOffset = chunkEndOffset
+    if (chunkType === 'IEND') break
   }
   return Buffer.concat(imageDataParts)
 }
 
 // ---------------------------------------------------------------- JPEG
 
-// Segments before the scan are kept unless they are metadata: APP1 (EXIF, XMP), APP11 (JUMBF, where
-// C2PA lives), APP13 (IPTC), COM comments and other APPn. Kept APPn: JFIF/JFXX (APP0), the ICC color
-// profile (APP2) and Adobe color transform (APP14). Everything from the first scan on is copied as is.
+// Segments anywhere before EOI (including between progressive scans) are kept unless they are
+// metadata: APP1 (EXIF, XMP), APP11 (JUMBF, where C2PA lives), APP13 (IPTC), COM comments and other
+// APPn. Kept APPn: JFIF/JFXX (APP0), the ICC color profile (APP2) and Adobe color transform (APP14).
+// Trailing bytes past EOI are flagged and truncated.
 function jpegAppSegmentIsImageData(markerByte, segmentPayload) {
   const segmentSignature = segmentPayload.toString('latin1', 0, 12)
   if (markerByte === 0xe0) return segmentSignature.startsWith('JFIF\0') || segmentSignature.startsWith('JFXX\0')
@@ -119,42 +153,116 @@ function describeJpegMetadataSegment(markerByte, segmentPayload) {
   return `APP${markerByte - 0xe0}`
 }
 
-function stripJpegMetadata(jpegFileBytes) {
-  if (jpegFileBytes[0] !== 0xff || jpegFileBytes[1] !== 0xd8) throw new Error('not a JPEG file')
-  const keptParts = [jpegFileBytes.subarray(0, 2)]
-  const removedMetadataNames = []
+// Walks entropy-coded JPEG scan data past byte-stuffed 0xFF 0x00 and restart markers (0xFF 0xD0..0xD7)
+// until the next real JPEG marker (another scan, inter-scan table/segment, or EOI).
+function findJpegEntropyScanEndOffset(jpegFileBytes, scanDataStartOffset) {
+  let scanCursor = scanDataStartOffset
+  while (scanCursor < jpegFileBytes.length) {
+    if (jpegFileBytes[scanCursor] !== 0xff) {
+      scanCursor++
+      continue
+    }
+    let markerSearchOffset = scanCursor
+    while (markerSearchOffset + 1 < jpegFileBytes.length && jpegFileBytes[markerSearchOffset + 1] === 0xff) {
+      markerSearchOffset++
+    }
+    if (markerSearchOffset + 1 >= jpegFileBytes.length) throw new Error('truncated JPEG scan data')
+    const nextMarkerByte = jpegFileBytes[markerSearchOffset + 1]
+    if (nextMarkerByte === 0x00 || (nextMarkerByte >= 0xd0 && nextMarkerByte <= 0xd7)) {
+      scanCursor = markerSearchOffset + 2
+      continue
+    }
+    return scanCursor
+  }
+  throw new Error('unterminated JPEG scan data')
+}
+
+function readJpegScanData(jpegFileBytes) {
+  const scanDataParts = []
   let segmentOffset = 2
-  let scanStartOffset = -1
   while (segmentOffset < jpegFileBytes.length) {
     if (jpegFileBytes[segmentOffset] !== 0xff) throw new Error(`unexpected byte at ${segmentOffset}`)
     let markerOffset = segmentOffset
-    while (jpegFileBytes[markerOffset + 1] === 0xff) markerOffset++ // fill bytes
+    while (markerOffset + 1 < jpegFileBytes.length && jpegFileBytes[markerOffset + 1] === 0xff) markerOffset++
+    if (markerOffset + 1 >= jpegFileBytes.length) throw new Error('truncated JPEG marker')
     const markerByte = jpegFileBytes[markerOffset + 1]
+    if (markerByte === 0xd9) break
+    if ((markerByte >= 0xd0 && markerByte <= 0xd7) || markerByte === 0x01) {
+      segmentOffset = markerOffset + 2
+      continue
+    }
+    if (markerOffset + 4 > jpegFileBytes.length) throw new Error('truncated JPEG segment length')
+    const segmentLength = jpegFileBytes.readUInt16BE(markerOffset + 2)
+    const segmentEndOffset = markerOffset + 2 + segmentLength
+    if (segmentLength < 2 || segmentEndOffset > jpegFileBytes.length) throw new Error('JPEG segment runs past end of file')
     if (markerByte === 0xda) {
-      scanStartOffset = markerOffset
+      const scanEndOffset = findJpegEntropyScanEndOffset(jpegFileBytes, segmentEndOffset)
+      scanDataParts.push(jpegFileBytes.subarray(markerOffset, scanEndOffset))
+      segmentOffset = scanEndOffset
+      continue
+    }
+    segmentOffset = segmentEndOffset
+  }
+  return Buffer.concat(scanDataParts)
+}
+
+export function stripJpegMetadata(jpegFileBytes) {
+  if (jpegFileBytes.length < 4 || jpegFileBytes[0] !== 0xff || jpegFileBytes[1] !== 0xd8) throw new Error('not a JPEG file')
+  const keptParts = [jpegFileBytes.subarray(0, 2)]
+  const removedMetadataNames = []
+  const originalScanParts = []
+  let segmentOffset = 2
+  let hasImageScan = false
+  let foundEoi = false
+  while (segmentOffset < jpegFileBytes.length) {
+    if (jpegFileBytes[segmentOffset] !== 0xff) throw new Error(`unexpected byte at ${segmentOffset}`)
+    let markerOffset = segmentOffset
+    while (markerOffset + 1 < jpegFileBytes.length && jpegFileBytes[markerOffset + 1] === 0xff) markerOffset++ // fill bytes
+    if (markerOffset + 1 >= jpegFileBytes.length) throw new Error('truncated JPEG marker')
+    const markerByte = jpegFileBytes[markerOffset + 1]
+    if (markerByte === 0xd9) {
+      if (!hasImageScan) throw new Error('no image scan found')
+      keptParts.push(jpegFileBytes.subarray(markerOffset, markerOffset + 2))
+      segmentOffset = markerOffset + 2
+      foundEoi = true
       break
     }
-    if (markerByte === 0xd9 || (markerByte >= 0xd0 && markerByte <= 0xd7) || markerByte === 0x01) {
+    if ((markerByte >= 0xd0 && markerByte <= 0xd7) || markerByte === 0x01) {
       keptParts.push(jpegFileBytes.subarray(markerOffset, markerOffset + 2))
       segmentOffset = markerOffset + 2
       continue
     }
+    if (markerByte === 0x00 || markerByte === 0xd8) throw new Error(`unexpected JPEG marker 0x${markerByte.toString(16)}`)
+    if (markerOffset + 4 > jpegFileBytes.length) throw new Error('truncated JPEG segment length')
     const segmentLength = jpegFileBytes.readUInt16BE(markerOffset + 2)
-    const wholeSegment = jpegFileBytes.subarray(markerOffset, markerOffset + 2 + segmentLength)
-    const segmentPayload = jpegFileBytes.subarray(markerOffset + 4, markerOffset + 2 + segmentLength)
+    const segmentEndOffset = markerOffset + 2 + segmentLength
+    if (segmentLength < 2 || segmentEndOffset > jpegFileBytes.length) throw new Error('JPEG segment runs past end of file')
+    if (markerByte === 0xda) {
+      hasImageScan = true
+      const scanEndOffset = findJpegEntropyScanEndOffset(jpegFileBytes, segmentEndOffset)
+      const wholeScanSegment = jpegFileBytes.subarray(markerOffset, scanEndOffset)
+      keptParts.push(wholeScanSegment)
+      originalScanParts.push(wholeScanSegment)
+      segmentOffset = scanEndOffset
+      continue
+    }
+    const wholeSegment = jpegFileBytes.subarray(markerOffset, segmentEndOffset)
+    const segmentPayload = jpegFileBytes.subarray(markerOffset + 4, segmentEndOffset)
     const isMetadataSegment = markerByte === 0xfe || (markerByte >= 0xe0 && markerByte <= 0xef && !jpegAppSegmentIsImageData(markerByte, segmentPayload))
     if (isMetadataSegment) removedMetadataNames.push(describeJpegMetadataSegment(markerByte, segmentPayload))
     else keptParts.push(wholeSegment)
-    segmentOffset = markerOffset + 2 + segmentLength
+    segmentOffset = segmentEndOffset
   }
-  if (scanStartOffset < 0) throw new Error('no image scan found')
-  const originalScanBytes = jpegFileBytes.subarray(scanStartOffset)
-  keptParts.push(originalScanBytes)
+  if (!hasImageScan || !foundEoi) throw new Error('no image scan or EOI found')
+  if (segmentOffset < jpegFileBytes.length) {
+    removedMetadataNames.push('trailing data')
+  }
   const strippedBytes = Buffer.concat(keptParts)
+  const expectedScanData = Buffer.concat(originalScanParts)
   return {
     strippedBytes,
     removedMetadataNames,
-    imageDataCheck: () => strippedBytes.subarray(strippedBytes.length - originalScanBytes.length).equals(originalScanBytes),
+    imageDataCheck: () => readJpegScanData(strippedBytes).equals(expectedScanData),
   }
 }
 
@@ -163,26 +271,51 @@ function stripJpegMetadata(jpegFileBytes) {
 // RIFF chunks EXIF, XMP and C2PA are metadata; the VP8X header's EXIF and XMP flags are cleared to match.
 const webpImageChunkTypes = new Set(['VP8 ', 'VP8L', 'VP8X', 'ALPH', 'ANIM', 'ANMF', 'ICCP'])
 
-function stripWebpMetadata(webpFileBytes) {
-  if (webpFileBytes.toString('latin1', 0, 4) !== 'RIFF' || webpFileBytes.toString('latin1', 8, 12) !== 'WEBP') throw new Error('not a WebP file')
+export function stripWebpMetadata(webpFileBytes) {
+  if (webpFileBytes.length < 12 || webpFileBytes.toString('latin1', 0, 4) !== 'RIFF' || webpFileBytes.toString('latin1', 8, 12) !== 'WEBP') throw new Error('not a WebP file')
+  const declaredRiffPayloadLength = webpFileBytes.readUInt32LE(4)
+  const declaredRiffEndOffset = 8 + declaredRiffPayloadLength
+  if (declaredRiffEndOffset < 12 || declaredRiffEndOffset > webpFileBytes.length) throw new Error('WebP RIFF size does not match file length')
   const keptChunks = []
   const removedMetadataNames = []
   const originalImageChunks = []
   let chunkOffset = 12
-  while (chunkOffset + 8 <= webpFileBytes.length) {
+  let hasImageChunk = false
+  let vp8xClearedExifFlag = false
+  let vp8xClearedXmpFlag = false
+  let removedExifChunk = false
+  let removedXmpChunk = false
+  while (chunkOffset < declaredRiffEndOffset) {
+    if (chunkOffset + 8 > declaredRiffEndOffset) throw new Error('truncated WebP chunk header')
     const chunkType = webpFileBytes.toString('latin1', chunkOffset, chunkOffset + 4)
     const chunkLength = webpFileBytes.readUInt32LE(chunkOffset + 4)
     const paddedChunkEnd = chunkOffset + 8 + chunkLength + (chunkLength % 2)
+    if (paddedChunkEnd > declaredRiffEndOffset) throw new Error('WebP chunk runs past RIFF container end')
     const wholeChunk = Buffer.from(webpFileBytes.subarray(chunkOffset, paddedChunkEnd))
     if (webpImageChunkTypes.has(chunkType)) {
-      if (chunkType === 'VP8X') wholeChunk[8] &= ~(0x08 | 0x04)
+      if (chunkType === 'VP8X') {
+        if (chunkLength < 10) throw new Error('truncated VP8X chunk')
+        if ((wholeChunk[8] & 0x08) !== 0) vp8xClearedExifFlag = true
+        if ((wholeChunk[8] & 0x04) !== 0) vp8xClearedXmpFlag = true
+        wholeChunk[8] &= ~(0x08 | 0x04)
+      }
       keptChunks.push(wholeChunk)
-      if (chunkType !== 'VP8X') originalImageChunks.push(wholeChunk)
+      if (chunkType !== 'VP8X') {
+        originalImageChunks.push(wholeChunk)
+        if (chunkType === 'VP8 ' || chunkType === 'VP8L' || chunkType === 'ANMF') hasImageChunk = true
+      }
     } else {
-      removedMetadataNames.push(chunkType.trim() === 'C2PA' ? 'C2PA' : chunkType.trim())
+      const trimmedChunkType = chunkType.trim()
+      if (trimmedChunkType === 'EXIF') removedExifChunk = true
+      if (trimmedChunkType === 'XMP') removedXmpChunk = true
+      removedMetadataNames.push(trimmedChunkType === 'C2PA' ? 'C2PA' : trimmedChunkType)
     }
     chunkOffset = paddedChunkEnd
   }
+  if (!hasImageChunk) throw new Error('WebP has no image data')
+  if (vp8xClearedExifFlag && !removedExifChunk) removedMetadataNames.push('VP8X EXIF flag')
+  if (vp8xClearedXmpFlag && !removedXmpChunk) removedMetadataNames.push('VP8X XMP flag')
+  if (declaredRiffEndOffset < webpFileBytes.length) removedMetadataNames.push('trailing data')
   const riffHeader = Buffer.from(webpFileBytes.subarray(0, 12))
   const chunkBytes = Buffer.concat(keptChunks)
   riffHeader.writeUInt32LE(chunkBytes.length + 4, 4)
@@ -193,15 +326,20 @@ function stripWebpMetadata(webpFileBytes) {
 
 // ---------------------------------------------------------------- SVG
 
-// <metadata> blocks (where C2PA, RDF and licenses-as-data sit), comments, and Inkscape/Sodipodi
-// editor views. The drawing itself is left untouched.
-function stripSvgMetadata(svgFileBytes) {
+// <metadata> and namespaced *:metadata blocks (where C2PA, RDF and licenses-as-data sit), top-level
+// RDF/XMP blocks, XML processing instructions, comments, and Inkscape/Sodipodi editor elements and
+// attributes. The drawing itself is left untouched.
+export function stripSvgMetadata(svgFileBytes) {
   const svgText = svgFileBytes.toString('utf8')
   const removedMetadataNames = []
   const svgMetadataPatterns = [
-    { metadataName: 'metadata', metadataPattern: /<metadata\b[^>]*\/>|<metadata\b[\s\S]*?<\/metadata>/gi },
+    { metadataName: 'metadata', metadataPattern: /<metadata\b[^>]*\/>|<metadata\b[\s\S]*?<\/metadata\s*>/gi },
+    { metadataName: 'metadata', metadataPattern: /<([a-z_][\w.-]*):metadata\b[^>]*\/>|<([a-z_][\w.-]*):metadata\b[\s\S]*?<\/\2:metadata\s*>/gi },
+    { metadataName: 'RDF metadata', metadataPattern: /<([a-z_][\w.-]*):rdf\b[^>]*\/>|<([a-z_][\w.-]*):rdf\b[\s\S]*?<\/\2:rdf\s*>/gi },
+    { metadataName: 'XMP metadata', metadataPattern: /<([a-z_][\w.-]*):xmpmeta\b[^>]*\/>|<([a-z_][\w.-]*):xmpmeta\b[\s\S]*?<\/\2:xmpmeta\s*>/gi },
+    { metadataName: 'processing instruction', metadataPattern: /<\?[\s\S]*?\?>/g },
     { metadataName: 'comment', metadataPattern: /<!--[\s\S]*?-->/g },
-    { metadataName: 'editor view', metadataPattern: /<sodipodi:namedview\b[^>]*\/>|<sodipodi:namedview\b[\s\S]*?<\/sodipodi:namedview>/gi },
+    { metadataName: 'editor view', metadataPattern: /<(inkscape|sodipodi):([a-z_][\w.-]*)\b[^>]*\/>|<(inkscape|sodipodi):([a-z_][\w.-]*)\b[\s\S]*?<\/\3:\4\s*>/gi },
   ]
   let strippedText = svgText
   for (const { metadataName, metadataPattern } of svgMetadataPatterns) {
@@ -210,6 +348,12 @@ function stripSvgMetadata(svgFileBytes) {
       return ''
     })
   }
+  strippedText = strippedText.replace(/<[a-z_][\w:.-]*\b[^>]*>/gi, (openingTagText) =>
+    openingTagText.replace(/\s+(?:xmlns:(?:inkscape|sodipodi)|(?:inkscape|sodipodi):[a-z_][\w.-]*)\s*=\s*(?:"[^"]*"|'[^']*')/gi, () => {
+      removedMetadataNames.push('editor attribute')
+      return ''
+    }),
+  )
   const strippedBytes = Buffer.from(strippedText, 'utf8')
   return { strippedBytes, removedMetadataNames, imageDataCheck: () => /<svg\b/i.test(strippedText) }
 }
@@ -218,20 +362,21 @@ const stripMetadataByImageFormat = { png: stripPngMetadata, jpeg: stripJpegMetad
 
 // ---------------------------------------------------------------- files
 
-async function collectImagePaths(inputPath, imagePaths, unsupportedImagePaths) {
+async function collectImagePaths(inputPath, imagePaths, blockedUnsupportedImagePaths, skippedUnsupportedImagePaths) {
   const inputStat = await stat(inputPath)
   if (inputStat.isDirectory()) {
     for (const directoryEntry of await readdir(inputPath, { withFileTypes: true })) {
       if (directoryEntry.isDirectory() && skippedFolderNames.has(directoryEntry.name)) continue
       if (directoryEntry.isDirectory() || directoryEntry.isFile()) {
-        await collectImagePaths(path.join(inputPath, directoryEntry.name), imagePaths, unsupportedImagePaths)
+        await collectImagePaths(path.join(inputPath, directoryEntry.name), imagePaths, blockedUnsupportedImagePaths, skippedUnsupportedImagePaths)
       }
     }
     return
   }
-  const imageExtension = path.extname(inputPath).toLowerCase()
-  if (imageFormatByExtension[imageExtension]) imagePaths.push(inputPath)
-  else if (unsupportedImageExtensions.has(imageExtension)) unsupportedImagePaths.push(inputPath)
+  const { imageSupportKind } = classifyPapelizImageExtension(inputPath)
+  if (imageSupportKind === 'supported') imagePaths.push(inputPath)
+  else if (imageSupportKind === 'blocked-unsupported') blockedUnsupportedImagePaths.push(inputPath)
+  else if (imageSupportKind === 'skipped-unsupported') skippedUnsupportedImagePaths.push(inputPath)
 }
 
 function summarizeMetadataNames(removedMetadataNames) {
@@ -251,9 +396,19 @@ function runGitCommand(gitArguments) {
 const splitGitPathList = (gitOutput) => gitOutput.split('\0').filter(Boolean)
 
 // The images staged for the next commit (added, copied, modified or renamed), as repository paths.
+export function partitionPapelizStagedImagePaths(stagedPaths) {
+  const stagedSupportedImagePaths = []
+  const stagedBlockedUnsupportedImagePaths = []
+  for (const stagedPath of stagedPaths) {
+    const { imageSupportKind } = classifyPapelizImageExtension(stagedPath)
+    if (imageSupportKind === 'supported') stagedSupportedImagePaths.push(stagedPath)
+    else if (imageSupportKind === 'blocked-unsupported') stagedBlockedUnsupportedImagePaths.push(stagedPath)
+  }
+  return { stagedSupportedImagePaths, stagedBlockedUnsupportedImagePaths }
+}
+
 function listStagedImagePaths() {
-  return splitGitPathList(runGitCommand(['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z']))
-    .filter((stagedPath) => imageFormatByExtension[path.extname(stagedPath).toLowerCase()])
+  return partitionPapelizStagedImagePaths(splitGitPathList(runGitCommand(['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'])))
 }
 
 async function installPapelizPreCommitGitHook() {
@@ -297,11 +452,16 @@ async function runPapelizStripImageMetadata() {
   }
 
   const imagePaths = []
-  const unsupportedImagePaths = []
+  const blockedUnsupportedImagePaths = []
+  const skippedUnsupportedImagePaths = []
   if (isStagedRun) {
     // Re-staging a file with unstaged edits would commit those edits too, so such a file stops the commit.
     const unstagedPaths = new Set(splitGitPathList(runGitCommand(['diff', '--name-only', '-z'])))
-    for (const stagedImagePath of listStagedImagePaths()) {
+    const { stagedSupportedImagePaths, stagedBlockedUnsupportedImagePaths } = listStagedImagePaths()
+    for (const stagedBlockedUnsupportedPath of stagedBlockedUnsupportedImagePaths) {
+      blockedUnsupportedImagePaths.push(stagedBlockedUnsupportedPath)
+    }
+    for (const stagedImagePath of stagedSupportedImagePaths) {
       if (unstagedPaths.has(stagedImagePath)) {
         console.error(`  failed    ${stagedImagePath}  (it also has unstaged changes; stage or discard them, then commit again)`)
         process.exitCode = 1
@@ -310,9 +470,9 @@ async function runPapelizStripImageMetadata() {
       }
     }
     if (process.exitCode === 1) return
-    if (imagePaths.length === 0) return
+    if (imagePaths.length === 0 && blockedUnsupportedImagePaths.length === 0) return
   } else {
-    for (const inputPath of inputPaths) await collectImagePaths(inputPath, imagePaths, unsupportedImagePaths)
+    for (const inputPath of inputPaths) await collectImagePaths(inputPath, imagePaths, blockedUnsupportedImagePaths, skippedUnsupportedImagePaths)
   }
 
   const strippedImagePaths = []
@@ -348,15 +508,26 @@ async function runPapelizStripImageMetadata() {
       console.error(`  failed    ${imagePath}  (${stripError.message})`)
     }
   }
-  for (const unsupportedImagePath of unsupportedImagePaths) console.log(`  skipped   ${unsupportedImagePath}  (format not supported)`)
+  for (const blockedUnsupportedImagePath of blockedUnsupportedImagePaths) {
+    failedFileCount++
+    console.error(`  failed    ${blockedUnsupportedImagePath}  (unsupported metadata-capable image format; convert to PNG, JPEG, WebP or SVG)`)
+  }
+  for (const skippedUnsupportedImagePath of skippedUnsupportedImagePaths) {
+    console.log(`  skipped   ${skippedUnsupportedImagePath}  (format not supported)`)
+  }
   if (isStagedRun && strippedImagePaths.length > 0) runGitCommand(['add', '--', ...strippedImagePaths])
   const strippedLabel = isCheckOnly ? 'with metadata' : 'stripped'
   const runLabel = isStagedRun ? 'staged images' : 'images'
-  console.log(`\n  ${imagePaths.length} ${runLabel}: ${strippedFileCount} ${strippedLabel}, ${cleanFileCount} clean, ${failedFileCount} failed, ${unsupportedImagePaths.length} skipped`)
+  console.log(`\n  ${imagePaths.length} ${runLabel}: ${strippedFileCount} ${strippedLabel}, ${cleanFileCount} clean, ${failedFileCount} failed, ${skippedUnsupportedImagePaths.length} skipped`)
   if (failedFileCount > 0 || (isCheckOnly && strippedFileCount > 0)) process.exitCode = 1
 }
 
-runPapelizStripImageMetadata().catch((stripImageMetadataError) => {
-  console.error(` [error] ${stripImageMetadataError.message}`)
-  process.exitCode = 1
-})
+const isDirectImageMetadataScriptExecution =
+  process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+
+if (isDirectImageMetadataScriptExecution) {
+  runPapelizStripImageMetadata().catch((stripImageMetadataError) => {
+    console.error(` [error] ${stripImageMetadataError.message}`)
+    process.exitCode = 1
+  })
+}

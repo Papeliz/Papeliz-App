@@ -1,5 +1,7 @@
 import { createPapelizHtmlExportVaultFileResolver } from '../html-export/papeliz-html-export-vault-files'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
+import { detectPapelizSupportedPictureMimeType } from './papeliz-assistant-image-metadata-strip'
+import { validatePapelizRemoteHttpsPictureUrl } from './papeliz-assistant-provider-base-url'
 import { PapelizAssistantProviderError } from './papeliz-openai-compatible-client'
 
 // A picture in a note, for Describe Picture and Edit Picture: the `![alt](address)` or `![[file]]`
@@ -69,20 +71,26 @@ export function replacePapelizPictureLinkAltText(pictureLink: PapelizNotePicture
 }
 
 const papelizPictureMimeTypesByExtension: Readonly<Record<string, string>> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' }
-const papelizSentPictureByteLimit = 20 * 1024 * 1024
+export const papelizSentPictureByteLimit = 20 * 1024 * 1024
 
-async function readBlobAsDataUrl(pictureBlob: Blob, pictureMimeType: string): Promise<string> {
-  const pictureBytes = new Uint8Array(await pictureBlob.arrayBuffer())
+function encodePictureBytesAsDataUrl(pictureBytes: Uint8Array, pictureMimeType: string): string {
   let pictureBinaryText = ''
   for (let byteOffset = 0; byteOffset < pictureBytes.length; byteOffset += 0x8000) pictureBinaryText += String.fromCharCode(...pictureBytes.subarray(byteOffset, byteOffset + 0x8000))
   return `data:${pictureMimeType};base64,${btoa(pictureBinaryText)}`
 }
 
-// The picture as the provider is sent it: a vault picture as a `data:` URL; a web picture by its https
-// address, which the provider reads itself.
+// The picture as the provider is sent it: a vault picture as a `data:` URL (size-checked before
+// reading when the vault supports stat, and magic-byte verified); a web picture by its public https
+// address, with no embedded credentials or loopback/private host.
 export async function readPapelizNotePictureForProvider(pictureLink: PapelizNotePictureLink, vaultNoteRelativePath: string): Promise<string> {
   const pictureAddress = pictureLink.pictureAddress.trim()
-  if (/^https:\/\//i.test(pictureAddress)) return pictureAddress
+  if (/^https:\/\//i.test(pictureAddress)) {
+    const remotePictureUrlValidation = validatePapelizRemoteHttpsPictureUrl(pictureAddress)
+    if (!remotePictureUrlValidation.isRemoteHttpsPictureUrlValid) {
+      throw new PapelizAssistantProviderError(remotePictureUrlValidation.remoteHttpsPictureUrlProblem, null)
+    }
+    return remotePictureUrlValidation.normalizedRemoteHttpsPictureUrl
+  }
   if (/^[a-z][a-z0-9+.-]*:/i.test(pictureAddress)) throw new PapelizAssistantProviderError('Only pictures in the vault or on https can be sent.', null)
   const openVault = usePapelizWorkspaceStore.getState().openVault
   if (openVault === null) throw new PapelizAssistantProviderError('Open the vault first.', null)
@@ -95,9 +103,19 @@ export async function readPapelizNotePictureForProvider(pictureLink: PapelizNote
   const resolveVaultFile = createPapelizHtmlExportVaultFileResolver(await openVault.papelizVaultAdapter.listVaultAttachmentFileRelativePaths())
   const pictureVaultFileRelativePath = resolveVaultFile(decodedPictureAddress, vaultNoteRelativePath)
   if (pictureVaultFileRelativePath === null) throw new PapelizAssistantProviderError(`“${decodedPictureAddress}” isn’t in the vault.`, null)
-  const pictureMimeType = papelizPictureMimeTypesByExtension[/\.([^./]+)$/.exec(pictureVaultFileRelativePath)?.[1]?.toLowerCase() ?? '']
-  if (pictureMimeType === undefined) throw new PapelizAssistantProviderError('Only PNG, JPEG, WebP and GIF pictures can be sent.', null)
+  const pictureExtensionMimeType = papelizPictureMimeTypesByExtension[/\.([^./]+)$/.exec(pictureVaultFileRelativePath)?.[1]?.toLowerCase() ?? '']
+  if (pictureExtensionMimeType === undefined) throw new PapelizAssistantProviderError('Only PNG, JPEG, WebP and GIF pictures can be sent.', null)
+  if (openVault.papelizVaultAdapter.readVaultAttachmentFileByteLength !== undefined) {
+    const pictureFileByteLength = await openVault.papelizVaultAdapter.readVaultAttachmentFileByteLength(pictureVaultFileRelativePath)
+    if (pictureFileByteLength !== null && pictureFileByteLength > papelizSentPictureByteLimit) {
+      throw new PapelizAssistantProviderError('The picture is over 20 MB.', null)
+    }
+  }
   const pictureBlob = await openVault.papelizVaultAdapter.readVaultAttachmentFileBlob(pictureVaultFileRelativePath)
   if (pictureBlob.size > papelizSentPictureByteLimit) throw new PapelizAssistantProviderError('The picture is over 20 MB.', null)
-  return readBlobAsDataUrl(pictureBlob, pictureMimeType)
+  const pictureBytes = new Uint8Array(await pictureBlob.arrayBuffer())
+  if (pictureBytes.byteLength > papelizSentPictureByteLimit) throw new PapelizAssistantProviderError('The picture is over 20 MB.', null)
+  const detectedPictureMimeType = detectPapelizSupportedPictureMimeType(pictureBytes)
+  if (detectedPictureMimeType === null) throw new PapelizAssistantProviderError('Only PNG, JPEG, WebP and GIF pictures can be sent.', null)
+  return encodePictureBytesAsDataUrl(pictureBytes, detectedPictureMimeType)
 }

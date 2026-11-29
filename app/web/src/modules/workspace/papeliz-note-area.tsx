@@ -10,14 +10,17 @@ import { usePapelizAssistantPanelUiStore } from '../assistant/papeliz-assistant-
 import { PapelizMdViewRenderedPage } from '../md-view/papeliz-md-view-rendered-page'
 import { PapelizNoteCheckStrip } from '../note-checks/papeliz-note-check-strip'
 import { PapelizSingleFileReadOnlyStrip } from './papeliz-single-file-read-only-strip'
-import { usePapelizIsNoteHeldAsZeroBytes } from '../note-checks/papeliz-note-checks-store'
+import { isPapelizNoteHeldAsZeroBytes, usePapelizIsNoteHeldAsZeroBytes, usePapelizNoteChecksStore } from '../note-checks/papeliz-note-checks-store'
 import { papelizDamagedNoteWords } from '../note-checks/papeliz-note-checks-words'
 import { PapelizNoteContextMenu } from '../note-editor/papeliz-note-context-menu'
 import {
+  clearPapelizNoteEditorSessionStates,
+  evictPapelizNoteEditorSessionStates,
   PapelizNoteEditor,
   setPapelizNoteEditorContextMenuHandlers,
   setPapelizNoteEditorInlineEditHandlers,
   setPapelizNoteEditorMdViewWikilinkHandlers,
+  setPapelizNoteEditorStateRetentionCheck,
   setPapelizNoteEditorWikilinkCompletionTitles,
   type PapelizNoteEditorSessionCache,
   type PapelizNoteViewMode,
@@ -36,7 +39,7 @@ import {
 import { PapelizVaultTextFileEditor } from '../text-file-view/papeliz-vault-text-file-editor'
 import { isVaultJsonFileName } from '../vault/papeliz-vault-text-files'
 import { usePapelizNoteTypographyStore } from './papeliz-note-typography-store'
-import type { PapelizVaultNoteEditingLock } from './papeliz-vault-entry-locks'
+import { findVaultNoteEditingLock, type PapelizVaultNoteEditingLock } from './papeliz-vault-entry-locks'
 import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-store'
 import {
   describePapelizAllNotesLockedNotice,
@@ -51,6 +54,7 @@ import {
 } from './papeliz-workspace-notice-catalogue'
 import { requestPapelizSingleFileAddToVault } from './papeliz-single-file-add-to-vault-request-store'
 import { selectIsVaultTextFileTabInFront, selectShownNoteViewMode, usePapelizActiveVaultNoteEditingLock, usePapelizWorkspaceStore } from './papeliz-workspace-store'
+import { registerPapelizWorkspaceVaultCloseResetListener } from './papeliz-workspace-vault-close-reset-listeners'
 
 // "Guides/Links.md" + "../Start here.md" -> "Start here.md"; null when the link leaves the vault.
 function resolveRelativeNoteLinkHref(fromVaultNoteRelativePath: string, linkHref: string): string | null {
@@ -123,10 +127,10 @@ const papelizNotePanelTopSpaceClassName = 'pt-6 sm:pt-[22px]'
 export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps) {
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
   const vaultTreeEntries = usePapelizWorkspaceStore((workspaceState) => workspaceState.vaultTreeEntries)
+  const openNoteTabRelativePaths = usePapelizWorkspaceStore((workspaceState) => workspaceState.openNoteTabRelativePaths)
+  const loadedVaultNotesByRelativePath = usePapelizWorkspaceStore((workspaceState) => workspaceState.loadedVaultNotesByRelativePath)
   const activeVaultNoteRelativePath = usePapelizWorkspaceStore((workspaceState) => workspaceState.activeVaultNoteRelativePath)
-  const activeLoadedVaultNote = usePapelizWorkspaceStore((workspaceState) =>
-    workspaceState.activeVaultNoteRelativePath === null ? undefined : workspaceState.loadedVaultNotesByRelativePath[workspaceState.activeVaultNoteRelativePath],
-  )
+  const activeLoadedVaultNote = activeVaultNoteRelativePath === null ? undefined : loadedVaultNotesByRelativePath[activeVaultNoteRelativePath]
   // A text file in front is always in MD Code; notes show the view picked for them.
   const noteViewMode = usePapelizWorkspaceStore(selectShownNoteViewMode)
   // The open note is locked by itself or by a folder it is in.
@@ -135,6 +139,7 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
   // its zero bytes would send them to every device.
   const isActiveNoteHeldAsZeroBytes = usePapelizIsNoteHeldAsZeroBytes(openVault?.papelizVaultId ?? null, activeVaultNoteRelativePath)
   const isNoteEditingLocked = activeVaultNoteEditingLock !== null || isActiveNoteHeldAsZeroBytes
+  const isNoteEditingLockedRef = useRef(isNoteEditingLocked)
   const isFocusModeOn = usePapelizWorkspaceStore((workspaceState) => workspaceState.isFocusModeOn)
   const inlineEditEditorView = usePapelizInlineEditStore((inlineEditState) => inlineEditState.inlineEditEditorView)
   const openVaultNote = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVaultNote)
@@ -145,14 +150,84 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
   const vaultTreeLoadState = usePapelizWorkspaceStore((workspaceState) => workspaceState.vaultTreeLoadState)
   const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
   const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
-  // The open context menu, tied to the note and view it opened on, so it is gone after a switch.
+  // The open context menu, tied to the note, view and lock state it opened on, so it is gone after a switch or lock change.
   const [noteContextMenuRequest, setNoteContextMenuRequest] = useState<{
     noteEditorView: EditorView
     menuAnchorLeft: number
     menuAnchorTop: number
     requestedVaultNoteRelativePath: string | null
     requestedNoteViewMode: PapelizNoteViewMode
+    requestedWhileNoteEditingLocked: boolean
   } | null>(null)
+
+  const openVaultAdapter = openVault?.papelizVaultAdapter ?? null
+  const shouldRetainEditorStateForSession = useCallback(
+    (candidateLoadedNoteSessionId: number): boolean => {
+      const workspaceState = usePapelizWorkspaceStore.getState()
+      if (workspaceState.openVault === null || workspaceState.openVault.papelizVaultAdapter !== openVaultAdapter) return false
+      for (const [vaultNoteRelativePath, loadedVaultNote] of Object.entries(workspaceState.loadedVaultNotesByRelativePath)) {
+        if (loadedVaultNote.loadedNoteSessionId === candidateLoadedNoteSessionId) {
+          return !isVaultRelativePathInTrash(vaultNoteRelativePath) && workspaceState.openNoteTabRelativePaths.includes(vaultNoteRelativePath)
+        }
+      }
+      return false
+    },
+    [openVaultAdapter],
+  )
+
+  useEffect(() => {
+    isNoteEditingLockedRef.current = isNoteEditingLocked
+  })
+
+  useEffect(() => {
+    setPapelizNoteEditorStateRetentionCheck(noteEditorSessionCache, shouldRetainEditorStateForSession)
+    return registerPapelizWorkspaceVaultCloseResetListener(() => {
+      clearPapelizNoteEditorSessionStates(noteEditorSessionCache)
+    })
+  }, [noteEditorSessionCache, shouldRetainEditorStateForSession])
+
+  useEffect(() => {
+    if (openVault === null) {
+      clearPapelizNoteEditorSessionStates(noteEditorSessionCache)
+      return
+    }
+    const openTabRelativePathSet = new Set(openNoteTabRelativePaths)
+    const retainedLoadedNoteSessionIds = new Set<number>()
+    for (const [vaultNoteRelativePath, loadedVaultNote] of Object.entries(loadedVaultNotesByRelativePath)) {
+      if (!isVaultRelativePathInTrash(vaultNoteRelativePath) && openTabRelativePathSet.has(vaultNoteRelativePath)) {
+        retainedLoadedNoteSessionIds.add(loadedVaultNote.loadedNoteSessionId)
+      }
+    }
+    evictPapelizNoteEditorSessionStates(noteEditorSessionCache, retainedLoadedNoteSessionIds)
+  }, [loadedVaultNotesByRelativePath, noteEditorSessionCache, openNoteTabRelativePaths, openVault])
+
+  useEffect(() => {
+    const closeUnlockedContextMenuIfNoteLocked = () => {
+      const workspaceState = usePapelizWorkspaceStore.getState()
+      const currentOpenVault = workspaceState.openVault
+      const currentNotePath = workspaceState.activeVaultNoteRelativePath
+      const isCurrentNoteLocked =
+        currentOpenVault === null ||
+        currentNotePath === null ||
+        findVaultNoteEditingLock(
+          workspaceState.isWholeVaultEditingLocked,
+          workspaceState.lockedVaultEntryRelativePaths,
+          currentNotePath,
+          currentOpenVault.papelizVaultAdapter.papelizVaultKind === 'single-file-read-only',
+        ) !== null ||
+        isPapelizNoteHeldAsZeroBytes(usePapelizNoteChecksStore.getState(), currentOpenVault.papelizVaultId, currentNotePath)
+      if (!isCurrentNoteLocked) return
+      setNoteContextMenuRequest((currentRequest) =>
+        currentRequest !== null && !currentRequest.requestedWhileNoteEditingLocked ? null : currentRequest,
+      )
+    }
+    const unsubscribeWorkspaceLockWatch = usePapelizWorkspaceStore.subscribe(closeUnlockedContextMenuIfNoteLocked)
+    const unsubscribeNoteChecksLockWatch = usePapelizNoteChecksStore.subscribe(closeUnlockedContextMenuIfNoteLocked)
+    return () => {
+      unsubscribeWorkspaceLockWatch()
+      unsubscribeNoteChecksLockWatch()
+    }
+  }, [])
 
   // The notes a link can point to and `[[` offers: never one in the trash.
   const vaultNoteRelativePaths = useMemo(
@@ -222,6 +297,7 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
           menuAnchorTop,
           requestedVaultNoteRelativePath: workspaceState.activeVaultNoteRelativePath,
           requestedNoteViewMode: workspaceState.noteViewMode,
+          requestedWhileNoteEditingLocked: isNoteEditingLockedRef.current,
         })
       },
     })
@@ -418,6 +494,7 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
             vaultTextFileLanguage={isVaultJsonFileName(getVaultEntryName(activeVaultNoteRelativePath)) ? 'json' : 'plain-text'}
             editorStatesByLoadedNoteSessionId={noteEditorSessionCache.editorStatesByLoadedNoteSessionId}
             isVaultTextFileEditingLocked={isNoteEditingLocked}
+            shouldRetainEditorStateForSession={shouldRetainEditorStateForSession}
             onVaultTextFileTextChange={updateVaultNoteDraftText}
           />
         </div>
@@ -444,6 +521,7 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
           >
             <PapelizNoteEditor
               loadedNoteSessionId={activeLoadedVaultNote.loadedNoteSessionId}
+              papelizVaultId={openVault.papelizVaultId}
               vaultNoteText={activeLoadedVaultNote.draftVaultNoteText}
               noteEditorSessionCache={noteEditorSessionCache}
               noteViewMode={noteViewMode}
@@ -458,7 +536,8 @@ export function PapelizNoteArea({ noteEditorSessionCache }: PapelizNoteAreaProps
             )}
             {noteContextMenuRequest !== null &&
               noteContextMenuRequest.requestedVaultNoteRelativePath === activeVaultNoteRelativePath &&
-              noteContextMenuRequest.requestedNoteViewMode === noteViewMode && (
+              noteContextMenuRequest.requestedNoteViewMode === noteViewMode &&
+              !(isNoteEditingLocked && !noteContextMenuRequest.requestedWhileNoteEditingLocked) && (
               <PapelizNoteContextMenu
                 noteEditorView={noteContextMenuRequest.noteEditorView}
                 menuAnchorLeft={noteContextMenuRequest.menuAnchorLeft}

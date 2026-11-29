@@ -5,9 +5,11 @@ import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 import { visit } from 'unist-util-visit'
 import { readPapelizNoteFrontmatterProperties } from '../md-view/papeliz-note-frontmatter-properties'
+import { escapePapelizWikilinkPipesInTableRows } from '../md-view/papeliz-md-view-table-model'
 import { remarkPapelizTags } from '../md-view/papeliz-remark-tags'
 import { remarkPapelizWikilinks } from '../md-view/papeliz-remark-wikilinks'
 import { getVaultNoteTitle } from '../vault/papeliz-vault-relative-paths'
+import { preparePapelizMarkdownForWikilinkParsing, scanPapelizWikilinksInMarkdown } from './papeliz-wikilink-rename-rewrite'
 import { createPapelizWikilinkTargetResolver } from './papeliz-wikilink-targets'
 
 // What Papeliz knows about one note without opening it: its links, tags and headings. Built from
@@ -44,13 +46,15 @@ function readMdastNodeText(mdastNode: MdastNodes): string {
 }
 
 export function readPapelizVaultNoteIndexEntry(vaultNoteRelativePath: string, vaultNoteText: string): PapelizVaultNoteIndexEntry {
-  const noteMdastRoot = papelizVaultNoteIndexProcessor.runSync(papelizVaultNoteIndexProcessor.parse(vaultNoteText)) as MdastRoot
-  const outgoingWikilinkTargetNames: string[] = []
+  const tableEscapedVaultNoteText = preparePapelizMarkdownForWikilinkParsing(escapePapelizWikilinkPipesInTableRows(vaultNoteText)).parsedMarkdownText
+  const noteMdastRoot = papelizVaultNoteIndexProcessor.runSync(papelizVaultNoteIndexProcessor.parse(tableEscapedVaultNoteText)) as MdastRoot
+  const outgoingWikilinkTargetNames = scanPapelizWikilinksInMarkdown(vaultNoteText)
+    .map((scannedWikilinkMatch) => scannedWikilinkMatch.rawInnerParts.trimmedTargetNoteName)
+    .filter((wikilinkTargetNoteName) => wikilinkTargetNoteName.length > 0)
   const vaultNoteTags = new Set<string>()
   const vaultNoteHeadings: PapelizVaultNoteHeading[] = []
 
   visit(noteMdastRoot, (mdastNode) => {
-    if (mdastNode.type === 'papelizWikilink' && mdastNode.wikilinkTargetNoteName.length > 0) outgoingWikilinkTargetNames.push(mdastNode.wikilinkTargetNoteName)
     if (mdastNode.type === 'papelizTag') vaultNoteTags.add(mdastNode.papelizTagName)
     if (mdastNode.type === 'heading') {
       vaultNoteHeadings.push({

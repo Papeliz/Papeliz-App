@@ -7,13 +7,17 @@ import {
 } from './papeliz-browser-vault-backup'
 import {
   importPapelizBrowserVault,
+  importPapelizEndToEndBrowserVault,
+  papelizBrowserVaultImportMostEntryCount,
+  papelizBrowserVaultImportMostTotalByteCount,
   planPapelizBrowserVaultImportFromFolder,
   planPapelizBrowserVaultImportFromZip,
   suggestPapelizBrowserVaultNameFromFileName,
 } from './papeliz-browser-vault-import'
-import { createPapelizBrowserVault, listPapelizBrowserVaults, notePapelizBrowserVaultChangedSinceBackup, readPapelizBrowserVaultRecord } from './papeliz-browser-vaults'
+import { createPapelizBrowserVault, listPapelizBrowserVaults, notePapelizBrowserVaultChangedSinceBackup, openPapelizBrowserVault, readPapelizBrowserVaultRecord } from './papeliz-browser-vaults'
 import { createPapelizFakeBrowserVaultEnvironment, getPapelizFakeBrowserVaultFolder } from './papeliz-fake-browser-vault-environment.test-support'
 import { addPapelizFakeVaultFiles, readPapelizFakeVaultFolder } from './papeliz-fake-file-system-access.test-support'
+import { findPapelizLockedEndToEndVault, papelizEncryptedVaultFilesFolderName } from './papeliz-vault-encryption'
 
 const utf8Encoder = new TextEncoder()
 
@@ -100,6 +104,135 @@ describe('importing a browser vault', () => {
       ),
     ).rejects.toThrow('Import Stopped')
     expect(await listPapelizBrowserVaults(browserVaultEnvironment)).toEqual([])
+  })
+
+  it('normalizes folder upload paths, skips traversal and empty segments, and enforces entry and byte caps', async () => {
+    const makePickedFolderFile = (pickedRelativePath: string, fileText = 'x', overrideByteSize?: number): File => {
+      const pickedFolderFile = new File([fileText], pickedRelativePath.split('/').at(-1) ?? 'file.md')
+      Object.defineProperty(pickedFolderFile, 'webkitRelativePath', { value: pickedRelativePath })
+      if (overrideByteSize !== undefined) Object.defineProperty(pickedFolderFile, 'size', { value: overrideByteSize })
+      return pickedFolderFile
+    }
+    const normalizedFolderPlan = await planPapelizBrowserVaultImportFromFolder([
+      makePickedFolderFile('Field Notes/Inbox.md', '# Inbox'),
+      makePickedFolderFile('Field Notes\\Ideas/Plan.md', '# Plan'),
+      makePickedFolderFile('../escape.md', 'bad'),
+      makePickedFolderFile('Field Notes/../escape.md', 'bad'),
+      makePickedFolderFile('Field Notes/./dot.md', 'bad'),
+      makePickedFolderFile('/etc/passwd', 'bad'),
+      makePickedFolderFile('C:/Windows/note.md', 'bad'),
+      makePickedFolderFile('Field Notes//empty-segment.md', 'bad'),
+      makePickedFolderFile('Field Notes/', 'bad'),
+    ])
+    expect(normalizedFolderPlan.suggestedBrowserVaultName).toBe('Field Notes')
+    expect(normalizedFolderPlan.browserVaultImportFiles.map((importFile) => importFile.importFileRelativePath)).toEqual(['Inbox.md', 'Ideas/Plan.md'])
+    expect(normalizedFolderPlan.skippedImportFileCount).toBe(7)
+
+    const tooManyPickedFiles = Array.from({ length: papelizBrowserVaultImportMostEntryCount + 1 }, (_unused, fileIndex) =>
+      makePickedFolderFile(`Many/note-${fileIndex}.md`, 'a'),
+    )
+    await expect(planPapelizBrowserVaultImportFromFolder(tooManyPickedFiles)).rejects.toThrow('Too Many Files')
+
+    const tooLargePickedFiles = [
+      makePickedFolderFile('Large/one.bin', 'a', papelizBrowserVaultImportMostTotalByteCount),
+      makePickedFolderFile('Large/two.bin', 'b', 1),
+    ]
+    await expect(planPapelizBrowserVaultImportFromFolder(tooLargePickedFiles)).rejects.toThrow('Import Too Large')
+  })
+
+  it('filters nested .git case-insensitively, ignores browser-vault.json in any case, and strips untrusted encryption control files', async () => {
+    const craftedVaultZipBytes = await writeTestZipBytes({
+      'Field Notes/Inbox.md': '# Inbox',
+      'Field Notes/.papeliz/file-list-order.json': '{"order":[]}',
+      'Field Notes/.PAPELIZ/Browser-Vault.json': JSON.stringify({ papelizBrowserVaultName: 'Restored Name' }),
+      'Field Notes/.GIT/HEAD': 'ref: refs/heads/main',
+      'Field Notes/Sub/.git/config': '[core]',
+      'Field Notes/Sub/Deep/.GiT/objects/00': 'obj',
+      'Field Notes/.git./HEAD': 'trailing-dot-git',
+      'Field Notes/.papeliz/vault-encryption.json': '{"papelizVaultEncryptionFormatVersion":1,"papelizVaultEncryptionKind":"end-to-end"}',
+      'Field Notes/.PAPELIZ/Vault-Encryption.JSON': '{"malformed":true}',
+      'Field Notes/.papeliz/vault-encryption.json.': '{"spoofed":true}',
+      'Field Notes/papeliz-encrypted-files/pzentry_aaaaaaaaaaaaaaaaaaaaaaaaaa.papeliz-encrypted': 'ciphertext',
+      [`Field Notes/${papelizEncryptedVaultFilesFolderName.toUpperCase()}/ghost.bin`]: 'ciphertext',
+      'Field Notes/papeliz-encrypted-files./ghost2.bin': 'ciphertext',
+    })
+    const browserVaultImportPlan = await planPapelizBrowserVaultImportFromZip('crafted.zip', craftedVaultZipBytes)
+    expect(browserVaultImportPlan.suggestedBrowserVaultName).toBe('Restored Name')
+    expect(browserVaultImportPlan.browserVaultImportFiles.map((importFile) => importFile.importFileRelativePath)).toEqual(['Inbox.md', '.papeliz/file-list-order.json'])
+    expect(browserVaultImportPlan.skippedImportFileCount).toBe(10)
+
+    // Standard browser vault stays Standard (never poisoned into a locked End-to-End vault).
+    const { browserVaultEnvironment, fakeOriginPrivateFileSystemRoot } = createPapelizFakeBrowserVaultEnvironment()
+    const importedStandardRecord = await importPapelizBrowserVault('Standard Copy', browserVaultImportPlan, {}, browserVaultEnvironment)
+    const importedStandardFolder = await getPapelizFakeBrowserVaultFolder(fakeOriginPrivateFileSystemRoot, importedStandardRecord.papelizVaultId)
+    const importedStandardContents = await readPapelizFakeVaultFolder(importedStandardFolder)
+    expect(importedStandardContents['Inbox.md']).toBe('# Inbox')
+    expect(importedStandardContents['.papeliz/file-list-order.json']).toBe('{"order":[]}')
+    expect(importedStandardContents['.papeliz/vault-encryption.json']).toBeUndefined()
+    expect(Object.keys(importedStandardContents).some((storedKey) => storedKey.toLowerCase().includes('papeliz-encrypted-files'))).toBe(false)
+    const standardOpenResult = await findPapelizLockedEndToEndVault(await openPapelizBrowserVault(importedStandardRecord, browserVaultEnvironment))
+    expect(standardOpenResult.openVaultOutcome).toBe('opened')
+    if (standardOpenResult.openVaultOutcome === 'opened') standardOpenResult.papelizOpenVault.papelizVaultAdapter.closeVaultAdapter?.()
+
+    // Freshly-encrypted End-to-End browser vault never double-encrypts untrusted control files even if handed directly.
+    const directCraftedPlan = {
+      ...browserVaultImportPlan,
+      browserVaultImportFiles: [
+        ...browserVaultImportPlan.browserVaultImportFiles,
+        {
+          importFileRelativePath: '.papeliz/vault-encryption.json',
+          isImportFileFolder: false,
+          importFileByteCount: 2,
+          readImportFileBytes: async () => utf8Encoder.encode('{}'),
+        },
+        {
+          importFileRelativePath: 'papeliz-encrypted-files/pzentry_aaaaaaaaaaaaaaaaaaaaaaaaaa.papeliz-encrypted',
+          isImportFileFolder: false,
+          importFileByteCount: 4,
+          readImportFileBytes: async () => utf8Encoder.encode('blob'),
+        },
+      ],
+    }
+    const importedEndToEndVault = await importPapelizEndToEndBrowserVault(
+      'Encrypted Copy',
+      directCraftedPlan,
+      { vaultPassphrase: 'correct horse battery staple' },
+      {},
+      browserVaultEnvironment,
+    )
+    const listedEndToEndEntries = await importedEndToEndVault.papelizVaultAdapter.listVaultTreeEntries({ isEveryHiddenVaultEntryListed: true })
+    expect(listedEndToEndEntries.map((vaultTreeEntry) => vaultTreeEntry.vaultEntryRelativePath)).not.toContain('papeliz-encrypted-files')
+    expect(listedEndToEndEntries.some((vaultTreeEntry) => vaultTreeEntry.vaultEntryRelativePath.includes('vault-encryption.json'))).toBe(false)
+    expect(await importedEndToEndVault.papelizVaultAdapter.readVaultNoteText('Inbox.md')).toBe('# Inbox')
+    importedEndToEndVault.papelizVaultAdapter.closeVaultAdapter?.()
+  })
+
+  it('sanitizes illegal path segments upfront and does not unwrap a standalone control folder during browser vault import', async () => {
+    const crossPlatformZipBytes = await writeTestZipBytes({
+      'Vault/sub/a:b.md': '# Colon',
+      'Vault/sub/note.': '# Trailing dot',
+      'Vault/CON.md': '# Reserved',
+      'Vault/sub/bad\x01name.md': '# Control',
+    })
+    const browserVaultImportPlan = await planPapelizBrowserVaultImportFromZip('cross-platform.zip', crossPlatformZipBytes)
+    expect(browserVaultImportPlan.browserVaultImportFiles.map((importFile) => importFile.importFileRelativePath)).toEqual([
+      'sub/a-b.md',
+      'sub/note',
+      'CON_.md',
+      'sub/bad-name.md',
+    ])
+
+    const controlFolderOnlyZipBytes = await writeTestZipBytes({
+      'papeliz-encrypted-files/pzentry_aaaaaaaaaaaaaaaaaaaaaaaaaa.papeliz-encrypted': 'ciphertext',
+    })
+    const controlFolderOnlyPlan = await planPapelizBrowserVaultImportFromZip('encrypted-only.zip', controlFolderOnlyZipBytes)
+    expect(controlFolderOnlyPlan.browserVaultImportFiles).toEqual([])
+    expect(controlFolderOnlyPlan.skippedImportFileCount).toBe(1)
+
+    const gitOnlyZipBytes = await writeTestZipBytes({ '.git/HEAD': 'ref: refs/heads/main' })
+    const gitOnlyPlan = await planPapelizBrowserVaultImportFromZip('git-only.zip', gitOnlyZipBytes)
+    expect(gitOnlyPlan.browserVaultImportFiles).toEqual([])
+    expect(gitOnlyPlan.skippedImportFileCount).toBe(1)
   })
 })
 

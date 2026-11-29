@@ -1,4 +1,5 @@
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import { describePapelizFailureCode, papelizUnknownFailureSentence } from '../vault/papeliz-failure-code-words'
 
 // A failed save in plain words: a few words for the status bar and the tab, and what to do, for the
@@ -33,8 +34,9 @@ export function describePapelizNoteSaveFailure(noteSaveErrorCode: string | null)
       }
     case 'Disk Full':
       return { noteSaveFailureShortReason: 'Disk full', noteSaveFailureAdvice: describePapelizFailureCode(noteSaveErrorCode) }
+    // In the phone app a browser vault is kept in App Storage.
     case 'Browser Storage Full':
-      return { noteSaveFailureShortReason: 'Browser storage full', noteSaveFailureAdvice: describePapelizFailureCode(noteSaveErrorCode) }
+      return { noteSaveFailureShortReason: isPapelizMobileApp ? 'App Storage full' : 'Browser storage full', noteSaveFailureAdvice: describePapelizFailureCode(noteSaveErrorCode) }
   }
   const noteSaveFailureSentence = noteSaveErrorCode === null ? papelizUnknownFailureSentence : describePapelizFailureCode(noteSaveErrorCode)
   return {

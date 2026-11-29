@@ -5,6 +5,7 @@ import {
   isVaultRelativePathInsideFolder,
   isVaultRelativePathInTrash,
   isVaultRelativePathWritableByPapeliz,
+  papelizVaultEntryNameLongestLength,
   papelizVaultRootFolderRelativePath,
   papelizVaultSettingsFolderName,
   papelizVaultSyncedHiddenFolderNames,
@@ -84,8 +85,32 @@ export function isVaultRenameCaseOnly(fromVaultEntryRelativePath: string, toVaul
   return fromVaultEntryRelativePath.toLowerCase() === toVaultEntryRelativePath.toLowerCase()
 }
 
-export function pickVaultCaseOnlyRenameTemporaryName(fromVaultEntryName: string): string {
-  return pickFreeVaultEntryName(`${fromVaultEntryName}.papeliz-renaming`, '', (candidateName) => candidateName.toLowerCase() === fromVaultEntryName.toLowerCase())
+const papelizCaseOnlyRenameTemporarySuffix = '.papeliz-renaming'
+const papelizCaseOnlyRenameRandomTokenByteLength = 8
+
+function createCaseOnlyRenameRandomToken(): string {
+  const randomTokenBytes = crypto.getRandomValues(new Uint8Array(papelizCaseOnlyRenameRandomTokenByteLength))
+  return Array.from(randomTokenBytes, (tokenByte) => tokenByte.toString(16).padStart(2, '0')).join('')
+}
+
+// Picks a randomized temporary name absent from the parent folder so a case-only rename never
+// collides with or removes a pre-existing `.papeliz-renaming` entry.
+export function pickVaultCaseOnlyRenameTemporaryName(
+  fromVaultEntryName: string,
+  existingVaultEntryNames: Iterable<string> = [],
+): string {
+  const takenLowerCaseEntryNames = new Set<string>([fromVaultEntryName.toLowerCase()])
+  for (const existingVaultEntryName of existingVaultEntryNames) {
+    takenLowerCaseEntryNames.add(existingVaultEntryName.toLowerCase())
+  }
+  const suffixWithTokenLength = 1 + papelizCaseOnlyRenameRandomTokenByteLength * 2 + papelizCaseOnlyRenameTemporarySuffix.length
+  const maxBaseLength = Math.max(1, papelizVaultEntryNameLongestLength - suffixWithTokenLength)
+  const safeBaseName = fromVaultEntryName.slice(0, maxBaseLength).replace(/[\s.]+$/, '') || 'entry'
+  for (let candidateAttempt = 0; candidateAttempt < 64; candidateAttempt += 1) {
+    const candidateTemporaryName = `${safeBaseName}.${createCaseOnlyRenameRandomToken()}${papelizCaseOnlyRenameTemporarySuffix}`
+    if (!takenLowerCaseEntryNames.has(candidateTemporaryName.toLowerCase())) return candidateTemporaryName
+  }
+  throw new PapelizVaultOperationError('Name Taken')
 }
 
 // The name an entry takes in `.trash/`: its own, or the next free one ("Inbox 2.md"). A folder's whole

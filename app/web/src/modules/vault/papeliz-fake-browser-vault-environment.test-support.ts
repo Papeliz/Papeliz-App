@@ -42,10 +42,23 @@ export class PapelizFakeLockManager implements PapelizBrowserVaultLockManager {
 
   async request<LockedTaskResult>(
     fakeLockName: string,
-    fakeLockOptions: { mode: PapelizBrowserVaultLockMode },
-    lockedTask: () => Promise<LockedTaskResult>,
+    fakeLockOptions: { mode: PapelizBrowserVaultLockMode; ifAvailable?: boolean },
+    lockedTask: (grantedBrowserVaultLock: { name?: string } | null) => Promise<LockedTaskResult>,
   ): Promise<LockedTaskResult> {
     const fakeHeldLock: PapelizFakeHeldLock = { fakeLockName, fakeLockMode: fakeLockOptions.mode }
+    if (fakeLockOptions.ifAvailable === true) {
+      const hasWaitingRequestsForLock = this.fakeWaitingLockRequests.some((waitingRequest) => waitingRequest.fakeLockName === fakeLockName)
+      if (hasWaitingRequestsForLock || !this.canGrantFakeLock(fakeLockName, fakeLockOptions.mode)) {
+        return lockedTask(null)
+      }
+      this.fakeHeldLocks.push(fakeHeldLock)
+      try {
+        return await lockedTask({ name: fakeLockName })
+      } finally {
+        this.fakeHeldLocks.splice(this.fakeHeldLocks.indexOf(fakeHeldLock), 1)
+        this.grantWaitingFakeLocks()
+      }
+    }
     await new Promise<void>((resolveFakeLockGrant) => {
       this.fakeWaitingLockRequests.push({
         ...fakeHeldLock,
@@ -57,7 +70,7 @@ export class PapelizFakeLockManager implements PapelizBrowserVaultLockManager {
       this.grantWaitingFakeLocks()
     })
     try {
-      return await lockedTask()
+      return await lockedTask({ name: fakeLockName })
     } finally {
       this.fakeHeldLocks.splice(this.fakeHeldLocks.indexOf(fakeHeldLock), 1)
       this.grantWaitingFakeLocks()

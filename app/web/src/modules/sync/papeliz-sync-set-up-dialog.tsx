@@ -23,6 +23,7 @@ import {
   papelizSyncVaultPassphraseChangeIntro,
   papelizSyncVaultPassphraseNotRecoverableLine,
 } from './papeliz-sync-screen-words'
+import { readPapelizHeldSyncDialogPreview } from './papeliz-sync-dialog-preview-store'
 
 // The set-up dialog. Turn on Sync for this vault: Standard (selected) or End-to-end, the passphrase
 // typed twice for End-to-end, then the first upload. Change passphrase: a new one for an End-to-end
@@ -81,14 +82,27 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
   const isOpenVaultSyncable = openVault !== null && isPapelizVaultKeptBeyondThisTab(openVault.papelizVaultAdapter.papelizVaultKind)
   const openVaultSyncReading =
     openVault === null ? undefined : syncEngineSnapshot.syncLocalVaults.find((syncLocalVault) => syncLocalVault.papelizVaultId === openVault.papelizVaultId)
+  // The eye previewer (development builds only) may open the dialog on a later step, its action running or failed.
+  const [heldSyncDialogPreview] = useState(readPapelizHeldSyncDialogPreview)
   const [syncSetUpStep, setSyncSetUpStep] = useState<PapelizSyncSetUpStep>(() => {
+    const firstSyncSetUpStepKind = heldSyncDialogPreview?.firstSyncSetUpStepKind ?? null
+    if (firstSyncSetUpStepKind === 'first-transfer') return { syncSetUpStepKind: 'first-transfer', transferredPapelizVaultId: openVault?.papelizVaultId ?? '' }
+    if (firstSyncSetUpStepKind !== null) return { syncSetUpStepKind: firstSyncSetUpStepKind }
     if (syncSetUpDialogRequest.syncSetUpDialogKind === 'change-vault-passphrase') return { syncSetUpStepKind: 'new-vault-passphrase' }
     // An open vault that already syncs needs no choice: its upload shows.
     if (openVault !== null && openVaultSyncReading !== undefined) return { syncSetUpStepKind: 'first-transfer', transferredPapelizVaultId: openVault.papelizVaultId }
     return { syncSetUpStepKind: 'encryption-kind' }
   })
-  const [setUpActionState, setSetUpActionState] = useState<PapelizSyncSetUpActionState>({ setUpActionKind: 'idle' })
-  const [chosenSyncVaultEncryptionKind, setChosenSyncVaultEncryptionKind] = useState<PapelizSyncVaultEncryptionKind>('standard')
+  const [setUpActionState, setSetUpActionState] = useState<PapelizSyncSetUpActionState>(() => {
+    const firstSyncSetUpActionLook = heldSyncDialogPreview?.firstSyncSetUpActionLook ?? null
+    if (firstSyncSetUpActionLook === 'running') return { setUpActionKind: 'running' }
+    if (firstSyncSetUpActionLook === 'failed') return { setUpActionKind: 'failed', setUpFailureWords: heldSyncDialogPreview?.firstSyncSetUpFailureWords ?? '' }
+    if (firstSyncSetUpActionLook === 'fresh-sign-in-needed') return { setUpActionKind: 'fresh-sign-in-needed', retrySetUpActionAfterSignIn: async () => undefined }
+    return { setUpActionKind: 'idle' }
+  })
+  const [chosenSyncVaultEncryptionKind, setChosenSyncVaultEncryptionKind] = useState<PapelizSyncVaultEncryptionKind>(
+    heldSyncDialogPreview?.isEndToEndChosenFirst === true ? 'end-to-end' : 'standard',
+  )
   const [typedSyncVaultPassphrase, setTypedSyncVaultPassphrase] = useState('')
   const [repeatedSyncVaultPassphrase, setRepeatedSyncVaultPassphrase] = useState('')
   // Change passphrase for a vault whose key this device doesn't hold: its current passphrase.
@@ -166,8 +180,9 @@ export function PapelizSyncSetUpDialog({ papelizSyncEngine, syncEngineSnapshot, 
       ) : undefined,
     isSyncDialogDrawnOnOneSurface: true,
     isSyncDialogDrawnInPlace,
+    // A preview's dialog runs nothing, so Esc closes it whatever its step shows.
     onSyncDialogCancel: () => {
-      if (!isSetUpActionRunning) closePapelizSyncSetUpDialog()
+      if (!isSetUpActionRunning || heldSyncDialogPreview !== null) closePapelizSyncSetUpDialog()
     },
   }
   const notNowButton = (

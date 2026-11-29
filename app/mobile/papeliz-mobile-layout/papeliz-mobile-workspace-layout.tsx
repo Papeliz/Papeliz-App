@@ -2,16 +2,20 @@ import { ChartNoAxesColumn, FileText, FolderTree, History, Settings, SquarePen, 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { usePapelizAssistantConversationStore } from '../../web/src/modules/assistant/papeliz-assistant-conversation-store'
 import { PapelizAssistantPanel } from '../../web/src/modules/assistant/papeliz-assistant-panel'
-import { usePapelizAssistantPanelUiStore } from '../../web/src/modules/assistant/papeliz-assistant-panel-ui-store'
+import { followPapelizAssistantProviderSettingsPageRequests, usePapelizAssistantPanelUiStore } from '../../web/src/modules/assistant/papeliz-assistant-panel-ui-store'
 import { PapelizAssistantProposalPreview } from '../../web/src/modules/assistant/papeliz-assistant-proposal-preview'
+import { usePapelizMobileLayoutPreviewStore } from '../../web/src/modules/mobile/papeliz-mobile-layout-preview-store'
 import type { PapelizMobileWorkspaceLayoutProps } from '../../web/src/modules/mobile/papeliz-mobile-platform-contract'
 import { PapelizMark } from '../../web/src/modules/ui/papeliz-mark'
 import { getVaultNoteTitle } from '../../web/src/modules/vault/papeliz-vault-relative-paths'
 import { PapelizBrowserVaultBackupStatus } from '../../web/src/modules/workspace/papeliz-browser-vault-backup-status'
 import { PapelizFileExplorer } from '../../web/src/modules/workspace/papeliz-file-explorer'
 import { PapelizFileListThisNoteSection } from '../../web/src/modules/workspace/papeliz-file-list-this-note-section'
+import { PapelizNightlyBadge } from '../../web/src/modules/workspace/papeliz-new-version-notice-parts'
 import { PapelizNoteArea } from '../../web/src/modules/workspace/papeliz-note-area'
 import { PapelizNoteTabsBar } from '../../web/src/modules/workspace/papeliz-note-tabs-bar'
+import { PapelizTopBarPreviewerSlot } from '../../web/src/modules/workspace/papeliz-top-bar-previewer-slot'
+import { PapelizTopbarNotificationsBellButton, type PapelizPhoneTopBarBellLook } from '../../web/src/modules/workspace/papeliz-topbar-notifications-bell'
 import { usePapelizWorkspaceStore } from '../../web/src/modules/workspace/papeliz-workspace-store'
 import { PapelizNoteViewSwitch, type papelizTopbarGiveWayAttributeNames } from '../../web/src/modules/workspace/papeliz-workspace-topbar'
 import { usePapelizMobileBackStep, usePapelizMobileModalDialogBackStep } from './papeliz-mobile-back-steps'
@@ -33,6 +37,12 @@ const papelizMobileBottomBarPlaces: ReadonlyArray<{ mobilePlace: PapelizMobilePl
 // its words beside the icons. On a phone too narrow for both the words and the whole word Papeliz, the
 // words fold away through the web bar's own attribute for that, and each choice keeps its name for
 // screen readers. The top bar carries the web bar's group name so the switch reads that attribute.
+// The bell in the bar takes the bar's own button and frosted square, as More does.
+const papelizMobileTopBarBellLook: PapelizPhoneTopBarBellLook = {
+  bellButtonClassName: 'papeliz-mobile-top-bar-button',
+  bellSquareClassName: 'papeliz-mobile-top-bar-frosted-square',
+}
+
 const papelizMobileTopBarSwitchWordsFoldedAttributeName: (typeof papelizTopbarGiveWayAttributeNames)[number] = 'data-papeliz-topbar-switch-labels-hidden'
 
 function foldPapelizMobileTopBarSwitchWordsWhenTight(mobileTopBarElement: HTMLElement): void {
@@ -93,7 +103,10 @@ function PapelizMobileAssistantTopBarButtons() {
 // Papeliz and where you are under it, one place at a time, and the bottom bar that moves between the
 // places. papeliz.com, its phone view included, never loads this file (virtual:papeliz-mobile-platform).
 export function PapelizMobileWorkspaceLayout({ noteEditorSessionCache, children }: PapelizMobileWorkspaceLayoutProps) {
-  const [chosenMobilePlace, setChosenMobilePlace] = useState<PapelizMobilePlace>('note')
+  // The eye previewer (development builds only) may hold the layout on another place.
+  const [chosenMobilePlace, setChosenMobilePlace] = useState<PapelizMobilePlace>(
+    () => usePapelizMobileLayoutPreviewStore.getState().heldMobileLayoutPreview?.firstMobilePlace ?? 'note',
+  )
   const openVaultDisplayName = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault?.papelizVaultDisplayName ?? '')
   const activeVaultNoteRelativePath = usePapelizWorkspaceStore((workspaceState) => workspaceState.activeVaultNoteRelativePath)
   const setVaultCloseConfirmationShown = usePapelizWorkspaceStore((workspaceState) => workspaceState.setVaultCloseConfirmationShown)
@@ -123,6 +136,38 @@ export function PapelizMobileWorkspaceLayout({ noteEditorSessionCache, children 
       }),
     [],
   )
+
+  // The Assistant's ask for its provider settings (Choose a Provider, the model chip, an error's link) leads to Settings,
+  // which opens on AI Provider and takes the ask back (papeliz-mobile-settings-place.tsx): the phone has no gear to open.
+  useEffect(() => followPapelizAssistantProviderSettingsPageRequests(() => setChosenMobilePlace('settings')), [])
+
+  // Each pick of one of the eye previewer's phone states (development builds only) moves to its place.
+  useEffect(
+    () =>
+      usePapelizMobileLayoutPreviewStore.subscribe((mobileLayoutPreviewState, earlierMobileLayoutPreviewState) => {
+        const heldMobileLayoutPreview = mobileLayoutPreviewState.heldMobileLayoutPreview
+        if (heldMobileLayoutPreview !== null && heldMobileLayoutPreview !== earlierMobileLayoutPreviewState.heldMobileLayoutPreview) {
+          setChosenMobilePlace(heldMobileLayoutPreview.firstMobilePlace)
+        }
+      }),
+    [],
+  )
+
+  // The bottom bar's height, kept on the layout as --papeliz-mobile-bottom-bar-height, so the app's notices sit just
+  // above the bar instead of over it. Measured again whenever the bar's height changes (a larger text size, say).
+  const mobileWorkspaceRef = useRef<HTMLDivElement>(null)
+  const mobileBottomBarRef = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const mobileWorkspaceElement = mobileWorkspaceRef.current
+    const mobileBottomBarElement = mobileBottomBarRef.current
+    if (mobileWorkspaceElement === null || mobileBottomBarElement === null) return undefined
+    const keepMobileBottomBarHeight = () =>
+      mobileWorkspaceElement.style.setProperty('--papeliz-mobile-bottom-bar-height', `${mobileBottomBarElement.getBoundingClientRect().height}px`)
+    keepMobileBottomBarHeight()
+    const mobileBottomBarResizeObserver = new ResizeObserver(keepMobileBottomBarHeight)
+    mobileBottomBarResizeObserver.observe(mobileBottomBarElement)
+    return () => mobileBottomBarResizeObserver.disconnect()
+  }, [])
 
   const mobileTopBarSubtitle = chosenMobilePlace === 'note' && activeVaultNoteRelativePath !== null ? getVaultNoteTitle(activeVaultNoteRelativePath) : openVaultDisplayName
   const isNoteViewSwitchShown = chosenMobilePlace === 'note' && activeVaultNoteRelativePath !== null
@@ -155,26 +200,35 @@ export function PapelizMobileWorkspaceLayout({ noteEditorSessionCache, children 
   }, [isNoteViewSwitchShown])
 
   return (
-    <div className="papeliz-mobile-workspace">
+    <div ref={mobileWorkspaceRef} className="papeliz-mobile-workspace">
       <header ref={mobileTopBarRef} className="papeliz-mobile-top-bar group/papeliz-topbar">
         <PapelizMark papelizMarkSize={30} papelizMarkTone="on-blue" />
         {chosenMobilePlace === 'files' ? (
           // On Files the vault's name is the way back to the start screen, through Close Vault.
           <button type="button" className="papeliz-mobile-top-bar-title" onClick={() => setVaultCloseConfirmationShown(true)} aria-label={`Close ${openVaultDisplayName}`}>
-            <b>Papeliz</b>
+            <span className="papeliz-mobile-top-bar-name-line">
+              <b>Papeliz</b>
+              <PapelizNightlyBadge nightlyBadgePlace="top-bar" />
+            </span>
             <small>{mobileTopBarSubtitle}</small>
           </button>
         ) : (
           <span className="papeliz-mobile-top-bar-title">
-            <b>Papeliz</b>
+            <span className="papeliz-mobile-top-bar-name-line">
+              <b>Papeliz</b>
+              <PapelizNightlyBadge nightlyBadgePlace="top-bar" />
+            </span>
             <small>{mobileTopBarSubtitle}</small>
           </span>
         )}
+        {isNoteViewSwitchShown && <PapelizNoteViewSwitch />}
+        {/* The eye previewer, in development builds only (papeliz-top-bar-previewer-slot.tsx). */}
+        <PapelizTopBarPreviewerSlot topBarPreviewerPlace="vault" />
+        {/* The bell, with the day's notices and a newer version of the app, everywhere but on the Assistant, whose own
+            buttons take the bar there. */}
+        {chosenMobilePlace !== 'assistant' && <PapelizTopbarNotificationsBellButton phoneTopBarBellLook={papelizMobileTopBarBellLook} />}
         {isNoteViewSwitchShown && (
-          <>
-            <PapelizNoteViewSwitch />
-            <PapelizMobileNoteMoreMenu vaultNoteRelativePath={activeVaultNoteRelativePath} onRenameInFileList={() => setChosenMobilePlace('files')} />
-          </>
+          <PapelizMobileNoteMoreMenu vaultNoteRelativePath={activeVaultNoteRelativePath} onRenameInFileList={() => setChosenMobilePlace('files')} />
         )}
         {chosenMobilePlace === 'assistant' && <PapelizMobileAssistantTopBarButtons />}
       </header>
@@ -209,7 +263,7 @@ export function PapelizMobileWorkspaceLayout({ noteEditorSessionCache, children 
         )}
       </main>
 
-      <nav className="papeliz-mobile-bottom-bar" aria-label="Places">
+      <nav ref={mobileBottomBarRef} className="papeliz-mobile-bottom-bar" aria-label="Places">
         {papelizMobileBottomBarPlaces.map(({ mobilePlace, mobilePlaceLabel, MobilePlaceIcon }) => (
           <button
             key={mobilePlace}

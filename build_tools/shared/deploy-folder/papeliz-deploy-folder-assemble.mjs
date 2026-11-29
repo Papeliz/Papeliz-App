@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Assembles the deploy folder: one static folder for one domain.
 //
-//   deploy/        the website's export (site/main/out), served at /
+//   deploy/        the website's export (its main site's out/ folder), served at /
 //   deploy/help/   the help site's export (site/help/out), served at /help/
 //   deploy/app/    an earlier webapp build (app/web/dist/app), served at /app/, only when one is there
 //

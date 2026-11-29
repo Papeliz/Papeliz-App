@@ -1,4 +1,9 @@
-import { readPapelizImportZipFile } from '../export-zip/papeliz-import-zip-file-reader'
+import {
+  normalizePapelizImportZipEntryPath,
+  papelizImportZipMostEntryCount,
+  papelizImportZipMostTotalByteCount,
+  readPapelizImportZipFile,
+} from '../export-zip/papeliz-import-zip-file-reader'
 import { runPapelizBrowserVaultChangeExclusively } from './papeliz-browser-vault-locks'
 import { readPapelizBrowserStorageEstimate } from './papeliz-browser-vault-storage'
 import {
@@ -15,6 +20,8 @@ import type { PapelizOpenVault } from './papeliz-open-vault'
 import { PapelizVaultOperationError } from './papeliz-vault-adapter'
 import {
   makePapelizEndToEndVault,
+  papelizEncryptedVaultFilesFolderName,
+  papelizVaultEncryptionSettingsFileName,
   readPapelizUnlockedVaultEncryptionKey,
   wrapPapelizVaultAdapterWithEndToEndEncryption,
   writePapelizVaultImportFilesIntoEndToEndVault,
@@ -22,23 +29,40 @@ import {
   type PapelizUnlockedVaultEncryptionKey,
   type PapelizVaultPassphraseKeyProgressListener,
 } from './papeliz-vault-encryption'
-import { isPapelizImportLeftover, writePapelizVaultImportFiles, type PapelizVaultImportFile, type PapelizVaultImportOptions } from './papeliz-vault-folder-import'
-import { papelizBrowserVaultSettingsFileName, papelizVaultSettingsFolderName } from './papeliz-vault-relative-paths'
+import {
+  isPapelizImportLeftover,
+  sanitizePapelizImportRelativePath,
+  writePapelizVaultImportFiles,
+  type PapelizVaultImportFile,
+  type PapelizVaultImportOptions,
+} from './papeliz-vault-folder-import'
+import {
+  papelizBrowserVaultSettingsFileName,
+  papelizVaultChatSessionFolderName,
+  papelizVaultEarlierChatSessionFolderName,
+  papelizVaultSettingsFolderName,
+  papelizVaultTrashFolderName,
+} from './papeliz-vault-relative-paths'
 
 // Starting a browser vault from notes people already have: a `.zip` (a Papeliz backup, or any zip of
 // notes) or a folder picked with the browser's folder upload. An import always makes a new vault; it
 // never changes one that is there. Whatever the source, the files go in as they are, hidden folders
-// such as `.papeliz/` and `.trash/` included, so a backup comes back exactly; a `.git/` folder and the
-// leftovers other systems add (`__MACOSX/`, `.DS_Store`, `Thumbs.db`, `desktop.ini`) stay out.
+// such as `.papeliz/` and `.trash/` included, so a backup comes back exactly; `.git/` at any depth,
+// untrusted encryption control files (`.papeliz/vault-encryption.json` and `papeliz-encrypted-files/`),
+// the browser vault settings file, and leftovers other systems add (`__MACOSX/`, `.DS_Store`,
+// `Thumbs.db`, `desktop.ini`) stay out.
 
 // One file to import, and how far an import has got (papeliz-vault-folder-import.ts).
 export type PapelizBrowserVaultImportFile = PapelizVaultImportFile
 export type PapelizBrowserVaultImportOptions = PapelizVaultImportOptions
 
+export const papelizBrowserVaultImportMostEntryCount = papelizImportZipMostEntryCount
+export const papelizBrowserVaultImportMostTotalByteCount = papelizImportZipMostTotalByteCount
+
 export interface PapelizBrowserVaultImportPlan {
   suggestedBrowserVaultName: string
   browserVaultImportFiles: PapelizBrowserVaultImportFile[]
-  // Left out: leftovers, `.git/`, and paths that would leave the vault.
+  // Left out: leftovers, `.git/`, untrusted encryption control files, and paths that would leave the vault.
   skippedImportFileCount: number
   // Files only; empty folders aren't counted.
   importFileCount: number
@@ -46,8 +70,75 @@ export interface PapelizBrowserVaultImportPlan {
 }
 
 const papelizImportGitFolderName = '.git'
+const papelizBrowserVaultSettingsFileMostReadByteCount = 64 * 1024
+// Top-level vault or control folders that must never be unwrapped as a wrapper folder name.
+const papelizBrowserVaultNonUnwrappedTopFolderNames: ReadonlySet<string> = new Set(
+  [
+    papelizImportGitFolderName,
+    papelizVaultSettingsFolderName,
+    papelizVaultChatSessionFolderName,
+    papelizVaultEarlierChatSessionFolderName,
+    papelizVaultTrashFolderName,
+    papelizEncryptedVaultFilesFolderName,
+  ].map((specialTopFolderName) => specialTopFolderName.toLowerCase()),
+)
 // A Papeliz backup's name ends with the time it was made: "Field Notes 2026-10-30 1441".
 const papelizBackupFileNameTimePattern = /\s+\d{4}-\d{2}-\d{2}\s+\d{4}$/
+
+function hasGitFolderSegment(lowerCasePathSegments: readonly string[]): boolean {
+  return lowerCasePathSegments.includes(papelizImportGitFolderName)
+}
+
+function isBrowserVaultSettingsControlPath(lowerCasePathSegments: readonly string[]): boolean {
+  return lowerCasePathSegments[0] === papelizVaultSettingsFolderName && lowerCasePathSegments[1] === papelizBrowserVaultSettingsFileName
+}
+
+function isUntrustedEncryptionControlPath(lowerCasePathSegments: readonly string[]): boolean {
+  return (
+    (lowerCasePathSegments[0] === papelizVaultSettingsFolderName && lowerCasePathSegments[1] === papelizVaultEncryptionSettingsFileName) ||
+    lowerCasePathSegments[0] === papelizEncryptedVaultFilesFolderName
+  )
+}
+
+function isBrowserVaultImportPathExcluded(pathSegments: readonly string[], lowerCasePathSegments: readonly string[]): boolean {
+  return (
+    isPapelizImportLeftover(pathSegments) ||
+    hasGitFolderSegment(lowerCasePathSegments) ||
+    isBrowserVaultSettingsControlPath(lowerCasePathSegments) ||
+    isUntrustedEncryptionControlPath(lowerCasePathSegments)
+  )
+}
+
+function filterBrowserVaultImportFilesForWrite(
+  plannedBrowserVaultImportFiles: readonly PapelizBrowserVaultImportFile[],
+): PapelizBrowserVaultImportFile[] {
+  if (plannedBrowserVaultImportFiles.length > papelizBrowserVaultImportMostEntryCount) throw new PapelizVaultOperationError('Too Many Files')
+  const safeBrowserVaultImportFiles: PapelizBrowserVaultImportFile[] = []
+  let safeImportTotalByteCount = 0
+  for (const plannedBrowserVaultImportFile of plannedBrowserVaultImportFiles) {
+    const normalizedImportFilePath = normalizePapelizImportZipEntryPath(plannedBrowserVaultImportFile.importFileRelativePath)
+    if (normalizedImportFilePath === null) continue
+    const rawPathSegments = normalizedImportFilePath.split('/')
+    const rawLowerCasePathSegments = rawPathSegments.map((rawPathSegment) => rawPathSegment.toLowerCase())
+    if (isBrowserVaultImportPathExcluded(rawPathSegments, rawLowerCasePathSegments)) continue
+    const sanitizedImportFilePath = sanitizePapelizImportRelativePath(normalizedImportFilePath, plannedBrowserVaultImportFile.isImportFileFolder)
+    const sanitizedPathSegments = sanitizedImportFilePath.split('/')
+    const sanitizedLowerCasePathSegments = sanitizedPathSegments.map((sanitizedPathSegment) => sanitizedPathSegment.toLowerCase())
+    if (isBrowserVaultImportPathExcluded(sanitizedPathSegments, sanitizedLowerCasePathSegments)) continue
+    if (!plannedBrowserVaultImportFile.isImportFileFolder) {
+      const importFileByteCount = plannedBrowserVaultImportFile.importFileByteCount
+      if (!Number.isFinite(importFileByteCount) || importFileByteCount < 0) throw new PapelizVaultOperationError('Import Too Large')
+      safeImportTotalByteCount += importFileByteCount
+      if (safeImportTotalByteCount > papelizBrowserVaultImportMostTotalByteCount) throw new PapelizVaultOperationError('Import Too Large')
+    }
+    safeBrowserVaultImportFiles.push(
+      sanitizedImportFilePath === plannedBrowserVaultImportFile.importFileRelativePath
+        ? plannedBrowserVaultImportFile
+        : { ...plannedBrowserVaultImportFile, importFileRelativePath: sanitizedImportFilePath },
+    )
+  }
+  return safeBrowserVaultImportFiles
+}
 
 // "Field Notes 2026-10-30 1441.zip" -> "Field Notes".
 export function suggestPapelizBrowserVaultNameFromFileName(importSourceFileName: string): string {
@@ -59,48 +150,99 @@ async function planBrowserVaultImport(
   fallbackBrowserVaultName: string,
   alreadySkippedImportFileCount: number,
 ): Promise<PapelizBrowserVaultImportPlan> {
+  if (rawImportFiles.length > papelizBrowserVaultImportMostEntryCount) throw new PapelizVaultOperationError('Too Many Files')
   let skippedImportFileCount = alreadySkippedImportFileCount
-  const keptImportFiles = rawImportFiles.filter((rawImportFile) => {
-    const isImportFileKept = !isPapelizImportLeftover(rawImportFile.importFileRelativePath.split('/'))
-    if (!isImportFileKept) skippedImportFileCount += 1
-    return isImportFileKept
-  })
-  // Everything inside one top folder (how a zipped folder looks): that folder goes, and names the vault.
-  const topFolderNames = new Set(keptImportFiles.map((keptImportFile) => keptImportFile.importFileRelativePath.split('/')[0] ?? ''))
+  const normalizedImportFiles: PapelizBrowserVaultImportFile[] = []
+  for (const rawImportFile of rawImportFiles) {
+    const normalizedImportFilePath = normalizePapelizImportZipEntryPath(rawImportFile.importFileRelativePath)
+    if (normalizedImportFilePath === null) {
+      skippedImportFileCount += 1
+      continue
+    }
+    const normalizedPathSegments = normalizedImportFilePath.split('/')
+    if (isPapelizImportLeftover(normalizedPathSegments)) {
+      skippedImportFileCount += 1
+      continue
+    }
+    normalizedImportFiles.push(
+      normalizedImportFilePath === rawImportFile.importFileRelativePath
+        ? rawImportFile
+        : { ...rawImportFile, importFileRelativePath: normalizedImportFilePath },
+    )
+  }
+  // Everything inside one top folder (how a zipped folder looks): that folder goes, and names the vault,
+  // unless that single folder is itself a vault/control folder such as `.git`, `.papeliz`, `.trash` or
+  // `papeliz-encrypted-files`.
+  const topFolderNames = new Set(normalizedImportFiles.map((keptImportFile) => keptImportFile.importFileRelativePath.split('/')[0] ?? ''))
   const [onlyTopFolderName] = [...topFolderNames]
+  const isSingleTopFolderSpecial =
+    onlyTopFolderName !== undefined &&
+    (papelizBrowserVaultNonUnwrappedTopFolderNames.has(onlyTopFolderName.toLowerCase()) ||
+      papelizBrowserVaultNonUnwrappedTopFolderNames.has(sanitizePapelizImportRelativePath(onlyTopFolderName, true).toLowerCase()))
   const isEverythingInOneTopFolder =
     topFolderNames.size === 1 &&
     onlyTopFolderName !== undefined &&
-    keptImportFiles.every((keptImportFile) => keptImportFile.importFileRelativePath.includes('/') || keptImportFile.isImportFileFolder)
+    !isSingleTopFolderSpecial &&
+    normalizedImportFiles.every((keptImportFile) => keptImportFile.importFileRelativePath.includes('/') || keptImportFile.isImportFileFolder)
   const browserVaultImportFiles: PapelizBrowserVaultImportFile[] = []
   let backupBrowserVaultName: string | null = null
-  for (const keptImportFile of keptImportFiles) {
-    const importFileRelativePath = isEverythingInOneTopFolder
+  let importTotalByteCount = 0
+  for (const keptImportFile of normalizedImportFiles) {
+    const unwrappedImportFilePath = isEverythingInOneTopFolder
       ? keptImportFile.importFileRelativePath.split('/').slice(1).join('/')
       : keptImportFile.importFileRelativePath
-    if (importFileRelativePath.length === 0) continue
-    if (importFileRelativePath.split('/')[0] === papelizImportGitFolderName) {
+    if (unwrappedImportFilePath.length === 0) continue
+    const rawPathSegments = unwrappedImportFilePath.split('/')
+    const rawLowerCasePathSegments = rawPathSegments.map((rawPathSegment) => rawPathSegment.toLowerCase())
+    if (hasGitFolderSegment(rawLowerCasePathSegments)) {
       skippedImportFileCount += 1
       continue
     }
     // A Papeliz backup names its vault; the new vault writes its own.
-    if (importFileRelativePath === `${papelizVaultSettingsFolderName}/${papelizBrowserVaultSettingsFileName}`) {
-      try {
-        const backupSettingsFile = JSON.parse(new TextDecoder().decode(await keptImportFile.readImportFileBytes())) as { papelizBrowserVaultName?: unknown } | null
-        if (typeof backupSettingsFile?.papelizBrowserVaultName === 'string') backupBrowserVaultName = backupSettingsFile.papelizBrowserVaultName
-      } catch {
-        // A file that doesn't read leaves the name to the folder or the zip.
+    if (isBrowserVaultSettingsControlPath(rawLowerCasePathSegments)) {
+      if (
+        rawLowerCasePathSegments.length === 2 &&
+        !keptImportFile.isImportFileFolder &&
+        backupBrowserVaultName === null &&
+        keptImportFile.importFileByteCount <= papelizBrowserVaultSettingsFileMostReadByteCount
+      ) {
+        try {
+          const backupSettingsFile = JSON.parse(new TextDecoder().decode(await keptImportFile.readImportFileBytes())) as { papelizBrowserVaultName?: unknown } | null
+          if (typeof backupSettingsFile?.papelizBrowserVaultName === 'string') backupBrowserVaultName = backupSettingsFile.papelizBrowserVaultName
+        } catch {
+          // A file that doesn't read leaves the name to the folder or the zip.
+        }
+      } else {
+        skippedImportFileCount += 1
       }
       continue
     }
-    browserVaultImportFiles.push({ ...keptImportFile, importFileRelativePath })
+    if (isUntrustedEncryptionControlPath(rawLowerCasePathSegments)) {
+      skippedImportFileCount += 1
+      continue
+    }
+    const sanitizedImportFilePath = sanitizePapelizImportRelativePath(unwrappedImportFilePath, keptImportFile.isImportFileFolder)
+    const sanitizedPathSegments = sanitizedImportFilePath.split('/')
+    const sanitizedLowerCasePathSegments = sanitizedPathSegments.map((sanitizedPathSegment) => sanitizedPathSegment.toLowerCase())
+    if (isBrowserVaultImportPathExcluded(sanitizedPathSegments, sanitizedLowerCasePathSegments)) {
+      skippedImportFileCount += 1
+      continue
+    }
+    if (!keptImportFile.isImportFileFolder) {
+      const importFileByteCount = keptImportFile.importFileByteCount
+      if (!Number.isFinite(importFileByteCount) || importFileByteCount < 0) throw new PapelizVaultOperationError('Import Too Large')
+      importTotalByteCount += importFileByteCount
+      if (importTotalByteCount > papelizBrowserVaultImportMostTotalByteCount) throw new PapelizVaultOperationError('Import Too Large')
+    }
+    browserVaultImportFiles.push({ ...keptImportFile, importFileRelativePath: sanitizedImportFilePath })
   }
+  if (browserVaultImportFiles.length > papelizBrowserVaultImportMostEntryCount) throw new PapelizVaultOperationError('Too Many Files')
   return {
     suggestedBrowserVaultName: backupBrowserVaultName ?? (isEverythingInOneTopFolder ? onlyTopFolderName : fallbackBrowserVaultName),
     browserVaultImportFiles,
     skippedImportFileCount,
     importFileCount: browserVaultImportFiles.filter((browserVaultImportFile) => !browserVaultImportFile.isImportFileFolder).length,
-    importTotalByteCount: browserVaultImportFiles.reduce((importTotalByteCount, browserVaultImportFile) => importTotalByteCount + browserVaultImportFile.importFileByteCount, 0),
+    importTotalByteCount,
   }
 }
 
@@ -125,16 +267,28 @@ export async function planPapelizBrowserVaultImportFromFolder(pickedFolderFiles:
   if (pickedFolderFiles.length === 0 || pickedFolderFiles.some((pickedFolderFile) => pickedFolderFile.webkitRelativePath.length === 0)) {
     throw new PapelizVaultOperationError('Browser Sent No Files')
   }
-  return planBrowserVaultImport(
-    pickedFolderFiles.map((pickedFolderFile) => ({
-      importFileRelativePath: pickedFolderFile.webkitRelativePath.replaceAll('\\', '/'),
+  if (pickedFolderFiles.length > papelizBrowserVaultImportMostEntryCount) throw new PapelizVaultOperationError('Too Many Files')
+  let skippedUnsafeImportFileCount = 0
+  const normalizedFolderImportFiles: PapelizBrowserVaultImportFile[] = []
+  for (const pickedFolderFile of pickedFolderFiles) {
+    const rawPickedRelativePath = pickedFolderFile.webkitRelativePath
+    if (rawPickedRelativePath.endsWith('/') || rawPickedRelativePath.endsWith('\\')) {
+      skippedUnsafeImportFileCount += 1
+      continue
+    }
+    const normalizedImportFilePath = normalizePapelizImportZipEntryPath(rawPickedRelativePath)
+    if (normalizedImportFilePath === null) {
+      skippedUnsafeImportFileCount += 1
+      continue
+    }
+    normalizedFolderImportFiles.push({
+      importFileRelativePath: normalizedImportFilePath,
       isImportFileFolder: false,
       importFileByteCount: pickedFolderFile.size,
       readImportFileBytes: async () => new Uint8Array(await pickedFolderFile.arrayBuffer()),
-    })),
-    'Imported Vault',
-    0,
-  )
+    })
+  }
+  return planBrowserVaultImport(normalizedFolderImportFiles, 'Imported Vault', skippedUnsafeImportFileCount)
 }
 
 // Makes the new vault and writes every file into it, under its writes lock. A vault that can't be
@@ -145,10 +299,15 @@ export async function importPapelizBrowserVault(
   browserVaultImportOptions: PapelizBrowserVaultImportOptions = {},
   browserVaultEnvironment: PapelizBrowserVaultEnvironment = getPapelizBrowserVaultEnvironment(),
 ): Promise<PapelizBrowserVaultRecord> {
+  const safeBrowserVaultImportFiles = filterBrowserVaultImportFilesForWrite(browserVaultImportPlan.browserVaultImportFiles)
+  const safeImportTotalByteCount = safeBrowserVaultImportFiles.reduce(
+    (totalByteCount, safeBrowserVaultImportFile) => totalByteCount + (safeBrowserVaultImportFile.isImportFileFolder ? 0 : safeBrowserVaultImportFile.importFileByteCount),
+    0,
+  )
   const browserStorageEstimate = await readPapelizBrowserStorageEstimate()
   if (
     browserStorageEstimate !== null &&
-    browserStorageEstimate.browserStorageQuotaByteCount - browserStorageEstimate.browserStorageUsedByteCount < browserVaultImportPlan.importTotalByteCount
+    browserStorageEstimate.browserStorageQuotaByteCount - browserStorageEstimate.browserStorageUsedByteCount < safeImportTotalByteCount
   ) {
     throw new PapelizVaultOperationError('Not Enough Browser Storage')
   }
@@ -157,7 +316,7 @@ export async function importPapelizBrowserVault(
     const browserVaultFolderHandle = await getPapelizBrowserVaultFolderHandle(importedBrowserVaultRecord.papelizVaultId, browserVaultEnvironment)
     if (browserVaultFolderHandle === null) throw new PapelizVaultOperationError('Vault Not Found')
     await runPapelizBrowserVaultChangeExclusively(browserVaultEnvironment.browserVaultLockManager, importedBrowserVaultRecord.papelizVaultId, () =>
-      writePapelizVaultImportFiles(browserVaultFolderHandle, browserVaultImportPlan.browserVaultImportFiles, browserVaultImportOptions, browserVaultEnvironment.vaultFileContentsWriter),
+      writePapelizVaultImportFiles(browserVaultFolderHandle, safeBrowserVaultImportFiles, browserVaultImportOptions, browserVaultEnvironment.vaultFileContentsWriter),
     )
     return importedBrowserVaultRecord
   } catch (browserVaultImportError) {
@@ -178,10 +337,15 @@ export async function importPapelizEndToEndBrowserVault(
   browserVaultImportOptions: PapelizBrowserVaultImportOptions = {},
   browserVaultEnvironment: PapelizBrowserVaultEnvironment = getPapelizBrowserVaultEnvironment(),
 ): Promise<PapelizOpenVault & { papelizVaultAdapter: PapelizEndToEndVaultAdapter }> {
+  const safeBrowserVaultImportFiles = filterBrowserVaultImportFilesForWrite(browserVaultImportPlan.browserVaultImportFiles)
+  const safeImportTotalByteCount = safeBrowserVaultImportFiles.reduce(
+    (totalByteCount, safeBrowserVaultImportFile) => totalByteCount + (safeBrowserVaultImportFile.isImportFileFolder ? 0 : safeBrowserVaultImportFile.importFileByteCount),
+    0,
+  )
   const browserStorageEstimate = await readPapelizBrowserStorageEstimate()
   if (
     browserStorageEstimate !== null &&
-    browserStorageEstimate.browserStorageQuotaByteCount - browserStorageEstimate.browserStorageUsedByteCount < browserVaultImportPlan.importTotalByteCount
+    browserStorageEstimate.browserStorageQuotaByteCount - browserStorageEstimate.browserStorageUsedByteCount < safeImportTotalByteCount
   ) {
     throw new PapelizVaultOperationError('Not Enough Browser Storage')
   }
@@ -208,7 +372,7 @@ export async function importPapelizEndToEndBrowserVault(
     }
     const importingEndToEndVaultAdapter = endToEndVaultMakeResult.papelizOpenVault.papelizVaultAdapter
     await runPapelizBrowserVaultChangeExclusively(browserVaultEnvironment.browserVaultLockManager, papelizVaultId, () =>
-      writePapelizVaultImportFilesIntoEndToEndVault(importingEndToEndVaultAdapter, browserVaultImportPlan.browserVaultImportFiles, browserVaultImportOptions),
+      writePapelizVaultImportFilesIntoEndToEndVault(importingEndToEndVaultAdapter, safeBrowserVaultImportFiles, browserVaultImportOptions),
     )
     unlockedVaultEncryptionKey = readPapelizUnlockedVaultEncryptionKey(importingEndToEndVaultAdapter)
   } catch (browserVaultImportError) {

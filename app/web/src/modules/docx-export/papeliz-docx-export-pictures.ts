@@ -126,8 +126,8 @@ const papelizDocxExportIconPixelSize = 48
 const papelizDocxExportPicturePixelDensity = 2
 const papelizDocxExportJpegQuality = 0.9
 // A picture file larger than this is left out rather than decoded.
-const papelizDocxExportPictureFileByteLimit = 50 * 1024 * 1024
-const papelizDocxExportWebPictureWaitMilliseconds = 20_000
+export const papelizDocxExportPictureFileByteLimit = 50 * 1024 * 1024
+export const papelizDocxExportWebPictureWaitMilliseconds = 20_000
 // "300" or "300x200" after the bar in `![[plan.png|300]]`: the picture's size, as notes write it.
 const papelizDocxExportPictureSizePattern = /^(\d{1,5})(?:x(\d{1,5}))?$/
 // The typefaces the Word file names for each note font (papeliz-docx-export-styles.ts), as CSS.
@@ -289,25 +289,105 @@ export const rewritePapelizDocxExportPictureOnCanvas: PapelizDocxExportPictureRe
   }
 }
 
-// From the page, as a visitor with no cookies and no referrer, the way MD View shows web pictures.
-// A site that doesn't let pages read its pictures, or one that doesn't answer in time, gives null.
-export const fetchPapelizDocxExportWebPictureFromPage: PapelizDocxExportWebPictureFetcher = async (pictureWebAddress, docxExportAbortSignal) => {
+export interface PapelizDocxExportWebPictureFetchLimits {
+  pictureFileByteLimit?: number
+  webPictureTimeoutMilliseconds?: number
+}
+
+function parseDocxExportPictureContentLengthHeader(contentLengthHeaderValue: string | null): number | null {
+  if (contentLengthHeaderValue === null) return null
+  const trimmedContentLengthText = contentLengthHeaderValue.trim()
+  if (!/^\d+$/.test(trimmedContentLengthText)) return null
+  const declaredByteCount = Number(trimmedContentLengthText)
+  return Number.isFinite(declaredByteCount) ? declaredByteCount : Number.POSITIVE_INFINITY
+}
+
+// Streams a web picture from the page with a bounded byte cap and per-image timeout, rejecting
+// immediately on an oversized `Content-Length` and aborting mid-stream if chunks cross the limit.
+export async function fetchPapelizDocxExportWebPictureWithLimits(
+  pictureWebAddress: string,
+  docxExportAbortSignal: AbortSignal | undefined,
+  webPictureFetchLimits: PapelizDocxExportWebPictureFetchLimits = {},
+): Promise<Blob | null> {
   if (typeof document === 'undefined' || !/^https:/i.test(pictureWebAddress)) return null
+  if (docxExportAbortSignal?.aborted) return null
+  const pictureFileByteLimit = webPictureFetchLimits.pictureFileByteLimit ?? papelizDocxExportPictureFileByteLimit
+  const webPictureTimeoutMilliseconds = webPictureFetchLimits.webPictureTimeoutMilliseconds ?? papelizDocxExportWebPictureWaitMilliseconds
+  const pictureFetchAbortController = new AbortController()
+  const pictureFetchTimeoutHandle = setTimeout(() => {
+    pictureFetchAbortController.abort()
+  }, webPictureTimeoutMilliseconds)
+  const abortPictureFetchFromCaller = () => {
+    pictureFetchAbortController.abort()
+  }
+  docxExportAbortSignal?.addEventListener('abort', abortPictureFetchFromCaller, { once: true })
   try {
-    const waitSignal = AbortSignal.timeout(papelizDocxExportWebPictureWaitMilliseconds)
     const pictureResponse = await fetch(pictureWebAddress, {
       mode: 'cors',
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
-      signal: docxExportAbortSignal === undefined ? waitSignal : AbortSignal.any([docxExportAbortSignal, waitSignal]),
+      signal: pictureFetchAbortController.signal,
     })
-    if (!pictureResponse.ok) return null
-    const pictureBlob = await pictureResponse.blob()
-    return pictureBlob.size > papelizDocxExportPictureFileByteLimit ? null : pictureBlob
+    if (!pictureResponse.ok) {
+      void pictureResponse.body?.cancel().catch(() => undefined)
+      return null
+    }
+    const declaredContentLengthBytes = parseDocxExportPictureContentLengthHeader(pictureResponse.headers?.get('content-length') ?? null)
+    if (declaredContentLengthBytes !== null && declaredContentLengthBytes > pictureFileByteLimit) {
+      pictureFetchAbortController.abort()
+      void pictureResponse.body?.cancel().catch(() => undefined)
+      return null
+    }
+    const pictureMediaType = pictureResponse.headers?.get('content-type') ?? ''
+    if (pictureResponse.body === null || pictureResponse.body === undefined) {
+      const pictureBlob = await pictureResponse.blob()
+      if (pictureFetchAbortController.signal.aborted || pictureBlob.size > pictureFileByteLimit) return null
+      return pictureBlob
+    }
+    const pictureBodyReader = pictureResponse.body.getReader()
+    const cancelPictureBodyReaderOnAbort = () => {
+      void pictureBodyReader.cancel().catch(() => undefined)
+    }
+    pictureFetchAbortController.signal.addEventListener('abort', cancelPictureBodyReaderOnAbort, { once: true })
+    const pictureBodyChunks: Uint8Array<ArrayBuffer>[] = []
+    let receivedPictureByteCount = 0
+    try {
+      while (true) {
+        if (pictureFetchAbortController.signal.aborted) return null
+        const { done: isPictureStreamDone, value: pictureChunk } = await pictureBodyReader.read()
+        if (pictureFetchAbortController.signal.aborted) return null
+        if (isPictureStreamDone) break
+        if (pictureChunk === undefined || pictureChunk.byteLength === 0) continue
+        receivedPictureByteCount += pictureChunk.byteLength
+        if (receivedPictureByteCount > pictureFileByteLimit) {
+          pictureFetchAbortController.abort()
+          await pictureBodyReader.cancel().catch(() => undefined)
+          return null
+        }
+        pictureBodyChunks.push(
+          pictureChunk.byteOffset === 0 && pictureChunk.byteLength === pictureChunk.buffer.byteLength && pictureChunk.buffer instanceof ArrayBuffer
+            ? (pictureChunk as Uint8Array<ArrayBuffer>)
+            : new Uint8Array(pictureChunk),
+        )
+      }
+    } finally {
+      pictureFetchAbortController.signal.removeEventListener('abort', cancelPictureBodyReaderOnAbort)
+      pictureBodyReader.releaseLock()
+    }
+    if (pictureFetchAbortController.signal.aborted) return null
+    return new Blob(pictureBodyChunks, pictureMediaType === '' ? undefined : { type: pictureMediaType })
   } catch {
     return null
+  } finally {
+    clearTimeout(pictureFetchTimeoutHandle)
+    docxExportAbortSignal?.removeEventListener('abort', abortPictureFetchFromCaller)
   }
 }
+
+// From the page, as a visitor with no cookies and no referrer, the way MD View shows web pictures.
+// A site that doesn't let pages read its pictures, or one that doesn't answer in time, gives null.
+export const fetchPapelizDocxExportWebPictureFromPage: PapelizDocxExportWebPictureFetcher = (pictureWebAddress, docxExportAbortSignal) =>
+  fetchPapelizDocxExportWebPictureWithLimits(pictureWebAddress, docxExportAbortSignal)
 
 // The fonts a diagram's labels need inside its picture, as `data:` URLs; none for Georgia, which
 // computers have.

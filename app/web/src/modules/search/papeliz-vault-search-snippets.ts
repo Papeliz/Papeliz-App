@@ -7,6 +7,9 @@ const papelizVaultSearchWordSeparatorPattern = /[\n\r\p{Z}\p{P}\p{Sm}\p{Sk}\p{Sc
 // How far before the match a snippet starts, and how long it runs.
 const papelizSearchSnippetLeadCharacters = 28
 const papelizSearchSnippetLengthCharacters = 170
+export const papelizSearchSnippetSourceMaxCharacters = 65_536
+const papelizSearchMatchedWordsMaxCount = 24
+const papelizSearchMatchedWordMaxLength = 128
 
 export function splitVaultSearchTextIntoWords(vaultSearchText: string): string[] {
   return vaultSearchText.split(papelizVaultSearchWordSeparatorPattern).filter((vaultSearchWord) => vaultSearchWord.length > 0)
@@ -22,24 +25,38 @@ const vaultNoteLineMarkPatterns: readonly RegExp[] = [
   /^\s*(?:[-*+]|\d+[.)])\s+/,
   /^\[[ xX]\]\s+/,
 ]
-const vaultNoteMarkOnlyLinePattern = /^\s*(?:\|?\s*:?-{3,}:?\s*)+\|?\s*$|^\s*([-*_])(?:\s*\1){2,}\s*$/
+const vaultNoteMarkOnlyLinePattern = /^\s*\|?\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)*\s*\|?\s*$|^\s*([-*_])(?:\s*\1){2,}\s*$/
+const vaultSearchLeadingWordCharacterPattern = /^[\p{L}\p{N}]/u
+const vaultSearchTrailingWordCharacterPattern = /[\p{L}\p{N}]$/u
+
+function stripNonInternalUnderscoresFromSnippetText(snippetText: string): string {
+  return snippetText.replace(/_+/g, (underscoreRun, underscoreOffset: number, fullSnippetText: string) => {
+    const charactersBeforeRun = fullSnippetText.slice(Math.max(0, underscoreOffset - 2), underscoreOffset)
+    const charactersAfterRun = fullSnippetText.slice(underscoreOffset + underscoreRun.length, underscoreOffset + underscoreRun.length + 2)
+    const isBetweenWordCharacters =
+      vaultSearchTrailingWordCharacterPattern.test(charactersBeforeRun) && vaultSearchLeadingWordCharacterPattern.test(charactersAfterRun)
+    return isBetweenWordCharacters ? underscoreRun : ''
+  })
+}
 
 // "## Plan\n- [ ] Buy **seeds** for [[Garden plan|the garden]]" -> "Plan Buy seeds for the garden"
 export function convertVaultNoteTextToSearchSnippetText(vaultNoteText: string): string {
-  const vaultNoteLines = vaultNoteText.replace(vaultNoteFrontMatterPattern, '').split(/\r?\n/)
+  const boundedVaultNoteText =
+    vaultNoteText.length > papelizSearchSnippetSourceMaxCharacters ? vaultNoteText.slice(0, papelizSearchSnippetSourceMaxCharacters) : vaultNoteText
+  const vaultNoteLines = boundedVaultNoteText.replace(vaultNoteFrontMatterPattern, '').split(/\r?\n/)
   const readableLines = vaultNoteLines.map((vaultNoteLine) => {
     if (vaultNoteMarkOnlyLinePattern.test(vaultNoteLine)) return ''
     return vaultNoteLineMarkPatterns.reduce((lineWithoutMarks, vaultNoteLineMarkPattern) => lineWithoutMarks.replace(vaultNoteLineMarkPattern, ''), vaultNoteLine)
   })
-  return readableLines
+  const plainSnippetText = readableLines
     .join(' ')
-    .replace(/!?\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g, (_wikilinkText, wikilinkTarget: string, wikilinkAlias: string | undefined) =>
+    .replace(/!?\[\[([^[\]|#]*)(?:#[^[\]|]*)?(?:\|([^[\]]*))?\]\]/g, (_wikilinkText, wikilinkTarget: string, wikilinkAlias: string | undefined) =>
       wikilinkAlias ?? wikilinkTarget,
     )
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/<\/?[A-Za-z][^>]*>/g, '')
+    .replace(/!?\[([^[\]]*)\]\([^()]*\)/g, '$1')
+    .replace(/<\/?[A-Za-z][^<>]*>/g, '')
     .replace(/\*+|~~|==|`+/g, '')
-    .replace(/(^|[^\p{L}\p{N}_])_+|_+(?=[^\p{L}\p{N}_]|$)/gu, '$1')
+  return stripNonInternalUnderscoresFromSnippetText(plainSnippetText)
     .replace(/\s*\|\s*/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -49,11 +66,20 @@ function escapeForRegularExpression(literalText: string): string {
   return literalText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-// The matched words as whole words, ignoring case.
+// The matched words as whole words, ignoring case, bounded so wide queries stay fast to compile.
 function createMatchedWordsPattern(matchedVaultSearchWords: readonly string[]): RegExp | null {
-  const searchableMatchedWords = matchedVaultSearchWords.filter((matchedVaultSearchWord) => matchedVaultSearchWord.length > 0)
-  if (searchableMatchedWords.length === 0) return null
-  const matchedWordAlternatives = [...searchableMatchedWords].sort((firstWord, secondWord) => secondWord.length - firstWord.length).map(escapeForRegularExpression)
+  const uniqueMatchedWords: string[] = []
+  const seenLowercaseMatchedWords = new Set<string>()
+  for (const matchedVaultSearchWord of matchedVaultSearchWords) {
+    if (matchedVaultSearchWord.length === 0 || matchedVaultSearchWord.length > papelizSearchMatchedWordMaxLength) continue
+    const lowercaseMatchedWord = matchedVaultSearchWord.toLowerCase()
+    if (seenLowercaseMatchedWords.has(lowercaseMatchedWord)) continue
+    seenLowercaseMatchedWords.add(lowercaseMatchedWord)
+    uniqueMatchedWords.push(matchedVaultSearchWord)
+    if (uniqueMatchedWords.length >= papelizSearchMatchedWordsMaxCount) break
+  }
+  if (uniqueMatchedWords.length === 0) return null
+  const matchedWordAlternatives = uniqueMatchedWords.sort((firstWord, secondWord) => secondWord.length - firstWord.length).map(escapeForRegularExpression)
   return new RegExp(`(?<![\\p{L}\\p{N}])(?:${matchedWordAlternatives.join('|')})(?![\\p{L}\\p{N}])`, 'giu')
 }
 

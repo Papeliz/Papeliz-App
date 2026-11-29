@@ -4,7 +4,7 @@ import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { readPapelizSyncDevicePlatformLabel } from './papeliz-sync-account-page'
 import { usePapelizSyncClockTime } from './papeliz-sync-clock'
 import type { PapelizSyncDeviceLimitReading, PapelizSyncDeviceLimitSignedInDeviceReading, PapelizSyncEngine } from './papeliz-sync-engine-contract'
-import { usePapelizSyncEnginePreviewStore } from './papeliz-sync-engine-preview-store'
+import { readPapelizSyncActionPreviewFirstLook, usePapelizSyncEnginePreviewStore } from './papeliz-sync-engine-preview-store'
 import { swapPapelizSyncDeviceForSignIn } from './papeliz-sync-flow-store'
 import {
   describePapelizSyncDeviceLimitDeviceSeen,
@@ -43,7 +43,8 @@ export function PapelizSyncDeviceLimitStep({ papelizSyncEngine, syncDeviceLimit,
     const previewSyncDeviceSwapHandleToConfirm = usePapelizSyncEnginePreviewStore.getState().heldSyncEnginePreview?.previewSyncDeviceSwapHandleToConfirm ?? null
     return syncDeviceLimit.syncDeviceLimitSignedInDevices.find((signedInDevice) => signedInDevice.papelizSyncDeviceSwapHandle === previewSyncDeviceSwapHandleToConfirm) ?? null
   })
-  const [isSyncDeviceSwapBusy, setIsSyncDeviceSwapBusy] = useState(false)
+  // A held preview can start the swap running.
+  const [isSyncDeviceSwapBusy, setIsSyncDeviceSwapBusy] = useState(() => readPapelizSyncActionPreviewFirstLook('device-swap').isSyncActionRunningFirst)
   const removeButtonsByHandle = useRef(new Map<string, HTMLButtonElement>())
   const cancelButtonRef = useRef<HTMLButtonElement>(null)
   // The row whose Remove gets the focus back when its confirm is cancelled.

@@ -31,6 +31,8 @@ export interface PapelizDesktopFileSystemFailure extends Error {
 // Files and folders on disk, by absolute Windows path ("C:\Users\…\Notes\Inbox.md"). Each call reaches
 // only a folder the person picked in this app (and what is inside it); anything else fails.
 export interface PapelizDesktopFileSystem {
+  // Lists a folder's direct children, populating `desktopFileByteCount` and `desktopEntryModifiedAt`
+  // on files when the native listing provides stat metadata so scans avoid reading whole files.
   listDesktopFolderEntries(desktopFolderPath: string): Promise<PapelizDesktopFileSystemEntry[]>
   // What the path holds, with a file's size and last change, or null when nothing is there: the one
   // call for both "is it there" and "how big, how new".
@@ -77,8 +79,8 @@ export interface PapelizDesktopWindow {
   // Called whenever the window is maximized or restored, by a button, a double-click or Windows
   // itself. Gives back the call that stops listening.
   subscribeToDesktopWindowMaximized(onDesktopWindowMaximizedChange: (isDesktopWindowMaximized: boolean) => void): () => void
-  // A press on the bar's empty space: Windows moves the window from here, and a double-click
-  // maximizes or restores it.
+  // Hands the window to Windows to move from where the pointer is. The bar calls it once a held press
+  // on its empty space has moved a few pixels, never on a plain click.
   startDesktopWindowDragging(): Promise<void>
   // Where the bar's maximize button is drawn, in CSS pixels from the window's top left, or null while
   // it isn't shown. The native side answers Windows' hit-test there, so Windows 11 shows Snap Layouts
@@ -116,26 +118,41 @@ export type PapelizDesktopFolderPickAnswer =
   | { desktopFolderPickAnswer: 'cancelled' }
 
 // What the file picker gave back (pickDesktopSingleFile): one .md, .markdown or .txt file, a file refused
-// because it is inside the folders where Papeliz keeps its own settings and data, or nothing.
+// because it is inside the folders where Papeliz keeps its own settings and data or has an unsupported
+// extension, or nothing.
 export type PapelizDesktopSingleFilePickAnswer =
   | { desktopSingleFilePickAnswer: 'picked'; pickedDesktopSingleFilePath: string }
   | { desktopSingleFilePickAnswer: 'inside-papeliz-app-folders'; refusedDesktopSingleFilePath: string }
+  | { desktopSingleFilePickAnswer: 'unsupported-file-type'; refusedDesktopSingleFilePath: string }
   | { desktopSingleFilePickAnswer: 'cancelled' }
 
-// Whether a recent vault's folder opens with one click (readDesktopVaultFolderStates).
-export type PapelizDesktopVaultFolderState = 'remembered' | 'not-remembered' | 'inside-papeliz-app-folders'
+// Whether a recent vault's folder opens with one click (readDesktopVaultFolderStates); 'missing' when no folder is at its
+// path any more.
+export type PapelizDesktopVaultFolderState = 'remembered' | 'not-remembered' | 'inside-papeliz-app-folders' | 'missing'
 
-// A newer Papeliz for Windows, from the update check at start.
-export interface PapelizDesktopAppUpdate {
-  desktopAppUpdateVersion: string
-  // Downloads it, checks its signature, installs it and restarts the app.
-  installDesktopAppUpdate(): Promise<void>
-}
+// What the system browser hands back to the desktop app's loopback HTTP listener after Sync sign-in.
+export type PapelizDesktopSyncSignInReturnMessage =
+  | {
+      desktopSyncSignInReturnKind: 'sign-in-code'
+      papelizSyncSignInState: string
+      papelizSyncSignInHandOverCode: string
+    }
+  | {
+      desktopSyncSignInReturnKind: 'sign-in-failed'
+      papelizSyncSignInState: string
+      syncSignInFailureReason: 'cancelled' | 'refused' | 'service-error'
+    }
+
+// The system the desktop app runs on, which names its file manager: Explorer, Finder, or the Linux desktop's own.
+export type PapelizDesktopOperatingSystem = 'windows' | 'macos' | 'linux'
 
 export interface PapelizDesktopPlatform {
   desktopAppVersion: string
-  // A direct download updates itself (the update check at start); the Microsoft Store package is
-  // updated by the Store, so it has no update check.
+  desktopOperatingSystem: PapelizDesktopOperatingSystem
+  // The same version as semver writes it (`1.1.0-nightly.20261127`), for comparing with a newer one.
+  desktopAppSemverVersion: string
+  // How this copy reached the computer: a direct download (the installer), or the Microsoft Store package, which
+  // the Store updates. Neither updates itself.
   desktopAppDistribution: 'direct-download' | 'microsoft-store'
   desktopFileSystem: PapelizDesktopFileSystem
   // The folder picker, for a vault or the place for a new one, with the title asked for, opened at the
@@ -149,8 +166,13 @@ export interface PapelizDesktopPlatform {
   // can never be a vault). The native side keeps the list itself.
   readDesktopVaultFolderStates(desktopVaultFolderPaths: readonly string[]): Promise<PapelizDesktopVaultFolderState[]>
   // Open File: the file picker, for one .md, .markdown or .txt file to read on its own. The app may then read
-  // that file alone, never its folder, and Recent Files may read it again at every later start.
+  // that file alone via the dedicated read-only commands, never its folder, and Recent Files may read it again
+  // at every later start.
   pickDesktopSingleFile(desktopSingleFilePickerTitle: string): Promise<PapelizDesktopSingleFilePickAnswer>
+  // Reads metadata for a single file on the native read-only allowlist, or null when an allowed file is gone.
+  readDesktopSingleFileEntry?(desktopSingleFilePath: string): Promise<PapelizDesktopFileSystemEntry | null>
+  // Reads UTF-8 text for a single file on the native read-only allowlist without writable fs scope access.
+  readDesktopSingleFileText?(desktopSingleFilePath: string): Promise<string>
   // The file Windows opened this window for (Open with, or a double-click once Papeliz is the app for it), given
   // once, as the window's page loads; null when it was opened for none. The app may read that file alone.
   takeDesktopWindowOpenedSingleFilePath(): Promise<string | null>
@@ -170,13 +192,14 @@ export interface PapelizDesktopPlatform {
   pickDesktopSaveFilePath(desktopSaveFileRequest: PapelizDesktopSaveFileRequest): Promise<string | null>
   // Opens an http or https link in the person's own browser, never in a Papeliz window.
   openLinkInSystemBrowser(externalLinkUrl: string): Promise<void>
+  // Opens the system's file manager at a file's or folder's own folder, with it selected (Show in Explorer). The
+  // path is absolute, inside a vault's folder.
+  revealDesktopEntryInFileManager(desktopEntryPath: string): Promise<void>
   desktopWindow: PapelizDesktopWindow
   // A fetch made from the app's native side, which no browser rule applies to, for the providers a
-  // web page can't reach. It answers only for those providers' hosts; any other address fails.
+  // web page can't reach and Papeliz's own release version files on GitHub. It answers only for those
+  // hosts; any other address fails.
   fetchFromDesktopNativeSide: typeof fetch
-  // Null when this version is the newest, when the check can't reach the update address, or in the
-  // Microsoft Store package, which the Store updates.
-  checkForDesktopAppUpdate(): Promise<PapelizDesktopAppUpdate | null>
   // How Papeliz stopped last time on this computer, found once per start from its running mark and, after
   // an unclean stop, the system's own log. Left out where the native side doesn't keep a mark.
   readDesktopPreviousRunStop?(): Promise<PapelizDesktopPreviousRunStop>
@@ -190,10 +213,12 @@ export interface PapelizDesktopPlatform {
   // (app/desktop/src/papeliz_desktop_leftover_saving_files.rs): those holding newer typing than their files, and
   // every other one with what it is, for the page to move to the vault's trash.
   findDesktopVaultLeftoverSavingFiles?(desktopVaultFolderPath: string): Promise<PapelizDesktopVaultLeftoverSavingFiles>
-  // Remember on This Device for an End-to-end vault (papeliz-vault-encryption.ts): its 32-byte key,
+  // Keep the Key on This Device for an End-to-end vault (papeliz-vault-encryption.ts): its 32-byte key,
   // kept in Windows Credential Manager for this Windows account, under the vault's own encrypted-vault
   // ID (`pzvault_…`, from its `.papeliz/vault-encryption.json`). Remembering again replaces the key.
   rememberDesktopVaultEncryptionKey(papelizVaultId: string, vaultEncryptionKeyBytes: Uint8Array): Promise<void>
+  // True when this device holds a 32-byte key for that vault, without transmitting key bytes over IPC.
+  hasRememberedDesktopVaultEncryptionKey?(papelizEncryptedVaultId: string): Promise<boolean>
   // The key kept for that vault, or null when none is.
   readRememberedDesktopVaultEncryptionKey(papelizVaultId: string): Promise<Uint8Array | null>
   // Removes the key kept for that vault; nothing when none is.
@@ -201,6 +226,14 @@ export interface PapelizDesktopPlatform {
   // The assistant through the person's own AI program (Codex, Muse Code), signed in there by the person
   // (papeliz-desktop-subscriptions-contract.ts).
   desktopSubscriptions: PapelizDesktopSubscriptions
+  // Starts a loopback HTTP listener on 127.0.0.1 for one Sync sign-in hand-over, returning its ephemeral port.
+  startDesktopSyncSignInReturnListener(papelizSyncSignInState: string): Promise<number>
+  // Stops the loopback HTTP listener if still waiting for this sign-in state.
+  stopDesktopSyncSignInReturnListener(papelizSyncSignInState: string): Promise<void>
+  // Receives the validated hand-over code or failure returned by the system browser to the loopback listener.
+  subscribeToDesktopSyncSignInReturn(
+    onDesktopSyncSignInReturn: (desktopSyncSignInReturnMessage: PapelizDesktopSyncSignInReturnMessage) => void,
+  ): () => void
 }
 
 // How Papeliz stopped last time, as the desktop app's running mark found it at this start:

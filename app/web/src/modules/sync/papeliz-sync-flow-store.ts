@@ -1,4 +1,8 @@
+import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { create } from 'zustand'
+import type { PapelizDesktopPlatform } from '../desktop/papeliz-desktop-platform-contract'
+import { usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platform-store'
+import { waitForPapelizDesktopPlatform } from '../vault/papeliz-remembered-vault-folders'
 import type {
   PapelizSyncAccountReading,
   PapelizSyncBillingPeriod,
@@ -152,8 +156,100 @@ export function canPapelizSyncAccountSync(syncAccount: Pick<PapelizSyncAccountRe
   return isPapelizSyncSubscriptionCurrent(syncAccount.syncSubscriptionState) || (syncAccount.syncPlanName === 'free' && syncAccount.syncSubscriptionState === 'not-subscribed')
 }
 
-// The sign-in started from a click, waiting for the other tab. One at a time: a new one replaces it.
+// The sign-in started from a click, waiting for the other tab or system browser. One at a time: a new
+// one replaces it.
 let currentSyncSignInAttempt: PapelizSyncSignInAttempt | null = null
+let currentDesktopSyncSignInGeneration = 0
+let currentDesktopSyncSignInStopListener: (() => void) | null = null
+
+function isRunningOnPapelizDesktopForSignIn(): boolean {
+  return isPapelizDesktopApp || usePapelizDesktopPlatformStore.getState().papelizDesktopPlatform !== null
+}
+
+function stopCurrentDesktopSyncSignInListener(): void {
+  const stopDesktopListener = currentDesktopSyncSignInStopListener
+  currentDesktopSyncSignInStopListener = null
+  stopDesktopListener?.()
+}
+
+function createPapelizDesktopSyncSignInState(): string {
+  const randomSignInStateBytes = crypto.getRandomValues(new Uint8Array(32))
+  let randomSignInStateBinary = ''
+  for (const randomSignInStateByte of randomSignInStateBytes) {
+    randomSignInStateBinary += String.fromCharCode(randomSignInStateByte)
+  }
+  return btoa(randomSignInStateBinary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+}
+
+async function startPapelizDesktopSyncSignInAttempt(
+  papelizDesktopPlatform: PapelizDesktopPlatform,
+  papelizSyncEngine: PapelizSyncEngine,
+  papelizSyncStoragePlaceForNewAccount: PapelizSyncStoragePlace | null,
+  desktopSignInGeneration: number,
+): Promise<PapelizSyncSignInFromClickOutcome> {
+  const papelizSyncSignInState = createPapelizDesktopSyncSignInState()
+  let isDesktopSignInListenerStopped = false
+  const stopDesktopSignInListenerOnce = () => {
+    if (isDesktopSignInListenerStopped) return
+    isDesktopSignInListenerStopped = true
+    void papelizDesktopPlatform.stopDesktopSyncSignInReturnListener(papelizSyncSignInState).catch(() => undefined)
+  }
+  let papelizSyncDesktopReturnPort: number
+  try {
+    papelizSyncDesktopReturnPort = await papelizDesktopPlatform.startDesktopSyncSignInReturnListener(papelizSyncSignInState)
+  } catch (desktopListenerStartError) {
+    return {
+      syncSignInOutcome: 'failed',
+      syncSignInFailureMessage:
+        desktopListenerStartError instanceof Error && desktopListenerStartError.message.trim() !== ''
+          ? desktopListenerStartError.message
+          : 'Papeliz couldn’t prepare the browser sign-in return listener. Try again.',
+    }
+  }
+  if (desktopSignInGeneration !== currentDesktopSyncSignInGeneration) {
+    stopDesktopSignInListenerOnce()
+    return { syncSignInOutcome: 'cancelled' }
+  }
+  currentDesktopSyncSignInStopListener = stopDesktopSignInListenerOnce
+  let syncSignInAttempt: PapelizSyncSignInAttempt
+  try {
+    syncSignInAttempt = papelizSyncEngine.startSyncSignIn({
+      papelizSyncStoragePlaceForNewAccount,
+      papelizSyncSignInState,
+      papelizSyncDesktopReturnPort,
+    })
+  } catch (startSyncSignInError) {
+    if (currentDesktopSyncSignInStopListener === stopDesktopSignInListenerOnce) currentDesktopSyncSignInStopListener = null
+    stopDesktopSignInListenerOnce()
+    return {
+      syncSignInOutcome: 'failed',
+      syncSignInFailureMessage:
+        startSyncSignInError instanceof Error && startSyncSignInError.message.trim() !== ''
+          ? startSyncSignInError.message
+          : 'Papeliz couldn’t start signing in. Try again.',
+    }
+  }
+  const followedDesktopSignInAttempt: PapelizSyncSignInAttempt = {
+    ...syncSignInAttempt,
+    cancelSyncSignIn: () => {
+      if (currentDesktopSyncSignInStopListener === stopDesktopSignInListenerOnce) currentDesktopSyncSignInStopListener = null
+      stopDesktopSignInListenerOnce()
+      syncSignInAttempt.cancelSyncSignIn()
+    },
+  }
+  const followedSignInOutcome = followPapelizSyncSignInAttempt(followedDesktopSignInAttempt, false).finally(() => {
+    if (currentDesktopSyncSignInStopListener === stopDesktopSignInListenerOnce) currentDesktopSyncSignInStopListener = null
+    stopDesktopSignInListenerOnce()
+  })
+  try {
+    await papelizDesktopPlatform.openLinkInSystemBrowser(syncSignInAttempt.syncSignInPageUrl)
+  } catch {
+    if (currentSyncSignInAttempt === followedDesktopSignInAttempt && !openPapelizSyncNewTabFromClick(syncSignInAttempt.syncSignInPageUrl)) {
+      setSyncFlowState({ blockedSyncSignInPageUrl: syncSignInAttempt.syncSignInPageUrl })
+    }
+  }
+  return followedSignInOutcome
+}
 
 export type PapelizSyncSignInFromClickOutcome = PapelizSyncSignInOutcome
 
@@ -242,14 +338,38 @@ export function dismissPapelizSyncDeviceSwapSignedInLine(): void {
   setSyncFlowState({ syncDeviceSwapRemovedDeviceName: null })
 }
 
-// Opens the sign-in page in a new tab from the click, and waits for it to hand the sign-in back. A
-// blocked tab leaves the sign-in waiting, with its address for a link (blockedSyncSignInPageUrl).
+// Opens the sign-in page in a new tab (on the web) or the system browser with a loopback return
+// listener (on desktop), and waits for the sign-in hand-over. The web path stays synchronous inside the
+// click handler so browser popup blockers allow the new tab.
 export function startPapelizSyncSignInFromClick(
   papelizSyncEngine: PapelizSyncEngine,
   papelizSyncStoragePlaceForNewAccount: PapelizSyncStoragePlace | null,
   syncSignInStartPlace: PapelizSyncSignInStartPlace | null = null,
 ): Promise<PapelizSyncSignInFromClickOutcome> {
+  currentDesktopSyncSignInGeneration += 1
+  const desktopSignInGeneration = currentDesktopSyncSignInGeneration
+  stopCurrentDesktopSyncSignInListener()
   currentSyncSignInAttempt?.cancelSyncSignIn()
+  if (isRunningOnPapelizDesktopForSignIn()) {
+    return (async () => {
+      const papelizDesktopPlatform = await waitForPapelizDesktopPlatform()
+      if (desktopSignInGeneration !== currentDesktopSyncSignInGeneration) return { syncSignInOutcome: 'cancelled' }
+      if (papelizDesktopPlatform !== null) {
+        const desktopSignInOutcome = await startPapelizDesktopSyncSignInAttempt(
+          papelizDesktopPlatform,
+          papelizSyncEngine,
+          papelizSyncStoragePlaceForNewAccount,
+          desktopSignInGeneration,
+        )
+        return keepPapelizSyncSignInFailure(desktopSignInOutcome, syncSignInStartPlace)
+      }
+      const webFallbackSignInAttempt = papelizSyncEngine.startSyncSignIn({ papelizSyncStoragePlaceForNewAccount })
+      return followPapelizSyncSignInAttempt(
+        webFallbackSignInAttempt,
+        !openPapelizSyncNewTabFromClick(webFallbackSignInAttempt.syncSignInPageUrl),
+      ).then((signInFromClickOutcome) => keepPapelizSyncSignInFailure(signInFromClickOutcome, syncSignInStartPlace))
+    })()
+  }
   const syncSignInAttempt = papelizSyncEngine.startSyncSignIn({ papelizSyncStoragePlaceForNewAccount })
   return followPapelizSyncSignInAttempt(syncSignInAttempt, !openPapelizSyncNewTabFromClick(syncSignInAttempt.syncSignInPageUrl)).then((signInFromClickOutcome) =>
     keepPapelizSyncSignInFailure(signInFromClickOutcome, syncSignInStartPlace),
@@ -268,19 +388,50 @@ export function usePapelizSyncSignInFailureWords(syncSignInStartPlace: PapelizSy
 }
 
 export function cancelPapelizSyncSignIn(): void {
+  currentDesktopSyncSignInGeneration += 1
+  stopCurrentDesktopSyncSignInListener()
   currentSyncSignInAttempt?.cancelSyncSignIn()
   currentSyncSignInAttempt = null
   setSyncFlowState({ blockedSyncSignInPageUrl: null, waitingSyncSignInPageUrl: null })
 }
 
-// The same from a click made before the engine has loaded (Synced Vaults on the start screen): a
-// blank tab opens from the click, then goes to the sign-in page once the engine is there. The tab
-// closes again when the engine doesn't load, or finds this device signed in already. A blocked blank
-// tab leaves the sign-in waiting on its address, as above, once the engine is there.
+// The same from a click made before the engine has loaded (Synced Vaults on the start screen): on the
+// web, a blank tab opens synchronously from the click, then goes to the sign-in page once the engine is
+// there; on desktop, the engine loads first and then opens the sign-in page in the system browser with
+// a loopback return listener.
 export async function startPapelizSyncSignInFromClickBeforeEngineLoads(
   loadPapelizSyncEngine: () => Promise<PapelizSyncEngine | null>,
   syncSignInStartPlace: PapelizSyncSignInStartPlace | null = null,
 ): Promise<PapelizSyncSignInFromClickOutcome> {
+  if (isRunningOnPapelizDesktopForSignIn()) {
+    currentDesktopSyncSignInGeneration += 1
+    const desktopSignInGeneration = currentDesktopSyncSignInGeneration
+    stopCurrentDesktopSyncSignInListener()
+    currentSyncSignInAttempt?.cancelSyncSignIn()
+    setSyncFlowState({ syncSignInFailure: null })
+    const papelizDesktopPlatform = await waitForPapelizDesktopPlatform()
+    if (desktopSignInGeneration !== currentDesktopSyncSignInGeneration) return { syncSignInOutcome: 'cancelled' }
+    if (papelizDesktopPlatform !== null) {
+      const papelizSyncEngine = await loadPapelizSyncEngine()
+      if (desktopSignInGeneration !== currentDesktopSyncSignInGeneration) return { syncSignInOutcome: 'cancelled' }
+      if (papelizSyncEngine === null) {
+        return keepPapelizSyncSignInFailure(
+          { syncSignInOutcome: 'failed', syncSignInFailureMessage: 'Papeliz Sync didn’t load. Check your connection, then try again.' },
+          syncSignInStartPlace,
+        )
+      }
+      if (papelizSyncEngine.getSyncEngineSnapshot().syncSignIn.syncSignInKind === 'signed-in') {
+        return { syncSignInOutcome: 'signed-in' }
+      }
+      const desktopSignInOutcome = await startPapelizDesktopSyncSignInAttempt(
+        papelizDesktopPlatform,
+        papelizSyncEngine,
+        null,
+        desktopSignInGeneration,
+      )
+      return keepPapelizSyncSignInFailure(desktopSignInOutcome, syncSignInStartPlace)
+    }
+  }
   setSyncFlowState({ syncSignInFailure: null })
   const syncSignInTab = window.open('about:blank', '_blank')
   if (syncSignInTab !== null) syncSignInTab.opener = null

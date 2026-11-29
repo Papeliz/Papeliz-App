@@ -2,7 +2,8 @@
 ; in tauri.conf.json). Its changes are marked "Papeliz:":
 ; - the setup file's description and a line on the Welcome page name the developer;
 ; - a new install goes to the user's own Programs folder, while an existing install stays where it is;
-; - the desktop shortcut is always made, so the Finish page offers only to run Papeliz.
+; - the desktop shortcut is always made, so the Finish page offers only to run Papeliz;
+; - uninstalling with Delete App Data removes Papeliz's native registry keys under HKCU\Software\Papeliz.
 ; Compare it with the bundler's own template whenever the Tauri CLI is updated.
 
 Unicode true
@@ -956,6 +957,14 @@ Section Uninstall
     DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
     DeleteRegKey /ifempty HKCU "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty HKCU "${MANUKEY}"
+
+    ; Papeliz: clear Papeliz's native per-user registry keys (subscription choices, remembered vault
+    ; folders, and remembered single files), then remove their empty parent keys.
+    DeleteRegKey HKCU "Software\Papeliz\Desktop\Subscription Choices"
+    DeleteRegKey HKCU "Software\Papeliz\Desktop\Vault Folders"
+    DeleteRegKey HKCU "Software\Papeliz\Desktop\Single Files"
+    DeleteRegKey /ifempty HKCU "Software\Papeliz\Desktop"
+    DeleteRegKey /ifempty HKCU "Software\Papeliz"
 
     SetShellVarContext current
     RmDir /r "$APPDATA\${BUNDLEID}"

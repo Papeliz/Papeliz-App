@@ -3,7 +3,7 @@ import type { PapelizDesktopPlatform, PapelizDesktopSaveFileRequest } from '../d
 import { usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platform-store'
 import type { PapelizMobilePlatform, PapelizMobileSaveFileRequest } from '../mobile/papeliz-mobile-platform-contract'
 import { PapelizVaultOperationError } from '../vault/papeliz-vault-adapter'
-import { buildThenSavePapelizExportFile, describePapelizExportErrorSentence, type PapelizExportFileKind } from './papeliz-export-file-save'
+import { buildThenSavePapelizExportFile, describePapelizExportErrorSentence, getPapelizSafeFileNameStem, type PapelizExportFileKind } from './papeliz-export-file-save'
 
 // The phone app's seam, as the web build has it unless a test turns the phone app on.
 const testMobileSeam = vi.hoisted(() => ({ isPapelizMobileApp: false, papelizMobilePlatform: null as PapelizMobilePlatform | null }))
@@ -34,13 +34,20 @@ function stubExportSavePage({
   saveDialogAnswer,
   openWritableFailure = null,
   writeFailure = null,
+  closeFailure = null,
+  abortFailure = null,
+  storageFailure = null,
 }: {
   saveDialogAnswer: 'choose-file' | 'close-dialog' | 'refuse-without-click' | 'no-dialog'
-  openWritableFailure?: DOMException | null
-  writeFailure?: DOMException | null
-}): StubbedSaveDialog {
+  openWritableFailure?: Error | null
+  writeFailure?: Error | null
+  closeFailure?: Error | null
+  abortFailure?: Error | null
+  storageFailure?: Error | null
+}): StubbedSaveDialog & { runScheduledCleanupTimers: () => void } {
   const stubbedSaveDialog: StubbedSaveDialog = { exportSaveSteps: [] }
   const exportSaveSteps = stubbedSaveDialog.exportSaveSteps
+  const scheduledCleanupTimers: Array<() => void> = []
   const showSaveFilePicker = async () => {
     exportSaveSteps.push('dialog')
     if (saveDialogAnswer === 'close-dialog') throw new DOMException('The user aborted a request.', 'AbortError')
@@ -54,16 +61,24 @@ function stubExportSavePage({
             exportSaveSteps.push(`write ${await writtenBlob.text()}`)
           },
           close: async () => {
+            if (closeFailure !== null) throw closeFailure
             exportSaveSteps.push('close')
           },
           abort: async () => {
             exportSaveSteps.push('abort')
+            if (abortFailure !== null) throw abortFailure
           },
         }
       },
     }
   }
-  vi.stubGlobal('window', { showSaveFilePicker: saveDialogAnswer === 'no-dialog' ? undefined : showSaveFilePicker, setTimeout: () => 0 })
+  vi.stubGlobal('window', {
+    showSaveFilePicker: saveDialogAnswer === 'no-dialog' ? undefined : showSaveFilePicker,
+    setTimeout: (timerCallback: () => void) => {
+      scheduledCleanupTimers.push(timerCallback)
+      return scheduledCleanupTimers.length
+    },
+  })
   vi.stubGlobal('document', {
     body: { append: () => undefined },
     createElement: () => {
@@ -78,11 +93,25 @@ function stubExportSavePage({
   })
   const storedTexts = new Map<string, string>()
   vi.stubGlobal('localStorage', {
-    getItem: (storageKey: string) => storedTexts.get(storageKey) ?? null,
-    setItem: (storageKey: string, storedText: string) => storedTexts.set(storageKey, storedText),
+    getItem: (storageKey: string) => {
+      if (storageFailure !== null) throw storageFailure
+      return storedTexts.get(storageKey) ?? null
+    },
+    setItem: (storageKey: string, storedText: string) => {
+      if (storageFailure !== null) throw storageFailure
+      storedTexts.set(storageKey, storedText)
+    },
   })
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:papeliz-test-export')
-  return stubbedSaveDialog
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation((revokedUrl: string) => {
+    exportSaveSteps.push(`revoke ${revokedUrl}`)
+  })
+  return {
+    ...stubbedSaveDialog,
+    runScheduledCleanupTimers: () => {
+      while (scheduledCleanupTimers.length > 0) scheduledCleanupTimers.shift()?.()
+    },
+  }
 }
 
 afterEach(() => {
@@ -157,6 +186,59 @@ describe('building an export, then saving it', () => {
     expect(nextExportFileSaveOutcome).toBe('downloaded')
     expect(exportSaveSteps.slice(2)).toEqual(['download Inbox.pdf'])
   })
+
+  it('falls back to download when closing the chosen file fails or aborting throws, and revokes the download URL afterwards', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const { exportSaveSteps, runScheduledCleanupTimers } = stubExportSavePage({
+      saveDialogAnswer: 'choose-file',
+      closeFailure: new DOMException('The request is not allowed.', 'NotAllowedError'),
+      abortFailure: new Error('Stream already closed'),
+    })
+    const { exportFileSaveOutcome } = await buildThenSavePapelizExportFile('Report.pdf', testExportFileKind, async () => ({
+      exportFileBlob: new Blob(['%PDF-1.7']),
+    }))
+    expect(exportFileSaveOutcome).toBe('downloaded-instead-of-chosen-file')
+    expect(exportSaveSteps).toEqual(['dialog', 'write %PDF-1.7', 'abort', 'download Report.pdf'])
+    runScheduledCleanupTimers()
+    expect(exportSaveSteps.at(-1)).toBe('revoke blob:papeliz-test-export')
+    // A NotAllowedError on close persists the refusal just like createWritable does.
+    const { exportFileSaveOutcome: secondExportOutcome } = await buildThenSavePapelizExportFile('Second.pdf', testExportFileKind, async () => ({
+      exportFileBlob: new Blob(['%PDF-1.7']),
+    }))
+    expect(secondExportOutcome).toBe('downloaded')
+  })
+
+  it('still falls back to download cleanly when localStorage throws in a restricted window', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const { exportSaveSteps } = stubExportSavePage({
+      saveDialogAnswer: 'choose-file',
+      openWritableFailure: new DOMException('The request is not allowed.', 'NotAllowedError'),
+      storageFailure: new DOMException('Storage access is denied.', 'SecurityError'),
+    })
+    const firstOutcome = await buildThenSavePapelizExportFile('Private.pdf', testExportFileKind, async () => ({ exportFileBlob: new Blob(['%PDF']) }))
+    const secondOutcome = await buildThenSavePapelizExportFile('Private 2.pdf', testExportFileKind, async () => ({ exportFileBlob: new Blob(['%PDF']) }))
+    expect(firstOutcome.exportFileSaveOutcome).toBe('downloaded-instead-of-chosen-file')
+    expect(secondOutcome.exportFileSaveOutcome).toBe('downloaded-instead-of-chosen-file')
+    expect(exportSaveSteps).toEqual(['dialog', 'download Private.pdf', 'dialog', 'download Private 2.pdf'])
+  })
+})
+
+describe('safe export file name stems', () => {
+  it('replaces unsafe characters, strips trailing dots and spaces, and falls back when empty', () => {
+    expect(getPapelizSafeFileNameStem('Q1: Plan / Goals?*', 'Note')).toBe('Q1- Plan - Goals--')
+    expect(getPapelizSafeFileNameStem('  Notes.\u00a0.  ', 'Note')).toBe('Notes')
+    expect(getPapelizSafeFileNameStem('   ', 'Note')).toBe('Note')
+    expect(getPapelizSafeFileNameStem('...', 'Note')).toBe('Note')
+    expect(getPapelizSafeFileNameStem('Note\u0000Name', 'Note')).toBe('Note-Name')
+  })
+
+  it('prefixes Windows reserved device names so exported files stay writable on Windows', () => {
+    expect(getPapelizSafeFileNameStem('CON', 'Note')).toBe('Note-CON')
+    expect(getPapelizSafeFileNameStem('nul', 'Note')).toBe('Note-nul')
+    expect(getPapelizSafeFileNameStem('COM1', 'Folder')).toBe('Folder-COM1')
+    expect(getPapelizSafeFileNameStem('aux.backup', 'Note')).toBe('Note-aux.backup')
+    expect(getPapelizSafeFileNameStem('Connect', 'Note')).toBe('Connect')
+  })
 })
 
 describe('the sentence a failed export shows', () => {
@@ -170,8 +252,11 @@ describe('the sentence a failed export shows', () => {
     }
   })
 
-  it('keeps a full disk’s sentence and an export’s own reason as they are', () => {
+  it('keeps a full disk’s sentence, file-in-use wording, unknown error wording, and an export’s own reason as they are', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     expect(describePapelizExportErrorSentence(new DOMException('Not enough space.', 'QuotaExceededError'))).toBe('The disk is full. Free some space, then try again.')
+    expect(describePapelizExportErrorSentence(new DOMException('Busy.', 'NoModificationAllowedError'))).toBe('Another program has this file open. Close it there, then try again.')
+    expect(describePapelizExportErrorSentence(new Error('Opaque failure'))).toContain('Something went wrong.')
     expect(describePapelizExportErrorSentence(new PapelizVaultOperationError('a picture couldn’t be read'))).toBe('a picture couldn’t be read')
   })
 })

@@ -28,4 +28,39 @@ describe('the note index', () => {
       { linkingVaultNoteRelativePath: 'Projects/Reading list.md', linkCount: 1 },
     ])
   })
+
+  it('indexes aliased wikilinks in leading-pipe tables, headerless-pipe tables, and formatted links', () => {
+    const tableNoteText = [
+      '| Note | Kind |',
+      '| --- | --- |',
+      '| [[Target|Label]] | leading pipe |',
+      '',
+      'Col A | Col B',
+      '--- | ---',
+      '[[Headerless|Alias]] | Val',
+      '',
+      'Formatted targets and labels: [[_draft_]], [[a~b~]], [[Target|*important*]], [[Target|**bold**]].',
+      'Ignored: `[[CodeOnly|Label]]`, [Read [[LinkOnly]]](https://example.com), \\[[Escaped]].',
+    ].join('\n')
+
+    const vaultNoteIndexEntry = readPapelizVaultNoteIndexEntry('Summary.md', tableNoteText)
+    expect(vaultNoteIndexEntry.outgoingWikilinkTargetNames).toEqual([
+      'Target',
+      'Headerless',
+      '_draft_',
+      'a~b~',
+      'Target',
+      'Target',
+    ])
+
+    const backlinksToTarget = findPapelizVaultNoteBacklinks(
+      [
+        vaultNoteIndexEntry,
+        readPapelizVaultNoteIndexEntry('Target.md', '# Target'),
+        readPapelizVaultNoteIndexEntry('Headerless.md', '# Headerless'),
+      ],
+      'Target.md',
+    )
+    expect(backlinksToTarget).toEqual([{ linkingVaultNoteRelativePath: 'Summary.md', linkCount: 3 }])
+  })
 })

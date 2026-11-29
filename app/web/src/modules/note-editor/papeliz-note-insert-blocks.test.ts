@@ -96,4 +96,18 @@ describe('The Insert row', () => {
     const lastLineInsertion = insertPapelizNoteMermaidDiagram('Flow', 0, 'flowchart LR\n  A --> B')
     expect(applyTextChanges('Flow', [lastLineInsertion.blockTextChange]).length).toBe(lastLineInsertion.cursorPositionAfterInsertion)
   })
+
+  it('widens the mermaid code fence when the diagram source contains triple or longer backtick runs', () => {
+    const diagramWithTripleBackticks = 'flowchart LR\n  A["Use ```code``` here"] --> B'
+    const insertion = insertPapelizNoteMermaidDiagram('Intro', 0, diagramWithTripleBackticks)
+    expect(applyTextChanges('Intro', [insertion.blockTextChange])).toBe(
+      `Intro\n\n\`\`\`\`mermaid\n${diagramWithTripleBackticks}\n\`\`\`\`\n`,
+    )
+
+    const diagramWithFourBackticks = 'flowchart LR\n  A["````nested````"] --> B'
+    const widerInsertion = insertPapelizNoteMermaidDiagram('Intro', 0, diagramWithFourBackticks)
+    expect(applyTextChanges('Intro', [widerInsertion.blockTextChange])).toBe(
+      `Intro\n\n\`\`\`\`\`mermaid\n${diagramWithFourBackticks}\n\`\`\`\`\`\n`,
+    )
+  })
 })

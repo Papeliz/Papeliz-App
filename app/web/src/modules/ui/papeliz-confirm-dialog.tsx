@@ -22,6 +22,26 @@ interface PapelizConfirmDialogProps {
   onCancel: () => void
 }
 
+export interface PapelizConfirmDialogEscapeKeyEvent {
+  key: string
+  defaultPrevented?: boolean
+  isComposing?: boolean
+  nativeEvent?: { isComposing?: boolean }
+  preventDefault: () => void
+  stopPropagation: () => void
+}
+
+// Handles Escape on the confirm dialog so it closes only the confirm dialog and prevents the key
+// event from bubbling up to close an underlying panel such as Settings.
+export function handlePapelizConfirmDialogKeyDown(keyboardEvent: PapelizConfirmDialogEscapeKeyEvent, onCancel: () => void): void {
+  if (keyboardEvent.key !== 'Escape' || keyboardEvent.defaultPrevented === true || keyboardEvent.isComposing === true || keyboardEvent.nativeEvent?.isComposing === true) {
+    return
+  }
+  keyboardEvent.preventDefault()
+  keyboardEvent.stopPropagation()
+  onCancel()
+}
+
 // A modal question with one action and Cancel, on the browser's own <dialog> (focus stays inside,
 // Esc cancels). Focus starts on Cancel, so Enter never confirms a destructive action by accident.
 export function PapelizConfirmDialog({
@@ -62,6 +82,7 @@ export function PapelizConfirmDialog({
     <dialog
       ref={confirmDialogRef}
       aria-labelledby="papeliz-confirm-dialog-title"
+      onKeyDown={(keyboardEvent) => handlePapelizConfirmDialogKeyDown(keyboardEvent, onCancel)}
       onCancel={(cancelEvent) => {
         cancelEvent.preventDefault()
         onCancel()

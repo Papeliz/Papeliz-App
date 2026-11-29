@@ -1,3 +1,5 @@
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
+
 // Whether this browser can keep browser vaults, and if not, why. Detection checks features, never
 // the browser's name: the Origin Private File System, a way to write into it (createWritable(), or a
 // worker for Safari before 26), Web Locks for the tabs to take turns, and the `deflate-raw` streams
@@ -54,12 +56,15 @@ export async function probePapelizBrowserVaultStorage(): Promise<PapelizBrowserV
   }
 }
 
-// The toast's and the tooltip's words: why browser vaults are off, and what to do.
+// The toast's and the tooltip's words: why browser vaults are off, and what to do. In the phone app the same vaults
+// are App Storage, the app's own storage on the phone.
 export function describePapelizBrowserVaultOffReason(browserVaultOffReason: PapelizBrowserVaultOffReason): string {
   switch (browserVaultOffReason) {
     case 'unsupported':
+      if (isPapelizMobileApp) return 'App Storage can’t keep vaults on this phone. Update the phone, then try again.'
       return 'This browser can’t keep vaults. Update it, or use Chrome, Edge or Firefox.'
     case 'storage-off':
+      if (isPapelizMobileApp) return 'App Storage won’t keep vaults right now. Restart Papeliz, then try again.'
       return 'This browser won’t keep vaults here, as in some private windows. Use a normal window, or let this site store data.'
   }
 }

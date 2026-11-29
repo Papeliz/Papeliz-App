@@ -20,16 +20,39 @@ const exampleTemplateExportDetails: PapelizTemplateExportDetails = {
 }
 
 describe('findPapelizTemplateExportFileReferences', () => {
-  it('finds the pictures and files a note links to, and leaves out notes, web addresses and anchors', () => {
+  it('finds the pictures and files a note links to, and leaves out notes, web addresses, anchors and raw HTML', () => {
     expect(
       findPapelizTemplateExportFileReferences(
         [
           '![[plan.png]] and [[report.pdf|the report]] and [[Other note]] and [[Other note.md]]',
-          '![Map](pictures/My%20map.jpg "Map") and [Site](https://example.com/a.png) and [Up](#top)',
+          '![Map](pictures/My%20map.jpg "Map") and [Brief](files/brief.pdf) and [Site](https://example.com/a.png) and [Up](#top)',
           '<img src="pictures/photo.webp" alt="">',
         ].join('\n'),
       ),
-    ).toEqual(['plan.png', 'report.pdf', 'pictures/My map.jpg', 'pictures/photo.webp'])
+    ).toEqual(['plan.png', 'report.pdf', 'pictures/My map.jpg', 'files/brief.pdf'])
+  })
+
+  it('ignores references inside fenced code blocks, inline code, HTML comments and stripped raw HTML tags', () => {
+    const noteWithNonRenderedReferences = [
+      '# Examples',
+      '',
+      'Inline examples: `![[private-inline.png]]`, `![demo](budget.pdf)`, and `<img src="diagram.png">`.',
+      '',
+      '```markdown',
+      '![[private-fenced.png]]',
+      '![Secret](private/secret.jpg)',
+      '[Private doc](private/payroll.pdf)',
+      '<img src="private/fenced-raw.png">',
+      '```',
+      '',
+      '<!-- ![[private-comment.png]] ![Hidden](private/comment.jpg) <img src="private/comment-raw.png"> -->',
+      '',
+      '<img src="private/raw-img.png" alt="raw">',
+      '<a href="private/raw-link.pdf">raw link</a>',
+      '',
+      'Real references: ![[public-plan.png]] and [Guide](files/public-guide.pdf).',
+    ].join('\n')
+    expect(findPapelizTemplateExportFileReferences(noteWithNonRenderedReferences)).toEqual(['public-plan.png', 'files/public-guide.pdf'])
   })
 })
 
@@ -125,5 +148,74 @@ describe('exportPapelizVaultNotesAsTemplate', () => {
       templateExportDetails: { ...exampleTemplateExportDetails, templateExportLicenseText: 'Garden Club License' },
     })
     expect(templateExportNotices).toEqual(['Add your license, “Garden Club License”, as a file named LICENSE before you submit.'])
+  })
+
+  it('never bundles private files mentioned only in code blocks, inline code, HTML comments or raw img tags', async () => {
+    const vaultAdapter = new PapelizInMemoryVaultAdapter([
+      {
+        vaultNoteRelativePath: 'Start here.md',
+        vaultNoteText: [
+          '# Template note',
+          '',
+          'Use `![demo](budget.pdf)` or `<img src="diagram.png">` in docs.',
+          '',
+          '```md',
+          '![[secret-photo.png]]',
+          '![Fenced](secret-fenced.jpg)',
+          '```',
+          '',
+          '<!-- ![[secret-comment.png]] -->',
+          '',
+          '<img src="secret-raw.png" alt="">',
+          '',
+          'Included: ![[public-plan.png]] and [Handbook](files/public-guide.pdf).',
+        ].join('\n'),
+      },
+    ])
+    await vaultAdapter.createVaultAttachmentFile('private/budget.pdf', new Blob([new Uint8Array([1])]))
+    await vaultAdapter.createVaultAttachmentFile('private/diagram.png', new Blob([new Uint8Array([2])]))
+    await vaultAdapter.createVaultAttachmentFile('private/secret-photo.png', new Blob([new Uint8Array([3])]))
+    await vaultAdapter.createVaultAttachmentFile('private/secret-fenced.jpg', new Blob([new Uint8Array([4])]))
+    await vaultAdapter.createVaultAttachmentFile('private/secret-comment.png', new Blob([new Uint8Array([5])]))
+    await vaultAdapter.createVaultAttachmentFile('private/secret-raw.png', new Blob([new Uint8Array([6])]))
+    await vaultAdapter.createVaultAttachmentFile('pictures/public-plan.png', new Blob([new Uint8Array([7, 8])]))
+    await vaultAdapter.createVaultAttachmentFile('files/public-guide.pdf', new Blob([new Uint8Array([9, 10])]))
+
+    const { templateExportFileBlob } = await exportPapelizVaultNotesAsTemplate({
+      templateExportVault: { vaultAdapter, vaultDisplayName: 'Sample vault' },
+      templateExportVaultNoteRelativePaths: ['Start here.md'],
+      templateExportOptionalNoteRelativePaths: new Set(),
+      templateExportDetails: exampleTemplateExportDetails,
+    })
+    const { importZipEntries } = readPapelizImportZipFile(new Uint8Array(await templateExportFileBlob.arrayBuffer()))
+    expect(importZipEntries.map((importZipEntry) => importZipEntry.importZipEntryPath).sort()).toEqual(
+      ['LICENSE', 'Start here.md', 'files/public-guide.pdf', 'papeliz-template.json', 'pictures/public-plan.png'].sort(),
+    )
+  })
+
+  it('excludes vault papeliz-template.json from attachment bundling when a note references it', async () => {
+    const vaultAdapter = new PapelizInMemoryVaultAdapter([
+      {
+        vaultNoteRelativePath: 'Start here.md',
+        vaultNoteText: 'See [[papeliz-template.json]] and [Manifest](Papeliz-Template.JSON) and ![[plan.png]].',
+      },
+    ])
+    await vaultAdapter.createVaultAttachmentFile('Papeliz-Template.json', new Blob(['{"stale": true}']))
+    await vaultAdapter.createVaultAttachmentFile('pictures/plan.png', new Blob([new Uint8Array([1, 2, 3])]))
+
+    const { templateExportFileBlob } = await exportPapelizVaultNotesAsTemplate({
+      templateExportVault: { vaultAdapter, vaultDisplayName: 'Sample vault' },
+      templateExportVaultNoteRelativePaths: ['Start here.md'],
+      templateExportOptionalNoteRelativePaths: new Set(),
+      templateExportDetails: exampleTemplateExportDetails,
+    })
+    const { importZipEntries } = readPapelizImportZipFile(new Uint8Array(await templateExportFileBlob.arrayBuffer()))
+    const zipEntryPaths = importZipEntries.map((importZipEntry) => importZipEntry.importZipEntryPath)
+    expect(zipEntryPaths.filter((zipEntryPath) => zipEntryPath.toLowerCase() === 'papeliz-template.json')).toEqual(['papeliz-template.json'])
+    const manifestEntry = importZipEntries.find((importZipEntry) => importZipEntry.importZipEntryPath === 'papeliz-template.json')
+    const manifestText = new TextDecoder().decode(await manifestEntry?.readImportZipEntryBytes())
+    const { templateManifest, templateManifestProblemSentence } = parsePapelizTemplateManifest(manifestText)
+    expect(templateManifestProblemSentence).toBeNull()
+    expect(templateManifest?.templateName).toBe('Study notes')
   })
 })

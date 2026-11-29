@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
+import { registerPapelizWorkspaceVaultCloseResetListener } from '../workspace/papeliz-workspace-vault-close-reset-listeners'
 import { PapelizMdViewFlowchartDrawingEditor } from './papeliz-md-view-flowchart-drawing-editor'
 import { readPapelizFlowchart } from './papeliz-md-view-flowchart-source'
 import { mountPapelizMermaidDiagram, unmountPapelizMermaidDiagram } from './papeliz-md-view-mermaid-diagrams'
@@ -225,14 +226,29 @@ export function openPapelizMdViewDiagramEditWindow(diagramEditRequest: {
   initialMermaidDiagramSource: string
   onDiagramEditDone: (mermaidDiagramSource: string) => void
   focusAfterClose: () => void
-}): void {
+}): () => void {
   const diagramEditHostElement = document.createElement('div')
   document.body.append(diagramEditHostElement)
   const diagramEditRoot = createRoot(diagramEditHostElement)
   let isDiagramEditWindowClosed = false
+  let unregisterVaultCloseResetListener: (() => void) | null = null
+
+  const closeDiagramEditWindowSynchronouslyForVaultClose = () => {
+    if (isDiagramEditWindowClosed) return
+    isDiagramEditWindowClosed = true
+    unregisterVaultCloseResetListener?.()
+    unregisterVaultCloseResetListener = null
+    const openDialogElement = diagramEditHostElement.querySelector('dialog')
+    if (openDialogElement !== null && openDialogElement.open) openDialogElement.close()
+    diagramEditRoot.unmount()
+    diagramEditHostElement.remove()
+  }
+
   const closeDiagramEditWindow = () => {
     if (isDiagramEditWindowClosed) return
     isDiagramEditWindowClosed = true
+    unregisterVaultCloseResetListener?.()
+    unregisterVaultCloseResetListener = null
     // Unmounted after the event that closed it, never during a React render.
     queueMicrotask(() => {
       diagramEditRoot.unmount()
@@ -240,12 +256,19 @@ export function openPapelizMdViewDiagramEditWindow(diagramEditRequest: {
       diagramEditRequest.focusAfterClose()
     })
   }
+
+  unregisterVaultCloseResetListener = registerPapelizWorkspaceVaultCloseResetListener(closeDiagramEditWindowSynchronouslyForVaultClose)
+
   diagramEditRoot.render(
     <PapelizMdViewDiagramEditWindow
       diagramEditWindowPurpose={diagramEditRequest.diagramEditWindowPurpose ?? 'edit-diagram'}
       initialMermaidDiagramSource={diagramEditRequest.initialMermaidDiagramSource}
-      onDiagramEditDone={diagramEditRequest.onDiagramEditDone}
+      onDiagramEditDone={(mermaidDiagramSource) => {
+        if (!isDiagramEditWindowClosed) diagramEditRequest.onDiagramEditDone(mermaidDiagramSource)
+      }}
       onDiagramEditClose={closeDiagramEditWindow}
     />,
   )
+  // Closes it from outside, as Cancel would.
+  return closeDiagramEditWindow
 }

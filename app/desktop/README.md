@@ -15,18 +15,23 @@ so the installer stays small.
 | | Windows | Any OS |
 | --- | --- | --- |
 | Run with live reload | `build_tools\desktop\windows\start.bat` | `pnpm desktop:dev` |
-| Build the installer | `build_tools\desktop\windows\build.bat` | `pnpm desktop:build` |
+| Build for Stable (the Microsoft Store’s MSIX) | `build_tools\desktop\windows\build.bat` | `pnpm desktop:build`, then `pnpm desktop:msix` |
+| Build for Nightly (the downloaded installer) | | `pnpm desktop:build:nightly` |
 
 - `desktop:dev` starts the webapp's Vite server on port 14207 and opens the app window on it.
-- `desktop:build` builds the webapp into `app/desktop/papeliz-desktop-webapp-build/`, then the
-  unsigned installer: `app/desktop/target/release/bundle/nsis/Papeliz_<version>_x64-setup.exe`. It
-  installs for the current user only, with no admin prompt.
+- `desktop:build` builds the webapp into `app/desktop/papeliz-desktop-webapp-build/` for the Stable channel, then
+  `papeliz-desktop.exe` and the unsigned installer:
+  `app/desktop/target/release/bundle/nsis/Papeliz_<version>_x64-setup.exe`. It installs for the current user only,
+  with no admin prompt. `desktop:build:nightly` builds the same for the Nightly channel, whose installer is the one
+  people download.
 - Both run through `build_tools/desktop/papeliz-desktop-tauri-command.mjs`. It gives Tauri the
   webapp's own Content-Security-Policy (`build_tools/webapp/papeliz-webapp-content-security-policy.mjs`)
-  plus Tauri's IPC address, so the web app and the desktop app keep one policy.
+  plus Tauri's IPC address, so the web app and the desktop app keep one policy. A build names its release
+  channel (`--release-channel stable|nightly`), which the web app reads as `VITE_PAPELIZ_RELEASE_CHANNEL`: the
+  version file its new-version notice reads, and the download page its Download opens.
 - `pnpm desktop:build:recording-devtools` builds a copy with DevTools, for recording the app's network
   calls: the Cargo feature `papeliz-recording-devtools`, built in
-  `app/desktop/target/papeliz-recording-devtools/`, with no update files. Its installer is
+  `app/desktop/target/papeliz-recording-devtools/`. Its installer is
   `Papeliz_<version>_x64-recording-devtools-setup.exe`. DevTools opens in its own window at start, and F12
   or Ctrl+Shift+I opens it again. It installs over the regular copy, keeping its vaults and settings;
   installing the regular installer again goes back. Never publish it: `desktop:build` always leaves
@@ -63,23 +68,22 @@ and closing the last one quits. The next start opens one window on the start scr
 
 ## Updates
 
-The app checks for updates with Tauri's updater, which only installs an update signed with the
-Papeliz update key. To build a release with its update files, set `TAURI_SIGNING_PRIVATE_KEY`
-(and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) before `pnpm desktop:build`. The matching public key is
-`plugins.updater.pubkey` in `tauri.conf.json`. Without the key, the build simply leaves the update
-files out.
+Papeliz for Windows never updates itself. The Microsoft Store updates its own copy, and a downloaded copy is
+updated by installing the newer one. Each copy reads its channel's version file once per launch, and when a newer
+version is out it says so, with Download opening its page on papeliz.com
+(`app/web/src/modules/workspace/papeliz-new-version-check.ts`).
 
 ## Microsoft Store
 
 `pnpm desktop:msix` packs the built `papeliz-desktop.exe` as an unsigned MSIX from
-`app/desktop/msix/`, with Microsoft's [winapp CLI](https://learn.microsoft.com/windows/apps/dev-tools/winapp-cli/).
+`app/desktop/msix/`. It packs only a Stable build (`pnpm desktop:build`), with Microsoft's [winapp CLI](https://learn.microsoft.com/windows/apps/dev-tools/winapp-cli/).
 The Microsoft Store signs the MSIX itself when it accepts it.
 
 ## Layout
 
 ```text
 app/desktop/
-├─ tauri.conf.json          the app: name, identifier, installer, updater
+├─ tauri.conf.json          the app: name, identifier, installer
 ├─ Cargo.toml, build.rs     the Rust crate (papeliz-desktop)
 ├─ src/                     the shell: the windows, plugins, links opening in the system browser
 ├─ capabilities/            what the page may ask of the shell

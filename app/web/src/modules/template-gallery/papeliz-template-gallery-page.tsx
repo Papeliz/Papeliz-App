@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { PapelizIconButton, PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
-import { PapelizLoadingCoverCard } from '../ui/papeliz-loading-cover-card'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
 import { pickFreePapelizBrowserVaultName, type PapelizBrowserVaultRecord } from '../vault/papeliz-browser-vaults'
 import { pickPapelizNewVaultParentFolder, type PapelizNewVaultParentFolder, type PapelizOpenVault } from '../vault/papeliz-open-vault'
@@ -31,6 +30,7 @@ import {
   type PapelizTemplateAuthorPictureUrlBuilder,
   type PapelizTemplateGalleryScreenModel,
 } from './papeliz-template-gallery-page-parts'
+import { closePapelizTemplateGalleryComingSoon, describePapelizTemplateGalleryComingSoon, usePapelizTemplateGalleryComingSoonStore } from './papeliz-template-gallery-coming-soon-store'
 import { usePapelizTemplateGalleryPagePreviewStore } from './papeliz-template-gallery-page-preview-store'
 import { PapelizTemplateGalleryPreviewPage } from './papeliz-template-gallery-preview-page'
 import { usePapelizTemplateGalleryStore } from './papeliz-template-gallery-store'
@@ -108,7 +108,49 @@ interface PapelizTemplateGalleryPageProps {
   initialPapelizTemplateGalleryId?: string
 }
 
-export function PapelizTemplateGalleryPage({
+// A press on what waits for the Templates Worker (Recheck, votes, Report, Submit) says so in place of the panel's
+// content, under the panel's name; the pages stay underneath, hidden, so Cancel brings them back as they were (an address
+// typed in Submit Template, say).
+export function PapelizTemplateGalleryPage(templateGalleryPageProps: PapelizTemplateGalleryPageProps) {
+  const shownTemplateGalleryComingSoonFeature = usePapelizTemplateGalleryComingSoonStore(
+    (templateGalleryComingSoonState) => templateGalleryComingSoonState.shownTemplateGalleryComingSoonFeature,
+  )
+  // Leaving Templates puts its content back for the next visit.
+  useEffect(() => closePapelizTemplateGalleryComingSoon, [])
+  const templateGalleryComingSoonWords = shownTemplateGalleryComingSoonFeature === null ? null : describePapelizTemplateGalleryComingSoon(shownTemplateGalleryComingSoonFeature)
+  return (
+    <>
+      {templateGalleryComingSoonWords !== null && (
+        <div className="papeliz-welcome-enter flex min-h-0 flex-1 flex-col">
+          <div className="px-3 pt-[11px] pb-1.5">
+            <h2 id={templateGalleryPageProps.templateGalleryPageHeadingId} className="text-[18px] font-semibold tracking-[-0.01em]">
+              Templates
+            </h2>
+          </div>
+          <PapelizTemplateGalleryCenteredStep
+            TemplateGalleryStepIcon={Hourglass}
+            templateGalleryStepTitle={templateGalleryComingSoonWords.templateGalleryComingSoonTitle}
+            templateGalleryStepText={templateGalleryComingSoonWords.templateGalleryComingSoonLine}
+          >
+            <PapelizPillButton pillButtonVariant="outline" className="mt-2 pointer-coarse:h-10" onClick={closePapelizTemplateGalleryComingSoon}>
+              Cancel
+            </PapelizPillButton>
+          </PapelizTemplateGalleryCenteredStep>
+        </div>
+      )}
+      <div hidden={templateGalleryComingSoonWords !== null} className="flex min-h-0 flex-1 flex-col">
+        <PapelizTemplateGalleryPageScreens
+          {...templateGalleryPageProps}
+          templateGalleryPageHeadingId={
+            templateGalleryComingSoonWords === null ? templateGalleryPageProps.templateGalleryPageHeadingId : `${templateGalleryPageProps.templateGalleryPageHeadingId}-underneath`
+          }
+        />
+      </div>
+    </>
+  )
+}
+
+function PapelizTemplateGalleryPageScreens({
   templateGalleryPageHeadingId,
   folderAccessOffReasonText,
   browserVaultOffReasonText,
@@ -121,9 +163,13 @@ export function PapelizTemplateGalleryPage({
 }: PapelizTemplateGalleryPageProps) {
   const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
   const askBrowserToKeepStorage = usePapelizBrowserStorageStore((browserStorageState) => browserStorageState.askBrowserToKeepStorage)
-  // A held preview (development builds only) stands in for the gallery store, on the start screen.
-  const heldStartScreenTemplateGalleryPreview = usePapelizTemplateGalleryPagePreviewStore((templateGalleryPagePreviewState) => templateGalleryPagePreviewState.heldTemplateGalleryPagePreview)
-  const heldTemplateGalleryPagePreview = templateGalleryVaultImport === undefined ? heldStartScreenTemplateGalleryPreview : null
+  // A held preview (development builds only) stands in for the gallery store: on the start screen, or in an open
+  // vault's Import from Template for one held there.
+  const heldAnyTemplateGalleryPagePreview = usePapelizTemplateGalleryPagePreviewStore((templateGalleryPagePreviewState) => templateGalleryPagePreviewState.heldTemplateGalleryPagePreview)
+  const heldTemplateGalleryPagePreview =
+    heldAnyTemplateGalleryPagePreview !== null && (heldAnyTemplateGalleryPagePreview.isPreviewInVault === true) === (templateGalleryVaultImport !== undefined)
+      ? heldAnyTemplateGalleryPagePreview
+      : null
   const previewTemplateGalleryModelStore = heldTemplateGalleryPagePreview?.previewTemplateGalleryModelStore ?? null
   const previewTemplateGalleryScreenModel = useSyncExternalStore(
     previewTemplateGalleryModelStore?.subscribe ?? subscribeToNoTemplateGalleryPreview,
@@ -145,7 +191,9 @@ export function PapelizTemplateGalleryPage({
   const [isTemplateGalleryScreenChanged, setTemplateGalleryScreenChanged] = useState(false)
   const shownTemplateGalleryScreen: PapelizTemplateGalleryScreen = templateGalleryScreens[templateGalleryScreens.length - 1] ?? { templateGalleryScreenKind: 'gallery' }
   // Why Import into This Vault didn't import, shown on its page (a notice would sit under the dialog).
-  const [templateVaultImportFailureMessage, setTemplateVaultImportFailureMessage] = useState<string | null>(null)
+  const [templateVaultImportFailureMessage, setTemplateVaultImportFailureMessage] = useState<string | null>(
+    () => heldTemplateGalleryPagePreview?.previewTemplateVaultImportFailureMessage ?? null,
+  )
   const [templateGallerySearchText, setTemplateGallerySearchText] = useState('')
   const [chosenTemplateGalleryTag, setChosenTemplateGalleryTag] = useState<string | null>(null)
   // When the pages opened: "Listed 2 days ago" and the New tag count from it.
@@ -301,6 +349,7 @@ export function PapelizTemplateGalleryPage({
           resetTemplateCheckRun()
           closeShownTemplateGalleryScreen()
         }}
+        isSubmitTemplateCheckPressedFirst={heldTemplateGalleryPagePreview?.isPreviewFormPressedBeforeReady === true}
       />
     )
   }
@@ -310,8 +359,8 @@ export function PapelizTemplateGalleryPage({
     if (shownTemplateGalleryRow === null) {
       // The gallery read again without it: Templates shows instead.
       return (
-        <PapelizTemplateGalleryCenteredStep TemplateGalleryStepIcon={LayoutTemplate} templateGalleryStepTitle="This template isn’t listed now" templateGalleryStepText="It may have been taken off the gallery.">
-          <PapelizPillButton pillButtonVariant="outline" className="mt-2" onClick={() => setTemplateGalleryScreens([{ templateGalleryScreenKind: 'gallery' }])}>
+        <PapelizTemplateGalleryCenteredStep TemplateGalleryStepIcon={LayoutTemplate} templateGalleryStepTitle="This Template Isn’t Listed Now" templateGalleryStepText="It may have been taken off the gallery.">
+          <PapelizPillButton pillButtonVariant="primary" className="mt-2" onClick={() => setTemplateGalleryScreens([{ templateGalleryScreenKind: 'gallery' }])}>
             Back to Templates
           </PapelizPillButton>
         </PapelizTemplateGalleryCenteredStep>
@@ -360,6 +409,7 @@ export function PapelizTemplateGalleryPage({
             templateGalleryRow={shownTemplateGalleryRow}
             templateUseState={isThisTemplateInUse ? templateUseState : { templateUseStage: 'idle' }}
             readTemplateUseFileText={templateGalleryScreenModel.readTemplateUseFileText}
+            isTemplateCommandsContinuePressedFirst={heldTemplateGalleryPagePreview?.isPreviewFormPressedBeforeReady === true}
             onTemplateCommandsCancel={cancelUsingTemplate}
             onTemplateCommandsAccept={() => {
               templateGalleryScreenModel.acknowledgeTemplateRunCommands(true)
@@ -407,7 +457,14 @@ export function PapelizTemplateGalleryPage({
                   />
                 ),
               }}
-              isNewVaultConfirmHeld={!isThisTemplateInUse || templateUseState.templateUseStage !== 'ready'}
+              newVaultTemplateNotReadyWords={
+                isThisTemplateInUse && templateUseState.templateUseStage === 'failed'
+                  ? 'It didn’t pass its checks, so no vault can be made from it.'
+                  : !isThisTemplateInUse || templateUseState.templateUseStage === 'preparing'
+                    ? 'Its files are still being read. Create Vault once they’re checked.'
+                    : null
+              }
+              isNewVaultConfirmHeld={isThisTemplateInUse && templateUseState.templateUseStage !== 'ready' && templateUseState.templateUseStage !== 'failed' && templateUseState.templateUseStage !== 'preparing'}
               onNewVaultParentFolderPick={isPapelizDesktopApp ? pickTemplateVaultParentFolder : undefined}
               onNewVaultConfirm={(typedNewVaultName, chosenNewVaultPlace, newVaultConfirmDetails) =>
                 void makeTemplateVault(shownTemplateGalleryRow, typedNewVaultName, chosenNewVaultPlace, newVaultConfirmDetails.newVaultParentFolder)
@@ -534,28 +591,30 @@ function PapelizTemplateGalleryList({
     templateGalleryListBody = (
       <PapelizTemplateGalleryCenteredStep
         TemplateGalleryStepIcon={Hourglass}
-        templateGalleryStepTitle={templateGalleryTab === 'new' ? 'New is Coming Soon' : 'Top 100 is Coming Soon'}
+        templateGalleryStepTitle={templateGalleryTab === 'new' ? 'New Is Coming Soon' : 'Top 100 Is Coming Soon'}
         templateGalleryStepText={
           templateGalleryTab === 'new'
             ? 'Templates people submit from GitHub will show here, newest first. Featured is ready now.'
             : 'The hundred best by votes will show here. Featured is ready now.'
         }
       >
-        <PapelizPillButton pillButtonVariant="outline" className="mt-2 pointer-coarse:h-10" onClick={() => selectTemplateGalleryTab('featured')}>
+        <PapelizPillButton pillButtonVariant="primary" className="mt-2 pointer-coarse:h-10" onClick={() => selectTemplateGalleryTab('featured')}>
           See Featured
         </PapelizPillButton>
       </PapelizTemplateGalleryCenteredStep>
     )
   } else if (isChosenTabFromServer && templateGallerySnapshotStage === 'loading') {
     templateGalleryListBody = (
-      <div className="flex flex-1 flex-col justify-center">
-        <PapelizLoadingCoverCard loadingWords="Reading Templates…" loadingCoverPlacement="in-place" />
-      </div>
+      <PapelizTemplateGalleryCenteredStep
+        isTemplateGalleryStepWaiting
+        templateGalleryStepTitle="Reading Templates"
+        templateGalleryStepText={templateGalleryTab === 'new' ? 'The newest templates people submitted.' : 'The hundred best by votes.'}
+      />
     )
   } else if (isChosenTabFromServer && templateGallerySnapshotState.templateGallerySnapshotStage === 'offline') {
     templateGalleryListBody = (
-      <PapelizTemplateGalleryCenteredStep TemplateGalleryStepIcon={WifiOff} templateGalleryStepTitle="Templates can’t be reached" templateGalleryStepText={templateGallerySnapshotState.templateGallerySnapshotProblemSentence}>
-        <PapelizPillButton pillButtonVariant="outline" className="mt-2 pointer-coarse:h-10" onClick={refreshTemplateGallery}>
+      <PapelizTemplateGalleryCenteredStep TemplateGalleryStepIcon={WifiOff} templateGalleryStepTitle="Templates Can’t Be Reached" templateGalleryStepText={templateGallerySnapshotState.templateGallerySnapshotProblemSentence}>
+        <PapelizPillButton pillButtonVariant="primary" className="mt-2 pointer-coarse:h-10" onClick={refreshTemplateGallery}>
           <RotateCcw className="size-3.5" aria-hidden="true" />
           Try Again
         </PapelizPillButton>
@@ -565,7 +624,7 @@ function PapelizTemplateGalleryList({
     templateGalleryListBody = (
       <PapelizTemplateGalleryCenteredStep
         TemplateGalleryStepIcon={LayoutTemplate}
-        templateGalleryStepTitle="No templates here yet"
+        templateGalleryStepTitle="No Templates Here Yet"
         templateGalleryStepText={templateGalleryTab === 'featured' ? 'Featured templates show here once they’re picked.' : 'Submit one of your own from GitHub.'}
       />
     )
@@ -690,7 +749,7 @@ function PapelizTemplateGalleryList({
       <div
         role="tabpanel"
         aria-label={papelizTemplateGalleryTabChoices.find((tabChoice) => tabChoice.slidingChoiceValue === templateGalleryTab)?.slidingChoiceContent}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pt-2 pb-3"
+        className="papeliz-start-card-panel-scroller flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pt-2 pb-3"
       >
         {templateGalleryListBody}
       </div>

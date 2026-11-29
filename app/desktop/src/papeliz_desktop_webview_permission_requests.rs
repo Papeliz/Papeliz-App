@@ -18,11 +18,17 @@ pub fn answer_papeliz_desktop_webview_permission_request<R: Runtime>(
     let is_requested_from_papeliz_page = requesting_webview
         .url()
         .map(|requesting_page_url| {
-            crate::is_papeliz_desktop_app_origin(requesting_webview.app_handle(), &requesting_page_url)
+            crate::is_papeliz_desktop_app_origin(
+                requesting_webview.app_handle(),
+                &requesting_page_url,
+            )
         })
         .unwrap_or(false);
 
-    choose_papeliz_desktop_webview_permission_response(requested_permission_kind, is_requested_from_papeliz_page)
+    choose_papeliz_desktop_webview_permission_response(
+        requested_permission_kind,
+        is_requested_from_papeliz_page,
+    )
 }
 
 fn choose_papeliz_desktop_webview_permission_response(

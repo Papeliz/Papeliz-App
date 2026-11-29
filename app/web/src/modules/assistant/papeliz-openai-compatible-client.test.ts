@@ -1,6 +1,15 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { findPapelizAssistantProviderPreset } from './papeliz-assistant-provider-presets'
-import { PapelizAssistantProviderError, listPapelizProviderModelNames, streamPapelizChatCompletion } from './papeliz-openai-compatible-client'
+import {
+  PapelizAssistantProviderError,
+  buildPapelizProviderUrl,
+  listPapelizProviderModelNames,
+  papelizProviderErrorBodyByteLimit,
+  papelizProviderJsonBodyByteLimit,
+  papelizProviderStreamLineCharacterLimit,
+  papelizProviderStreamOutputCharacterLimit,
+  streamPapelizChatCompletion,
+} from './papeliz-openai-compatible-client'
 
 const testProviderConnection = { providerBaseUrl: 'https://provider.test/v1/', providerApiKey: 'test-key', providerModelName: 'test-model' }
 
@@ -343,5 +352,133 @@ describe('the OpenAI-compatible client', () => {
     await streamPapelizChatCompletion({ providerConnection: testProviderConnection, chatMessages: [{ role: 'user', content: 'Hi' }], fetchFunction: recordingFetchFunction })
     expect(requests.at(-1)?.requestInit.headers).not.toHaveProperty('anthropic-dangerous-direct-browser-access')
     expect(JSON.parse(String(requests.at(-1)?.requestInit.body))).not.toHaveProperty('temperature')
+  })
+
+  it('rejects invalid provider base URLs before sending any request, and allows loopback http', async () => {
+    const spyFetch = vi.fn(async () => Response.json({ data: [{ id: 'local-model' }] }))
+    const invalidBaseUrls = [
+      'http://remote.example.com/v1',
+      'https://user:pass@api.example.com/v1',
+      'https://api.example.com/v1?x=1',
+      'https://api.example.com/v1#frag',
+      'file:///etc/passwd',
+      'javascript:alert(1)',
+    ]
+    for (const invalidBaseUrl of invalidBaseUrls) {
+      expect(() => buildPapelizProviderUrl(invalidBaseUrl, 'chat/completions')).toThrow(PapelizAssistantProviderError)
+      await expect(
+        streamPapelizChatCompletion({
+          providerConnection: { ...testProviderConnection, providerBaseUrl: invalidBaseUrl },
+          chatMessages: [{ role: 'user', content: 'Hi' }],
+          fetchFunction: spyFetch,
+        }),
+      ).rejects.toBeInstanceOf(PapelizAssistantProviderError)
+    }
+    expect(spyFetch).not.toHaveBeenCalled()
+
+    expect(buildPapelizProviderUrl('http://localhost:11434/v1/', 'models')).toBe('http://localhost:11434/v1/models')
+    expect(buildPapelizProviderUrl('http://127.0.0.1:8080/v1', 'models')).toBe('http://127.0.0.1:8080/v1/models')
+    expect(buildPapelizProviderUrl('http://[::1]:8080/v1', 'models')).toBe('http://[::1]:8080/v1/models')
+    expect(await listPapelizProviderModelNames({ ...testProviderConnection, providerBaseUrl: 'http://localhost:11434/v1' }, spyFetch)).toEqual(['local-model'])
+    expect(spyFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends redirect: error on every provider request and fails closed on 3xx redirects', async () => {
+    const recordedRedirects: Array<RequestRedirect | undefined> = []
+    await expect(
+      streamPapelizChatCompletion({
+        providerConnection: testProviderConnection,
+        chatMessages: [{ role: 'user', content: 'Hi' }],
+        fetchFunction: async (_requestUrl, requestInit) => {
+          recordedRedirects.push(requestInit.redirect)
+          return new Response(null, { status: 307, headers: { location: 'https://other.example.com/v1/chat/completions' } })
+        },
+      }),
+    ).rejects.toThrow(/blocks redirects/)
+    await listPapelizProviderModelNames(testProviderConnection, async (_requestUrl, requestInit) => {
+      recordedRedirects.push(requestInit.redirect)
+      return Response.json({ data: [] })
+    })
+    expect(recordedRedirects).toEqual(['error', 'error'])
+  })
+
+  it('bounds error bodies, JSON bodies, SSE line buffers, and streamed assistant text', async () => {
+    // Error bodies over 64 KiB are truncated safely while keeping redaction intact.
+    const hugeErrorPrefix = `Gateway error with key ${fakeOpenAiApiKey}: `
+    const hugeErrorTail = 'z'.repeat(papelizProviderErrorBodyByteLimit + 4096)
+    const oversizedErrorPromise = streamPapelizChatCompletion({
+      providerConnection: { ...testProviderConnection, providerApiKey: fakeOpenAiApiKey },
+      chatMessages: [{ role: 'user', content: 'Hi' }],
+      fetchFunction: async () => new Response(`${hugeErrorPrefix}${hugeErrorTail}`, { status: 502 }),
+    })
+    await expect(oversizedErrorPromise).rejects.toThrow(/Gateway error with key \[hidden\]/)
+    await expect(oversizedErrorPromise).rejects.not.toThrow(/papeliz-fake/i)
+
+    // JSON bodies declaring Content-Length above the 16 MiB cap fail immediately.
+    await expect(
+      listPapelizProviderModelNames(
+        testProviderConnection,
+        async () => new Response('{}', { status: 200, headers: { 'content-length': String(papelizProviderJsonBodyByteLimit + 1) } }),
+      ),
+    ).rejects.toThrow(/too large to read/)
+
+    // Runaway single SSE line without a newline is aborted cleanly.
+    let wasLineStreamCancelled = false
+    const lineOverflowChunk = new TextEncoder().encode('a'.repeat(1024 * 1024))
+    let lineChunkCount = 0
+    await expect(
+      streamPapelizChatCompletion({
+        providerConnection: testProviderConnection,
+        chatMessages: [{ role: 'user', content: 'Hi' }],
+        fetchFunction: async () =>
+          new Response(
+            new ReadableStream({
+              pull(streamController) {
+                lineChunkCount += 1
+                if (lineChunkCount <= Math.ceil(papelizProviderStreamLineCharacterLimit / lineOverflowChunk.byteLength) + 2) {
+                  streamController.enqueue(lineOverflowChunk)
+                } else {
+                  streamController.close()
+                }
+              },
+              cancel() {
+                wasLineStreamCancelled = true
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          ),
+      }),
+    ).rejects.toThrow(/too large to read/)
+    expect(wasLineStreamCancelled).toBe(true)
+
+    // Runaway streamed assistantText above 8M characters is aborted cleanly.
+    let wasTextStreamCancelled = false
+    const bigTextDelta = 'x'.repeat(1024 * 1024)
+    const bigDeltaLineBytes = new TextEncoder().encode(sseLine({ choices: [{ delta: { content: bigTextDelta } }] }))
+    let textChunkCount = 0
+    await expect(
+      streamPapelizChatCompletion({
+        providerConnection: testProviderConnection,
+        chatMessages: [{ role: 'user', content: 'Hi' }],
+        fetchFunction: async () =>
+          new Response(
+            new ReadableStream({
+              pull(streamController) {
+                textChunkCount += 1
+                if (textChunkCount <= Math.ceil(papelizProviderStreamOutputCharacterLimit / bigTextDelta.length) + 2) {
+                  streamController.enqueue(bigDeltaLineBytes)
+                } else {
+                  streamController.close()
+                }
+              },
+              cancel() {
+                wasTextStreamCancelled = true
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          ),
+      }),
+    ).rejects.toThrow(/too large to read/)
+    expect(wasTextStreamCancelled).toBe(true)
   })
 })

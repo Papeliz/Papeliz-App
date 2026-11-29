@@ -31,20 +31,34 @@ struct PapelizDesktopWindowVaultClaims {
 
 impl PapelizDesktopWindowVaultClaims {
     // The window, other than the asking one, that shows this vault.
-    fn find_other_window_showing_vault(&self, papeliz_vault_id: &str, asking_window_label: &str) -> Option<String> {
+    fn find_other_window_showing_vault(
+        &self,
+        papeliz_vault_id: &str,
+        asking_window_label: &str,
+    ) -> Option<String> {
         self.papeliz_vault_ids_by_window_label
             .iter()
-            .find(|(window_label, shown_papeliz_vault_id)| window_label.as_str() != asking_window_label && shown_papeliz_vault_id.as_str() == papeliz_vault_id)
+            .find(|(window_label, shown_papeliz_vault_id)| {
+                window_label.as_str() != asking_window_label
+                    && shown_papeliz_vault_id.as_str() == papeliz_vault_id
+            })
             .map(|(window_label, _)| window_label.clone())
     }
 
     // The window now shows this vault, in place of the one it showed before; or Err with the window that
     // already shows it, and nothing changes.
-    fn claim_vault_for_window(&mut self, window_label: &str, papeliz_vault_id: &str) -> Result<(), String> {
-        if let Some(other_window_label) = self.find_other_window_showing_vault(papeliz_vault_id, window_label) {
+    fn claim_vault_for_window(
+        &mut self,
+        window_label: &str,
+        papeliz_vault_id: &str,
+    ) -> Result<(), String> {
+        if let Some(other_window_label) =
+            self.find_other_window_showing_vault(papeliz_vault_id, window_label)
+        {
             return Err(other_window_label);
         }
-        self.papeliz_vault_ids_by_window_label.insert(window_label.to_owned(), papeliz_vault_id.to_owned());
+        self.papeliz_vault_ids_by_window_label
+            .insert(window_label.to_owned(), papeliz_vault_id.to_owned());
         Ok(())
     }
 
@@ -58,7 +72,10 @@ fn with_papeliz_desktop_window_vault_claims<R: Runtime, T>(
     use_window_vault_claims: impl FnOnce(&mut PapelizDesktopWindowVaultClaims) -> T,
 ) -> T {
     let window_vaults = app_handle.state::<PapelizDesktopWindowVaults>();
-    let mut window_vault_claims = window_vaults.window_vault_claims.lock().unwrap_or_else(|poisoned_lock| poisoned_lock.into_inner());
+    let mut window_vault_claims = window_vaults
+        .window_vault_claims
+        .lock()
+        .unwrap_or_else(|poisoned_lock| poisoned_lock.into_inner());
     use_window_vault_claims(&mut window_vault_claims)
 }
 
@@ -76,16 +93,22 @@ pub fn open_papeliz_desktop_new_window(app_handle: &AppHandle) -> tauri::Result<
     let new_window_number = NEXT_PAPELIZ_DESKTOP_NEW_WINDOW_NUMBER.fetch_add(1, Ordering::Relaxed);
     let new_window_label = format!("{PAPELIZ_DESKTOP_NEW_WINDOW_LABEL_PREFIX}{new_window_number}");
     let new_window_placement = read_papeliz_desktop_new_window_placement(app_handle);
-    let new_window = crate::create_papeliz_desktop_window(app_handle, &new_window_label, new_window_placement)?;
+    let new_window =
+        crate::create_papeliz_desktop_window(app_handle, &new_window_label, new_window_placement)?;
     let _ = new_window.set_focus();
     Ok(new_window_label)
 }
 
 /// The window that shows this vault (or this file opened on its own, by its claim), brought forward; false
 /// when no window shows it.
-pub fn bring_forward_papeliz_desktop_window_showing<R: Runtime>(app_handle: &AppHandle<R>, papeliz_vault_id: &str) -> bool {
+pub fn bring_forward_papeliz_desktop_window_showing<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    papeliz_vault_id: &str,
+) -> bool {
     let showing_window_label =
-        with_papeliz_desktop_window_vault_claims(app_handle, |window_vault_claims| window_vault_claims.find_other_window_showing_vault(papeliz_vault_id, ""));
+        with_papeliz_desktop_window_vault_claims(app_handle, |window_vault_claims| {
+            window_vault_claims.find_other_window_showing_vault(papeliz_vault_id, "")
+        });
     match showing_window_label {
         Some(showing_window_label) => {
             bring_papeliz_desktop_window_forward(app_handle, &showing_window_label);
@@ -95,7 +118,9 @@ pub fn bring_forward_papeliz_desktop_window_showing<R: Runtime>(app_handle: &App
     }
 }
 
-fn read_papeliz_desktop_new_window_placement(app_handle: &AppHandle) -> PapelizDesktopWindowPlacement {
+fn read_papeliz_desktop_new_window_placement(
+    app_handle: &AppHandle,
+) -> PapelizDesktopWindowPlacement {
     let open_windows = app_handle.webview_windows();
     let Some(front_window) = open_windows
         .values()
@@ -104,16 +129,24 @@ fn read_papeliz_desktop_new_window_placement(app_handle: &AppHandle) -> PapelizD
     else {
         return PapelizDesktopWindowPlacement::Centered;
     };
-    if front_window.is_maximized().unwrap_or(false) || front_window.is_minimized().unwrap_or(false) {
+    if front_window.is_maximized().unwrap_or(false) || front_window.is_minimized().unwrap_or(false)
+    {
         return PapelizDesktopWindowPlacement::Centered;
     }
-    let (Ok(window_scale_factor), Ok(front_outer_position), Ok(front_outer_size), Ok(front_inner_size), Ok(Some(front_monitor))) = (
+    let (
+        Ok(window_scale_factor),
+        Ok(front_outer_position),
+        Ok(front_outer_size),
+        Ok(front_inner_size),
+        Ok(Some(front_monitor)),
+    ) = (
         front_window.scale_factor(),
         front_window.outer_position(),
         front_window.outer_size(),
         front_window.inner_size(),
         front_window.current_monitor(),
-    ) else {
+    )
+    else {
         return PapelizDesktopWindowPlacement::Centered;
     };
     let monitor_work_area = front_monitor.work_area();
@@ -174,7 +207,9 @@ fn cascade_papeliz_desktop_new_window_top_left(
 /// The page's New Window and Ctrl+Shift+N. Async, so the new window is made off the page's own call:
 /// on Windows a window made inside a synchronous command can hang.
 #[tauri::command]
-pub async fn open_papeliz_desktop_new_window_from_page(app_handle: AppHandle) -> Result<(), String> {
+pub async fn open_papeliz_desktop_new_window_from_page(
+    app_handle: AppHandle,
+) -> Result<(), String> {
     open_papeliz_desktop_new_window(&app_handle)
         .map(|_| ())
         .map_err(|new_window_error| new_window_error.to_string())
@@ -183,7 +218,11 @@ pub async fn open_papeliz_desktop_new_window_from_page(app_handle: AppHandle) ->
 /// This window now shows that folder vault. False when another window already shows it: that window
 /// comes forward instead, and this one should close the vault again.
 #[tauri::command]
-pub fn claim_papeliz_desktop_window_vault(window: WebviewWindow, window_vaults: State<'_, PapelizDesktopWindowVaults>, papeliz_vault_id: String) -> bool {
+pub fn claim_papeliz_desktop_window_vault(
+    window: WebviewWindow,
+    window_vaults: State<'_, PapelizDesktopWindowVaults>,
+    papeliz_vault_id: String,
+) -> bool {
     let claim_result = window_vaults
         .window_vault_claims
         .lock()
@@ -201,16 +240,22 @@ pub fn claim_papeliz_desktop_window_vault(window: WebviewWindow, window_vaults: 
 /// This window shows no folder vault now: the start screen, the sample vault or a locked vault.
 #[tauri::command]
 pub fn release_papeliz_desktop_window_vault(window: WebviewWindow) {
-    with_papeliz_desktop_window_vault_claims(window.app_handle(), |window_vault_claims| window_vault_claims.release_window_vault(window.label()));
+    with_papeliz_desktop_window_vault_claims(window.app_handle(), |window_vault_claims| {
+        window_vault_claims.release_window_vault(window.label())
+    });
 }
 
 /// Before a vault opens: true when another window already shows it, which then comes forward, so the
 /// page opens nothing.
 #[tauri::command]
-pub fn bring_forward_papeliz_desktop_window_with_vault(window: WebviewWindow, papeliz_vault_id: String) -> bool {
-    let other_window_label = with_papeliz_desktop_window_vault_claims(window.app_handle(), |window_vault_claims| {
-        window_vault_claims.find_other_window_showing_vault(&papeliz_vault_id, window.label())
-    });
+pub fn bring_forward_papeliz_desktop_window_with_vault(
+    window: WebviewWindow,
+    papeliz_vault_id: String,
+) -> bool {
+    let other_window_label =
+        with_papeliz_desktop_window_vault_claims(window.app_handle(), |window_vault_claims| {
+            window_vault_claims.find_other_window_showing_vault(&papeliz_vault_id, window.label())
+        });
     match other_window_label {
         Some(other_window_label) => {
             bring_papeliz_desktop_window_forward(window.app_handle(), &other_window_label);
@@ -234,29 +279,98 @@ mod tests {
     #[test]
     fn a_vault_shown_in_one_window_is_refused_to_another_until_that_window_lets_it_go() {
         let mut window_vault_claims = PapelizDesktopWindowVaultClaims::default();
-        assert_eq!(window_vault_claims.claim_vault_for_window("main", "vault-garden"), Ok(()));
-        assert_eq!(window_vault_claims.claim_vault_for_window("papeliz-window-2", "vault-garden"), Err("main".to_owned()));
-        assert_eq!(window_vault_claims.find_other_window_showing_vault("vault-garden", "papeliz-window-2"), Some("main".to_owned()));
+        assert_eq!(
+            window_vault_claims.claim_vault_for_window("main", "vault-garden"),
+            Ok(())
+        );
+        assert_eq!(
+            window_vault_claims.claim_vault_for_window("papeliz-window-2", "vault-garden"),
+            Err("main".to_owned())
+        );
+        assert_eq!(
+            window_vault_claims.find_other_window_showing_vault("vault-garden", "papeliz-window-2"),
+            Some("main".to_owned())
+        );
         // The window that shows it may claim it again, and another vault takes its place.
-        assert_eq!(window_vault_claims.claim_vault_for_window("main", "vault-garden"), Ok(()));
-        assert_eq!(window_vault_claims.find_other_window_showing_vault("vault-garden", "main"), None);
-        assert_eq!(window_vault_claims.claim_vault_for_window("main", "vault-research"), Ok(()));
-        assert_eq!(window_vault_claims.claim_vault_for_window("papeliz-window-2", "vault-garden"), Ok(()));
+        assert_eq!(
+            window_vault_claims.claim_vault_for_window("main", "vault-garden"),
+            Ok(())
+        );
+        assert_eq!(
+            window_vault_claims.find_other_window_showing_vault("vault-garden", "main"),
+            None
+        );
+        assert_eq!(
+            window_vault_claims.claim_vault_for_window("main", "vault-research"),
+            Ok(())
+        );
+        assert_eq!(
+            window_vault_claims.claim_vault_for_window("papeliz-window-2", "vault-garden"),
+            Ok(())
+        );
         window_vault_claims.release_window_vault("papeliz-window-2");
-        assert_eq!(window_vault_claims.find_other_window_showing_vault("vault-garden", "main"), None);
-        assert_eq!(window_vault_claims.claim_vault_for_window("papeliz-window-3", "vault-research"), Err("main".to_owned()));
+        assert_eq!(
+            window_vault_claims.find_other_window_showing_vault("vault-garden", "main"),
+            None
+        );
+        assert_eq!(
+            window_vault_claims.claim_vault_for_window("papeliz-window-3", "vault-research"),
+            Err("main".to_owned())
+        );
     }
 
     #[test]
     fn a_new_window_cascades_from_the_front_one_while_it_fits_the_screen() {
-        let work_area = PapelizDesktopPhysicalRect { left: 0, top: 0, width: 2560, height: 1392 };
-        let front_window = PapelizDesktopPhysicalRect { left: 100, top: 80, width: 1280, height: 820 };
-        assert_eq!(cascade_papeliz_desktop_new_window_top_left(front_window, work_area, 64), Some((164, 144)));
-        let front_window_at_bottom_right = PapelizDesktopPhysicalRect { left: 1250, top: 540, width: 1280, height: 820 };
-        assert_eq!(cascade_papeliz_desktop_new_window_top_left(front_window_at_bottom_right, work_area, 64), None);
+        let work_area = PapelizDesktopPhysicalRect {
+            left: 0,
+            top: 0,
+            width: 2560,
+            height: 1392,
+        };
+        let front_window = PapelizDesktopPhysicalRect {
+            left: 100,
+            top: 80,
+            width: 1280,
+            height: 820,
+        };
+        assert_eq!(
+            cascade_papeliz_desktop_new_window_top_left(front_window, work_area, 64),
+            Some((164, 144))
+        );
+        let front_window_at_bottom_right = PapelizDesktopPhysicalRect {
+            left: 1250,
+            top: 540,
+            width: 1280,
+            height: 820,
+        };
+        assert_eq!(
+            cascade_papeliz_desktop_new_window_top_left(
+                front_window_at_bottom_right,
+                work_area,
+                64
+            ),
+            None
+        );
         // A second monitor to the left of the first, at negative coordinates.
-        let left_monitor_work_area = PapelizDesktopPhysicalRect { left: -1920, top: 0, width: 1920, height: 1040 };
-        let front_window_on_left_monitor = PapelizDesktopPhysicalRect { left: -1800, top: 40, width: 1280, height: 820 };
-        assert_eq!(cascade_papeliz_desktop_new_window_top_left(front_window_on_left_monitor, left_monitor_work_area, 32), Some((-1768, 72)));
+        let left_monitor_work_area = PapelizDesktopPhysicalRect {
+            left: -1920,
+            top: 0,
+            width: 1920,
+            height: 1040,
+        };
+        let front_window_on_left_monitor = PapelizDesktopPhysicalRect {
+            left: -1800,
+            top: 40,
+            width: 1280,
+            height: 820,
+        };
+        assert_eq!(
+            cascade_papeliz_desktop_new_window_top_left(
+                front_window_on_left_monitor,
+                left_monitor_work_area,
+                32
+            ),
+            Some((-1768, 72))
+        );
     }
 }

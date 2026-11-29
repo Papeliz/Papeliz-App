@@ -1,5 +1,6 @@
 import { CopyPlus, Lock, LockOpen, Pencil, Share, SquareMenu, Trash2, X } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { usePapelizMobileLayoutPreviewStore, type PapelizMobileLayoutPreviewMoreMenuLook } from '../../web/src/modules/mobile/papeliz-mobile-layout-preview-store'
 import { PapelizConfirmDialog } from '../../web/src/modules/ui/papeliz-confirm-dialog'
 import { getVaultNoteTitle } from '../../web/src/modules/vault/papeliz-vault-relative-paths'
 import { findLockingVaultEntry } from '../../web/src/modules/workspace/papeliz-vault-entry-locks'
@@ -16,9 +17,23 @@ interface PapelizMobileNoteMoreMenuProps {
 // More (the square menu) at the top bar's end, on Note: Export first, the web's own Export page in a
 // sheet, then what the file list's menu does to the open note.
 export function PapelizMobileNoteMoreMenu({ vaultNoteRelativePath, onRenameInFileList }: PapelizMobileNoteMoreMenuProps) {
-  const [isMoreMenuOpen, setMoreMenuOpen] = useState(false)
-  const [isExportSheetOpen, setExportSheetOpen] = useState(false)
-  const [isMoveToTrashConfirmationShown, setMoveToTrashConfirmationShown] = useState(false)
+  // The eye previewer (development builds only) may hold the menu, the Export sheet or Move to Trash open.
+  const readHeldMoreMenuLook = (): PapelizMobileLayoutPreviewMoreMenuLook | null =>
+    usePapelizMobileLayoutPreviewStore.getState().heldMobileLayoutPreview?.firstMoreMenuLook ?? null
+  const [isMoreMenuOpen, setMoreMenuOpen] = useState(() => readHeldMoreMenuLook() === 'more-menu')
+  const [isExportSheetOpen, setExportSheetOpen] = useState(() => readHeldMoreMenuLook() === 'export-sheet')
+  const [isMoveToTrashConfirmationShown, setMoveToTrashConfirmationShown] = useState(() => readHeldMoreMenuLook() === 'move-to-trash')
+  useEffect(
+    () =>
+      usePapelizMobileLayoutPreviewStore.subscribe((mobileLayoutPreviewState, earlierMobileLayoutPreviewState) => {
+        const heldMobileLayoutPreview = mobileLayoutPreviewState.heldMobileLayoutPreview
+        if (heldMobileLayoutPreview === null || heldMobileLayoutPreview === earlierMobileLayoutPreviewState.heldMobileLayoutPreview) return
+        setMoreMenuOpen(heldMobileLayoutPreview.firstMoreMenuLook === 'more-menu')
+        setExportSheetOpen(heldMobileLayoutPreview.firstMoreMenuLook === 'export-sheet')
+        setMoveToTrashConfirmationShown(heldMobileLayoutPreview.firstMoreMenuLook === 'move-to-trash')
+      }),
+    [],
+  )
   const lockedVaultEntryRelativePaths = usePapelizWorkspaceStore((workspaceState) => workspaceState.lockedVaultEntryRelativePaths)
   const revealVaultEntryInFileList = usePapelizWorkspaceStore((workspaceState) => workspaceState.revealVaultEntryInFileList)
   const startRenamingVaultEntry = usePapelizWorkspaceStore((workspaceState) => workspaceState.startRenamingVaultEntry)

@@ -19,6 +19,12 @@ import { createElement } from 'react'
 import { createRoot, type Root as ReactRoot } from 'react-dom/client'
 import { getPapelizWikilinkDisplayText, parsePapelizWikilinkInnerText } from '../links/papeliz-wikilink-targets'
 import { papelizNoteEditorFrontmatterTag } from '../note-editor/papeliz-note-editor-markdown-syntax'
+import {
+  isPapelizEditorViewMatchingSessionIdentity,
+  readPapelizEditorViewSessionIdentity,
+  type PapelizEditorViewSessionIdentity,
+} from '../note-editor/papeliz-note-editor-session-identity'
+import { buildPapelizCodeBlockFence } from '../note-editor/papeliz-note-insert-blocks'
 import { parsePapelizHexColor } from '../ui/papeliz-color-values'
 import { describePapelizTextStyleCss, matchPapelizTextStyleOpenTag } from '../note-editor/papeliz-note-text-style'
 import { papelizUnderlineCloseTag, papelizUnderlineOpenTag } from '../note-editor/papeliz-note-inline-formatting'
@@ -312,6 +318,7 @@ function measurePapelizMdViewNoteColumnWidthPixels(mediaWidgetElement: HTMLEleme
 // is one step to undo; key presses close together undo together.
 function commitPapelizMdViewPictureWidth(editorView: EditorView, mediaWidgetElement: HTMLElement, pictureWidthPixels: number, isPictureWidthDragged: boolean): void {
   const editorState = editorView.state
+  if (editorState.readOnly) return
   const imagePosition = editorView.posAtDOM(mediaWidgetElement)
   for (let syntaxNode: PapelizMdViewSyntaxNode | null = syntaxTree(editorState).resolveInner(imagePosition, 1); syntaxNode !== null; syntaxNode = syntaxNode.parent) {
     if (syntaxNode.name !== 'Image' || syntaxNode.from !== imagePosition) continue
@@ -673,7 +680,9 @@ function runPapelizMdViewTableCellMenuAction(
   tableCellAddress: PapelizMdViewTableCellAddress,
   tableCellMenuAction: PapelizMdViewTableCellMenuAction,
   tableCellEditorHost: PapelizMdViewTableCellEditorHost,
+  expectedSessionIdentity: PapelizEditorViewSessionIdentity | null,
 ): void {
+  if (!isPapelizEditorViewMatchingSessionIdentity(noteEditorView, expectedSessionIdentity)) return
   const tableInNote = readPapelizMdViewTableOfElement(noteEditorView, tableBlockElement)
   if (tableInNote === null) return
   const { tableMarkdownText } = tableInNote
@@ -687,6 +696,7 @@ function runPapelizMdViewTableCellMenuAction(
     reopenCell(tableCellAddress)
     return
   }
+  if (noteEditorView.state.readOnly) return
   closePapelizMdViewTableCellEditor()
   if (tableCellMenuAction === 'delete-table') {
     const noteDocument = noteEditorView.state.doc
@@ -749,35 +759,104 @@ function openPapelizMdViewTableCellMenuFor(
 ): void {
   const tableInNote = readPapelizMdViewTableOfElement(noteEditorView, tableBlockElement)
   if (tableInNote === null || noteEditorView.state.readOnly) return
+  const originatingSessionIdentity = readPapelizEditorViewSessionIdentity(noteEditorView)
   openPapelizMdViewTableCellMenu({
     menuAnchorLeft,
     menuAnchorTop,
     isHeaderRowCell: tableCellAddress.tableLineIndex === papelizMarkdownTableHeaderLineIndex,
     canDeleteColumn: countPapelizMarkdownTableColumns(tableInNote.tableMarkdownText) > 1,
     currentColumnAlignment: readPapelizMarkdownTableColumnAlignmentAt(tableInNote.tableMarkdownText, tableCellAddress.tableColumnIndex),
-    onTableCellMenuAction: (tableCellMenuAction) => runPapelizMdViewTableCellMenuAction(noteEditorView, tableBlockElement, tableCellAddress, tableCellMenuAction, tableCellEditorHost),
+    onTableCellMenuAction: (tableCellMenuAction) =>
+      runPapelizMdViewTableCellMenuAction(noteEditorView, tableBlockElement, tableCellAddress, tableCellMenuAction, tableCellEditorHost, originatingSessionIdentity),
     onTableCellMenuClose: (isActionChosen) => {
       if (!isActionChosen && !focusActivePapelizMdViewTableCellEditor()) noteEditorView.focus()
     },
   })
 }
 
-// Puts a diagram's new Mermaid text into its ```mermaid block, as one step for Undo.
-function replacePapelizMdViewMermaidDiagramSource(editorView: EditorView, diagramFrom: number, mermaidDiagramSource: string): void {
-  const editorState = editorView.state
+const papelizOpeningCodeFenceLinePattern = /^([ \t]*)([`~]{3,})(.*)$/
+const papelizClosingCodeFenceLinePattern = /^([ \t]*)([`~]{3,})([ \t]*)$/
+
+// Computes the document changes needed to replace a fenced Mermaid diagram's body, widening the
+// enclosing fence lines whenever the updated diagram contains a fence run of equal or greater length.
+export function buildPapelizMdViewMermaidDiagramReplacementChanges(
+  editorState: EditorState,
+  diagramFrom: number,
+  mermaidDiagramSource: string,
+): Array<{ from: number; to?: number; insert: string }> | null {
+  if (editorState.readOnly) return null
   const diagramFirstLine = editorState.doc.lineAt(Math.min(diagramFrom, editorState.doc.length))
   for (let topLevelNode = syntaxTree(editorState).topNode.firstChild; topLevelNode !== null; topLevelNode = topLevelNode.nextSibling) {
-    if (topLevelNode.from > diagramFirstLine.to) return
+    if (topLevelNode.from > diagramFirstLine.to) return null
     if (topLevelNode.name !== 'FencedCode' || editorState.doc.lineAt(topLevelNode.from).number !== diagramFirstLine.number) continue
     const diagramText = mermaidDiagramSource.replace(/\s+$/, '')
     const codeTextNode = topLevelNode.getChild('CodeText')
-    const diagramChange =
-      codeTextNode === null
-        ? { from: diagramFirstLine.to, insert: `${editorState.lineBreak}${diagramText}` }
-        : { from: codeTextNode.from, to: codeTextNode.to, insert: diagramText }
-    editorView.dispatch({ changes: diagramChange, userEvent: 'input.diagram', annotations: isolateHistory.of('full') })
-    return
+    const openingFenceMatch = papelizOpeningCodeFenceLinePattern.exec(diagramFirstLine.text)
+    const fenceCharacter: '`' | '~' = openingFenceMatch?.[2]?.[0] === '~' ? '~' : '`'
+    const openingFenceIndent = openingFenceMatch?.[1] ?? ''
+    const openingFenceMarks = openingFenceMatch?.[2] ?? ''
+    const requiredFenceMarks = buildPapelizCodeBlockFence(diagramText, fenceCharacter)
+    const needsWiderFence = openingFenceMarks.length > 0 && requiredFenceMarks.length > openingFenceMarks.length
+
+    const diagramLastLine = editorState.doc.lineAt(topLevelNode.to)
+    const closingFenceMatch =
+      diagramLastLine.number > diagramFirstLine.number ? papelizClosingCodeFenceLinePattern.exec(diagramLastLine.text) : null
+    const hasMatchingClosingFence =
+      closingFenceMatch !== null &&
+      closingFenceMatch[2]?.[0] === fenceCharacter &&
+      (closingFenceMatch[2]?.length ?? 0) >= openingFenceMarks.length
+
+    const diagramChanges: Array<{ from: number; to?: number; insert: string }> = []
+    if (needsWiderFence) {
+      const openingFenceFrom = diagramFirstLine.from + openingFenceIndent.length
+      diagramChanges.push({
+        from: openingFenceFrom,
+        to: openingFenceFrom + openingFenceMarks.length,
+        insert: requiredFenceMarks,
+      })
+    }
+
+    const closingFenceAppendText = needsWiderFence && !hasMatchingClosingFence ? `${editorState.lineBreak}${requiredFenceMarks}` : ''
+    if (codeTextNode === null) {
+      diagramChanges.push({
+        from: diagramFirstLine.to,
+        insert: `${editorState.lineBreak}${diagramText}${closingFenceAppendText}`,
+      })
+    } else {
+      diagramChanges.push({
+        from: codeTextNode.from,
+        to: codeTextNode.to,
+        insert: `${diagramText}${closingFenceAppendText}`,
+      })
+    }
+
+    if (needsWiderFence && hasMatchingClosingFence && closingFenceMatch !== null) {
+      const closingFenceIndent = closingFenceMatch[1] ?? ''
+      const closingFenceMarks = closingFenceMatch[2] ?? ''
+      const closingFenceFrom = diagramLastLine.from + closingFenceIndent.length
+      diagramChanges.push({
+        from: closingFenceFrom,
+        to: closingFenceFrom + closingFenceMarks.length,
+        insert: requiredFenceMarks,
+      })
+    }
+    return diagramChanges
   }
+  return null
+}
+
+// Puts a diagram's new Mermaid text into its ```mermaid block, as one step for Undo.
+export function replacePapelizMdViewMermaidDiagramSource(
+  editorView: EditorView,
+  diagramFrom: number,
+  mermaidDiagramSource: string,
+  expectedSessionIdentity: PapelizEditorViewSessionIdentity | null = null,
+): void {
+  const editorState = editorView.state
+  if (editorState.readOnly || !isPapelizEditorViewMatchingSessionIdentity(editorView, expectedSessionIdentity)) return
+  const diagramChanges = buildPapelizMdViewMermaidDiagramReplacementChanges(editorState, diagramFrom, mermaidDiagramSource)
+  if (diagramChanges === null) return
+  editorView.dispatch({ changes: diagramChanges, userEvent: 'input.diagram', annotations: isolateHistory.of('full') })
 }
 
 // A ```mermaid block drawn as its diagram. A click, or Enter while it has focus, opens its Edit window
@@ -801,9 +880,11 @@ class PapelizMdViewMermaidDiagramWidget extends WidgetType {
     const openDiagramEditWindow = () => {
       if (editorView.state.readOnly) return
       const diagramFrom = editorView.posAtDOM(mermaidDiagramElement)
+      const originatingSessionIdentity = readPapelizEditorViewSessionIdentity(editorView)
       openPapelizMdViewDiagramEditWindow({
         initialMermaidDiagramSource: this.mermaidDiagramSource,
-        onDiagramEditDone: (changedMermaidDiagramSource) => replacePapelizMdViewMermaidDiagramSource(editorView, diagramFrom, changedMermaidDiagramSource),
+        onDiagramEditDone: (changedMermaidDiagramSource) =>
+          replacePapelizMdViewMermaidDiagramSource(editorView, diagramFrom, changedMermaidDiagramSource, originatingSessionIdentity),
         focusAfterClose: () => editorView.focus(),
       })
     }
@@ -1696,7 +1777,7 @@ function deleteBesideDrawnBlock(
 // Text typed or pasted where a drawn table or diagram starts or ends goes on a line of its own, above
 // or below it, with a blank line between: a line straight under a table would be read as its row.
 function insertTextBesideDrawnBlock(editorView: EditorView, drawnBlocks: DecorationSet, insertFrom: number, insertTo: number, insertedText: string, userEvent: string): boolean {
-  if (insertFrom !== insertTo) return false
+  if (editorView.state.readOnly || insertFrom !== insertTo) return false
   const blankLineBreak = editorView.state.lineBreak.repeat(2)
   if (findHiddenRangeAt(drawnBlocks, insertFrom, false) !== null) {
     editorView.dispatch({ changes: { from: insertFrom, insert: `${insertedText}${blankLineBreak}` }, selection: { anchor: insertFrom + insertedText.length }, scrollIntoView: true, userEvent })
@@ -1731,6 +1812,7 @@ function insertTextBesideDrawnBlock(editorView: EditorView, drawnBlocks: Decorat
 // with a blank line between it and the text around it.
 function insertPastedMarkdownInPapelizMdView(editorView: EditorView, pastedMarkdown: string, drawnBlocks: DecorationSet): void {
   const editorState = editorView.state
+  if (editorState.readOnly) return
   const mainSelection = editorState.selection.main
   const lineBreak = editorState.lineBreak
   const isBlockMarkdown = pastedMarkdown.includes('\n') || /^(#{1,6} |[-*+] |\d+[.)] |> |```|~~~|\|)/.test(pastedMarkdown)

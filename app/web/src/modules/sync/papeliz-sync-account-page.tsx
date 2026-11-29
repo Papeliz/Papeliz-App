@@ -18,6 +18,7 @@ import { PapelizSyncSignInPageLinks } from './papeliz-sync-blocked-sign-in-links
 import { PapelizSyncSignInCopyLinkLine, papelizSyncSignInWaitingWords } from './papeliz-sync-sign-in-copy-link'
 import { cancelPapelizSyncSignIn, startPapelizSyncSignInFromClick, usePapelizSyncFlowStore } from './papeliz-sync-flow-store'
 import { PapelizSyncSignInFailureLine } from './papeliz-sync-sign-in-failure-line'
+import { readPapelizSyncActionPreviewFirstLook } from './papeliz-sync-engine-preview-store'
 import { openPapelizSyncNewTabWhenAddressIsReady, papelizSyncBlockedNewTabWords } from './papeliz-sync-new-tab'
 import { PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncPageBox, PapelizSyncPageLabel, PapelizSyncPageRow, PapelizSyncPageSmallText, PapelizSyncPageText } from './papeliz-sync-page-parts'
 import { papelizSyncTextFieldClassName } from './papeliz-sync-passphrase-fields'
@@ -193,8 +194,11 @@ function PapelizSyncSignedInAccount({ papelizSyncEngine, syncEngineSnapshot }: {
   const [syncDevicesOutcome, setSyncDevicesOutcome] = useState<PapelizSyncActionOutcome<PapelizSyncDeviceReading[]> | null>(null)
   const [syncDevicesReadCount, setSyncDevicesReadCount] = useState(0)
   const [accountConfirmation, setAccountConfirmation] = useState<PapelizSyncAccountConfirmation | null>(null)
-  const [accountActionFailureWords, setAccountActionFailureWords] = useState<string | null>(null)
-  const [isAccountActionRunning, setIsAccountActionRunning] = useState(false)
+  // A held preview (development builds only) can start with Sign Out running or failed, or Manage's tab blocked.
+  const [accountActionFailureWords, setAccountActionFailureWords] = useState<string | null>(
+    () => readPapelizSyncActionPreviewFirstLook('account-page-sign-out').firstSyncActionFailureWords ?? readPapelizSyncActionPreviewFirstLook('account-page-manage').firstSyncActionFailureWords,
+  )
+  const [isAccountActionRunning, setIsAccountActionRunning] = useState(() => readPapelizSyncActionPreviewFirstLook('account-page-sign-out').isSyncActionRunningFirst)
   const currentTime = usePapelizSyncClockTime()
   const thisWebSyncDeviceNamedCount = usePapelizSyncEngineStore((syncEngineState) => syncEngineState.thisWebSyncDeviceNamedCount)
   const syncSignIn = syncEngineSnapshot.syncSignIn
@@ -217,7 +221,7 @@ function PapelizSyncSignedInAccount({ papelizSyncEngine, syncEngineSnapshot }: {
   const signInEmailAddress = syncSignIn.syncSignInEmailAddress
   const syncSubscriptionLine = isSyncAccountBanned
     ? {
-        syncSubscriptionTitle: papelizSyncAccountBannedWords.bannedTitle,
+        syncSubscriptionTitle: papelizSyncAccountBannedWords.bannedHeading,
         syncSubscriptionDetail: `${papelizSyncAccountBannedWords.bannedSyncedCopyDeletedSentence} ${papelizSyncAccountBannedWords.bannedNotesStaySentence}`,
       }
     : syncAccount === null
@@ -316,7 +320,7 @@ function PapelizSyncSignedInAccount({ papelizSyncEngine, syncEngineSnapshot }: {
 
       <div className="mt-3 flex">
         <PapelizPillButton
-          pillButtonVariant="gray"
+          pillButtonVariant="outline"
           pillButtonSize="small"
           disabled={isAccountActionRunning}
           onClick={() => {
@@ -363,9 +367,9 @@ export function PapelizSyncAccountPage() {
         if (syncSignIn.syncSignInKind === 'waiting-for-sign-in-page') {
           if (blockedSyncSignInPageUrl !== null) {
             return (
-              <PapelizSyncAccountCenteredState accountStateTitle="Sign in to Papeliz">
+              <PapelizSyncAccountCenteredState accountStateTitle="Sign In to Papeliz">
                 <PapelizSyncSignInPageLinks syncSignInPageUrl={blockedSyncSignInPageUrl} className="mt-1.5" />
-                <PapelizPillButton pillButtonVariant="gray" className="mt-3.5 w-full" onClick={cancelPapelizSyncSignIn}>
+                <PapelizPillButton pillButtonVariant="outline" className="mt-3.5 w-full" onClick={cancelPapelizSyncSignIn}>
                   Cancel
                 </PapelizPillButton>
               </PapelizSyncAccountCenteredState>
@@ -378,7 +382,7 @@ export function PapelizSyncAccountPage() {
                 <PapelizLoadingWords loadingWords="Waiting for sign-in…" />
               </p>
               <PapelizSyncSignInCopyLinkLine isCentered className="mt-1.5" />
-              <PapelizPillButton pillButtonVariant="gray" className="mt-3.5 w-full" onClick={cancelPapelizSyncSignIn}>
+              <PapelizPillButton pillButtonVariant="outline" className="mt-3.5 w-full" onClick={cancelPapelizSyncSignIn}>
                 Cancel
               </PapelizPillButton>
             </PapelizSyncAccountCenteredState>
@@ -386,14 +390,14 @@ export function PapelizSyncAccountPage() {
         }
         if (syncSignIn.syncSignInKind === 'device-removed') {
           return (
-            <PapelizSyncAccountCenteredState accountStateTitle="Signed out of Sync">
+            <PapelizSyncAccountCenteredState accountStateTitle="Signed Out of Sync">
               <PapelizSyncPageText className="mt-0.5 max-w-[230px]">Your notes on this device are untouched.</PapelizSyncPageText>
               <PapelizSyncAccountSignInButton papelizSyncEngine={papelizSyncEngine} signInButtonLabel="Sign In Again" />
             </PapelizSyncAccountCenteredState>
           )
         }
         return (
-          <PapelizSyncAccountCenteredState accountStateTitle="Sign in to Papeliz">
+          <PapelizSyncAccountCenteredState accountStateTitle="Sign In to Papeliz">
             <PapelizSyncPageText className="mt-0.5 max-w-[230px]">Sync your notes on all your devices.</PapelizSyncPageText>
             <PapelizSyncAccountSignInButton papelizSyncEngine={papelizSyncEngine} signInButtonLabel="Sign In" />
           </PapelizSyncAccountCenteredState>

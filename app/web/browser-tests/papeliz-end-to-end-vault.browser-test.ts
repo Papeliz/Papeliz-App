@@ -2,9 +2,10 @@ import { expect, test, type Page } from '@playwright/test'
 
 // End-to-end vaults on the web, in a real browser, kept in Browser Storage: New Vault makes one and
 // opens it unlocked; the status bar shows its lock and Lock Now; Lock Now brings the start screen's
-// Unlock, which says a wrong passphrase doesn't open it and the right one does; Remember on This
-// Device opens it from its row with no passphrase until Settings forgets it; and Settings › Vault ›
-// Encryption changes a vault's kind both ways, and its passphrase. Each unlock takes about a second on
+// Unlock, which says a wrong passphrase doesn't open it and the right one does; Keep the Key on
+// This Device opens it from its row with no passphrase until Settings forgets it; and Settings › Vault ›
+// Encryption changes a vault's kind both ways, and its passphrase; and Unlock that goes without opening its vault
+// lets the vault go, so a browser vault isn't left held open. Each unlock takes about a second on
 // purpose, so these run slower than most.
 
 test.beforeEach(async ({ page }) => {
@@ -32,15 +33,21 @@ async function makeEndToEndBrowserVault(page: Page, endToEndVaultName: string) {
   const newVaultForm = await openNewVaultForm(page)
   const createVaultButton = newVaultForm.getByRole('button', { name: 'Create Vault' })
   await newVaultForm.getByLabel('Vault Name').fill(endToEndVaultName)
-  await newVaultForm.getByRole('radio', { name: /^End-to-end/ }).check()
+  await newVaultForm.getByRole('radio', { name: /^End-to-End/ }).check()
   await expect(newVaultForm.getByLabel('Vault passphrase')).toBeFocused()
   await expect(newVaultForm).toContainText('neither Papeliz nor any third party can reset or recover it.')
-  await expect(createVaultButton).toBeDisabled()
+  // Create Vault stays blue: pressed before the passphrase is ready, the field that isn't says so and takes focus.
+  await newVaultForm.getByLabel('Vault Name').focus()
+  await createVaultButton.click()
+  await expect(newVaultForm.getByText('Type a passphrase first.')).toBeVisible()
+  await expect(newVaultForm.getByLabel('Vault passphrase')).toBeFocused()
   await newVaultForm.getByLabel('Vault passphrase').fill(testVaultPassphrase)
+  await expect(newVaultForm.getByText('Type a passphrase first.')).toHaveCount(0)
   await newVaultForm.getByLabel('Type it again').fill('maple river cloud')
-  await expect(createVaultButton).toBeDisabled()
+  await createVaultButton.click()
+  await expect(newVaultForm.getByText('The two don’t match yet.')).toBeVisible()
+  await expect(newVaultForm.getByLabel('Type it again')).toBeFocused()
   await newVaultForm.getByLabel('Type it again').fill(testVaultPassphrase)
-  await expect(createVaultButton).toBeEnabled()
   await createVaultButton.click()
   const statusBar = page.locator('footer')
   await expect(statusBar).toContainText(endToEndVaultName, { timeout: 20_000 })
@@ -55,7 +62,7 @@ function readUnlockPanel(page: Page, endToEndVaultName: string) {
 async function unlockWithPassphrase(page: Page, endToEndVaultName: string, vaultPassphrase: string, isRememberedOnThisDevice = false) {
   const unlockPanel = readUnlockPanel(page, endToEndVaultName)
   await unlockPanel.getByLabel('Passphrase', { exact: true }).fill(vaultPassphrase)
-  if (isRememberedOnThisDevice) await unlockPanel.getByRole('checkbox', { name: /^Remember on This Device/ }).check()
+  if (isRememberedOnThisDevice) await unlockPanel.getByRole('checkbox', { name: /^Keep the Key on This Device/ }).check()
   await unlockPanel.getByRole('button', { name: 'Unlock' }).click()
 }
 
@@ -84,7 +91,7 @@ test('a new End-to-end vault opens unlocked; Lock Now locks it, a wrong passphra
   await expect(unlockPanel).toBeVisible({ timeout: 10_000 })
   await expect(unlockPanel).toContainText('Private Notes is locked. Every note was saved, then cleared from memory with the key.')
   await expect(unlockPanel).toContainText('End-to-End Encryption')
-  await expect(unlockPanel.getByRole('checkbox', { name: /^Remember on This Device/ })).not.toBeChecked()
+  await expect(unlockPanel.getByRole('checkbox', { name: /^Keep the Key on This Device/ })).not.toBeChecked()
   await expect(unlockPanel).toContainText('Forgot it? Papeliz can’t recover it.')
 
   // A wrong passphrase: it says so, with no lockout, and the vault stays locked.
@@ -106,10 +113,10 @@ test('a new End-to-end vault opens unlocked; Lock Now locks it, a wrong passphra
   await page.getByRole('region', { name: `Unlock Private Notes` }).getByRole('button', { name: 'Cancel' }).click()
   const vaultRow = page.getByRole('listitem').filter({ hasText: 'Private Notes' })
   await expect(vaultRow).toContainText('End-to-End Encryption')
-  await expect(vaultRow).not.toContainText('Remembered')
+  await expect(vaultRow).not.toContainText('Key on This Device')
 })
 
-test('Remember on This Device opens the vault from its row with no passphrase, until Settings forgets it', async ({ page }) => {
+test('Keep the Key on This Device opens the vault from its row with no passphrase, until Settings forgets it', async ({ page }) => {
   await makeEndToEndBrowserVault(page, 'Kept Notes')
   await page.locator('footer').getByRole('button', { name: 'Lock Now' }).click()
   await unlockWithPassphrase(page, 'Kept Notes', testVaultPassphrase, true)
@@ -117,27 +124,27 @@ test('Remember on This Device opens the vault from its row with no passphrase, u
 
   // Settings › Vault: the switch is on.
   const encryptionPart = await openSettingsVaultTab(page)
-  const rememberSwitch = encryptionPart.getByRole('switch', { name: 'Remember on This Device' })
+  const rememberSwitch = encryptionPart.getByRole('switch', { name: 'Keep the Key on This Device' })
   await expect(rememberSwitch).toHaveAttribute('aria-checked', 'true')
   await expect(encryptionPart).toContainText('This browser then opens it without the passphrase, for anyone who uses it.')
   await page.keyboard.press('Escape')
 
-  // Close Vault, then its row: Remembered, and it opens straight away.
+  // Close Vault, then its row: Key on This Device, and it opens straight away.
   await (await openSettingsPanel(page)).getByRole('button', { name: 'Close Vault' }).click()
   await page.getByRole('dialog', { name: 'Close “Kept Notes”?' }).getByRole('button', { name: 'Close Vault' }).click()
   const vaultRow = page.getByRole('listitem').filter({ hasText: 'Kept Notes' })
-  await expect(vaultRow).toContainText('Remembered')
+  await expect(vaultRow).toContainText('Key on This Device')
   await vaultRow.getByRole('button').first().click()
   await expect(page.locator('footer')).toContainText('Kept Notes', { timeout: 20_000 })
 
   // Forgotten in Settings: the row asks for the passphrase again.
   const encryptionPartAgain = await openSettingsVaultTab(page)
-  await encryptionPartAgain.getByRole('switch', { name: 'Remember on This Device' }).click()
-  await expect(encryptionPartAgain.getByRole('switch', { name: 'Remember on This Device' })).toHaveAttribute('aria-checked', 'false')
+  await encryptionPartAgain.getByRole('switch', { name: 'Keep the Key on This Device' }).click()
+  await expect(encryptionPartAgain.getByRole('switch', { name: 'Keep the Key on This Device' })).toHaveAttribute('aria-checked', 'false')
   await page.keyboard.press('Escape')
   await page.locator('footer').getByRole('button', { name: 'Lock Now' }).click()
   await readUnlockPanel(page, 'Kept Notes').getByRole('button', { name: 'Cancel' }).click()
-  await expect(vaultRow).not.toContainText('Remembered')
+  await expect(vaultRow).not.toContainText('Key on This Device')
   await vaultRow.getByRole('button').first().click()
   await expect(readUnlockPanel(page, 'Kept Notes')).toBeVisible({ timeout: 10_000 })
 })
@@ -198,4 +205,42 @@ test('Settings › Vault › Encryption changes a vault to End-to-end and back, 
   await expect(statusBar).not.toContainText('End-to-end', { timeout: 10_000 })
   await page.getByRole('navigation', { name: 'Notes' }).getByRole('button', { name: 'Untitled', exact: true }).click()
   await expect(page.locator('.cm-content').first()).toContainText('Still here after each change.')
+})
+
+// How many tabs hold a browser vault's open lock, by the browser's own list of held locks.
+async function countHeldBrowserVaultOpenLocks(page: Page) {
+  return page.evaluate(async () => {
+    const heldBrowserLocks = (await navigator.locks.query()).held ?? []
+    return heldBrowserLocks.filter((heldBrowserLock) => heldBrowserLock.name?.startsWith('papeliz-browser-vault-open:')).length
+  })
+}
+
+test('Unlock that goes without opening its vault lets the vault go: cancelled, or left for another panel', async ({ page }) => {
+  await makeEndToEndBrowserVault(page, 'Held Notes')
+  await expect.poll(() => countHeldBrowserVaultOpenLocks(page)).toBe(1)
+
+  // Lock Now: Unlock holds the vault open as far as Unlock, and Cancel lets it go.
+  await page.locator('footer').getByRole('button', { name: 'Lock Now' }).click()
+  const unlockPanel = readUnlockPanel(page, 'Held Notes')
+  await expect(unlockPanel).toBeVisible({ timeout: 10_000 })
+  await expect.poll(() => countHeldBrowserVaultOpenLocks(page)).toBe(1)
+  await unlockPanel.getByRole('button', { name: 'Cancel' }).click()
+  await expect(unlockPanel).toHaveCount(0)
+  await expect.poll(() => countHeldBrowserVaultOpenLocks(page)).toBe(0)
+
+  // Its row: Unlock again, then New Vault from the sidebar, which takes Unlock's place and lets the vault go too.
+  const vaultRow = page.getByRole('listitem').filter({ hasText: 'Held Notes' })
+  await vaultRow.getByRole('button').first().click()
+  await expect(unlockPanel).toBeVisible({ timeout: 10_000 })
+  await expect.poll(() => countHeldBrowserVaultOpenLocks(page)).toBe(1)
+  await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ }).click()
+  await expect(page.getByRole('region', { name: 'New Vault' })).toBeVisible()
+  await expect.poll(() => countHeldBrowserVaultOpenLocks(page)).toBe(0)
+
+  // Opened with its passphrase, the vault keeps its lock while it's open.
+  await page.getByRole('region', { name: 'New Vault' }).getByRole('button', { name: 'Cancel' }).click()
+  await vaultRow.getByRole('button').first().click()
+  await unlockWithPassphrase(page, 'Held Notes', testVaultPassphrase)
+  await expect(page.locator('footer')).toContainText('Held Notes', { timeout: 20_000 })
+  await expect.poll(() => countHeldBrowserVaultOpenLocks(page)).toBe(1)
 })

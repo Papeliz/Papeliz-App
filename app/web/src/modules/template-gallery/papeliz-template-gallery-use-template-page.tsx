@@ -1,8 +1,9 @@
 import { FolderOpen, FolderPlus, TriangleAlert } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { PapelizSyncFailureLine, PapelizSyncLoadingLine } from '../sync/papeliz-sync-page-parts'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { usePapelizFooterEqualButtonWidthRef } from '../ui/papeliz-footer-equal-button-width'
+import { PapelizFormNotReadyLine } from '../ui/papeliz-form-not-ready-line'
 import { usePapelizLoadingStartedAtMilliseconds } from '../ui/papeliz-loading-clock'
 import type { PapelizLoadingStep } from '../ui/papeliz-loading-progress-count'
 import { PapelizLoadingReadout } from '../ui/papeliz-loading-readout'
@@ -147,13 +148,15 @@ interface PapelizTemplateGalleryCommandsPageProps {
   onTemplateCommandsAccept: () => void
   // A file's text as Use Template read it for the checks, for View Code; null for one it didn't read.
   readTemplateUseFileText?: (templateFileRelativePath: string) => string | null
+  // The eye previewer's first look (development builds only): Continue pressed before the box was ticked.
+  isTemplateCommandsContinuePressedFirst?: boolean
 }
 
 // "This template contains scripts": every command its agent settings name and every script it brings,
 // with where each is, once its files are read and checked. Papeliz runs none of them: they are hooks
 // and scripts a coding agent may run. View Code on each line opens the script, or the settings file
-// that names the command, in the code viewer, as read for the checks. Continue stays off until "I've
-// read these scripts" is ticked. Esc goes back.
+// that names the command, in the code viewer, as read for the checks. Continue stays blue: pressed before the files are
+// read, or before "I've read these scripts" is ticked, it says why next to them. Esc goes back.
 export function PapelizTemplateGalleryCommandsPage({
   templateGalleryPageHeadingId,
   templateGalleryRow,
@@ -161,6 +164,7 @@ export function PapelizTemplateGalleryCommandsPage({
   onTemplateCommandsCancel,
   onTemplateCommandsAccept,
   readTemplateUseFileText,
+  isTemplateCommandsContinuePressedFirst = false,
 }: PapelizTemplateGalleryCommandsPageProps) {
   const templateCommandsFooterRef = usePapelizFooterEqualButtonWidthRef(128)
   const templateCommandsTickId = useId()
@@ -168,6 +172,20 @@ export function PapelizTemplateGalleryCommandsPage({
   // The file open in the code viewer; null when it's closed.
   const [codeViewerTemplateFile, setCodeViewerTemplateFile] = useState<{ templateFileRelativePath: string; templateFileText: string } | null>(null)
   const readyTemplateUseState = templateUseState.templateUseStage === 'ready' ? templateUseState : null
+  const [isTemplateCommandsContinuePressedBeforeReady, setTemplateCommandsContinuePressedBeforeReady] = useState(isTemplateCommandsContinuePressedFirst)
+  const templateCommandsTickRef = useRef<HTMLInputElement>(null)
+  // The previewer's look of a press before ticking brings the box and its line into view, as the press itself does.
+  useEffect(() => {
+    if (isTemplateCommandsContinuePressedFirst) templateCommandsTickRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [isTemplateCommandsContinuePressedFirst])
+  const pressTemplateCommandsContinue = () => {
+    if (readyTemplateUseState !== null && isTemplateCommandsReadTicked) {
+      onTemplateCommandsAccept()
+      return
+    }
+    setTemplateCommandsContinuePressedBeforeReady(true)
+    templateCommandsTickRef.current?.focus()
+  }
 
   return (
     <div
@@ -181,7 +199,7 @@ export function PapelizTemplateGalleryCommandsPage({
       <div className="px-3 pt-[11px] pb-1">
         <div className="flex items-center gap-2">
           <h2 id={templateGalleryPageHeadingId} className="text-[18px] font-semibold tracking-[-0.01em]">
-            This template contains scripts
+            This Template Contains Scripts
           </h2>
         </div>
         <p className="mt-0.5 text-[12.5px] text-papeliz-ink-muted">
@@ -189,12 +207,15 @@ export function PapelizTemplateGalleryCommandsPage({
         </p>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3 pt-2.5 pb-3">
+      <div className="papeliz-start-card-panel-scroller flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3 pt-2.5 pb-3">
         <p className="flex items-start gap-2 rounded-xl bg-papeliz-warning px-3 py-2.5 text-[12.5px] leading-[1.45] text-papeliz-warning-ink">
           <TriangleAlert className="mt-px size-4 flex-none" aria-hidden="true" />
           Papeliz never runs these. A coding agent you open this vault with may run them on your computer. Read each one before you go on.
         </p>
         {templateUseState.templateUseStage === 'preparing' && <PapelizTemplateUsePreparingLine templateUseState={templateUseState} />}
+        {templateUseState.templateUseStage === 'preparing' && isTemplateCommandsContinuePressedBeforeReady && (
+          <PapelizFormNotReadyLine formNotReadyLineWords="Its files are still being read. Continue once they’re checked." className="px-0.5" />
+        )}
         {templateUseState.templateUseStage === 'failed' && <PapelizTemplateUseFailedLines templateUseState={templateUseState} />}
         {readyTemplateUseState !== null && (
           <>
@@ -240,14 +261,21 @@ export function PapelizTemplateGalleryCommandsPage({
             )}
             <label htmlFor={templateCommandsTickId} className="flex cursor-pointer items-center gap-2 px-0.5 text-[12.5px] font-medium pointer-coarse:py-1.5">
               <input
+                ref={templateCommandsTickRef}
                 id={templateCommandsTickId}
                 type="checkbox"
                 checked={isTemplateCommandsReadTicked}
-                onChange={(changeEvent) => setTemplateCommandsReadTicked(changeEvent.target.checked)}
+                onChange={(changeEvent) => {
+                  setTemplateCommandsReadTicked(changeEvent.target.checked)
+                  setTemplateCommandsContinuePressedBeforeReady(false)
+                }}
                 className="size-4 flex-none cursor-pointer accent-papeliz-blue"
               />
               I’ve read these scripts.
             </label>
+            {isTemplateCommandsContinuePressedBeforeReady && !isTemplateCommandsReadTicked && (
+              <PapelizFormNotReadyLine formNotReadyLineWords="Read the scripts above, then tick the box." className="mt-0 px-0.5" />
+            )}
           </>
         )}
       </div>
@@ -258,8 +286,7 @@ export function PapelizTemplateGalleryCommandsPage({
         </button>
         <button
           type="button"
-          disabled={readyTemplateUseState === null || !isTemplateCommandsReadTicked}
-          onClick={onTemplateCommandsAccept}
+          onClick={pressTemplateCommandsContinue}
           className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterActionButtonColorClassName)}
         >
           Continue
@@ -322,7 +349,7 @@ export function PapelizTemplateGalleryImportIntoVaultPage({
         <p className="mt-0.5 truncate text-[12.5px] text-papeliz-ink-muted">Into {importingVaultDisplayName}</p>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-2.5 pb-3">
+      <div className="papeliz-start-card-panel-scroller flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-2.5 pb-3">
         <div className="flex items-center gap-2.5 rounded-xl border border-papeliz-line bg-papeliz-surface px-2.5 py-2">
           <PapelizTemplateGalleryThumbnail templateGalleryRow={templateGalleryRow} templateThumbnailSize="row" />
           <span className="flex min-w-0 flex-col gap-0.5">
@@ -423,7 +450,7 @@ export function PapelizTemplateGalleryVaultMakingPage({ templateGalleryPageHeadi
       {isVaultFolderWindowOpen ? (
         <PapelizTemplateGalleryCenteredStep
           TemplateGalleryStepIcon={FolderOpen}
-          templateGalleryStepTitle="Choose a folder in the window that opened"
+          templateGalleryStepTitle="Choose a Folder in the Window That Opened"
           templateGalleryStepText={`Papeliz makes a folder named “${newVaultName}” in it. If you can’t see the window, it may be behind this one.`}
         />
       ) : (

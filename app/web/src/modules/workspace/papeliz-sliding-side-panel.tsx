@@ -18,6 +18,9 @@ interface PapelizSlidingSidePanelProps {
   sidePanelMaximumWidth: string
   // A drawer's backdrop was clicked.
   onSidePanelBackdropClick?: () => void
+  // A drawer that opens under the 48 px top bar, so the top bar's button that opened it stays in reach and closes it,
+  // as it closes the docked panel.
+  isSidePanelDrawerUnderTopBar?: boolean
   children: ReactNode
 }
 
@@ -32,6 +35,7 @@ export function PapelizSlidingSidePanel({
   sidePanelWidth,
   sidePanelMaximumWidth,
   onSidePanelBackdropClick,
+  isSidePanelDrawerUnderTopBar = false,
   children,
 }: PapelizSlidingSidePanelProps) {
   const [sidePanelSlidePhase, setSidePanelSlidePhase] = useState<PapelizSidePanelSlidePhase>(isSidePanelShown ? 'shown' : 'hidden')
@@ -61,13 +65,18 @@ export function PapelizSlidingSidePanel({
       <>
         <div
           aria-hidden="true"
-          className={joinPapelizClassNames('papeliz-side-panel-backdrop fixed inset-0 z-30 bg-papeliz-backdrop', isSidePanelOpening && 'papeliz-side-panel-backdrop-opening')}
+          className={joinPapelizClassNames(
+            'papeliz-side-panel-backdrop fixed inset-x-0 bottom-0 z-30 bg-papeliz-backdrop',
+            isSidePanelDrawerUnderTopBar ? 'top-12' : 'top-0',
+            isSidePanelOpening && 'papeliz-side-panel-backdrop-opening',
+          )}
           data-papeliz-side-panel-drawn-shut={isSidePanelDrawnShut}
           onClick={onSidePanelBackdropClick}
         />
         <div
           className={joinPapelizClassNames(
-            'papeliz-side-panel-drawer fixed inset-y-0 z-30 shadow-papeliz-pop',
+            'papeliz-side-panel-drawer fixed bottom-0 z-30 shadow-papeliz-pop',
+            isSidePanelDrawerUnderTopBar ? 'top-12' : 'top-0',
             sidePanelSide === 'left' ? 'left-0 border-r border-papeliz-line' : 'right-0 border-l border-papeliz-line',
             isSidePanelOpening && 'papeliz-side-panel-drawer-opening',
           )}

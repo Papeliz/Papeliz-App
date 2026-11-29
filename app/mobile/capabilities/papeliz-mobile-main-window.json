@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "papeliz-mobile-main-window",
-  "description": "What the Papeliz page may ask of the mobile app: files and folders inside App Storage's own folder, <app data>/Vaults, and links in the phone's browser. On Android the app data folder also holds the web view's own data, so the page's file calls reach only Vaults.",
+  "description": "What the Papeliz page may ask of the mobile app: reading, creating folders, and deleting inside App Storage's own folder (<app data>/Vaults), power-safe whole-file writes and non-overwriting moves and copies through Papeliz's mobile commands, opening web and mailto links in the phone's browser, reading Papeliz's release version files on GitHub, and Android's export save screen. On Android the app data folder also holds the web view's own data, so the page's file calls reach only Vaults.",
   "windows": ["main"],
   "platforms": ["android", "iOS"],
   "permissions": [
     "core:default",
+    "fs:deny-default",
     {
       "identifier": "fs:scope",
       "allow": [{ "path": "$APPDATA/Vaults" }, { "path": "$APPDATA/Vaults/**" }]
@@ -13,14 +14,21 @@
     "fs:allow-read-dir",
     "fs:allow-read-file",
     "fs:allow-read-text-file",
-    "fs:allow-write-file",
-    "fs:allow-write-text-file",
     "fs:allow-mkdir",
-    "fs:allow-rename",
-    "fs:allow-copy-file",
     "fs:allow-remove",
     "fs:allow-exists",
     "fs:allow-stat",
-    "opener:default"
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://*" }, { "url": "http://*" }, { "url": "mailto:*" }]
+    },
+    {
+      "identifier": "http:default",
+      "allow": [{ "url": "https://github.com/Papeliz/Papeliz-App/releases/*" }, { "url": "https://release-assets.githubusercontent.com/*" }]
+    },
+    "allow-save-papeliz-mobile-export-file",
+    "allow-write-papeliz-mobile-vault-file-whole",
+    "allow-rename-papeliz-mobile-vault-entry-no-overwrite",
+    "allow-copy-papeliz-mobile-vault-entry-no-overwrite"
   ]
 }

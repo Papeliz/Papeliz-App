@@ -1,3 +1,4 @@
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import {
   deletePapelizBrowserDatabaseRecord,
   papelizBrowserVaultsStoreName,
@@ -5,6 +6,7 @@ import {
   readAllPapelizBrowserDatabaseRecords,
   readPapelizBrowserDatabaseRecord,
 } from '../browser-database/papeliz-browser-database'
+import { deleteAllPapelizNoteRecoveryDraftsForVault } from '../workspace/papeliz-note-recovery-drafts'
 import { PapelizBrowserVaultAdapter } from './papeliz-browser-vault-adapter'
 import { createPapelizBrowserVaultFileContentsWriter } from './papeliz-browser-vault-file-writer'
 import { announcePapelizBrowserVaultListChange } from './papeliz-browser-vault-list-channel'
@@ -12,8 +14,9 @@ import {
   countPapelizBrowserVaultOpenTabs,
   getPapelizBrowserLockManager,
   holdPapelizBrowserVaultOpenLock,
-  isPapelizBrowserVaultOpenInSomeTab,
+  runPapelizBrowserVaultCatalogExclusively,
   runPapelizBrowserVaultChangeExclusively,
+  tryRunWithPapelizBrowserVaultExclusiveOpenLock,
   type PapelizBrowserVaultLockManager,
 } from './papeliz-browser-vault-locks'
 import type { PapelizVaultFileContentsWriter } from './papeliz-directory-handle-vault-adapter'
@@ -21,6 +24,8 @@ import type { PapelizOpenVaultResult } from './papeliz-open-vault'
 import { deletePapelizRememberedNoteTabs } from './papeliz-remembered-note-tabs'
 import { describePapelizErrorSentence, describePapelizFailureCode, describePapelizFailureCodeMessage, describePapelizFailureMessage } from './papeliz-failure-code-words'
 import { PapelizVaultOperationError } from './papeliz-vault-adapter'
+import { forgetPapelizVaultEncryptionDeviceRecordsForDeletedVault } from './papeliz-vault-encryption-device-store'
+import { papelizVaultEncryptionSettingsFileName, parsePapelizVaultEncryptionSettingsFile } from './papeliz-vault-encryption-settings-file'
 import { describeVaultEntryNameProblem, papelizBrowserVaultSettingsFileName, papelizVaultSettingsFolderName, pickFreeVaultEntryName } from './papeliz-vault-relative-paths'
 
 // The browser vaults kept in this browser. Each one is a folder in the Origin Private File System,
@@ -32,8 +37,9 @@ import { describeVaultEntryNameProblem, papelizBrowserVaultSettingsFileName, pap
 
 export const papelizBrowserVaultsFolderName = 'papeliz-browser-vaults'
 export const papelizBrowserVaultNameLongestLength = 80
-// What a vault rebuilt from a folder with no name is called.
-const papelizBrowserVaultFallbackName = 'Browser Vault'
+// What a vault rebuilt from a folder with no name is called. In the phone app, where it is kept in App Storage, it is
+// a plain vault.
+const papelizBrowserVaultFallbackName = isPapelizMobileApp ? 'Vault' : 'Browser Vault'
 
 export const papelizBrowserVaultBackupReminderIntervalChoices = [10, 30, 60] as const
 export type PapelizBrowserVaultBackupReminderIntervalMinutes = (typeof papelizBrowserVaultBackupReminderIntervalChoices)[number]
@@ -188,11 +194,24 @@ export async function readPapelizBrowserVaultSettingsFile(browserVaultFolderHand
   }
 }
 
-// Every browser vault, most recently opened first. A row whose folder is gone leaves the list; a
-// folder with no row is listed again from its `.papeliz/browser-vault.json`.
-export async function listPapelizBrowserVaults(
-  browserVaultEnvironment: PapelizBrowserVaultEnvironment = getPapelizBrowserVaultEnvironment(),
-): Promise<PapelizBrowserVaultRecord[]> {
+async function readEncryptedVaultIdFromBrowserVaultFolder(browserVaultFolderHandle: FileSystemDirectoryHandle): Promise<string | null> {
+  try {
+    const vaultSettingsFolderHandle = await browserVaultFolderHandle.getDirectoryHandle(papelizVaultSettingsFolderName)
+    const vaultEncryptionSettingsFileHandle = await vaultSettingsFolderHandle.getFileHandle(papelizVaultEncryptionSettingsFileName)
+    const parsedVaultEncryptionSettings = parsePapelizVaultEncryptionSettingsFile(await (await vaultEncryptionSettingsFileHandle.getFile()).text())
+    if (
+      parsedVaultEncryptionSettings.vaultEncryptionSettingsReadOutcome === 'read' &&
+      parsedVaultEncryptionSettings.vaultEncryptionSettings.papelizVaultEncryptionKind === 'end-to-end'
+    ) {
+      return parsedVaultEncryptionSettings.vaultEncryptionSettings.papelizEncryptedVaultId
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+async function listPapelizBrowserVaultsWhileCatalogLocked(browserVaultEnvironment: PapelizBrowserVaultEnvironment): Promise<PapelizBrowserVaultRecord[]> {
   const { browserVaultRecordStore } = browserVaultEnvironment
   const storedBrowserVaultRecords = (await browserVaultRecordStore.readAllBrowserVaultRecords()).map(completeBrowserVaultRecord)
   const browserVaultsFolderHandle = await getBrowserVaultsFolderHandle(browserVaultEnvironment, false)
@@ -218,6 +237,17 @@ export async function listPapelizBrowserVaults(
     listedBrowserVaultRecords.push(rebuiltBrowserVaultRecord)
   }
   return listedBrowserVaultRecords.sort((firstBrowserVault, secondBrowserVault) => secondBrowserVault.papelizVaultLastOpenedAt - firstBrowserVault.papelizVaultLastOpenedAt)
+}
+
+// Every browser vault, most recently opened first. A row whose folder is gone leaves the list; a
+// folder with no row is listed again from its `.papeliz/browser-vault.json`. Guarded by the catalog
+// lock so reconciliation cannot race with vault creation or deletion in another tab.
+export async function listPapelizBrowserVaults(
+  browserVaultEnvironment: PapelizBrowserVaultEnvironment = getPapelizBrowserVaultEnvironment(),
+): Promise<PapelizBrowserVaultRecord[]> {
+  return runPapelizBrowserVaultCatalogExclusively(browserVaultEnvironment.browserVaultLockManager, () =>
+    listPapelizBrowserVaultsWhileCatalogLocked(browserVaultEnvironment),
+  )
 }
 
 export async function readPapelizBrowserVaultRecord(
@@ -261,18 +291,21 @@ export async function createPapelizBrowserVault(
   typedBrowserVaultName: string,
   browserVaultEnvironment: PapelizBrowserVaultEnvironment = getPapelizBrowserVaultEnvironment(),
 ): Promise<PapelizBrowserVaultRecord> {
-  const browserVaultRecords = await listPapelizBrowserVaults(browserVaultEnvironment)
-  const browserVaultNameProblem = findPapelizBrowserVaultNameProblem(typedBrowserVaultName, browserVaultRecords)
-  if (browserVaultNameProblem !== null) throw new PapelizVaultOperationError(browserVaultNameProblem)
-  const papelizBrowserVaultName = typedBrowserVaultName.trim()
-  const papelizVaultId = browserVaultEnvironment.createPapelizVaultId()
-  const papelizBrowserVaultCreatedAt = browserVaultEnvironment.readCurrentTime()
-  const browserVaultsFolderHandle = await getBrowserVaultsFolderHandle(browserVaultEnvironment, true)
-  if (browserVaultsFolderHandle === null) throw new PapelizVaultOperationError('Storage Off')
-  const browserVaultFolderHandle = await browserVaultsFolderHandle.getDirectoryHandle(papelizVaultId, { create: true })
-  await writeBrowserVaultSettingsFile(browserVaultFolderHandle, { papelizBrowserVaultName, papelizBrowserVaultCreatedAt }, browserVaultEnvironment)
-  const createdBrowserVaultRecord = createBrowserVaultRecord(papelizVaultId, papelizBrowserVaultName, papelizBrowserVaultCreatedAt)
-  await browserVaultEnvironment.browserVaultRecordStore.putBrowserVaultRecord(createdBrowserVaultRecord)
+  const createdBrowserVaultRecord = await runPapelizBrowserVaultCatalogExclusively(browserVaultEnvironment.browserVaultLockManager, async () => {
+    const browserVaultRecords = await listPapelizBrowserVaultsWhileCatalogLocked(browserVaultEnvironment)
+    const browserVaultNameProblem = findPapelizBrowserVaultNameProblem(typedBrowserVaultName, browserVaultRecords)
+    if (browserVaultNameProblem !== null) throw new PapelizVaultOperationError(browserVaultNameProblem)
+    const papelizBrowserVaultName = typedBrowserVaultName.trim()
+    const papelizVaultId = browserVaultEnvironment.createPapelizVaultId()
+    const papelizBrowserVaultCreatedAt = browserVaultEnvironment.readCurrentTime()
+    const browserVaultsFolderHandle = await getBrowserVaultsFolderHandle(browserVaultEnvironment, true)
+    if (browserVaultsFolderHandle === null) throw new PapelizVaultOperationError('Storage Off')
+    const browserVaultFolderHandle = await browserVaultsFolderHandle.getDirectoryHandle(papelizVaultId, { create: true })
+    await writeBrowserVaultSettingsFile(browserVaultFolderHandle, { papelizBrowserVaultName, papelizBrowserVaultCreatedAt }, browserVaultEnvironment)
+    const newBrowserVaultRecord = createBrowserVaultRecord(papelizVaultId, papelizBrowserVaultName, papelizBrowserVaultCreatedAt)
+    await browserVaultEnvironment.browserVaultRecordStore.putBrowserVaultRecord(newBrowserVaultRecord)
+    return newBrowserVaultRecord
+  })
   announcePapelizBrowserVaultListChange()
   return createdBrowserVaultRecord
 }
@@ -302,24 +335,48 @@ async function renamePapelizBrowserVaultWhileOpenInTabs(
   allowedBrowserVaultOpenTabCount: 0 | 1,
   browserVaultEnvironment: PapelizBrowserVaultEnvironment,
 ): Promise<PapelizBrowserVaultRecord> {
-  if ((await countPapelizBrowserVaultOpenTabs(browserVaultEnvironment.browserVaultLockManager, papelizVaultId)) > allowedBrowserVaultOpenTabCount) {
-    throw new PapelizVaultOperationError('Open In Another Tab')
+  const renameBrowserVaultWhileCatalogAndOpenChecked = async (): Promise<PapelizBrowserVaultRecord> => {
+    const browserVaultRecords = await listPapelizBrowserVaultsWhileCatalogLocked(browserVaultEnvironment)
+    const renamedBrowserVaultRecord = browserVaultRecords.find((browserVaultRecord) => browserVaultRecord.papelizVaultId === papelizVaultId)
+    const browserVaultFolderHandle = await getPapelizBrowserVaultFolderHandle(papelizVaultId, browserVaultEnvironment)
+    if (renamedBrowserVaultRecord === undefined || browserVaultFolderHandle === null) throw new PapelizVaultOperationError('Vault Not Found')
+    const browserVaultNameProblem = findPapelizBrowserVaultNameProblem(typedBrowserVaultName, browserVaultRecords, papelizVaultId)
+    if (browserVaultNameProblem !== null) throw new PapelizVaultOperationError(browserVaultNameProblem)
+    const updatedBrowserVaultRecord: PapelizBrowserVaultRecord = { ...renamedBrowserVaultRecord, papelizVaultDisplayName: typedBrowserVaultName.trim() }
+    await runPapelizBrowserVaultChangeExclusively(browserVaultEnvironment.browserVaultLockManager, papelizVaultId, async () => {
+      if (
+        allowedBrowserVaultOpenTabCount === 1 &&
+        (await countPapelizBrowserVaultOpenTabs(browserVaultEnvironment.browserVaultLockManager, papelizVaultId)) > allowedBrowserVaultOpenTabCount
+      ) {
+        throw new PapelizVaultOperationError('Open In Another Tab')
+      }
+      await writeBrowserVaultSettingsFile(
+        browserVaultFolderHandle,
+        { papelizBrowserVaultName: updatedBrowserVaultRecord.papelizVaultDisplayName, papelizBrowserVaultCreatedAt: updatedBrowserVaultRecord.papelizBrowserVaultCreatedAt },
+        browserVaultEnvironment,
+      )
+      await browserVaultEnvironment.browserVaultRecordStore.putBrowserVaultRecord(updatedBrowserVaultRecord)
+    })
+    return updatedBrowserVaultRecord
   }
-  const browserVaultRecords = await listPapelizBrowserVaults(browserVaultEnvironment)
-  const renamedBrowserVaultRecord = browserVaultRecords.find((browserVaultRecord) => browserVaultRecord.papelizVaultId === papelizVaultId)
-  const browserVaultFolderHandle = await getPapelizBrowserVaultFolderHandle(papelizVaultId, browserVaultEnvironment)
-  if (renamedBrowserVaultRecord === undefined || browserVaultFolderHandle === null) throw new PapelizVaultOperationError('Vault Not Found')
-  const browserVaultNameProblem = findPapelizBrowserVaultNameProblem(typedBrowserVaultName, browserVaultRecords, papelizVaultId)
-  if (browserVaultNameProblem !== null) throw new PapelizVaultOperationError(browserVaultNameProblem)
-  const updatedBrowserVaultRecord: PapelizBrowserVaultRecord = { ...renamedBrowserVaultRecord, papelizVaultDisplayName: typedBrowserVaultName.trim() }
-  await runPapelizBrowserVaultChangeExclusively(browserVaultEnvironment.browserVaultLockManager, papelizVaultId, () =>
-    writeBrowserVaultSettingsFile(
-      browserVaultFolderHandle,
-      { papelizBrowserVaultName: updatedBrowserVaultRecord.papelizVaultDisplayName, papelizBrowserVaultCreatedAt: updatedBrowserVaultRecord.papelizBrowserVaultCreatedAt },
-      browserVaultEnvironment,
-    ),
-  )
-  await browserVaultEnvironment.browserVaultRecordStore.putBrowserVaultRecord(updatedBrowserVaultRecord)
+
+  const updatedBrowserVaultRecord = await runPapelizBrowserVaultCatalogExclusively(browserVaultEnvironment.browserVaultLockManager, async () => {
+    if (allowedBrowserVaultOpenTabCount === 0) {
+      const exclusiveOpenLockResult = await tryRunWithPapelizBrowserVaultExclusiveOpenLock(
+        browserVaultEnvironment.browserVaultLockManager,
+        papelizVaultId,
+        renameBrowserVaultWhileCatalogAndOpenChecked,
+      )
+      if (!exclusiveOpenLockResult.browserVaultExclusiveOpenLockAcquired) {
+        throw new PapelizVaultOperationError('Open In Another Tab')
+      }
+      return exclusiveOpenLockResult.lockedTaskResult
+    }
+    if ((await countPapelizBrowserVaultOpenTabs(browserVaultEnvironment.browserVaultLockManager, papelizVaultId)) > allowedBrowserVaultOpenTabCount) {
+      throw new PapelizVaultOperationError('Open In Another Tab')
+    }
+    return renameBrowserVaultWhileCatalogAndOpenChecked()
+  })
   announcePapelizBrowserVaultListChange()
   return updatedBrowserVaultRecord
 }
@@ -343,7 +400,8 @@ export type PapelizBrowserVaultDeleteResult =
   | { browserVaultDeleteOutcome: 'failed'; browserVaultDeleteFailureMessage: string }
 
 // Delete in the start screen's Hidden list: erases the vault, with every note and file in it, from
-// this browser, then takes it off the list. Refused while the vault is open in a tab.
+// this browser, then takes it off the list. Atomically acquires the exclusive open lock and writes
+// lock under the catalog lock so no tab can open or write to the vault while it is being deleted.
 export async function deletePapelizBrowserVault(
   browserVaultRecord: PapelizBrowserVaultRecord,
   browserVaultEnvironment: PapelizBrowserVaultEnvironment = getPapelizBrowserVaultEnvironment(),
@@ -353,17 +411,30 @@ export async function deletePapelizBrowserVault(
     browserVaultDeleteOutcome: 'failed',
     browserVaultDeleteFailureMessage: `Couldn’t delete “${papelizVaultDisplayName}”. ${browserVaultDeleteSentence}`,
   })
+  let deletedEncryptedVaultId: string | null = null
   try {
-    if (await isPapelizBrowserVaultOpenInSomeTab(browserVaultEnvironment.browserVaultLockManager, papelizVaultId)) return describeDeleteFailure(describePapelizFailureCode('Open In Another Tab'))
-    await runPapelizBrowserVaultChangeExclusively(browserVaultEnvironment.browserVaultLockManager, papelizVaultId, async () => {
-      const browserVaultsFolderHandle = await getBrowserVaultsFolderHandle(browserVaultEnvironment, false)
-      // A folder that is already gone only needs to leave the list.
-      await browserVaultsFolderHandle?.removeEntry(papelizVaultId, { recursive: true }).catch((browserVaultRemoveError: unknown) => {
-        if ((browserVaultRemoveError as { name?: unknown } | null)?.name !== 'NotFoundError') throw browserVaultRemoveError
-      })
-    })
-    await browserVaultEnvironment.browserVaultRecordStore.deleteBrowserVaultRecord(papelizVaultId)
-    void deletePapelizRememberedNoteTabs(papelizVaultId).catch(() => undefined)
+    const exclusiveDeleteLockResult = await runPapelizBrowserVaultCatalogExclusively(browserVaultEnvironment.browserVaultLockManager, () =>
+      tryRunWithPapelizBrowserVaultExclusiveOpenLock(browserVaultEnvironment.browserVaultLockManager, papelizVaultId, async () => {
+        await runPapelizBrowserVaultChangeExclusively(browserVaultEnvironment.browserVaultLockManager, papelizVaultId, async () => {
+          const existingBrowserVaultFolderHandle = await getPapelizBrowserVaultFolderHandle(papelizVaultId, browserVaultEnvironment).catch(() => null)
+          if (existingBrowserVaultFolderHandle !== null) {
+            deletedEncryptedVaultId = await readEncryptedVaultIdFromBrowserVaultFolder(existingBrowserVaultFolderHandle)
+          }
+          const browserVaultsFolderHandle = await getBrowserVaultsFolderHandle(browserVaultEnvironment, false)
+          // A folder that is already gone only needs to leave the list.
+          await browserVaultsFolderHandle?.removeEntry(papelizVaultId, { recursive: true }).catch((browserVaultRemoveError: unknown) => {
+            if ((browserVaultRemoveError as { name?: unknown } | null)?.name !== 'NotFoundError') throw browserVaultRemoveError
+          })
+          await browserVaultEnvironment.browserVaultRecordStore.deleteBrowserVaultRecord(papelizVaultId)
+        })
+        await deletePapelizRememberedNoteTabs(papelizVaultId).catch(() => undefined)
+        await deleteAllPapelizNoteRecoveryDraftsForVault(papelizVaultId).catch(() => undefined)
+        await forgetPapelizVaultEncryptionDeviceRecordsForDeletedVault(papelizVaultId, deletedEncryptedVaultId).catch(() => undefined)
+      }),
+    )
+    if (!exclusiveDeleteLockResult.browserVaultExclusiveOpenLockAcquired) {
+      return describeDeleteFailure(describePapelizFailureCode('Open In Another Tab'))
+    }
   } catch (browserVaultDeleteError) {
     return describeDeleteFailure(describePapelizErrorSentence(browserVaultDeleteError))
   }
@@ -407,20 +478,29 @@ export async function updatePapelizBrowserVaultRecord(
   return updatedBrowserVaultRecord
 }
 
-// Opens a browser vault: it goes to the top of Recent vaults (off the Hidden list), and this tab
-// holds its open lock until the workspace closes it.
+// Opens a browser vault: acquires this tab's shared open lock first so a concurrent deletion cannot
+// erase the folder underneath it, puts the vault at the top of Recent vaults (off the Hidden list),
+// and holds the open lock until the workspace closes it.
 export async function openPapelizBrowserVault(
   browserVaultRecord: PapelizBrowserVaultRecord,
   browserVaultEnvironment: PapelizBrowserVaultEnvironment = getPapelizBrowserVaultEnvironment(),
 ): Promise<PapelizOpenVaultResult> {
   const { papelizVaultId, papelizVaultDisplayName } = browserVaultRecord
+  let releaseBrowserVaultOpenLock: () => void
+  try {
+    releaseBrowserVaultOpenLock = await holdPapelizBrowserVaultOpenLock(browserVaultEnvironment.browserVaultLockManager, papelizVaultId)
+  } catch (browserVaultLockError) {
+    return { openVaultOutcome: 'failed', openVaultFailureMessage: describePapelizFailureMessage(`Couldn’t open “${papelizVaultDisplayName}”`, browserVaultLockError) }
+  }
   let browserVaultFolderHandle: FileSystemDirectoryHandle | null
   try {
     browserVaultFolderHandle = await getPapelizBrowserVaultFolderHandle(papelizVaultId, browserVaultEnvironment)
   } catch (browserVaultOpenError) {
+    releaseBrowserVaultOpenLock()
     return { openVaultOutcome: 'failed', openVaultFailureMessage: describePapelizFailureMessage(`Couldn’t open “${papelizVaultDisplayName}”`, browserVaultOpenError) }
   }
   if (browserVaultFolderHandle === null) {
+    releaseBrowserVaultOpenLock()
     return { openVaultOutcome: 'failed', openVaultFailureMessage: describePapelizFailureCodeMessage(`Couldn’t open “${papelizVaultDisplayName}”`, 'Vault Not Found') }
   }
   const storedBrowserVaultRecord = (await readPapelizBrowserVaultRecord(papelizVaultId, browserVaultEnvironment).catch(() => null)) ?? browserVaultRecord
@@ -428,7 +508,6 @@ export async function openPapelizBrowserVault(
     .putBrowserVaultRecord({ ...storedBrowserVaultRecord, papelizVaultLastOpenedAt: browserVaultEnvironment.readCurrentTime(), papelizVaultHiddenAt: null })
     .catch(() => undefined)
   announcePapelizBrowserVaultListChange()
-  const releaseBrowserVaultOpenLock = holdPapelizBrowserVaultOpenLock(browserVaultEnvironment.browserVaultLockManager, papelizVaultId)
   return {
     openVaultOutcome: 'opened',
     papelizOpenVault: {

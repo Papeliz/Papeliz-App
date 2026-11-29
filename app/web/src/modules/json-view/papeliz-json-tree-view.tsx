@@ -6,23 +6,55 @@ import { describePapelizJsonTreeBranchSize, type PapelizJsonTreeNode } from './p
 
 // The JSON tree (papeliz-json-tree-model.ts): read-only, each object and array a branch that folds
 // open, keys in blue and values colored by type as in MD Code. The top value starts open; a small
-// file opens two levels.
+// file opens two levels. Large branches render in bounded slices so huge arrays stay responsive.
 
 // A tree with at most this many values opens its first two levels at once.
 const papelizJsonTreeSmallTreeValueCount = 80
+export const papelizJsonTreeInitialRenderChildSliceSize = 200
 
-function countJsonTreeValues(jsonTreeNode: PapelizJsonTreeNode): number {
-  return jsonTreeNode.jsonTreeChildNodes.reduce((jsonTreeValueCount, jsonTreeChildNode) => jsonTreeValueCount + countJsonTreeValues(jsonTreeChildNode), 1)
+export function countPapelizJsonTreeValues(jsonTreeRootNode: PapelizJsonTreeNode, maxValueCountLimit = Number.POSITIVE_INFINITY): number {
+  let jsonTreeValueCount = 0
+  const pendingJsonTreeNodes: PapelizJsonTreeNode[] = [jsonTreeRootNode]
+  while (pendingJsonTreeNodes.length > 0) {
+    const currentJsonTreeNode = pendingJsonTreeNodes.pop()!
+    jsonTreeValueCount += 1
+    if (jsonTreeValueCount >= maxValueCountLimit) return jsonTreeValueCount
+    for (let childIndex = currentJsonTreeNode.jsonTreeChildNodes.length - 1; childIndex >= 0; childIndex -= 1) {
+      pendingJsonTreeNodes.push(currentJsonTreeNode.jsonTreeChildNodes[childIndex]!)
+    }
+  }
+  return jsonTreeValueCount
 }
 
-function listJsonTreeBranchPathKeysToDepth(jsonTreeNode: PapelizJsonTreeNode, openedDepth: number): string[] {
-  if (jsonTreeNode.jsonTreeChildNodes.length === 0 || openedDepth < 0) return []
-  return [jsonTreeNode.jsonTreeNodePathKey, ...jsonTreeNode.jsonTreeChildNodes.flatMap((jsonTreeChildNode) => listJsonTreeBranchPathKeysToDepth(jsonTreeChildNode, openedDepth - 1))]
+function listJsonTreeBranchPathKeysToDepth(jsonTreeRootNode: PapelizJsonTreeNode, maxOpenedDepth: number): string[] {
+  if (maxOpenedDepth < 0) return []
+  const openedBranchPathKeys: string[] = []
+  const pendingBranchEntries: Array<{ jsonTreeNode: PapelizJsonTreeNode; remainingDepth: number }> = [
+    { jsonTreeNode: jsonTreeRootNode, remainingDepth: maxOpenedDepth },
+  ]
+  while (pendingBranchEntries.length > 0) {
+    const { jsonTreeNode, remainingDepth } = pendingBranchEntries.pop()!
+    const hasRenderableChildren = jsonTreeNode.jsonTreeChildNodes.length > 0 || (jsonTreeNode.jsonTreeBranchOmittedChildCount ?? 0) > 0
+    if (!hasRenderableChildren) continue
+    openedBranchPathKeys.push(jsonTreeNode.jsonTreeNodePathKey)
+    if (remainingDepth <= 0) continue
+    const boundedChildSliceLength = Math.min(jsonTreeNode.jsonTreeChildNodes.length, papelizJsonTreeInitialRenderChildSliceSize)
+    for (let childIndex = boundedChildSliceLength - 1; childIndex >= 0; childIndex -= 1) {
+      pendingBranchEntries.push({ jsonTreeNode: jsonTreeNode.jsonTreeChildNodes[childIndex]!, remainingDepth: remainingDepth - 1 })
+    }
+  }
+  return openedBranchPathKeys
 }
 
 export function PapelizJsonTreeView({ jsonTreeTopNode }: { jsonTreeTopNode: PapelizJsonTreeNode }) {
   const [openedJsonTreeBranchPathKeys, setOpenedJsonTreeBranchPathKeys] = useState<ReadonlySet<string>>(
-    () => new Set(listJsonTreeBranchPathKeysToDepth(jsonTreeTopNode, countJsonTreeValues(jsonTreeTopNode) <= papelizJsonTreeSmallTreeValueCount ? 1 : 0)),
+    () =>
+      new Set(
+        listJsonTreeBranchPathKeysToDepth(
+          jsonTreeTopNode,
+          countPapelizJsonTreeValues(jsonTreeTopNode, papelizJsonTreeSmallTreeValueCount + 1) <= papelizJsonTreeSmallTreeValueCount ? 1 : 0,
+        ),
+      ),
   )
   const toggleJsonTreeBranch = (jsonTreeNodePathKey: string) =>
     setOpenedJsonTreeBranchPathKeys((openedPathKeys) => {
@@ -52,9 +84,13 @@ interface PapelizJsonTreeRowProps {
 }
 
 function PapelizJsonTreeRow({ jsonTreeNode, openedJsonTreeBranchPathKeys, onJsonTreeBranchToggle }: PapelizJsonTreeRowProps) {
+  const [visibleChildSliceCount, setVisibleChildSliceCount] = useState(papelizJsonTreeInitialRenderChildSliceSize)
   const isJsonTreeBranch = jsonTreeNode.jsonTreeValueKind === 'object' || jsonTreeNode.jsonTreeValueKind === 'array'
-  const canJsonTreeBranchOpen = isJsonTreeBranch && jsonTreeNode.jsonTreeChildNodes.length > 0
+  const omittedChildCount = jsonTreeNode.jsonTreeBranchOmittedChildCount ?? 0
+  const canJsonTreeBranchOpen = isJsonTreeBranch && (jsonTreeNode.jsonTreeChildNodes.length > 0 || omittedChildCount > 0)
   const isJsonTreeBranchOpen = canJsonTreeBranchOpen && openedJsonTreeBranchPathKeys.has(jsonTreeNode.jsonTreeNodePathKey)
+  const visibleJsonTreeChildNodes = isJsonTreeBranchOpen ? jsonTreeNode.jsonTreeChildNodes.slice(0, visibleChildSliceCount) : []
+  const hiddenLoadedChildCount = Math.max(0, jsonTreeNode.jsonTreeChildNodes.length - visibleJsonTreeChildNodes.length)
   const jsonTreeRowLabel =
     jsonTreeNode.jsonTreeNodeLabel === null ? null : (
       <span
@@ -108,7 +144,7 @@ function PapelizJsonTreeRow({ jsonTreeNode, openedJsonTreeBranchPathKeys, onJson
       )}
       {isJsonTreeBranchOpen && (
         <ul className="ml-[6px] border-l border-papeliz-line pl-3">
-          {jsonTreeNode.jsonTreeChildNodes.map((jsonTreeChildNode) => (
+          {visibleJsonTreeChildNodes.map((jsonTreeChildNode) => (
             <PapelizJsonTreeRow
               key={jsonTreeChildNode.jsonTreeNodePathKey}
               jsonTreeNode={jsonTreeChildNode}
@@ -116,6 +152,24 @@ function PapelizJsonTreeRow({ jsonTreeNode, openedJsonTreeBranchPathKeys, onJson
               onJsonTreeBranchToggle={onJsonTreeBranchToggle}
             />
           ))}
+          {hiddenLoadedChildCount > 0 && (
+            <li className="pl-[19px]">
+              <button
+                type="button"
+                onClick={() => setVisibleChildSliceCount((currentCount) => currentCount + papelizJsonTreeInitialRenderChildSliceSize)}
+                className="font-sans text-[12px] text-papeliz-blue hover:underline"
+              >
+                Show more ({hiddenLoadedChildCount} remaining)
+              </button>
+            </li>
+          )}
+          {omittedChildCount > 0 && (
+            <li className="pl-[19px] font-sans text-[12px] text-papeliz-ink-subtle">
+              {jsonTreeNode.jsonTreeBranchTruncationReason === 'max-depth'
+                ? 'Deeper nested values omitted for speed.'
+                : `${omittedChildCount} more ${jsonTreeNode.jsonTreeValueKind === 'object' ? (omittedChildCount === 1 ? 'key' : 'keys') : omittedChildCount === 1 ? 'item' : 'items'} omitted for speed.`}
+            </li>
+          )}
         </ul>
       )}
     </li>

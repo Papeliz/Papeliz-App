@@ -175,6 +175,9 @@ async function openPapelizRecordingOutsideRequests(page: Page): Promise<{ outsid
     return interceptedRoute.abort()
   })
   await page.addInitScript(() => window.localStorage.setItem('papelizThemePreference', 'light'))
+  // The tests find Mermaid's module in the page's resource list, which keeps 250 entries by default. A development start
+  // loads more files than that, so the list is made long enough to keep Mermaid's.
+  await page.addInitScript(() => performance.setResourceTimingBufferSize(2000))
   await page.goto('/')
   await expect(page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ })).toBeVisible()
   page.on('request', (pageRequest) => {

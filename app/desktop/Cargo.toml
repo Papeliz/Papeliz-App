@@ -1,10 +1,10 @@
 [package]
 name = "papeliz-desktop"
-version = "1.0.0-preview.1"
+version = "1.0.0"
 description = "Papeliz for the desktop: the Papeliz web app in a Tauri shell"
 authors = ["Natad Corporation"]
 license = "MIT"
-repository = "https://github.com/AdamNatad/Papeliz"
+repository = "https://github.com/Papeliz/Papeliz-App"
 edition = "2021"
 rust-version = "1.90"
 
@@ -27,7 +27,6 @@ tauri-plugin-fs = "=2.7.1"
 tauri-plugin-http = "=2.8.3"
 tauri-plugin-opener = "=2.7.2"
 tauri-plugin-single-instance = "=2.5.4"
-tauri-plugin-updater = "=2.14.0"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 

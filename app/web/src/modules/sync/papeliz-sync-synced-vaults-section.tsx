@@ -9,6 +9,7 @@ import { startPapelizWorkspaceIssueLog } from '../workspace/papeliz-workspace-is
 import { describePapelizSyncVaultRemovedNotice, describePapelizSyncVaultUnlockedNotice } from '../workspace/papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import type { PapelizSyncAccountVaultReading, PapelizSyncActionOutcome, PapelizSyncEngine } from './papeliz-sync-engine-contract'
+import { readPapelizSyncActionPreviewFirstLook } from './papeliz-sync-engine-preview-store'
 import { openPapelizSyncSetUpDialog } from './papeliz-sync-flow-store'
 import { PapelizSyncFreshSignInStep } from './papeliz-sync-fresh-sign-in-step'
 import { PapelizSyncDetailPieces, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncPageBox, PapelizSyncPageLabel, PapelizSyncPageSmallText, PapelizSyncTextButton } from './papeliz-sync-page-parts'
@@ -171,10 +172,17 @@ export function PapelizSyncSyncedVaultsSection({
   const [typedSyncVaultPassphrase, setTypedSyncVaultPassphrase] = useState('')
   const [syncVaultUnlockFailureWords, setSyncVaultUnlockFailureWords] = useState<string | null>(null)
   const [isSyncVaultUnlockRunning, setSyncVaultUnlockRunning] = useState(false)
-  const [deletingPapelizSyncVaultId, setDeletingPapelizSyncVaultId] = useState<string | null>(null)
-  const [syncVaultDeleteFailureWords, setSyncVaultDeleteFailureWords] = useState<string | null>(null)
+  // A held preview (development builds only) can start with a vault being removed, its removal failed, or its removal
+  // waiting for a fresh sign-in.
+  const [deletingPapelizSyncVaultId, setDeletingPapelizSyncVaultId] = useState<string | null>(() => {
+    const { isSyncActionRunningFirst, previewSyncActionLook } = readPapelizSyncActionPreviewFirstLook('account-vault-removal')
+    return isSyncActionRunningFirst ? (previewSyncActionLook?.previewSyncAccountVault?.papelizSyncVaultId ?? null) : null
+  })
+  const [syncVaultDeleteFailureWords, setSyncVaultDeleteFailureWords] = useState<string | null>(() => readPapelizSyncActionPreviewFirstLook('account-vault-removal').firstSyncActionFailureWords)
   // The vault whose removal waits for a sign-in from the last 10 minutes.
-  const [freshSignInAccountVault, setFreshSignInAccountVault] = useState<PapelizSyncAccountVaultReading | null>(null)
+  const [freshSignInAccountVault, setFreshSignInAccountVault] = useState<PapelizSyncAccountVaultReading | null>(
+    () => readPapelizSyncActionPreviewFirstLook('account-vault-removal-sign-in-again').previewSyncActionLook?.previewSyncAccountVault ?? null,
+  )
   // The vault whose Manage menu is open, and where the menu hangs.
   const [manageMenuRequest, setManageMenuRequest] = useState<{ papelizSyncVaultId: string; manageMenuPosition: PapelizPopoverMenuPosition } | null>(null)
 

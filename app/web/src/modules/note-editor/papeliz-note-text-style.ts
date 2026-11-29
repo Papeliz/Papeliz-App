@@ -24,7 +24,7 @@ export const papelizNoteTextSizes = [
 ] as const
 
 const papelizTextStyleOpenTagPattern = /^<span style="([^"<>]*)">$/
-const papelizTextStyleSpanPattern = /<span style="[^"<>]*">(.*?)<\/span>/g
+const papelizTextStyleOpenTagPrefix = '<span style="'
 const papelizTextStyleCloseTag = '</span>'
 // What starts a line and stays outside the style: indent, a heading's #, a list or task marker, a
 // number, quote marks and a callout's [!kind].
@@ -89,15 +89,46 @@ interface PapelizTextStyleSpan extends PapelizNoteTextStyle {
 function findTextStyleSpanAround(noteText: string, selectionFrom: number, selectionTo: number): PapelizTextStyleSpan | null {
   const lineFrom = noteText.lastIndexOf('\n', selectionFrom - 1) + 1
   const lineBreakIndex = noteText.indexOf('\n', selectionFrom)
-  const lineText = noteText.slice(lineFrom, lineBreakIndex === -1 ? noteText.length : lineBreakIndex)
-  for (const spanMatch of lineText.matchAll(papelizTextStyleSpanPattern)) {
-    const openTagFrom = lineFrom + (spanMatch.index ?? 0)
-    const closeTagTo = openTagFrom + spanMatch[0].length
-    const openTagTo = closeTagTo - papelizTextStyleCloseTag.length - (spanMatch[1] ?? '').length
-    const spanStyle = matchPapelizTextStyleOpenTag(noteText.slice(openTagFrom, openTagTo))
-    if (spanStyle !== null && openTagFrom <= selectionFrom && selectionTo <= closeTagTo) {
-      return { ...spanStyle, openTagFrom, openTagTo, closeTagFrom: closeTagTo - papelizTextStyleCloseTag.length, closeTagTo }
+  const lineEnd = lineBreakIndex === -1 ? noteText.length : lineBreakIndex
+  if (selectionTo > lineEnd) return null
+  const lineText = noteText.slice(lineFrom, lineEnd)
+  const localSelectionFrom = selectionFrom - lineFrom
+  const localSelectionTo = selectionTo - lineFrom
+
+  // Any span that closed strictly before the selection cannot enclose it.
+  let minOpenTagFrom = 0
+  if (localSelectionFrom > papelizTextStyleCloseTag.length) {
+    const previousCloseTagFrom = lineText.lastIndexOf(papelizTextStyleCloseTag, localSelectionFrom - papelizTextStyleCloseTag.length - 1)
+    if (previousCloseTagFrom !== -1) minOpenTagFrom = previousCloseTagFrom + papelizTextStyleCloseTag.length
+  }
+
+  const closeTagFrom = lineText.indexOf(papelizTextStyleCloseTag, minOpenTagFrom)
+  if (closeTagFrom === -1 || closeTagFrom + papelizTextStyleCloseTag.length < localSelectionTo) return null
+
+  let searchOpenTagFrom = Math.min(localSelectionFrom, closeTagFrom)
+  let openTagEndUpperBound = closeTagFrom
+  while (searchOpenTagFrom >= minOpenTagFrom) {
+    const openTagFrom = lineText.lastIndexOf(papelizTextStyleOpenTagPrefix, searchOpenTagFrom)
+    if (openTagFrom < minOpenTagFrom) return null
+    const openTagSearchLimit = Math.min(openTagEndUpperBound, closeTagFrom)
+    const openTagCandidateText = lineText.slice(openTagFrom, openTagSearchLimit)
+    const openTagCloseAngleOffset = openTagCandidateText.indexOf('>', papelizTextStyleOpenTagPrefix.length)
+    if (openTagCloseAngleOffset !== -1) {
+      const openTagTo = openTagFrom + openTagCloseAngleOffset + 1
+      const spanStyle = matchPapelizTextStyleOpenTag(lineText.slice(openTagFrom, openTagTo))
+      if (spanStyle !== null) {
+        return {
+          ...spanStyle,
+          openTagFrom: lineFrom + openTagFrom,
+          openTagTo: lineFrom + openTagTo,
+          closeTagFrom: lineFrom + closeTagFrom,
+          closeTagTo: lineFrom + closeTagFrom + papelizTextStyleCloseTag.length,
+        }
+      }
     }
+    openTagEndUpperBound = openTagFrom
+    if (openTagFrom === 0) return null
+    searchOpenTagFrom = openTagFrom - 1
   }
   return null
 }

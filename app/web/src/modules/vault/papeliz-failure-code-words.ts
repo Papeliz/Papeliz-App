@@ -1,4 +1,5 @@
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import { PapelizImportZipError } from '../export-zip/papeliz-import-zip-file-reader'
 import { describePapelizVaultError } from './papeliz-vault-adapter'
 import { describePapelizVaultEncryptionFailureCode } from './papeliz-vault-encryption-words'
@@ -19,8 +20,8 @@ export interface PapelizFailureCodeContext {
 }
 
 // The desktop app is restarted, not reloaded, and has no tabs; folder permission there is Windows', not
-// the browser's, so opening the vault again doesn't help.
-export const papelizUnknownFailureSentence = isPapelizDesktopApp
+// the browser's, so opening the vault again doesn't help. The phone app is restarted too.
+export const papelizUnknownFailureSentence = isPapelizDesktopApp || isPapelizMobileApp
   ? 'Something went wrong. Try again, and restart Papeliz if it keeps failing.'
   : 'Something went wrong. Try again, and reload Papeliz if it keeps failing.'
 const papelizElsewhereChangeWords = isPapelizDesktopApp ? 'in another app' : 'in another tab or app'
@@ -57,16 +58,23 @@ export function describePapelizFailureCode(failureCode: string, failureCodeConte
       return 'Another program has this file open. Close it there, then try again.'
     case 'Disk Full':
       return 'The disk is full. Free some space, then try again.'
+    // In the phone app a browser vault is kept in App Storage, the app's own storage on the phone.
     case 'Browser Storage Full':
-      return 'This browser’s storage for Papeliz is full. Delete a vault you no longer need, then try again.'
+      return isPapelizMobileApp
+        ? 'App Storage is full. Delete a vault you no longer need, then try again.'
+        : 'This browser’s storage for Papeliz is full. Delete a vault you no longer need, then try again.'
     case 'Not Enough Browser Storage':
-      return 'This browser doesn’t have room for it. Free some space, then try again.'
+      return isPapelizMobileApp ? 'This phone doesn’t have room for it. Free some space, then try again.' : 'This browser doesn’t have room for it. Free some space, then try again.'
     case 'Storage Off':
-      return 'This browser won’t keep files for Papeliz here, as in some private windows. Use a normal window, or let this site store data.'
+      return isPapelizMobileApp
+        ? 'App Storage won’t keep files for Papeliz right now. Restart Papeliz, then try again.'
+        : 'This browser won’t keep files for Papeliz here, as in some private windows. Use a normal window, or let this site store data.'
     case 'Browser Can’t Delete':
       return 'This browser can’t delete folders. Delete the folder on your disk instead.'
     case 'Browser Sent No Files':
-      return 'The browser didn’t pass on the folder’s files. Try again, or import a .zip instead.'
+      return isPapelizMobileApp
+        ? 'The phone didn’t pass on the folder’s files. Try again, or import a .zip instead.'
+        : 'The browser didn’t pass on the folder’s files. Try again, or import a .zip instead.'
     case 'Unknown Error':
       return papelizUnknownFailureSentence
 
@@ -74,7 +82,7 @@ export function describePapelizFailureCode(failureCode: string, failureCodeConte
     case 'No Vault Open':
       return 'No vault is open. Open one, then try again.'
     case 'Vault Not Found':
-      return 'It’s no longer in this browser. It may have been deleted in another tab.'
+      return isPapelizMobileApp ? 'It’s no longer in App Storage.' : 'It’s no longer in this browser. It may have been deleted in another tab.'
     case 'Folder Not Found':
       return 'The folder was moved, renamed or deleted. Find it on your disk and open it again.'
     case 'Open In Another Tab':
@@ -114,7 +122,7 @@ export function describePapelizFailureCode(failureCode: string, failureCodeConte
     case 'Not Supported Yet':
       return 'Papeliz can’t do this here yet.'
     case 'Unknown Settings File':
-      return isPapelizDesktopApp
+      return isPapelizDesktopApp || isPapelizMobileApp
         ? 'Papeliz doesn’t know that settings file. Restart Papeliz, then try again.'
         : 'Papeliz doesn’t know that settings file. Reload Papeliz, then try again.'
     case 'Import Stopped':

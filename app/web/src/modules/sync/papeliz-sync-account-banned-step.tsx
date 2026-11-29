@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import type { PapelizSyncEngine } from './papeliz-sync-engine-contract'
+import { readPapelizSyncActionPreviewFirstLook } from './papeliz-sync-engine-preview-store'
 import { rememberPapelizSyncUsedOnThisDevice } from './papeliz-sync-engine-store'
 import { PapelizSyncFailureLine, PapelizSyncPageText } from './papeliz-sync-page-parts'
 import { describePapelizSyncActionFailureNow, papelizSyncAccountBannedWords } from './papeliz-sync-screen-words'
@@ -29,7 +30,7 @@ export function PapelizSyncAccountBannedStep({
       <span className="grid size-[52px] place-items-center rounded-full bg-papeliz-blue-soft text-papeliz-blue">
         <Ban className="size-6" aria-hidden="true" />
       </span>
-      <p className="text-[15px] font-semibold">{accountBannedWords.bannedTitle}</p>
+      <p className="text-[15px] font-semibold">{accountBannedWords.bannedHeading}</p>
       <PapelizSyncPageText className="max-w-[280px]">
         {accountBannedWords.bannedReasonBeforeTermsLink}
         <a href={accountBannedWords.bannedTermsChargebacksUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-papeliz-blue hover:underline">
@@ -37,7 +38,7 @@ export function PapelizSyncAccountBannedStep({
         </a>
         {`${accountBannedWords.bannedReasonAfterTermsLink} ${accountBannedWords.bannedSyncedCopyDeletedSentence} ${accountBannedWords.bannedNotesStaySentence}`}
       </PapelizSyncPageText>
-      <PapelizPillButton pillButtonVariant="gray" pillButtonSize="small" disabled={isSignOutRunning} onClick={onSignOutClick}>
+      <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" disabled={isSignOutRunning} onClick={onSignOutClick}>
         <LogOut className="size-3.5" aria-hidden="true" />
         {accountBannedWords.signOutButtonLabel}
       </PapelizPillButton>
@@ -49,8 +50,9 @@ export function PapelizSyncAccountBannedStep({
 // The closed account's step with Sign Out working: what Sync kept on this device goes, the notes stay,
 // and the next start no longer loads Sync.
 export function PapelizSyncAccountBannedPage({ papelizSyncEngine, accountBannedStepClassName }: { papelizSyncEngine: PapelizSyncEngine; accountBannedStepClassName?: string }) {
-  const [isSignOutRunning, setIsSignOutRunning] = useState(false)
-  const [signOutFailureWords, setSignOutFailureWords] = useState<string | null>(null)
+  // A held preview (development builds only) can start Sign Out running or failed.
+  const [isSignOutRunning, setIsSignOutRunning] = useState(() => readPapelizSyncActionPreviewFirstLook('closed-account-sign-out').isSyncActionRunningFirst)
+  const [signOutFailureWords, setSignOutFailureWords] = useState<string | null>(() => readPapelizSyncActionPreviewFirstLook('closed-account-sign-out').firstSyncActionFailureWords)
   return (
     <PapelizSyncAccountBannedStep
       isSignOutRunning={isSignOutRunning}

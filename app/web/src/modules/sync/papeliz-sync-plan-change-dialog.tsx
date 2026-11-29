@@ -7,6 +7,7 @@ import { PapelizLoadingRing } from '../ui/papeliz-loading-ring'
 import { PapelizSlidingChoiceGroup } from '../ui/papeliz-sliding-choice-group'
 import { PapelizSyncDialogTipMark } from './papeliz-sync-dialog-tip-mark'
 import type { PapelizSyncBillingPeriod, PapelizSyncEngine, PapelizSyncPaidPlanName, PapelizSyncPlanChangeReading, PapelizSyncPlanOfferReading } from './papeliz-sync-engine-contract'
+import { readPapelizSyncActionPreviewFirstLook } from './papeliz-sync-engine-preview-store'
 import { PapelizSyncDialogFrame, PapelizSyncFailureLine } from './papeliz-sync-page-parts'
 import {
   describePapelizSyncActionFailureNow,
@@ -271,8 +272,11 @@ export function PapelizSyncPlanChangeDialog({
   syncPlanOffers,
   onPlanChangeDialogClose,
 }: PapelizSyncPlanChangeDialogProps) {
-  const [isPlanChangeConfirming, setIsPlanChangeConfirming] = useState(false)
-  const [planChangeFailureWords, setPlanChangeFailureWords] = useState<string | null>(null)
+  // A held preview (development builds only) can start it confirming, or with confirming failed.
+  const [isPlanChangeConfirming, setIsPlanChangeConfirming] = useState(() => readPapelizSyncActionPreviewFirstLook('plan-change-confirming').isSyncActionRunningFirst)
+  const [planChangeFailureWords, setPlanChangeFailureWords] = useState<string | null>(() => readPapelizSyncActionPreviewFirstLook('plan-change-confirming').firstSyncActionFailureWords)
+  // Held confirming in a preview, the confirm still closes, so the previewer stays in reach.
+  const [isPlanChangeConfirmingHeldInPreview] = useState(() => readPapelizSyncActionPreviewFirstLook('plan-change-confirming').isSyncActionRunningFirst)
   const [currentTime] = useState(() => Date.now())
   const yearlySavingDescriptionId = useId()
   const nextSyncPlanName = planChangeReading.nextSyncPlanName
@@ -281,11 +285,15 @@ export function PapelizSyncPlanChangeDialog({
   const isUpgradeSwitchShown = planChangeReading.syncPlanChangeKind === 'upgrade'
   const isCurrentPlanPeriod = (syncBillingPeriod: PapelizSyncBillingPeriod) => nextSyncPlanName === currentSyncPlanName && syncBillingPeriod === (currentSyncBillingPeriod ?? 'monthly')
   // The service's answer for each period asked so far, and the period being asked about.
-  const [chosenSyncBillingPeriod, setChosenSyncBillingPeriod] = useState<PapelizSyncBillingPeriod>(planChangeReading.nextSyncBillingPeriod)
+  // A held preview can start on the other period, being asked about.
+  const otherPeriodAskedFirst = readPapelizSyncActionPreviewFirstLook('plan-change-other-period-asking').isSyncActionRunningFirst
+    ? (planChangeReading.nextSyncBillingPeriod === 'yearly' ? 'monthly' : 'yearly')
+    : null
+  const [chosenSyncBillingPeriod, setChosenSyncBillingPeriod] = useState<PapelizSyncBillingPeriod>(otherPeriodAskedFirst ?? planChangeReading.nextSyncBillingPeriod)
   const [planChangeReadingsByPeriod, setPlanChangeReadingsByPeriod] = useState<Partial<Record<PapelizSyncBillingPeriod, PapelizSyncPlanChangeReading>>>({
     [planChangeReading.nextSyncBillingPeriod]: planChangeReading,
   })
-  const [askingSyncBillingPeriod, setAskingSyncBillingPeriod] = useState<PapelizSyncBillingPeriod | null>(null)
+  const [askingSyncBillingPeriod, setAskingSyncBillingPeriod] = useState<PapelizSyncBillingPeriod | null>(otherPeriodAskedFirst)
   const isCurrentPlanChosen = isUpgradeSwitchShown && isCurrentPlanPeriod(chosenSyncBillingPeriod)
   const chosenPlanChangeReading = isCurrentPlanChosen ? null : (planChangeReadingsByPeriod[chosenSyncBillingPeriod] ?? null)
   // While the chosen period is being asked about, its words come from the first answer, on the chosen period.
@@ -351,7 +359,7 @@ export function PapelizSyncPlanChangeDialog({
       isSyncDialogDrawnOnOneSurface
       isSyncDialogDrawnInPlace
       onSyncDialogCancel={() => {
-        if (!isPlanChangeConfirming) onPlanChangeDialogClose()
+        if (!isPlanChangeConfirming || isPlanChangeConfirmingHeldInPreview) onPlanChangeDialogClose()
       }}
       syncDialogTitle={planChangeConfirmTitle}
       syncDialogCornerContent={

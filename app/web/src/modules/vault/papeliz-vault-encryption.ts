@@ -80,7 +80,7 @@ export type PapelizVaultEncryptionFailureCode =
   // This device remembered a key that no longer opens the vault (its key changed elsewhere). The
   // remembered key is forgotten; the passphrase opens the vault.
   | 'Remembered Key Wrong'
-  // Remember on This Device isn't possible here: the browser keeps no storage (a private window), or
+  // Keep the Key on This Device isn't possible here: the browser keeps no storage (a private window), or
   // the key store refused.
   | 'Remember Not Available'
   // The vault was locked (Lock Now, closed) while something still used it.
@@ -244,7 +244,7 @@ export type PapelizEndToEndVaultUnlockResult =
   | {
       endToEndVaultUnlockOutcome: 'unlocked'
       papelizOpenVault: PapelizOpenVault & { papelizVaultAdapter: PapelizEndToEndVaultAdapter }
-      // Whether this device now remembers the key: false when Remember on This Device wasn't asked for,
+      // Whether this device now remembers the key: false when Keep the Key on This Device wasn't asked for,
       // or when keeping it failed (the vault unlocks anyway).
       isVaultKeyRememberedOnThisDevice: boolean
     }
@@ -258,7 +258,7 @@ export type PapelizVaultPassphraseKeyProgressListener = (vaultPassphraseKeyProgr
 
 export interface PapelizEndToEndVaultPassphraseUnlockRequest {
   vaultPassphrase: string
-  // Remember on This Device, ticked at Unlock: the key is remembered once the vault unlocks. A failure
+  // Keep the Key on This Device, ticked at Unlock: the key is remembered once the vault unlocks. A failure
   // to remember doesn't stop the unlock; `isVaultKeyRememberedOnThisDevice` on the result says.
   isVaultKeyRememberedOnThisDevice: boolean
   onVaultPassphraseKeyProgress?: PapelizVaultPassphraseKeyProgressListener
@@ -333,7 +333,7 @@ export function writePapelizVaultImportFilesIntoEndToEndVault(
   return endToEndVaultAdapter.writeVaultImportFilesInto(papelizVaultRootFolderRelativePath, vaultImportFiles, vaultImportOptions ?? {})
 }
 
-// Remember on This Device ----------------------------------------------------------------------------------
+// Keep the Key on This Device ----------------------------------------------------------------------------------
 // The web keeps the vault's key sealed by a non-extractable WebCrypto key in this browser's IndexedDB:
 // page code can use it but never read it out, and anyone using this browser profile can open the
 // vault. Papeliz for Windows keeps it in Windows Credential Manager, for this Windows account

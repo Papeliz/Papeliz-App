@@ -315,6 +315,8 @@ interface PapelizSyncFakeKeptLinkedVault {
   syncVaultEncryptionKind: PapelizSyncVaultEncryptionKind
   syncTransferredFileCount: number | null
   syncTransferFileCount: number | null
+  syncTransferredByteCount?: number | null
+  syncTransferByteCount?: number | null
 }
 
 interface PapelizSyncFakeEngineKeptState {
@@ -658,6 +660,12 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
           ? (syncVaultTransferProgress?.syncTransferredFileCount ?? fakeKeptLinkedVault?.syncTransferredFileCount ?? 0)
           : null,
         syncTransferFileCount: syncLinkedLocalVault.isFirstDownloadUnfinished ? (syncVaultTransferProgress?.syncTransferFileCount ?? fakeKeptLinkedVault?.syncTransferFileCount ?? 0) : null,
+        syncTransferredByteCount: syncLinkedLocalVault.isFirstDownloadUnfinished
+          ? (syncVaultTransferProgress?.syncTransferredByteCount ?? fakeKeptLinkedVault?.syncTransferredByteCount ?? null)
+          : null,
+        syncTransferByteCount: syncLinkedLocalVault.isFirstDownloadUnfinished
+          ? (syncVaultTransferProgress?.syncTransferByteCount ?? fakeKeptLinkedVault?.syncTransferByteCount ?? null)
+          : null,
       }
     })
     const fakeEngineKeptState: PapelizSyncFakeEngineKeptState = {
@@ -828,6 +836,35 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
 
   // Test and dev controls ------------------------------------------------------------------------
 
+  // The eye previewer's looks (development builds only, papeliz-sync-page-previewer-menu-items.ts and
+  // papeliz-eye-previewer-vault-sync.ts), which nothing else calls: the account as given (null: not read yet), the
+  // sign-in as given, the plans' list and the account's synced vaults never answered or refused, and a conflict's
+  // versions never read.
+  private fakePlanOffersLookForPreview: 'never-answered' | 'failed' | null = null
+  private fakeAccountVaultsLookForPreview: 'never-answered' | 'failed' | null = null
+  private isFakeNoteClashTextsReadHeldForPreview = false
+
+  changeFakeSyncAccountForPreview(syncAccountChanges: Partial<PapelizSyncAccountReading> | null): void {
+    const syncAccount = this.fakeEngineSnapshot.syncAccount
+    this.changeFakeSnapshot({ syncAccount: syncAccountChanges === null || syncAccount === null ? null : { ...syncAccount, ...syncAccountChanges } })
+  }
+
+  changeFakeSyncSignInForPreview(syncSignIn: PapelizSyncEngineSnapshot['syncSignIn']): void {
+    this.changeFakeSnapshot({ syncSignIn })
+  }
+
+  holdFakeSyncPlanOffersForPreview(planOffersLook: 'never-answered' | 'failed' | null): void {
+    this.fakePlanOffersLookForPreview = planOffersLook
+  }
+
+  holdFakeSyncAccountVaultsForPreview(accountVaultsLook: 'never-answered' | 'failed' | null): void {
+    this.fakeAccountVaultsLookForPreview = accountVaultsLook
+  }
+
+  holdFakeSyncNoteClashTextsReadForPreview(isNoteClashTextsReadHeld: boolean): void {
+    this.isFakeNoteClashTextsReadHeldForPreview = isNoteClashTextsReadHeld
+  }
+
   finishFakeSyncSignIn(signInOutcome: PapelizSyncSignInOutcome = { syncSignInOutcome: 'signed-in' }): void {
     const fakePendingSignIn = this.fakePendingSignIn
     if (fakePendingSignIn === null) return
@@ -977,6 +1014,8 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
 
   async listSyncPlanOffers(): Promise<PapelizSyncActionOutcome<PapelizSyncPlanOfferReading[]>> {
     await this.waitForFakeCall('listSyncPlanOffers')
+    if (this.fakePlanOffersLookForPreview === 'never-answered') return new Promise<PapelizSyncActionOutcome<PapelizSyncPlanOfferReading[]>>(() => undefined)
+    if (this.fakePlanOffersLookForPreview === 'failed') return createFakeFailedOutcome('offline')
     const syncPlanOffers: PapelizSyncPlanOfferReading[] = []
     for (const syncPlanName of ['standard', 'plus', 'pro'] as const) {
       for (const syncBillingPeriod of ['yearly', 'monthly'] as const) {
@@ -1221,7 +1260,14 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
       const syncVaultTransferProgress = syncLocalVault.syncVaultTransferProgress
       if (syncLocalVault.papelizSyncVaultId !== papelizSyncVaultId || syncVaultTransferProgress === null || syncLocalVault.syncVaultStatus.syncStatusKind !== 'locked') continue
       if (this.fakeAttachedVaultsById.has(syncLocalVault.papelizVaultId)) {
-        this.runFakeFirstTransfer(syncLocalVault.papelizVaultId, syncVaultTransferProgress.syncVaultTransferKind, syncVaultTransferProgress.syncTransferFileCount, syncVaultTransferProgress.syncTransferredFileCount)
+        this.runFakeFirstTransfer(
+          syncLocalVault.papelizVaultId,
+          syncVaultTransferProgress.syncVaultTransferKind,
+          syncVaultTransferProgress.syncTransferFileCount,
+          syncVaultTransferProgress.syncTransferredFileCount,
+          syncVaultTransferProgress.syncTransferByteCount ?? null,
+          syncVaultTransferProgress.syncTransferredByteCount ?? null,
+        )
       }
     }
     return createFakeDoneOutcome(null)
@@ -1351,15 +1397,28 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     // where it was once its key is here, as the real engine's does.
     const fakeKeptLinkedVault = this.fakeKeptLinkedVaultsById.get(papelizVaultId)
     if (fakeKeptLinkedVault !== undefined && attachedLocalVault === undefined) {
-      const { syncTransferredFileCount, syncTransferFileCount } = fakeKeptLinkedVault
+      const { syncTransferredFileCount, syncTransferFileCount, syncTransferredByteCount = null, syncTransferByteCount = null } = fakeKeptLinkedVault
       if (syncTransferFileCount === null) this.addFakeLocalVault(papelizVaultId, null)
       else if (this.isFakeSignedIn() && this.readFakeVaultLockState(fakeKeptLinkedVault.papelizSyncVaultId) === 'unlocked') {
-        this.runFakeFirstTransfer(papelizVaultId, 'first-download', syncTransferFileCount, syncTransferredFileCount ?? 0)
+        this.runFakeFirstTransfer(
+          papelizVaultId,
+          'first-download',
+          syncTransferFileCount,
+          syncTransferredFileCount ?? 0,
+          syncTransferByteCount,
+          syncTransferredByteCount,
+        )
       } else {
         this.setFakeSyncVaultStatus(papelizVaultId, this.isFakeSignedIn() ? { syncStatusKind: 'locked' } : { syncStatusKind: 'signed-out' }, {
           syncVaultTransferKind: 'first-download',
           syncTransferredFileCount: syncTransferredFileCount ?? 0,
           syncTransferFileCount,
+          ...(syncTransferByteCount !== null
+            ? {
+                syncTransferredByteCount: syncTransferredByteCount ?? 0,
+                syncTransferByteCount,
+              }
+            : {}),
         })
       }
       this.fakeKeptLinkedVaultsById.delete(papelizVaultId)
@@ -1393,13 +1452,22 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
         this.readFakeVaultLockState(attachedLocalVault.papelizSyncVaultId) === 'unlocked')
     const stoppedTransferProgress = isStoppedTransferGoingOn ? attachedLocalVault?.syncVaultTransferProgress : null
     if (stoppedTransferProgress !== null && stoppedTransferProgress !== undefined) {
-      this.runFakeFirstTransfer(papelizVaultId, stoppedTransferProgress.syncVaultTransferKind, stoppedTransferProgress.syncTransferFileCount, stoppedTransferProgress.syncTransferredFileCount)
+      this.runFakeFirstTransfer(
+        papelizVaultId,
+        stoppedTransferProgress.syncVaultTransferKind,
+        stoppedTransferProgress.syncTransferFileCount,
+        stoppedTransferProgress.syncTransferredFileCount,
+        stoppedTransferProgress.syncTransferByteCount ?? null,
+        stoppedTransferProgress.syncTransferredByteCount ?? null,
+      )
     }
     return detachSyncFromOpenVault
   }
 
   async listSyncedVaultsOnAccount(): Promise<PapelizSyncActionOutcome<PapelizSyncAccountVaultReading[]>> {
     await this.waitForFakeCall('listSyncedVaultsOnAccount')
+    if (this.fakeAccountVaultsLookForPreview === 'never-answered') return new Promise<PapelizSyncActionOutcome<PapelizSyncAccountVaultReading[]>>(() => undefined)
+    if (this.fakeAccountVaultsLookForPreview === 'failed') return createFakeFailedOutcome('offline')
     if (!this.isFakeSignedIn()) return createFakeFailedOutcome('signed-out')
     if (this.isFakeAccountBanned()) return createFakeFailedOutcome('account-banned')
     const currentTime = this.fakeCurrentTime()
@@ -1456,7 +1524,26 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     syncVaultTransferKind: 'first-upload' | 'first-download' | 'connect',
     syncTransferFileCount = 40,
     syncAlreadyTransferredFileCount = 0,
+    syncTransferByteCount: number | null = null,
+    syncAlreadyTransferredByteCount: number | null = null,
   ): void {
+    const buildTransferProgress = (transferredFileCount: number, explicitTransferredByteCount: number | null = null) => {
+      const byteProgress =
+        syncTransferByteCount === null
+          ? {}
+          : {
+              syncTransferredByteCount:
+                explicitTransferredByteCount ??
+                (syncTransferFileCount > 0 ? Math.min(syncTransferByteCount, Math.round((syncTransferByteCount * transferredFileCount) / syncTransferFileCount)) : 0),
+              syncTransferByteCount,
+            }
+      return {
+        syncVaultTransferKind,
+        syncTransferredFileCount: transferredFileCount,
+        syncTransferFileCount,
+        ...byteProgress,
+      }
+    }
     const finishFakeFirstTransfer = () =>
       void this.writeFakeDownloadedVaultFiles(papelizVaultId).then(() =>
         this.setFakeSyncVaultStatus(papelizVaultId, this.readFakeSteadySyncVaultStatus(this.readFakeSyncVaultIdForLocalVault(papelizVaultId)), null),
@@ -1466,11 +1553,11 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
         this.addFakeLocalVault(papelizVaultId, null)
         return
       }
-      this.addFakeLocalVault(papelizVaultId, { syncVaultTransferKind, syncTransferredFileCount: syncAlreadyTransferredFileCount, syncTransferFileCount })
+      this.addFakeLocalVault(papelizVaultId, buildTransferProgress(syncAlreadyTransferredFileCount, syncAlreadyTransferredByteCount))
       finishFakeFirstTransfer()
       return
     }
-    this.addFakeLocalVault(papelizVaultId, { syncVaultTransferKind, syncTransferredFileCount: syncAlreadyTransferredFileCount, syncTransferFileCount })
+    this.addFakeLocalVault(papelizVaultId, buildTransferProgress(syncAlreadyTransferredFileCount, syncAlreadyTransferredByteCount))
     let syncTransferredFileCount = syncAlreadyTransferredFileCount
     const syncTransferStepFileCount = Math.max(4, Math.ceil(syncTransferFileCount / 10))
     const fakeTransferTimer = setInterval(() => {
@@ -1481,7 +1568,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
         this.setFakeSyncVaultStatus(
           papelizVaultId,
           { syncStatusKind: 'offline', syncWaitingFileCount: syncTransferFileCount - syncTransferredFileCount },
-          { syncVaultTransferKind, syncTransferredFileCount, syncTransferFileCount },
+          buildTransferProgress(syncTransferredFileCount),
         )
         return
       }
@@ -1493,7 +1580,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
       this.setFakeSyncVaultStatus(
         papelizVaultId,
         { syncStatusKind: 'syncing', syncingFileCount: syncTransferFileCount - syncTransferredFileCount },
-        { syncVaultTransferKind, syncTransferredFileCount, syncTransferFileCount },
+        buildTransferProgress(syncTransferredFileCount),
       )
     }, 400)
   }
@@ -1534,7 +1621,13 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
     if (this.readFakeVaultLockState(papelizSyncVaultId) === 'locked') return createFakeFailedOutcome('locked')
     const fakeAccountOnlyVault = this.fakeAccountOnlyVaults.find((accountOnlyVault) => accountOnlyVault.papelizSyncVaultId === papelizSyncVaultId)
     if (fakeAccountOnlyVault !== undefined) this.fakeDownloadedPapelizVaultIdsBySyncVaultId.set(papelizSyncVaultId, papelizVaultId)
-    this.runFakeFirstTransfer(papelizVaultId, 'first-download', fakeAccountOnlyVault?.syncVaultFileCount)
+    this.runFakeFirstTransfer(
+      papelizVaultId,
+      'first-download',
+      fakeAccountOnlyVault?.syncVaultFileCount,
+      0,
+      fakeAccountOnlyVault?.syncVaultStoredByteLength ?? null,
+    )
     return createFakeDoneOutcome(null)
   }
 
@@ -1661,6 +1754,7 @@ export class PapelizSyncFakeEngine implements PapelizSyncEngine {
 
   async readSyncNoteClashTexts(papelizSyncClashId: string): Promise<PapelizSyncNoteClashTexts | null> {
     await this.waitForFakeCall('readSyncNoteClashTexts')
+    if (this.isFakeNoteClashTextsReadHeldForPreview) return new Promise<PapelizSyncNoteClashTexts | null>(() => undefined)
     if (!this.fakeEngineSnapshot.syncNoteClashesToSettle.some((syncNoteClash) => syncNoteClash.papelizSyncClashId === papelizSyncClashId)) return null
     const otherDeviceNoteText = '# Plan\n\nGoals for the quarter.\n\nLaunch the beta in the second week.\n'
     const thisDeviceNoteText = '# Plan\n\nGoals for the quarter, the beta and the review.\n\nLaunch the beta after the security review.\n'

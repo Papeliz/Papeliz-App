@@ -122,19 +122,47 @@ export function isVaultFileRelativePathSyncable(vaultFileRelativePath: string): 
   )
 }
 
-// Characters that Windows, macOS or Linux refuse in a file name, plus the "/" that separates folders.
-const papelizVaultEntryNameForbiddenCharacters = /[\\/:*?"<>|]/
+// Characters that Windows, macOS or Linux refuse in a file name, ASCII control characters, and the
+// "/" that separates folders.
+// eslint-disable-next-line no-control-regex
+const papelizVaultEntryNameForbiddenCharacters = /[\\/:*?"<>|\u0000-\u001f\u007f]/
+// Device names Windows reserves on disk, bare or before any extension (such as "CON.md").
+const papelizWindowsReservedVaultEntryNamePattern = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:[ .]*\.|$)/i
+export const papelizVaultEntryNameLongestLength = 200
+
+export function isWindowsReservedVaultEntryName(vaultEntryName: string): boolean {
+  return papelizWindowsReservedVaultEntryNamePattern.test(vaultEntryName)
+}
+
+export function hasBlockedVaultEntryNameCharacter(vaultEntryName: string): boolean {
+  return papelizVaultEntryNameForbiddenCharacters.test(vaultEntryName)
+}
+
+// Whether one imported file or folder path segment can sit safely on disk on Windows, macOS, Linux
+// and browser storage. Unlike a newly typed note name, a dot-prefixed hidden entry (`.gitignore`,
+// `.trash`, `.papeliz`) is allowed here as long as it is not `.` or `..` and does not end in a dot.
+export function isImportedVaultPathSegmentSafeForDisk(importedVaultPathSegment: string): boolean {
+  if (importedVaultPathSegment.length === 0 || importedVaultPathSegment.length > papelizVaultEntryNameLongestLength) return false
+  if (importedVaultPathSegment === '.' || importedVaultPathSegment === '..') return false
+  if (importedVaultPathSegment !== importedVaultPathSegment.trim()) return false
+  if (importedVaultPathSegment.endsWith('.')) return false
+  if (papelizVaultEntryNameForbiddenCharacters.test(importedVaultPathSegment)) return false
+  if (papelizWindowsReservedVaultEntryNamePattern.test(importedVaultPathSegment)) return false
+  return true
+}
 
 // Returns what is wrong with a note or folder name as a short Title Case tag ("Name Too Long", for an
-// error toast's brackets), or null when it is fine.
+// error toast's brackets), or null when it is fine. Checks run against the raw segment so leading or
+// trailing whitespace cannot slip through.
 export function describeVaultEntryNameProblem(vaultEntryName: string): string | null {
-  const trimmedVaultEntryName = vaultEntryName.trim()
-  if (trimmedVaultEntryName.length === 0) return 'Name Empty'
-  if (trimmedVaultEntryName.startsWith('.')) return 'Starts With A Dot'
-  // One of \ / : * ? " < > |
-  if (papelizVaultEntryNameForbiddenCharacters.test(trimmedVaultEntryName)) return 'Has A Blocked Character'
-  if (trimmedVaultEntryName.endsWith('.')) return 'Ends With A Dot'
-  if (trimmedVaultEntryName.length > 200) return 'Name Too Long'
+  if (vaultEntryName.trim().length === 0) return 'Name Empty'
+  if (vaultEntryName !== vaultEntryName.trim()) return 'Has A Blocked Character'
+  if (vaultEntryName.startsWith('.')) return 'Starts With A Dot'
+  // One of \ / : * ? " < > | or an ASCII control character (0x00–0x1f, 0x7f).
+  if (papelizVaultEntryNameForbiddenCharacters.test(vaultEntryName)) return 'Has A Blocked Character'
+  if (vaultEntryName.endsWith('.')) return 'Ends With A Dot'
+  if (papelizWindowsReservedVaultEntryNamePattern.test(vaultEntryName)) return 'Has A Blocked Character'
+  if (vaultEntryName.length > papelizVaultEntryNameLongestLength) return 'Name Too Long'
   return null
 }
 

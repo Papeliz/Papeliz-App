@@ -32,6 +32,7 @@ import {
   namePapelizSyncNoteClashVersionDevice,
   papelizSyncNoteConflictFlowWords,
 } from './papeliz-sync-note-conflict-flow-words'
+import { readPapelizSyncActionPreviewFirstLook } from './papeliz-sync-engine-preview-store'
 import { describePapelizSyncActionFailureNow } from './papeliz-sync-screen-words'
 import { PapelizSyncFailureLine, PapelizSyncLoadingLine } from './papeliz-sync-page-parts'
 
@@ -111,8 +112,11 @@ export function PapelizSyncNoteClashDialog({ papelizSyncEngine, syncNoteConflict
   // The note whose Keep runs: it leaves the engine's list before the flow moves on, and stays shown meanwhile.
   const [keepingNoteClash, setKeepingNoteClash] = useState<PapelizSyncNoteClashSummary | null>(null)
   const [chosenVersionIdsByClashId, setChosenVersionIdsByClashId] = useState<Record<string, string>>({})
-  const [isConflictFlowActionRunning, setIsConflictFlowActionRunning] = useState(false)
-  const [conflictFlowFailureWords, setConflictFlowFailureWords] = useState<string | null>(null)
+  // A held preview (development builds only) can start with Keep running, or with it failed.
+  const [isConflictFlowActionRunning, setIsConflictFlowActionRunning] = useState(() => readPapelizSyncActionPreviewFirstLook('note-clash-keeping').isSyncActionRunningFirst)
+  const [conflictFlowFailureWords, setConflictFlowFailureWords] = useState<string | null>(() => readPapelizSyncActionPreviewFirstLook('note-clash-keeping').firstSyncActionFailureWords)
+  // Held keeping in a preview, the window still closes, so the previewer stays in reach.
+  const [isConflictFlowActionRunningHeldInPreview] = useState(() => readPapelizSyncActionPreviewFirstLook('note-clash-keeping').isSyncActionRunningFirst)
   const { conflictFlowStep, conflictFlowSyncClashIds, resolvedSyncNoteConflicts, papelizVaultId } = syncNoteConflictFlow
 
   useEffect(() => {
@@ -231,7 +235,7 @@ export function PapelizSyncNoteClashDialog({ papelizSyncEngine, syncNoteConflict
   }
 
   const closeConflictFlow = () => {
-    if (!isConflictFlowActionRunning) closePapelizSyncNoteConflictFlow()
+    if (!isConflictFlowActionRunning || isConflictFlowActionRunningHeldInPreview) closePapelizSyncNoteConflictFlow()
   }
 
   const conflictFlowBox = 'mt-3 overflow-hidden rounded-xl border border-papeliz-line bg-papeliz-surface'

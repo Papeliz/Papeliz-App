@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { PapelizIconButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import type { PapelizSyncVaultSyncMode } from './papeliz-sync-engine-contract'
+import { readPapelizSyncActionPreviewFirstLook } from './papeliz-sync-engine-preview-store'
 import { PapelizSyncFailureLine, PapelizSyncPageRow, PapelizSyncSwitch } from './papeliz-sync-page-parts'
 import { labelPapelizSyncNowButton, labelPapelizSyncVaultSyncModeSwitch, papelizSyncVaultSyncModeWords } from './papeliz-sync-screen-words'
 
@@ -27,8 +28,9 @@ export function PapelizSyncVaultSyncModeRow({
   isSyncModeRowSpacious = false,
   onSyncVaultSyncModeChoose,
 }: PapelizSyncVaultSyncModeRowProps) {
-  const [isSyncModeChangeRunning, setIsSyncModeChangeRunning] = useState(false)
-  const [syncModeFailureWords, setSyncModeFailureWords] = useState<string | null>(null)
+  // A held preview (development builds only) can start it running or failed.
+  const [isSyncModeChangeRunning, setIsSyncModeChangeRunning] = useState(() => readPapelizSyncActionPreviewFirstLook('sync-mode-change').isSyncActionRunningFirst)
+  const [syncModeFailureWords, setSyncModeFailureWords] = useState<string | null>(() => readPapelizSyncActionPreviewFirstLook('sync-mode-change').firstSyncActionFailureWords)
   const isSyncAutomatic = syncVaultSyncMode === 'automatic'
   const toggleSyncVaultSyncMode = async () => {
     setIsSyncModeChangeRunning(true)
@@ -71,8 +73,9 @@ interface PapelizSyncNowButtonProps {
 }
 
 export function PapelizSyncNowButton({ papelizVaultDisplayName, isVaultSyncing, isSyncNowDisabled = false, onSyncNowPress, syncNowButtonPlace, className }: PapelizSyncNowButtonProps) {
-  const [isSyncNowRunning, setIsSyncNowRunning] = useState(false)
-  const [syncNowFailureWords, setSyncNowFailureWords] = useState<string | null>(null)
+  // A held preview (development builds only) can start it running or failed.
+  const [isSyncNowRunning, setIsSyncNowRunning] = useState(() => readPapelizSyncActionPreviewFirstLook('sync-now').isSyncActionRunningFirst)
+  const [syncNowFailureWords, setSyncNowFailureWords] = useState<string | null>(() => readPapelizSyncActionPreviewFirstLook('sync-now').firstSyncActionFailureWords)
   const isSyncNowBusy = isSyncNowRunning || isVaultSyncing
   const pressSyncNow = async () => {
     setIsSyncNowRunning(true)

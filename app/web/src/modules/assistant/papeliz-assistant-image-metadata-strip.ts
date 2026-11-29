@@ -18,7 +18,9 @@ export class PapelizAssistantImageMetadataStripError extends Error {
   override readonly name = 'PapelizAssistantImageMetadataStripError'
 }
 
-export const papelizAssistantImageFileMimeTypes: Readonly<Record<PapelizAssistantImageFileFormat, string>> = {
+export type PapelizAssistantImageMimeType = 'image/png' | 'image/jpeg' | 'image/webp'
+
+export const papelizAssistantImageFileMimeTypes: Readonly<Record<PapelizAssistantImageFileFormat, PapelizAssistantImageMimeType>> = {
   png: 'image/png',
   jpeg: 'image/jpeg',
   webp: 'image/webp',
@@ -70,6 +72,18 @@ export function detectPapelizAssistantImageFileFormat(imageFileBytes: Uint8Array
   if (pngSignatureBytes.every((signatureByte, byteOffset) => imageFileBytes[byteOffset] === signatureByte)) return 'png'
   if (imageFileBytes[0] === 0xff && imageFileBytes[1] === 0xd8 && imageFileBytes[2] === 0xff) return 'jpeg'
   if (readLatin1Text(imageFileBytes, 0, 4) === 'RIFF' && readLatin1Text(imageFileBytes, 8, 12) === 'WEBP') return 'webp'
+  return null
+}
+
+// Identifies PNG, JPEG, WebP, or GIF pictures from their magic bytes alone, never from file names
+// or browser-reported MIME strings.
+export function detectPapelizSupportedPictureMimeType(imageFileBytes: Uint8Array): PapelizAssistantImageMimeType | 'image/gif' | null {
+  const strippableImageFormat = detectPapelizAssistantImageFileFormat(imageFileBytes)
+  if (strippableImageFormat !== null) return papelizAssistantImageFileMimeTypes[strippableImageFormat]
+  if (imageFileBytes.length >= 6) {
+    const gifHeaderText = readLatin1Text(imageFileBytes, 0, 6)
+    if (gifHeaderText === 'GIF87a' || gifHeaderText === 'GIF89a') return 'image/gif'
+  }
   return null
 }
 
@@ -126,9 +140,11 @@ function readPngImageDataBytes(pngFileBytes: Uint8Array): Uint8Array {
 
 // ---------------------------------------------------------------- JPEG
 
-// Segments before the scan are kept unless they are metadata: APP1 (EXIF, XMP), APP11 (JUMBF, where
-// C2PA lives), APP13 (IPTC), COM comments and other APPn. Kept APPn: JFIF/JFXX (APP0), the ICC color
-// profile (APP2) and Adobe color transform (APP14). Everything from the first scan on is copied as is.
+// Segments before and between scans are kept unless they are metadata: APP1 (EXIF, XMP), APP11
+// (JUMBF, where C2PA lives), APP13 (IPTC), COM comments and other APPn. Kept APPn: JFIF/JFXX
+// (APP0), the ICC color profile (APP2) and Adobe color transform (APP14). Entropy-coded scan data
+// is walked through byte-stuffed 0xFF 0x00 sequences and RST0–RST7 restart markers until EOI
+// (0xFF 0xD9), and any trailing bytes after EOI are discarded.
 function isJpegAppSegmentImageData(jpegMarkerByte: number, jpegSegmentPayload: Uint8Array): boolean {
   const jpegSegmentSignature = readLatin1Text(jpegSegmentPayload, 0, 12)
   if (jpegMarkerByte === 0xe0) return jpegSegmentSignature.startsWith('JFIF\0') || jpegSegmentSignature.startsWith('JFXX\0')
@@ -147,14 +163,45 @@ function describeJpegMetadataSegment(jpegMarkerByte: number, jpegSegmentPayload:
   return `APP${jpegMarkerByte - 0xe0}`
 }
 
-interface PapelizJpegHeaderSegments {
-  keptJpegHeaderParts: Uint8Array[]
+interface PapelizParsedJpegStructure {
+  keptJpegParts: Uint8Array[]
+  jpegScanParts: Uint8Array[]
   removedImageMetadataNames: string[]
-  jpegScanBytes: Uint8Array
 }
 
-function readJpegHeaderSegments(jpegFileBytes: Uint8Array): PapelizJpegHeaderSegments {
-  const keptJpegHeaderParts: Uint8Array[] = [jpegFileBytes.subarray(0, 2)]
+function findJpegEntropyScanEndOffset(jpegFileBytes: Uint8Array, scanDataStartOffset: number): number {
+  let scanByteOffset = scanDataStartOffset
+  while (scanByteOffset < jpegFileBytes.length) {
+    if (jpegFileBytes[scanByteOffset] !== 0xff) {
+      scanByteOffset += 1
+      continue
+    }
+    let markerByteOffset = scanByteOffset + 1
+    while (markerByteOffset < jpegFileBytes.length && jpegFileBytes[markerByteOffset] === 0xff) markerByteOffset += 1
+    if (markerByteOffset >= jpegFileBytes.length) throw new PapelizAssistantImageMetadataStripError('The JPEG file is cut short.')
+    const markerByte = jpegFileBytes[markerByteOffset]!
+    if (markerByte === 0x00) {
+      // 0xFF 0x00 is byte stuffing in entropy data; extra 0xFF fill bytes before 0x00 are invalid.
+      if (markerByteOffset !== scanByteOffset + 1) throw new PapelizAssistantImageMetadataStripError('The JPEG file has an unexpected marker inside its picture.')
+      scanByteOffset = markerByteOffset + 1
+      continue
+    }
+    if (markerByte >= 0xd0 && markerByte <= 0xd7) {
+      // Restart markers (RST0–RST7) stay inside the entropy-coded scan.
+      scanByteOffset = markerByteOffset + 1
+      continue
+    }
+    return scanByteOffset
+  }
+  throw new PapelizAssistantImageMetadataStripError('The JPEG file has no end marker.')
+}
+
+function parseJpegStructure(jpegFileBytes: Uint8Array): PapelizParsedJpegStructure {
+  if (jpegFileBytes.length < 2 || jpegFileBytes[0] !== 0xff || jpegFileBytes[1] !== 0xd8) {
+    throw new PapelizAssistantImageMetadataStripError('The JPEG file has no start marker.')
+  }
+  const keptJpegParts: Uint8Array[] = [jpegFileBytes.subarray(0, 2)]
+  const jpegScanParts: Uint8Array[] = []
   const removedImageMetadataNames: string[] = []
   let segmentOffset = 2
   while (segmentOffset < jpegFileBytes.length) {
@@ -162,29 +209,53 @@ function readJpegHeaderSegments(jpegFileBytes: Uint8Array): PapelizJpegHeaderSeg
     let markerOffset = segmentOffset
     while (jpegFileBytes[markerOffset + 1] === 0xff) markerOffset += 1 // fill bytes
     const jpegMarkerByte = jpegFileBytes[markerOffset + 1]
-    if (jpegMarkerByte === undefined) break
-    if (jpegMarkerByte === 0xda) return { keptJpegHeaderParts, removedImageMetadataNames, jpegScanBytes: jpegFileBytes.subarray(markerOffset) }
-    if (jpegMarkerByte === 0xd9 || (jpegMarkerByte >= 0xd0 && jpegMarkerByte <= 0xd7) || jpegMarkerByte === 0x01) {
-      keptJpegHeaderParts.push(jpegFileBytes.subarray(markerOffset, markerOffset + 2))
+    if (jpegMarkerByte === undefined) throw new PapelizAssistantImageMetadataStripError('The JPEG file is cut short.')
+    if (jpegMarkerByte === 0xd9) {
+      if (jpegScanParts.length === 0) throw new PapelizAssistantImageMetadataStripError('The JPEG file has no picture data.')
+      keptJpegParts.push(jpegFileBytes.subarray(markerOffset, markerOffset + 2))
+      if (markerOffset + 2 < jpegFileBytes.length) removedImageMetadataNames.push('trailing data')
+      return { keptJpegParts, jpegScanParts, removedImageMetadataNames }
+    }
+    if (jpegMarkerByte === 0xda) {
+      if (markerOffset + 4 > jpegFileBytes.length) throw new PapelizAssistantImageMetadataStripError('The JPEG file is cut short.')
+      const sosHeaderLength = readUint16BigEndian(jpegFileBytes, markerOffset + 2)
+      const scanDataStartOffset = markerOffset + 2 + sosHeaderLength
+      if (sosHeaderLength < 2 || scanDataStartOffset > jpegFileBytes.length) throw new PapelizAssistantImageMetadataStripError('The JPEG file is cut short.')
+      const scanEndOffset = findJpegEntropyScanEndOffset(jpegFileBytes, scanDataStartOffset)
+      const scanBytes = jpegFileBytes.subarray(markerOffset, scanEndOffset)
+      keptJpegParts.push(scanBytes)
+      jpegScanParts.push(scanBytes)
+      segmentOffset = scanEndOffset
+      continue
+    }
+    if ((jpegMarkerByte >= 0xd0 && jpegMarkerByte <= 0xd7) || jpegMarkerByte === 0x01) {
+      keptJpegParts.push(jpegFileBytes.subarray(markerOffset, markerOffset + 2))
       segmentOffset = markerOffset + 2
       continue
     }
-    if (markerOffset + 4 > jpegFileBytes.length) break
+    if (jpegMarkerByte === 0x00 || jpegMarkerByte === 0xd8) {
+      throw new PapelizAssistantImageMetadataStripError('The JPEG file has an unexpected marker.')
+    }
+    if (markerOffset + 4 > jpegFileBytes.length) throw new PapelizAssistantImageMetadataStripError('The JPEG file is cut short.')
     const jpegSegmentLength = readUint16BigEndian(jpegFileBytes, markerOffset + 2)
     const segmentEndOffset = markerOffset + 2 + jpegSegmentLength
     if (jpegSegmentLength < 2 || segmentEndOffset > jpegFileBytes.length) throw new PapelizAssistantImageMetadataStripError('The JPEG file is cut short.')
     const jpegSegmentPayload = jpegFileBytes.subarray(markerOffset + 4, segmentEndOffset)
     const isMetadataSegment = jpegMarkerByte === 0xfe || (jpegMarkerByte >= 0xe0 && jpegMarkerByte <= 0xef && !isJpegAppSegmentImageData(jpegMarkerByte, jpegSegmentPayload))
     if (isMetadataSegment) removedImageMetadataNames.push(describeJpegMetadataSegment(jpegMarkerByte, jpegSegmentPayload))
-    else keptJpegHeaderParts.push(jpegFileBytes.subarray(markerOffset, segmentEndOffset))
+    else keptJpegParts.push(jpegFileBytes.subarray(markerOffset, segmentEndOffset))
     segmentOffset = segmentEndOffset
   }
-  throw new PapelizAssistantImageMetadataStripError('The JPEG file has no picture data.')
+  throw new PapelizAssistantImageMetadataStripError('The JPEG file has no end marker.')
 }
 
 function stripJpegMetadata(jpegFileBytes: Uint8Array): { strippedImageFileBytes: Uint8Array<ArrayBuffer>; removedImageMetadataNames: string[] } {
-  const { keptJpegHeaderParts, removedImageMetadataNames, jpegScanBytes } = readJpegHeaderSegments(jpegFileBytes)
-  return { strippedImageFileBytes: joinByteParts([...keptJpegHeaderParts, jpegScanBytes]), removedImageMetadataNames }
+  const { keptJpegParts, removedImageMetadataNames } = parseJpegStructure(jpegFileBytes)
+  return { strippedImageFileBytes: joinByteParts(keptJpegParts), removedImageMetadataNames }
+}
+
+function readJpegImageDataBytes(jpegFileBytes: Uint8Array): Uint8Array {
+  return joinByteParts(parseJpegStructure(jpegFileBytes).jpegScanParts)
 }
 
 // ---------------------------------------------------------------- WebP
@@ -251,7 +322,7 @@ function stripImageMetadataByFormat(imageFileFormat: PapelizAssistantImageFileFo
 
 function readImageDataBytesByFormat(imageFileFormat: PapelizAssistantImageFileFormat, imageFileBytes: Uint8Array): Uint8Array {
   if (imageFileFormat === 'png') return readPngImageDataBytes(imageFileBytes)
-  if (imageFileFormat === 'jpeg') return readJpegHeaderSegments(imageFileBytes).jpegScanBytes
+  if (imageFileFormat === 'jpeg') return readJpegImageDataBytes(imageFileBytes)
   return readWebpImageDataBytes(imageFileBytes)
 }
 

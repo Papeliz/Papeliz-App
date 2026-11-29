@@ -9,7 +9,9 @@ import {
   describePapelizSyncNoteConflictsNotice,
   describePapelizSyncTurnOnFailedNotice,
   describePapelizUncataloguedWorkspaceNotice,
+  describePapelizVaultDeletedNotice,
   describePapelizVaultsDeletedNotice,
+  describePapelizVaultsDeleteFailedNotice,
   describePapelizWorkspaceNoticeFixHeading,
   fillPapelizWorkspaceNoticeWindowTitle,
   papelizWorkspaceNoticeWindowTitles,
@@ -101,11 +103,40 @@ describe('the notice catalogue', () => {
   })
 
   it('names two deleted vaults, and counts more', () => {
-    expect(describePapelizVaultsDeletedNotice(['Drafts', 'Scratch']).workspaceNoticeWords).toBe('Deleted “Drafts” and “Scratch” from this browser.')
-    expect(describePapelizVaultsDeletedNotice(['A', 'B', 'C'])).toMatchObject({
-      workspaceNoticeWords: 'Deleted 3 vaults from this browser.',
+    const browserVault = (deletedVaultName: string) => ({ deletedVaultName, deletedVaultPlace: 'browser' as const })
+    expect(describePapelizVaultsDeletedNotice([browserVault('Drafts'), browserVault('Scratch')]).workspaceNoticeWords).toBe('Deleted “Drafts” and “Scratch” successfully.')
+    expect(describePapelizVaultsDeletedNotice([browserVault('A'), browserVault('B'), browserVault('C')])).toMatchObject({
+      workspaceNoticeWords: 'Deleted 3 vaults successfully.',
       issueWindowTitle: '3 Vaults Were Deleted',
       issueWindowLine: '“A”, “B” and “C” were deleted from this browser.',
     })
+  })
+
+  it('says where a deleted vault went from: the disk for a folder, this browser for a browser vault', () => {
+    expect(describePapelizVaultDeletedNotice({ deletedVaultName: 'Old drafts', deletedVaultPlace: 'disk' })).toMatchObject({
+      workspaceNoticeWords: 'Deleted “Old drafts” successfully.',
+      issueWindowLine: '“Old drafts” and its notes were deleted from your disk.',
+    })
+    expect(describePapelizVaultDeletedNotice({ deletedVaultName: 'Trip 2025', deletedVaultPlace: 'browser' }).issueWindowLine).toBe(
+      '“Trip 2025” and its notes were deleted from this browser.',
+    )
+    expect(
+      describePapelizVaultsDeletedNotice([
+        { deletedVaultName: 'Old drafts', deletedVaultPlace: 'disk' },
+        { deletedVaultName: 'Trip 2025', deletedVaultPlace: 'browser' },
+      ]).issueWindowLine,
+    ).toBe('“Old drafts” and “Trip 2025” were deleted from your disk and this browser.')
+  })
+
+  it('starts a partly failed Delete All with what was deleted, then names the vault still in Hidden Vaults', () => {
+    expect(describePapelizVaultsDeleteFailedNotice(2, ['Class notes'], 'The folder is in use.')).toMatchObject({
+      workspaceNoticeWords: 'Deleted 2 of 3 vaults. “Class notes” couldn’t be deleted and is still in Hidden Vaults.',
+      issueWindowTitle: 'Couldn’t Delete 1 of 3 Vaults',
+      issueFixSteps: ['Delete it again from Hidden Vaults.'],
+    })
+    expect(describePapelizVaultsDeleteFailedNotice(1, ['A', 'B'], '').workspaceNoticeWords).toBe(
+      'Deleted 1 of 3 vaults. 2 couldn’t be deleted and are still in Hidden Vaults.',
+    )
+    expect(describePapelizVaultsDeleteFailedNotice(0, ['A', 'B'], '').workspaceNoticeWords).toBe('None of the 2 vaults could be deleted. They’re still in Hidden Vaults.')
   })
 })

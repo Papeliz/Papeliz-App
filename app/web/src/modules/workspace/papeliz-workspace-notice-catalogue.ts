@@ -1,4 +1,5 @@
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import { PapelizImportZipError } from '../export-zip/papeliz-import-zip-file-reader'
 import { describePapelizFailureCode, type PapelizFailureCodeContext } from '../vault/papeliz-failure-code-words'
 import { describePapelizVaultError, PapelizVaultOperationError } from '../vault/papeliz-vault-adapter'
@@ -126,20 +127,25 @@ export interface PapelizWorkspaceNoticeFailureReason {
   issueFailureMessage: string
 }
 
+// A browser vault's storage in the reasons' words: browser storage on the web, App Storage in the phone app.
+const papelizBrowserVaultStorageReasonWords = isPapelizMobileApp ? 'App Storage' : 'browser storage'
+
 const papelizWorkspaceNoticeReasons: Record<string, { reasonClause: string; issueFailureCode: string; reasonFixStep: string | null }> = {
   'Disk Full': { reasonClause: 'the disk is full', issueFailureCode: 'disk-full', reasonFixStep: 'Free up space on the disk.' },
-  'Browser Storage Full': { reasonClause: 'browser storage is full', issueFailureCode: 'disk-full', reasonFixStep: 'Delete vaults you no longer need from Hidden Vaults.' },
-  'Not Enough Browser Storage': { reasonClause: 'browser storage is full', issueFailureCode: 'disk-full', reasonFixStep: 'Free up space on this device.' },
+  'Browser Storage Full': { reasonClause: `${papelizBrowserVaultStorageReasonWords} is full`, issueFailureCode: 'disk-full', reasonFixStep: 'Delete vaults you no longer need from Hidden Vaults.' },
+  'Not Enough Browser Storage': { reasonClause: `${papelizBrowserVaultStorageReasonWords} is full`, issueFailureCode: 'disk-full', reasonFixStep: 'Free up space on this device.' },
   'File Not Found': { reasonClause: 'it was moved or deleted', issueFailureCode: 'not-found', reasonFixStep: null },
   'Not In Vault': { reasonClause: 'it was moved or deleted', issueFailureCode: 'not-found', reasonFixStep: null },
-  'Vault Not Found': { reasonClause: 'it’s no longer in this browser', issueFailureCode: 'not-found', reasonFixStep: null },
+  'Vault Not Found': { reasonClause: isPapelizMobileApp ? 'it’s no longer in App Storage' : 'it’s no longer in this browser', issueFailureCode: 'not-found', reasonFixStep: null },
   'Folder Not Found': { reasonClause: 'its folder was moved or deleted', issueFailureCode: 'not-found', reasonFixStep: 'Moved the folder? Open it from its new place.' },
   'Not In Trash': { reasonClause: 'it’s no longer in the trash', issueFailureCode: 'not-found', reasonFixStep: null },
   'No Permission': isPapelizDesktopApp
     ? { reasonClause: 'Papeliz can’t change this folder', issueFailureCode: 'no-permission', reasonFixStep: 'Check the folder isn’t read-only.' }
     : { reasonClause: 'the browser blocked folder access', issueFailureCode: 'no-permission', reasonFixStep: 'Open the vault again from Recent Vaults and allow folder access.' },
   'Permission Not Given': { reasonClause: 'folder access wasn’t allowed', issueFailureCode: 'no-permission', reasonFixStep: 'Allow folder access when the browser asks.' },
-  'Storage Off': { reasonClause: 'browser storage is turned off', issueFailureCode: 'no-permission', reasonFixStep: 'Turn on site storage for Papeliz in the browser’s settings.' },
+  'Storage Off': isPapelizMobileApp
+    ? { reasonClause: 'App Storage is turned off', issueFailureCode: 'no-permission', reasonFixStep: 'Restart Papeliz.' }
+    : { reasonClause: 'browser storage is turned off', issueFailureCode: 'no-permission', reasonFixStep: 'Turn on site storage for Papeliz in the browser’s settings.' },
   'File In Use': { reasonClause: 'another program has it open', issueFailureCode: 'in-use', reasonFixStep: 'Close it in the other program.' },
   'Open In Another Tab': { reasonClause: 'it’s open in another tab', issueFailureCode: 'in-use', reasonFixStep: 'Close the other tab.' },
   'Into Itself': { reasonClause: 'a folder can’t go inside itself', issueFailureCode: 'other', reasonFixStep: 'Pick a folder outside it.' },
@@ -319,9 +325,9 @@ export const describePapelizNoteSaveFailedNotice = (noteTitle: string, failureRe
 export const describePapelizBrowserStorageFullSaveNotice = () =>
   makePapelizWorkspaceNoticeContent(
     'error',
-    'Couldn’t save your changes because browser storage is full.',
+    `Couldn’t save your changes because ${papelizBrowserVaultStorageReasonWords} is full.`,
     fillPapelizWorkspaceNoticeWindowTitle('N07'),
-    'This vault is stored in this browser, and its storage is full.',
+    isPapelizMobileApp ? 'This vault is kept in App Storage on this phone, and its storage is full.' : 'This vault is stored in this browser, and its storage is full.',
     ['Press Download Backup to keep a copy of your notes.', 'Delete vaults you no longer need from Hidden Vaults.'],
   )
 
@@ -547,32 +553,65 @@ export const describePapelizBrowserStorageOffNotice = (failureWords: string) =>
     ['Turn on site storage for Papeliz in the browser’s settings.', 'Reload the page.'],
   )
 
-export const describePapelizVaultDeletedNotice = (vaultName: string) =>
+// A vault Delete erased, and where it was kept: a folder on the disk, or a vault in this browser.
+export interface PapelizDeletedVault {
+  deletedVaultName: string
+  deletedVaultPlace: 'disk' | 'browser'
+}
+
+// Where the deleted vaults went from, for the notice's window. In the phone app a browser vault is deleted from App
+// Storage.
+function describeDeletedVaultsPlace(deletedVaults: readonly PapelizDeletedVault[]): string {
+  const isDiskVaultDeleted = deletedVaults.some((deletedVault) => deletedVault.deletedVaultPlace === 'disk')
+  const isBrowserVaultDeleted = deletedVaults.some((deletedVault) => deletedVault.deletedVaultPlace === 'browser')
+  const browserVaultDeletedPlaceWords = isPapelizMobileApp ? 'App Storage' : 'this browser'
+  if (isDiskVaultDeleted && isBrowserVaultDeleted) return `from your disk and ${browserVaultDeletedPlaceWords}`
+  return isBrowserVaultDeleted ? `from ${browserVaultDeletedPlaceWords}` : 'from your disk'
+}
+
+const joinQuotedVaultNames = (vaultNames: readonly string[]) =>
+  vaultNames
+    .map((vaultName) => `“${vaultName}”`)
+    .join(', ')
+    .replace(/, ([^,]*)$/, ' and $1')
+
+export const describePapelizVaultDeletedNotice = (deletedVault: PapelizDeletedVault) =>
   makePapelizWorkspaceNoticeContent(
     'success',
-    `Deleted the vault “${vaultName}” from this browser.`,
+    `Deleted “${deletedVault.deletedVaultName}” successfully.`,
     fillPapelizWorkspaceNoticeWindowTitle('F08'),
-    `“${vaultName}” and its notes were deleted from this browser.`,
+    `“${deletedVault.deletedVaultName}” and its notes were deleted ${describeDeletedVaultsPlace([deletedVault])}.`,
   )
 
-export const describePapelizVaultsDeletedNotice = (deletedVaultNames: string[]) =>
+export const describePapelizVaultsDeletedNotice = (deletedVaults: readonly PapelizDeletedVault[]) =>
   makePapelizWorkspaceNoticeContent(
     'success',
-    deletedVaultNames.length === 2 ? `Deleted “${deletedVaultNames[0]}” and “${deletedVaultNames[1]}” from this browser.` : `Deleted ${deletedVaultNames.length} vaults from this browser.`,
-    fillPapelizWorkspaceNoticeWindowTitle('F09', { count: deletedVaultNames.length }),
-    `${deletedVaultNames.map((deletedVaultName) => `“${deletedVaultName}”`).join(', ').replace(/, ([^,]*)$/, ' and $1')} were deleted from this browser.`,
+    deletedVaults.length === 2
+      ? `Deleted “${deletedVaults[0]?.deletedVaultName}” and “${deletedVaults[1]?.deletedVaultName}” successfully.`
+      : `Deleted ${deletedVaults.length} vaults successfully.`,
+    fillPapelizWorkspaceNoticeWindowTitle('F09', { count: deletedVaults.length }),
+    `${joinQuotedVaultNames(deletedVaults.map((deletedVault) => deletedVault.deletedVaultName))} were deleted ${describeDeletedVaultsPlace(deletedVaults)}.`,
   )
 
-export const describePapelizVaultsDeleteFailedNotice = (failedVaultCount: number, pickedVaultCount: number, failureLine: string) =>
-  makePapelizWorkspaceNoticeContent(
+// Delete All that erased some vaults and not others: what was deleted first, then the vault, or how many, still in
+// Hidden Vaults.
+export const describePapelizVaultsDeleteFailedNotice = (deletedVaultCount: number, keptVaultNames: readonly string[], failureLine: string) => {
+  const pickedVaultCount = deletedVaultCount + keptVaultNames.length
+  const [onlyKeptVaultName] = keptVaultNames
+  const keptVaultsWords =
+    keptVaultNames.length === 1
+      ? `“${onlyKeptVaultName}” couldn’t be deleted and is still in Hidden Vaults.`
+      : `${keptVaultNames.length} couldn’t be deleted and are still in Hidden Vaults.`
+  return makePapelizWorkspaceNoticeContent(
     'error',
-    failedVaultCount === 1
-      ? `One of the ${pickedVaultCount} vaults couldn’t be deleted and remains in Hidden Vaults.`
-      : `${failedVaultCount} of the ${pickedVaultCount} vaults couldn’t be deleted and remain in Hidden Vaults.`,
-    fillPapelizWorkspaceNoticeWindowTitle('F10', { failed: failedVaultCount, count: pickedVaultCount }),
+    deletedVaultCount === 0
+      ? `None of the ${pickedVaultCount} vaults could be deleted. They’re still in Hidden Vaults.`
+      : `Deleted ${deletedVaultCount} of ${pickedVaultCount} vaults. ${keptVaultsWords}`,
+    fillPapelizWorkspaceNoticeWindowTitle('F10', { failed: keptVaultNames.length, count: pickedVaultCount }),
     failureLine,
-    ['Delete them again from Hidden Vaults.'],
+    [keptVaultNames.length === 1 ? 'Delete it again from Hidden Vaults.' : 'Delete them again from Hidden Vaults.'],
   )
+}
 
 export const describePapelizVaultRenamedNotice = (formerVaultName: string, renamedVaultName: string) =>
   makePapelizWorkspaceNoticeContent(
@@ -600,7 +639,10 @@ export const describePapelizBackupSavedNotice = (backupFileName: string, vaultNa
     'success',
     `Backup saved as “${backupFileName}”.`,
     fillPapelizWorkspaceNoticeWindowTitle('B01'),
-    `The backup is where your browser saves downloads, with every note and attachment in “${vaultName}”.`,
+    // The phone app saves it through the phone's own save screen, where the person picked.
+    isPapelizMobileApp
+      ? `The backup is where you saved it, with every note and attachment in “${vaultName}”.`
+      : `The backup is where your browser saves downloads, with every note and attachment in “${vaultName}”.`,
   )
 
 export const describePapelizBackupFailedNotice = (failureWords: string) =>
@@ -614,7 +656,9 @@ export const describePapelizBackupReminderNotice = (vaultName: string, lastBacku
     lastBackupAgoWords === null
       ? 'This Vault Has No Backup Yet'
       : fillPapelizWorkspaceNoticeWindowTitle('B03', { since: lastBackupAgoWords.replace(/\b\w/g, (firstLetter) => firstLetter.toUpperCase()) }),
-    'This vault is stored in this browser, and a backup keeps a copy of it on your disk.',
+    isPapelizMobileApp
+      ? 'This vault is kept in App Storage on this phone, and a backup keeps a copy of it outside the app.'
+      : 'This vault is stored in this browser, and a backup keeps a copy of it on your disk.',
     ['Press Download Backup.'],
   )
 

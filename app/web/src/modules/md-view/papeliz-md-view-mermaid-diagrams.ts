@@ -11,9 +11,9 @@ import {
   papelizMermaidLabelSanitizerSettings,
   papelizMermaidOutsideAddressErrorMessage,
   papelizMermaidSecureSettingNames,
-  papelizMermaidSourceHtmlTagPattern,
   removeOutsideAddressesFromMermaidDiagramSource,
   removeOutsideAddressesFromMermaidDiagramSvgText,
+  rewritePapelizMermaidSourceHtmlTagAttributes,
 } from './papeliz-md-view-mermaid-outside-addresses'
 
 type PapelizMermaidApi = (typeof import('mermaid'))['default']
@@ -270,7 +270,7 @@ function describePapelizMermaidThemeOverridesForEveryDiagram(
 // `readThemeColor` gives a color token's value, or the fallback: the page's own colors on screen,
 // or a theme's colors for an export (drawPapelizMermaidDiagramSvgForExport). `printFontFamily` draws
 // for paper (drawPapelizMermaidDiagramForPrint): in that typeface, with every label as SVG text.
-function describePapelizMermaidSettings(
+export function describePapelizMermaidSettings(
   shownTheme: PapelizShownTheme,
   readThemeColor: (papelizColorVariableName: string, fallbackColor: string) => string = readPapelizThemeColor,
   printFontFamily: string | null = null,
@@ -336,10 +336,7 @@ function shortenMermaidErrorMessage(mermaidError: unknown): string {
   return firstErrorLine.length > 160 ? `${firstErrorLine.slice(0, 157)}…` : firstErrorLine
 }
 
-// Inside an HTML tag in the source: a quoted value, kept as it is, or an event-handler attribute
-// with its value (`onerror=alert(1)`, `onload="…"`, `onclick='…'`, `onmouseover=#quot;…#quot;` in
-// Mermaid's quotes).
-const papelizMermaidSourceHtmlTagPartPattern = /"[^"]*"|'[^']*'|(?<=[\s/"'])on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|#(?:quot|34);[\s\S]*?#(?:quot|34);|[^\s>]*)/gi
+const papelizMermaidEventHandlerAttributeNamePattern = /^on[a-z]+$/i
 
 // Mermaid's strict mode takes a label's event handlers out (`<b onclick=…>` is drawn as `<b>`, and
 // Papeliz's label settings drop an `<img>` whole), but its sanitizer first reads the label in a
@@ -347,8 +344,10 @@ const papelizMermaidSourceHtmlTagPartPattern = /"[^"]*"|'[^']*'|(?<=[\s/"'])on[a
 // reports any handler it reads there to the page's security policy, though nothing in that document
 // can run. Taking the handlers out of the source first draws the same diagram, with nothing reported.
 export function removeEventHandlerAttributesFromMermaidDiagramSource(mermaidDiagramSource: string): string {
-  return mermaidDiagramSource.replace(papelizMermaidSourceHtmlTagPattern, (htmlTagText) =>
-    htmlTagText.replace(papelizMermaidSourceHtmlTagPartPattern, (htmlTagPartText) => (/^["']/.test(htmlTagPartText) ? htmlTagPartText : '')),
+  return rewritePapelizMermaidSourceHtmlTagAttributes(
+    mermaidDiagramSource,
+    (htmlAttributeName) => papelizMermaidEventHandlerAttributeNamePattern.test(htmlAttributeName),
+    (_htmlAttributeName, htmlAttributeRawValue) => htmlAttributeRawValue !== null,
   )
 }
 
@@ -397,11 +396,32 @@ function queuePapelizMermaidDraw(mermaidDiagramSource: string, describeMermaidSe
   return queuedDraw
 }
 
+const papelizMermaidAllowedLinkProtocols = new Set(['https:', 'http:', 'mailto:'])
+
+function hasAsciiControlCharacter(candidateText: string): boolean {
+  for (let characterIndex = 0; characterIndex < candidateText.length; characterIndex += 1) {
+    const characterCode = candidateText.charCodeAt(characterIndex)
+    if (characterCode <= 0x1f || characterCode === 0x7f) return true
+  }
+  return false
+}
+
+export function isAllowedPapelizMermaidDiagramLinkAddress(linkAddress: string): boolean {
+  const trimmedLinkAddress = linkAddress.trim()
+  if (trimmedLinkAddress.length === 0 || hasAsciiControlCharacter(trimmedLinkAddress)) return false
+  try {
+    return papelizMermaidAllowedLinkProtocols.has(new URL(trimmedLinkAddress).protocol)
+  } catch {
+    return false
+  }
+}
+
 // A drawing as a page shows it (MD View, the locked page, an exported page). Mermaid's <svg> fills the
 // column and never grows past its own width; it also keeps `papelizMermaidDiagramSmallestScale` of
 // that width, so a narrower column scrolls it sideways (papeliz-webapp.css lifts this for printing).
-// A link a diagram makes (`click A "https://…"`) opens in a new tab, as a note's web links do.
-function preparePapelizMermaidDiagramSvgForPage(drawResult: PapelizMermaidDrawResult): PapelizMermaidDrawResult {
+// A link a diagram makes (`click A "https://…"`) opens in a new tab when its scheme is allowed
+// (`https:`, `http:`, `mailto:`); any other link address is stripped before setting `target`/`rel`.
+export function preparePapelizMermaidDiagramSvgForPage(drawResult: PapelizMermaidDrawResult): PapelizMermaidDrawResult {
   if (!('mermaidDiagramSvgText' in drawResult)) return drawResult
   // A template's content is inert: nothing in it loads or runs.
   const mermaidDiagramTemplate = document.createElement('template')
@@ -413,8 +433,23 @@ function preparePapelizMermaidDiagramSvgForPage(drawResult: PapelizMermaidDrawRe
     mermaidDiagramSvgElement.style.minWidth = `${Math.round(mermaidDiagramPixelWidth * papelizMermaidDiagramSmallestScale)}px`
   }
   for (const mermaidDiagramLinkElement of mermaidDiagramSvgElement.querySelectorAll('a')) {
-    mermaidDiagramLinkElement.setAttribute('target', '_blank')
-    mermaidDiagramLinkElement.setAttribute('rel', 'noopener noreferrer')
+    let hasAllowedLinkAddress = false
+    for (const linkAttribute of Array.from(mermaidDiagramLinkElement.attributes)) {
+      const lowerCaseLinkAttributeName = linkAttribute.name.toLowerCase()
+      if (lowerCaseLinkAttributeName !== 'href' && lowerCaseLinkAttributeName !== 'xlink:href' && linkAttribute.localName.toLowerCase() !== 'href') continue
+      if (isAllowedPapelizMermaidDiagramLinkAddress(linkAttribute.value)) {
+        hasAllowedLinkAddress = true
+      } else {
+        mermaidDiagramLinkElement.removeAttributeNode(linkAttribute)
+      }
+    }
+    if (hasAllowedLinkAddress) {
+      mermaidDiagramLinkElement.setAttribute('target', '_blank')
+      mermaidDiagramLinkElement.setAttribute('rel', 'noopener noreferrer')
+    } else {
+      mermaidDiagramLinkElement.removeAttribute('target')
+      mermaidDiagramLinkElement.removeAttribute('rel')
+    }
   }
   return { mermaidDiagramSvgText: mermaidDiagramTemplate.innerHTML }
 }

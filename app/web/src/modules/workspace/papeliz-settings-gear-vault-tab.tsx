@@ -1,5 +1,6 @@
 import { FileText, Lock } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import { PapelizSyncSwitch } from '../sync/papeliz-sync-page-parts'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
@@ -15,7 +16,9 @@ import {
   type PapelizEndToEndVaultAdapter,
 } from '../vault/papeliz-vault-encryption'
 import { findPapelizVaultOwnNameProblem } from '../vault/papeliz-vault-own-name'
-import { usePapelizBrowserVaultBackupReminderStore } from './papeliz-browser-vault-backup-reminder-store'
+import { readPapelizBrowserVaultPreviewStandIn, usePapelizBrowserVaultBackupReminderStore } from './papeliz-browser-vault-backup-reminder-store'
+import { isPapelizEyePreviewerVaultId } from './papeliz-eye-previewer-vault-id'
+import { usePapelizSettingsGearSettingsPagePreviewStore } from './papeliz-settings-gear-settings-page-preview-store'
 import { PapelizBrowserVaultNameField } from './papeliz-browser-vault-name-field'
 import { PapelizVaultEncryptionChangeDialog, type PapelizVaultEncryptionChange } from './papeliz-vault-encryption-change-dialog'
 import { describePapelizVaultEncryptionFailureMessage, papelizEndToEndVaultBadgeColorClassName, readPapelizRememberEndToEndVaultLine } from './papeliz-vault-encryption-parts'
@@ -121,9 +124,11 @@ function PapelizSettingsGearVaultRenameRow({
 function PapelizSettingsGearFolderVaultRename({ openVaultDisplayName }: { openVaultDisplayName: string }) {
   const setOpenVaultDisplayName = usePapelizWorkspaceStore((workspaceState) => workspaceState.setOpenVaultDisplayName)
   const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
-  const [typedFolderVaultName, setTypedFolderVaultName] = useState(openVaultDisplayName)
+  // The eye previewer's first look (development builds only): a name typed, and a rename that failed.
+  const [settingsPagePreview] = useState(() => usePapelizSettingsGearSettingsPagePreviewStore.getState().heldSettingsGearSettingsPagePreview)
+  const [typedFolderVaultName, setTypedFolderVaultName] = useState(settingsPagePreview?.firstTypedVaultName ?? openVaultDisplayName)
   const [isFolderVaultRenameRunning, setFolderVaultRenameRunning] = useState(false)
-  const [folderVaultRenameFailureMessage, setFolderVaultRenameFailureMessage] = useState<string | null>(null)
+  const [folderVaultRenameFailureMessage, setFolderVaultRenameFailureMessage] = useState<string | null>(settingsPagePreview?.firstVaultRenameFailureMessage ?? null)
 
   const folderVaultNameProblem = findPapelizVaultOwnNameProblem(typedFolderVaultName)
   const isFolderVaultRenameOff = folderVaultNameProblem !== null || typedFolderVaultName.trim() === openVaultDisplayName || isFolderVaultRenameRunning
@@ -170,15 +175,22 @@ function PapelizSettingsGearFolderVaultRename({ openVaultDisplayName }: { openVa
 function PapelizSettingsGearBrowserVaultRename({ papelizVaultId, openVaultDisplayName }: { papelizVaultId: string; openVaultDisplayName: string }) {
   const setOpenVaultDisplayName = usePapelizWorkspaceStore((workspaceState) => workspaceState.setOpenVaultDisplayName)
   const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
-  const [typedBrowserVaultName, setTypedBrowserVaultName] = useState(openVaultDisplayName)
+  // The eye previewer's first look (development builds only): a name typed, and a rename that failed.
+  const [settingsPagePreview] = useState(() => usePapelizSettingsGearSettingsPagePreviewStore.getState().heldSettingsGearSettingsPagePreview)
+  const [typedBrowserVaultName, setTypedBrowserVaultName] = useState(settingsPagePreview?.firstTypedVaultName ?? openVaultDisplayName)
   const [otherBrowserVaultRecords, setOtherBrowserVaultRecords] = useState<readonly PapelizBrowserVaultRecord[]>([])
   const [isBrowserVaultRenameRunning, setBrowserVaultRenameRunning] = useState(false)
-  const [browserVaultRenameFailureMessage, setBrowserVaultRenameFailureMessage] = useState<string | null>(null)
+  const [browserVaultRenameFailureMessage, setBrowserVaultRenameFailureMessage] = useState<string | null>(settingsPagePreview?.firstVaultRenameFailureMessage ?? null)
+  // The eye previewer's made-up browser vault lists and renames through its stand-in, never the browser's storage.
+  const isEyePreviewerVault = isPapelizEyePreviewerVaultId(papelizVaultId)
 
   // The other browser vaults' names, so a taken one says so under the field.
   useEffect(() => {
     let isRenameTabShown = true
-    void listPapelizBrowserVaults()
+    const listedBrowserVaultRecords = isEyePreviewerVault
+      ? Promise.resolve(readPapelizBrowserVaultPreviewStandIn()?.listStandInBrowserVaultRecords(papelizVaultId) ?? [])
+      : listPapelizBrowserVaults()
+    void listedBrowserVaultRecords
       .then((browserVaultRecords) => {
         if (isRenameTabShown) setOtherBrowserVaultRecords(browserVaultRecords)
       })
@@ -186,7 +198,7 @@ function PapelizSettingsGearBrowserVaultRename({ papelizVaultId, openVaultDispla
     return () => {
       isRenameTabShown = false
     }
-  }, [])
+  }, [isEyePreviewerVault, papelizVaultId])
 
   const browserVaultNameProblem = findPapelizBrowserVaultNameProblem(typedBrowserVaultName, otherBrowserVaultRecords, papelizVaultId)
   const isBrowserVaultNameUnchanged = typedBrowserVaultName.trim() === openVaultDisplayName
@@ -199,8 +211,11 @@ function PapelizSettingsGearBrowserVaultRename({ papelizVaultId, openVaultDispla
     try {
       const vaultRenameIssueLog = startPapelizWorkspaceIssueLog('vaults')
       vaultRenameIssueLog.addIssueStep(`Asked to rename “${openVaultDisplayName}” to “${typedBrowserVaultName.trim()}”`)
-      const renamedBrowserVaultRecord = await renameOpenPapelizBrowserVault(papelizVaultId, typedBrowserVaultName)
-      vaultRenameIssueLog.addIssueStep(`Renamed it to “${renamedBrowserVaultRecord.papelizVaultDisplayName}” in this browser`)
+      const browserVaultPreviewStandIn = readPapelizBrowserVaultPreviewStandIn()
+      const renamedBrowserVaultRecord = isEyePreviewerVault
+        ? await (browserVaultPreviewStandIn?.renameStandInBrowserVault(papelizVaultId, typedBrowserVaultName) ?? Promise.reject(new Error('Not Supported Yet')))
+        : await renameOpenPapelizBrowserVault(papelizVaultId, typedBrowserVaultName)
+      vaultRenameIssueLog.addIssueStep(`Renamed it to “${renamedBrowserVaultRecord.papelizVaultDisplayName}” ${isPapelizMobileApp ? 'in App Storage' : 'in this browser'}`)
       setOpenVaultDisplayName(renamedBrowserVaultRecord.papelizVaultDisplayName)
       setTypedBrowserVaultName(renamedBrowserVaultRecord.papelizVaultDisplayName)
       void usePapelizBrowserVaultBackupReminderStore.getState().refreshOpenBrowserVaultRecord(papelizVaultId)
@@ -220,7 +235,7 @@ function PapelizSettingsGearBrowserVaultRename({ papelizVaultId, openVaultDispla
       vaultNameProblem={browserVaultNameProblem}
       isVaultRenameOff={isBrowserVaultRenameOff}
       vaultRenameFailureMessage={browserVaultRenameFailureMessage}
-      vaultStorageLine="Browser Storage. Kept inside this browser."
+      vaultStorageLine={isPapelizMobileApp ? 'App Storage. Kept inside the app on this phone.' : 'Browser Storage. Kept inside this browser.'}
       onVaultNameType={(changedBrowserVaultName) => {
         setTypedBrowserVaultName(changedBrowserVaultName)
         setBrowserVaultRenameFailureMessage(null)
@@ -308,7 +323,7 @@ function PapelizSettingsGearVaultEncryptionCard() {
   )
 }
 
-// Remember on This Device, for the open End-to-end vault: on, this device opens it without the
+// Keep the Key on This Device, for the open End-to-end vault: on, this device opens it without the
 // passphrase; off, the key it kept is forgotten.
 function PapelizSettingsGearRememberEndToEndVaultSwitch({ endToEndVaultAdapter }: { endToEndVaultAdapter: PapelizEndToEndVaultAdapter }) {
   const [isVaultKeyRemembered, setIsVaultKeyRemembered] = useState<boolean | null>(null)

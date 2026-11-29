@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { papelizVaultFolderHandlesStoreName } from '../browser-database/papeliz-browser-database'
+import { listPapelizNoteRecoveryDraftsOfVault, writePapelizNoteRecoveryDraft } from '../workspace/papeliz-note-recovery-drafts'
 import type { PapelizDesktopFolderPickAnswer, PapelizDesktopPlatform, PapelizDesktopVaultFolderState } from '../desktop/papeliz-desktop-platform-contract'
 import { usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platform-store'
 import { PapelizFakeDesktopFileSystem } from './papeliz-fake-desktop-file-system.test-support'
@@ -31,7 +32,26 @@ import {
   setPapelizRecentVaultHidden,
   type PapelizStartScreenRecentVault,
 } from './papeliz-recent-vaults'
-import { forgetRememberedVaultFolder, readDesktopVaultFolderName } from './papeliz-remembered-vault-folders'
+import { deleteRememberedVaultFolderFromDisk, forgetRememberedVaultFolder, readDesktopVaultFolderName } from './papeliz-remembered-vault-folders'
+import {
+  isPapelizVaultEncryptionKeyRemembered,
+  readPapelizRecentVaultEncryptionKindRecords,
+  recordPapelizRecentVaultEncryptionKind,
+  rememberPapelizVaultEncryptionKeyBytes,
+  usePapelizVaultEncryptionDeviceStoreForTests,
+  type PapelizRecentVaultEncryptionKindRecord,
+  type PapelizRememberedVaultEncryptionKeyRecord,
+  type PapelizVaultEncryptionDeviceRecordStore,
+} from './papeliz-vault-encryption-device-store'
+import { createPapelizEncryptedVaultId } from './papeliz-vault-encryption-format'
+import {
+  createPapelizVaultEncryptionRandomBytes,
+  encodePapelizVaultEncryptionBase64Url,
+  papelizVaultEncryptionAesGcmNonceByteLength,
+  papelizVaultEncryptionSymmetricKeyByteLength,
+} from './papeliz-vault-encryption-primitives'
+import { papelizVaultArgon2idSaltByteLength, papelizVaultKeyWrapFormat } from './papeliz-vault-encryption-passphrase-key'
+import { papelizVaultEncryptionSettingsFileFormatVersion, papelizVaultEncryptionSettingsFileName } from './papeliz-vault-encryption-settings-file'
 
 // Recent Vaults in Papeliz for Windows: folders picked in Windows' own folder picker, opened and
 // remembered by path, against a fake native side; and what a browser keeps seeing.
@@ -53,7 +73,8 @@ vi.mock('../browser-database/papeliz-browser-database', async (importOriginal) =
     },
     readAllPapelizBrowserDatabaseRecords: async (objectStoreName: string) => [...readTestStore(objectStoreName).values()].map((storedRecord) => ({ ...storedRecord })),
     putPapelizBrowserDatabaseRecord: async (objectStoreName: string, storedRecord: Record<string, unknown>) => {
-      readTestStore(objectStoreName).set(String(storedRecord.papelizVaultId), { ...storedRecord })
+      const storedRecordKey = String(storedRecord.noteRecoveryDraftKey ?? storedRecord.papelizVaultId)
+      readTestStore(objectStoreName).set(storedRecordKey, { ...storedRecord })
     },
     deletePapelizBrowserDatabaseRecord: async (objectStoreName: string, storedRecordKey: string) => {
       readTestStore(objectStoreName).delete(storedRecordKey)
@@ -85,6 +106,8 @@ function createTestDesktopPlatform() {
     desktopVaultFolderStatesByPath: {} as Record<string, PapelizDesktopVaultFolderState>,
     forgottenDesktopVaultFolderPaths: [] as string[],
     nativelyRememberedDesktopVaultFolderPaths: [] as string[],
+    rememberedDesktopVaultEncryptionKeysById: new Map<string, Uint8Array>(),
+    forgottenDesktopVaultEncryptionKeyIds: [] as string[],
     newVaultDefaultParentFolderPath: desktopTestNewVaultDefaultParentFolderPath as string | null,
   }
   const papelizDesktopPlatform: Pick<
@@ -95,6 +118,10 @@ function createTestDesktopPlatform() {
     | 'readDesktopNewVaultDefaultParentFolderPath'
     | 'rememberDesktopVaultFolderPath'
     | 'forgetDesktopVaultFolderPath'
+    | 'rememberDesktopVaultEncryptionKey'
+    | 'hasRememberedDesktopVaultEncryptionKey'
+    | 'readRememberedDesktopVaultEncryptionKey'
+    | 'forgetRememberedDesktopVaultEncryptionKey'
   > = {
     desktopFileSystem: fakeDesktopFileSystem,
     readDesktopNewVaultDefaultParentFolderPath: async () => testDesktopPlatform.newVaultDefaultParentFolderPath,
@@ -115,6 +142,19 @@ function createTestDesktopPlatform() {
     },
     forgetDesktopVaultFolderPath: async (desktopVaultFolderPath) => {
       testDesktopPlatform.forgottenDesktopVaultFolderPaths.push(desktopVaultFolderPath)
+    },
+    rememberDesktopVaultEncryptionKey: async (papelizEncryptedVaultId, vaultEncryptionKeyBytes) => {
+      testDesktopPlatform.rememberedDesktopVaultEncryptionKeysById.set(papelizEncryptedVaultId, new Uint8Array(vaultEncryptionKeyBytes))
+    },
+    hasRememberedDesktopVaultEncryptionKey: async (papelizEncryptedVaultId) =>
+      testDesktopPlatform.rememberedDesktopVaultEncryptionKeysById.has(papelizEncryptedVaultId),
+    readRememberedDesktopVaultEncryptionKey: async (papelizEncryptedVaultId) => {
+      const storedKeyBytes = testDesktopPlatform.rememberedDesktopVaultEncryptionKeysById.get(papelizEncryptedVaultId)
+      return storedKeyBytes === undefined ? null : new Uint8Array(storedKeyBytes)
+    },
+    forgetRememberedDesktopVaultEncryptionKey: async (papelizEncryptedVaultId) => {
+      testDesktopPlatform.forgottenDesktopVaultEncryptionKeyIds.push(papelizEncryptedVaultId)
+      testDesktopPlatform.rememberedDesktopVaultEncryptionKeysById.delete(papelizEncryptedVaultId)
     },
   }
   // One window: no other window ever shows the vault.
@@ -143,6 +183,7 @@ beforeEach(() => {
 
 afterEach(() => {
   usePapelizDesktopPlatformStore.setState({ papelizDesktopPlatform: null })
+  usePapelizVaultEncryptionDeviceStoreForTests(null)
 })
 
 describe('a folder opened in Papeliz for Windows', () => {
@@ -197,9 +238,9 @@ describe('a folder opened in Papeliz for Windows', () => {
     await openDesktopTestVaultFolder(testDesktopPlatform)
     const rememberedRecentVault = await readOnlyRecentVault()
     await testDesktopPlatform.fakeDesktopFileSystem.removeDesktopEntry(desktopTestVaultFolderPath)
-    expect(await reopenPapelizRecentVault(rememberedRecentVault)).toEqual({ openVaultOutcome: 'failed', openVaultFailureMessage: movedDesktopTestVaultFailureMessage })
+    expect(await reopenPapelizRecentVault(rememberedRecentVault)).toEqual({ openVaultOutcome: 'failed', openVaultFailureMessage: movedDesktopTestVaultFailureMessage, openVaultFailureCode: 'Folder Not Found' })
     testDesktopPlatform.fakeDesktopFileSystem.addFakeDesktopFiles(desktopTestHomeFolderPath, { 'Field Notes': 'a file now' })
-    expect(await reopenPapelizRecentVault(rememberedRecentVault)).toEqual({ openVaultOutcome: 'failed', openVaultFailureMessage: movedDesktopTestVaultFailureMessage })
+    expect(await reopenPapelizRecentVault(rememberedRecentVault)).toEqual({ openVaultOutcome: 'failed', openVaultFailureMessage: movedDesktopTestVaultFailureMessage, openVaultFailureCode: 'Folder Not Found' })
     expect((await readOnlyRecentVault()).papelizVaultId).toBe(rememberedRecentVault.papelizVaultId)
   })
 
@@ -506,5 +547,185 @@ describe('a recent vault Papeliz for Windows no longer remembers (Choose Again)'
     expect(await pickAndOpenPapelizVaultFolder()).toEqual({ openVaultOutcome: 'failed', openVaultFailureMessage: `${papelizRefusedAppFolderTitle}. ${papelizRefusedAppFolderSentence}` })
     expect(papelizRefusedAppFolderTitle).toBe('This Folder Can’t Be a Vault')
     expect(papelizRefusedAppFolderSentence).toBe('It’s inside the folder where Papeliz keeps its settings. Choose a folder outside it.')
+  })
+})
+
+function buildTestEndToEndVaultEncryptionSettingsJson(papelizEncryptedVaultId: string): string {
+  return JSON.stringify(
+    {
+      papelizVaultEncryptionFormatVersion: papelizVaultEncryptionSettingsFileFormatVersion,
+      papelizVaultEncryptionKind: 'end-to-end',
+      papelizEncryptedVaultId,
+      vaultPassphraseWrappedKey: {
+        vaultKeyWrapFormat: papelizVaultKeyWrapFormat,
+        vaultKeyDerivation: {
+          vaultKeyDerivationAlgorithm: 'argon2id',
+          argon2idMemoryKibibytes: 65_536,
+          argon2idPassCount: 3,
+          argon2idParallelism: 1,
+          vaultKeyDerivationSalt: encodePapelizVaultEncryptionBase64Url(createPapelizVaultEncryptionRandomBytes(papelizVaultArgon2idSaltByteLength)),
+        },
+        vaultKeyWrapNonce: encodePapelizVaultEncryptionBase64Url(createPapelizVaultEncryptionRandomBytes(papelizVaultEncryptionAesGcmNonceByteLength)),
+        wrappedVaultEncryptionKey: encodePapelizVaultEncryptionBase64Url(createPapelizVaultEncryptionRandomBytes(48)),
+      },
+      sealedVaultKeyCheck: encodePapelizVaultEncryptionBase64Url(createPapelizVaultEncryptionRandomBytes(32)),
+      unfinishedVaultEncryptionKindChange: null,
+    },
+    null,
+    2,
+  )
+}
+
+function createTestVaultEncryptionDeviceRecordStore(): PapelizVaultEncryptionDeviceRecordStore {
+  const rememberedKeyRecordsByEncryptedVaultId = new Map<string, PapelizRememberedVaultEncryptionKeyRecord>()
+  const recentVaultKindRecordsByVaultId = new Map<string, PapelizRecentVaultEncryptionKindRecord>()
+  return {
+    readRememberedVaultEncryptionKeyRecord: async (papelizEncryptedVaultId) => rememberedKeyRecordsByEncryptedVaultId.get(papelizEncryptedVaultId),
+    putRememberedVaultEncryptionKeyRecord: async (rememberedKeyRecord) => {
+      rememberedKeyRecordsByEncryptedVaultId.set(rememberedKeyRecord.papelizEncryptedVaultId, rememberedKeyRecord)
+    },
+    deleteRememberedVaultEncryptionKeyRecord: async (papelizEncryptedVaultId) => {
+      rememberedKeyRecordsByEncryptedVaultId.delete(papelizEncryptedVaultId)
+    },
+    readAllRecentVaultEncryptionKindRecords: async () => [...recentVaultKindRecordsByVaultId.values()],
+    putRecentVaultEncryptionKindRecord: async (recentVaultKindRecord) => {
+      recentVaultKindRecordsByVaultId.set(recentVaultKindRecord.papelizVaultId, recentVaultKindRecord)
+    },
+    deleteRecentVaultEncryptionKindRecord: async (papelizVaultId) => {
+      recentVaultKindRecordsByVaultId.delete(papelizVaultId)
+    },
+  }
+}
+
+describe('deleting remembered vault folders cleans up drafts, keys, and recent encryption kind rows', () => {
+  it('clears recovery drafts, desktop remembered key, and recent encryption kind row when deleting a desktop folder vault', async () => {
+    const vaultEncryptionDeviceStore = createTestVaultEncryptionDeviceRecordStore()
+    const testDesktopPlatform = createTestDesktopPlatform()
+    usePapelizVaultEncryptionDeviceStoreForTests(
+      vaultEncryptionDeviceStore,
+      usePapelizDesktopPlatformStore.getState().papelizDesktopPlatform,
+    )
+    const deletedEncryptedVaultId = createPapelizEncryptedVaultId()
+    const survivingEncryptedVaultId = createPapelizEncryptedVaultId()
+
+    testDesktopPlatform.fakeDesktopFileSystem.addFakeDesktopFiles(desktopTestVaultFolderPath, {
+      'Inbox.md': '# Inbox',
+      [`.papeliz/${papelizVaultEncryptionSettingsFileName}`]: buildTestEndToEndVaultEncryptionSettingsJson(deletedEncryptedVaultId),
+    })
+    testDesktopPlatform.nextPickedDesktopFolderPath = desktopTestVaultFolderPath
+    const openVaultResult = await pickAndOpenPapelizVaultFolder()
+    expect(openVaultResult.openVaultOutcome).toBe('needs-unlock')
+    const deletedVaultId = (await readOnlyRecentVault()).papelizVaultId
+    const survivingVaultId = 'surviving-desktop-vault-id'
+
+    await writePapelizNoteRecoveryDraft(deletedVaultId, 'Inbox.md', 'unsaved private desktop draft', '# Inbox')
+    await writePapelizNoteRecoveryDraft(survivingVaultId, 'Keep.md', 'surviving draft', '# Keep')
+    await rememberPapelizVaultEncryptionKeyBytes(
+      deletedEncryptedVaultId,
+      createPapelizVaultEncryptionRandomBytes(papelizVaultEncryptionSymmetricKeyByteLength),
+    )
+    await rememberPapelizVaultEncryptionKeyBytes(
+      survivingEncryptedVaultId,
+      createPapelizVaultEncryptionRandomBytes(papelizVaultEncryptionSymmetricKeyByteLength),
+    )
+    await recordPapelizRecentVaultEncryptionKind({
+      papelizVaultId: deletedVaultId,
+      papelizVaultEncryptionKind: 'end-to-end',
+      papelizEncryptedVaultId: deletedEncryptedVaultId,
+    })
+    await recordPapelizRecentVaultEncryptionKind({
+      papelizVaultId: survivingVaultId,
+      papelizVaultEncryptionKind: 'end-to-end',
+      papelizEncryptedVaultId: survivingEncryptedVaultId,
+    })
+
+    expect(await deletePapelizRecentVault(await readOnlyRecentVault())).toEqual({ recentVaultDeleteOutcome: 'deleted' })
+
+    expect(await listPapelizNoteRecoveryDraftsOfVault(deletedVaultId)).toEqual([])
+    expect(await listPapelizNoteRecoveryDraftsOfVault(survivingVaultId)).toHaveLength(1)
+    expect(testDesktopPlatform.forgottenDesktopVaultEncryptionKeyIds).toContain(deletedEncryptedVaultId)
+    expect(testDesktopPlatform.rememberedDesktopVaultEncryptionKeysById.has(deletedEncryptedVaultId)).toBe(false)
+    expect(testDesktopPlatform.rememberedDesktopVaultEncryptionKeysById.has(survivingEncryptedVaultId)).toBe(true)
+    const remainingEncryptionKinds = await readPapelizRecentVaultEncryptionKindRecords()
+    expect(remainingEncryptionKinds.has(deletedVaultId)).toBe(false)
+    expect(remainingEncryptionKinds.get(survivingVaultId)?.papelizEncryptedVaultId).toBe(survivingEncryptedVaultId)
+  })
+
+  it('clears recovery drafts, web remembered key, and recent encryption kind row when deleting a browser folder handle vault', async () => {
+    const vaultEncryptionDeviceStore = createTestVaultEncryptionDeviceRecordStore()
+    usePapelizVaultEncryptionDeviceStoreForTests(vaultEncryptionDeviceStore)
+    usePapelizDesktopPlatformStore.setState({ papelizDesktopPlatform: null })
+
+    const deletedVaultId = 'browser-handle-deleted-vault'
+    const survivingVaultId = 'browser-handle-surviving-vault'
+    const deletedEncryptedVaultId = createPapelizEncryptedVaultId()
+    const survivingEncryptedVaultId = createPapelizEncryptedVaultId()
+    const fakeVaultFolder = await createPapelizFakeVaultFolder('Field Notes', {
+      'Inbox.md': '# Inbox',
+      [`.papeliz/${papelizVaultEncryptionSettingsFileName}`]: buildTestEndToEndVaultEncryptionSettingsJson(deletedEncryptedVaultId),
+    })
+    const vaultFolderHandle = fakeVaultFolder.asFileSystemDirectoryHandle() as FileSystemDirectoryHandle & {
+      remove?: (removeOptions?: { recursive?: boolean }) => Promise<void>
+    }
+    let wasFolderRemoved = false
+    vaultFolderHandle.remove = async () => {
+      wasFolderRemoved = true
+    }
+
+    testBrowserDatabaseStores.set(
+      papelizVaultFolderHandlesStoreName,
+      new Map([
+        [
+          deletedVaultId,
+          {
+            papelizRememberedVaultFolderKind: 'browser-folder-handle',
+            papelizVaultId: deletedVaultId,
+            papelizVaultDisplayName: 'Field Notes',
+            papelizVaultFolderHandle: vaultFolderHandle,
+            papelizVaultLastOpenedAt: 1,
+          },
+        ],
+      ]),
+    )
+
+    await writePapelizNoteRecoveryDraft(deletedVaultId, 'Inbox.md', 'unsaved private browser handle draft', '# Inbox')
+    await writePapelizNoteRecoveryDraft(survivingVaultId, 'Keep.md', 'surviving browser handle draft', '# Keep')
+    await rememberPapelizVaultEncryptionKeyBytes(
+      deletedEncryptedVaultId,
+      createPapelizVaultEncryptionRandomBytes(papelizVaultEncryptionSymmetricKeyByteLength),
+    )
+    await rememberPapelizVaultEncryptionKeyBytes(
+      survivingEncryptedVaultId,
+      createPapelizVaultEncryptionRandomBytes(papelizVaultEncryptionSymmetricKeyByteLength),
+    )
+    await recordPapelizRecentVaultEncryptionKind({
+      papelizVaultId: deletedVaultId,
+      papelizVaultEncryptionKind: 'end-to-end',
+      papelizEncryptedVaultId: deletedEncryptedVaultId,
+    })
+    await recordPapelizRecentVaultEncryptionKind({
+      papelizVaultId: survivingVaultId,
+      papelizVaultEncryptionKind: 'end-to-end',
+      papelizEncryptedVaultId: survivingEncryptedVaultId,
+    })
+
+    expect(
+      await deleteRememberedVaultFolderFromDisk({
+        papelizRememberedVaultFolderKind: 'browser-folder-handle',
+        papelizVaultId: deletedVaultId,
+        papelizVaultDisplayName: 'Field Notes',
+        papelizVaultFolderHandle: vaultFolderHandle,
+        papelizVaultLastOpenedAt: 1,
+      }),
+    ).toEqual({ vaultFolderDeleteOutcome: 'deleted' })
+
+    expect(wasFolderRemoved).toBe(true)
+    expect(await listPapelizNoteRecoveryDraftsOfVault(deletedVaultId)).toEqual([])
+    expect(await listPapelizNoteRecoveryDraftsOfVault(survivingVaultId)).toHaveLength(1)
+    expect(await isPapelizVaultEncryptionKeyRemembered(deletedEncryptedVaultId)).toBe(false)
+    expect(await isPapelizVaultEncryptionKeyRemembered(survivingEncryptedVaultId)).toBe(true)
+    const remainingEncryptionKinds = await readPapelizRecentVaultEncryptionKindRecords()
+    expect(remainingEncryptionKinds.has(deletedVaultId)).toBe(false)
+    expect(remainingEncryptionKinds.get(survivingVaultId)?.papelizEncryptedVaultId).toBe(survivingEncryptedVaultId)
   })
 })

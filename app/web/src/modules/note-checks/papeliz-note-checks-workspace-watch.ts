@@ -14,7 +14,8 @@ import { describePapelizVaultError, type PapelizVaultAdapter } from '../vault/pa
 import { pickFreeVaultTrashEntryName } from '../vault/papeliz-vault-folder-adapter-rules'
 import type { PapelizOpenVault } from '../vault/papeliz-open-vault'
 import { getVaultEntryName, isVaultRelativePathHidden, papelizVaultTrashFolderName } from '../vault/papeliz-vault-relative-paths'
-import { classifyVaultFileByName } from '../vault/papeliz-vault-text-files'
+import { classifyVaultFileByName, papelizVaultTextFileOpenByteLimit } from '../vault/papeliz-vault-text-files'
+import { isPapelizEyePreviewerVaultId } from '../workspace/papeliz-eye-previewer-vault-id'
 import type { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
 import {
   clearPapelizNoteChecksInside,
@@ -54,6 +55,27 @@ type PapelizWorkspaceStore = typeof usePapelizWorkspaceStore
 // is. Either way every saving file of the note goes to the vault's `.trash/`, named after the note, never deleted.
 
 let noteChecksWorkspaceStore: PapelizWorkspaceStore | null = null
+
+// The eye previewer's stand-in for the desktop file system (development builds only,
+// papeliz-eye-previewer-desktop-file-system.ts): while one is held, the made-up vault's saving files are judged, used
+// and set aside on it. The made-up vault never reaches the real disk, held or not, and writes no device log line.
+let heldDesktopFileSystemPreviewStandIn: PapelizDesktopFileSystem | null = null
+
+export function holdPapelizNoteChecksDesktopFileSystemPreviewStandIn(desktopFileSystemPreviewStandIn: PapelizDesktopFileSystem | null): void {
+  heldDesktopFileSystemPreviewStandIn = desktopFileSystemPreviewStandIn
+}
+
+// The file system a vault's saving files are on: the desktop app's, or for the eye previewer's made-up vault its
+// stand-in (none when it isn't held). Null outside the desktop app.
+async function loadPapelizNoteChecksDesktopFileSystem(papelizVaultId: string): Promise<PapelizDesktopFileSystem | null> {
+  if (isPapelizEyePreviewerVaultId(papelizVaultId)) return heldDesktopFileSystemPreviewStandIn
+  return (await loadPapelizDesktopPlatformOnce())?.desktopFileSystem ?? null
+}
+
+// A device log line about a vault's saving files; the made-up vault's stay out of the log.
+function writePapelizNoteChecksDeviceLogLine(papelizVaultId: string, ...deviceLogLine: Parameters<typeof writePapelizDeviceLogLine>): void {
+  if (!isPapelizEyePreviewerVaultId(papelizVaultId)) writePapelizDeviceLogLine(...deviceLogLine)
+}
 
 // Papeliz's own latest save of each note in this run, for a question found while a save was landing.
 const latestOwnNoteSavesByNoteCheckKey = new Map<string, PapelizOwnNoteSave>()
@@ -195,9 +217,22 @@ const papelizLeftoverTrashReasonWords: Readonly<Record<PapelizLeftoverTrashReaso
 // a note the file list shows, or a stopped save otherwise. The trash's own free-name pick adds a number when taken.
 const papelizStoppedSaveTypingTrashEntryName = 'Typing From a Stopped Save.md'
 const papelizStoppedSaveTrashEntryName = 'Stopped Save'
+// Upper byte cap for checking whether an unmatched leftover saving file holds UTF-8 text before
+// reading it into memory, preventing huge non-text files from exhausting renderer RAM.
+const papelizLeftoverTrashTextCheckByteLimit = papelizVaultTextFileOpenByteLimit
+// Upper byte cap for reading a matched leftover saving file during live re-judging.
+const papelizLeftoverNoteTextByteLimit = 16 * 1024 * 1024
 
-async function namePapelizLeftoverInVaultTrash(desktopFileSystem: PapelizDesktopFileSystem, leftoverSavingFilePath: string, vaultFileRelativePath: string | null): Promise<string> {
+async function namePapelizLeftoverInVaultTrash(
+  desktopFileSystem: PapelizDesktopFileSystem,
+  leftoverSavingFilePath: string,
+  vaultFileRelativePath: string | null,
+  leftoverFileByteCount: number | null,
+): Promise<string> {
   if (vaultFileRelativePath !== null) return getVaultEntryName(vaultFileRelativePath)
+  if (leftoverFileByteCount === null || leftoverFileByteCount > papelizLeftoverTrashTextCheckByteLimit) {
+    return papelizStoppedSaveTrashEntryName
+  }
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(await desktopFileSystem.readDesktopFileBytes(leftoverSavingFilePath))
     return papelizStoppedSaveTypingTrashEntryName
@@ -210,11 +245,34 @@ function readPapelizDesktopEntryNameOfPath(desktopEntryPath: string): string {
   return desktopEntryPath.split(/[\\/]/).pop() ?? desktopEntryPath
 }
 
+function stripWindowsVerbatimPathPrefix(desktopPath: string): string {
+  if (desktopPath.startsWith('\\\\?\\UNC\\')) return `\\\\${desktopPath.slice('\\\\?\\UNC\\'.length)}`
+  if (desktopPath.startsWith('\\\\?\\')) return desktopPath.slice('\\\\?\\'.length)
+  return desktopPath
+}
+
+function isWindowsStyleDesktopPath(desktopPath: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(desktopPath) || desktopPath.startsWith('\\\\') || desktopPath.includes('\\')
+}
+
 // "notes/.0a1b2c3d-00112233aabb.papeliz-saving": a saving file named by its place in the vault, never the folder's
-// full path.
-function describePapelizSavingFileVaultRelativePath(desktopVaultFolderPath: string, leftoverSavingFilePath: string): string {
-  const pathInsideVault = leftoverSavingFilePath.startsWith(desktopVaultFolderPath) ? leftoverSavingFilePath.slice(desktopVaultFolderPath.length) : leftoverSavingFilePath
-  return pathInsideVault.split(/[\\/]/).filter((pathName) => pathName.length > 0).join('/')
+// full path. Compares Windows vault folder prefixes case-insensitively after separator normalization.
+export function describePapelizSavingFileVaultRelativePath(desktopVaultFolderPath: string, leftoverSavingFilePath: string): string {
+  const cleanVaultFolderPath = stripWindowsVerbatimPathPrefix(desktopVaultFolderPath)
+  const cleanLeftoverFilePath = stripWindowsVerbatimPathPrefix(leftoverSavingFilePath)
+  const vaultSegments = cleanVaultFolderPath.split(/[\\/]+/).filter((pathName) => pathName.length > 0)
+  const leftoverSegments = cleanLeftoverFilePath.split(/[\\/]+/).filter((pathName) => pathName.length > 0)
+  const compareCaseInsensitively = isWindowsStyleDesktopPath(cleanVaultFolderPath) || isWindowsStyleDesktopPath(cleanLeftoverFilePath)
+  const isSamePathSegment = (firstSegment: string, secondSegment: string) =>
+    compareCaseInsensitively ? firstSegment.toLowerCase() === secondSegment.toLowerCase() : firstSegment === secondSegment
+  if (
+    vaultSegments.length > 0 &&
+    leftoverSegments.length > vaultSegments.length &&
+    vaultSegments.every((vaultSegment, segmentIndex) => isSamePathSegment(vaultSegment, leftoverSegments[segmentIndex]!))
+  ) {
+    return leftoverSegments.slice(vaultSegments.length).join('/')
+  }
+  return readPapelizDesktopEntryNameOfPath(cleanLeftoverFilePath)
 }
 
 // A free place in the vault's `.trash/` for an entry of that name: "Seeds.md", or "Seeds 2.md" when that name is taken
@@ -241,8 +299,14 @@ async function sendPapelizSavingFilesToVaultTrash(
 ): Promise<string[]> {
   const vaultTrashEntryNames: string[] = []
   for (const leftoverSavingFilePath of new Set(leftoverSavingFilePaths)) {
-    if ((await desktopFileSystem.readDesktopEntry(leftoverSavingFilePath)) === null) continue
-    const vaultTrashEntryNameWanted = await namePapelizLeftoverInVaultTrash(desktopFileSystem, leftoverSavingFilePath, vaultFileRelativePath)
+    const leftoverSavingFileEntry = await desktopFileSystem.readDesktopEntry(leftoverSavingFilePath)
+    if (leftoverSavingFileEntry === null) continue
+    const vaultTrashEntryNameWanted = await namePapelizLeftoverInVaultTrash(
+      desktopFileSystem,
+      leftoverSavingFilePath,
+      vaultFileRelativePath,
+      leftoverSavingFileEntry.desktopFileByteCount,
+    )
     const { vaultTrashEntryName, vaultTrashEntryPath } = await pickPapelizVaultTrashPath(desktopFileSystem, desktopVaultFolderPath, vaultTrashEntryNameWanted)
     await desktopFileSystem.renameDesktopEntry(leftoverSavingFilePath, vaultTrashEntryPath)
     vaultTrashEntryNames.push(vaultTrashEntryName)
@@ -302,9 +366,10 @@ async function movePapelizLeftoverSavingFilesToVaultTrash(
       vaultTrashEntryNames.length === 1
         ? `so it went to the vault's trash as ${describeQuotedNamesForDeviceLog(vaultTrashEntryNames)}`
         : `so its ${vaultTrashEntryNames.length} saving files went to the vault's trash as ${describeQuotedNamesForDeviceLog(vaultTrashEntryNames)}`
-    writePapelizDeviceLogLine('leftover-save-moved-to-trash', `${deviceLogSubject}: ${reasonWords}, ${whereWords}.`)
+    writePapelizNoteChecksDeviceLogLine(papelizVaultId, 'leftover-save-moved-to-trash', `${deviceLogSubject}: ${reasonWords}, ${whereWords}.`)
   } catch (vaultTrashError) {
-    writePapelizDeviceLogLine(
+    writePapelizNoteChecksDeviceLogLine(
+      papelizVaultId,
       'leftover-save-left-in-place',
       `${deviceLogSubject}: ${reasonWords}, but it couldn’t move to the vault's trash (${describePapelizVaultError(vaultTrashError)}), so it stays where it is until the vault opens again.`,
     )
@@ -400,6 +465,7 @@ async function judgePapelizNewerLeftoverWithItsNote(
     return endedAs('different-note-at-path')
   }
   if (newerLeftover.hasSaveTakenInOutsideChange || !isPapelizNoteAsItsCheckExpects(newerLeftover, vaultNoteEntry)) return endedAs('note-changed-outside-papeliz')
+  if (leftoverEntry.desktopFileByteCount !== null && leftoverEntry.desktopFileByteCount > papelizLeftoverNoteTextByteLimit) return endedAs('not-text')
   const [vaultNoteBytes, leftoverBytes] = await Promise.all([
     desktopFileSystem.readDesktopFileBytes(vaultNoteDesktopPath),
     desktopFileSystem.readDesktopFileBytes(newerLeftover.leftoverSavingFilePath),
@@ -413,9 +479,9 @@ async function judgePapelizNewerLeftoverWithItsNote(
 async function endPapelizNewerLeftover(papelizVaultId: string, vaultFileRelativePath: string, newerLeftover: PapelizNoteCheckNewerLeftover, newerLeftoverEnding: PapelizNewerLeftoverEnding): Promise<void> {
   if (readPapelizNewerLeftover(papelizVaultId, vaultFileRelativePath) === newerLeftover) removePapelizNoteCheckNewerLeftover(papelizVaultId, vaultFileRelativePath)
   if (newerLeftoverEnding === 'saving-file-gone') return
-  const papelizDesktopPlatform = await loadPapelizDesktopPlatformOnce()
-  if (papelizDesktopPlatform === null) return
-  await movePapelizLeftoverSavingFilesToVaultTrash(papelizDesktopPlatform.desktopFileSystem, papelizVaultId, newerLeftover.desktopVaultFolderPath, {
+  const desktopFileSystem = await loadPapelizNoteChecksDesktopFileSystem(papelizVaultId)
+  if (desktopFileSystem === null) return
+  await movePapelizLeftoverSavingFilesToVaultTrash(desktopFileSystem, papelizVaultId, newerLeftover.desktopVaultFolderPath, {
     leftoverSavingFilePaths: [newerLeftover.leftoverSavingFilePath, ...newerLeftover.everyLeftoverSavingFilePath],
     vaultFileRelativePath,
     leftoverTrashReason: newerLeftoverEnding,
@@ -435,9 +501,9 @@ function judgePapelizNewerLeftoverAgainSoon(papelizVaultId: string, vaultFileRel
   if (readPapelizNewerLeftover(papelizVaultId, vaultFileRelativePath) === undefined || isPapelizNoteCheckBeingSettled(papelizVaultId, vaultFileRelativePath)) return
   const judgeOnce = async (): Promise<{ newerLeftover: PapelizNoteCheckNewerLeftover; newerLeftoverEnding: PapelizNewerLeftoverEnding | null } | null> => {
     const newerLeftover = readPapelizNewerLeftover(papelizVaultId, vaultFileRelativePath)
-    const papelizDesktopPlatform = await loadPapelizDesktopPlatformOnce()
-    if (newerLeftover === undefined || papelizDesktopPlatform === null) return null
-    const newerLeftoverEnding = await judgePapelizNewerLeftover(papelizDesktopPlatform.desktopFileSystem, newerLeftover).catch(() => null)
+    const desktopFileSystem = await loadPapelizNoteChecksDesktopFileSystem(papelizVaultId)
+    if (newerLeftover === undefined || desktopFileSystem === null) return null
+    const newerLeftoverEnding = await judgePapelizNewerLeftover(desktopFileSystem, newerLeftover).catch(() => null)
     return { newerLeftover, newerLeftoverEnding }
   }
   keepPapelizNewerLeftoverJudgingForTests(
@@ -486,12 +552,11 @@ export async function copyPapelizNoteReplacedByNewerChangesToVaultTrash(
 export function applyPapelizNewerChanges(papelizVaultId: string, vaultFileRelativePath: string): Promise<void> {
   return settlePapelizNoteCheckChoice(papelizVaultId, vaultFileRelativePath, 'use-newer-changes', async () => {
     if (readPapelizNewerLeftover(papelizVaultId, vaultFileRelativePath) === undefined) return null
-    const papelizDesktopPlatform = await loadPapelizDesktopPlatformOnce()
+    const desktopFileSystem = await loadPapelizNoteChecksDesktopFileSystem(papelizVaultId)
     const workspaceStore = noteChecksWorkspaceStore
-    if (papelizDesktopPlatform === null || workspaceStore === null || workspaceStore.getState().openVault?.papelizVaultId !== papelizVaultId) {
+    if (desktopFileSystem === null || workspaceStore === null || workspaceStore.getState().openVault?.papelizVaultId !== papelizVaultId) {
       return { noteCheckFailureReason: papelizNoteCheckUnknownFailureReason }
     }
-    const { desktopFileSystem } = papelizDesktopPlatform
     let replacedNoteTrashEntryName = ''
     let newerLeftoverUsed = null as PapelizNoteCheckNewerLeftover | null
     try {
@@ -541,7 +606,8 @@ export function applyPapelizNewerChanges(papelizVaultId: string, vaultFileRelati
       () => 'its saving files couldn’t all move there, and go at the next opening of the vault',
     )
     removePapelizNoteCheckNewerLeftover(papelizVaultId, vaultFileRelativePath)
-    writePapelizDeviceLogLine(
+    writePapelizNoteChecksDeviceLogLine(
+      papelizVaultId,
       'leftover-save-used',
       `${describeVaultOfNoteCheckForDeviceLog(papelizVaultId, vaultFileRelativePath)}: the newer typing a stopped save kept was used; the note as it was went to the vault's trash as “${replacedNoteTrashEntryName}”, and ${savingFilesTrashWords}.`,
     )
@@ -555,21 +621,22 @@ export function setAsidePapelizNewerChanges(papelizVaultId: string, vaultFileRel
   return settlePapelizNoteCheckChoice(papelizVaultId, vaultFileRelativePath, 'keep-this-one', async () => {
     const newerLeftover = readPapelizNewerLeftover(papelizVaultId, vaultFileRelativePath)
     if (newerLeftover === undefined) return null
-    const papelizDesktopPlatform = await loadPapelizDesktopPlatformOnce()
-    if (papelizDesktopPlatform === null) return { noteCheckFailureReason: papelizNoteCheckUnknownFailureReason }
+    const desktopFileSystem = await loadPapelizNoteChecksDesktopFileSystem(papelizVaultId)
+    if (desktopFileSystem === null) return { noteCheckFailureReason: papelizNoteCheckUnknownFailureReason }
     let savingFileTrashEntryNames: string[]
     try {
-      const newerLeftoverEnding = await judgePapelizNewerLeftover(papelizDesktopPlatform.desktopFileSystem, newerLeftover)
+      const newerLeftoverEnding = await judgePapelizNewerLeftover(desktopFileSystem, newerLeftover)
       if (newerLeftoverEnding !== null) {
         await endPapelizNewerLeftover(papelizVaultId, vaultFileRelativePath, newerLeftover, newerLeftoverEnding)
         return null
       }
-      savingFileTrashEntryNames = await sendEveryPapelizSavingFileToVaultTrash(papelizDesktopPlatform.desktopFileSystem, newerLeftover)
+      savingFileTrashEntryNames = await sendEveryPapelizSavingFileToVaultTrash(desktopFileSystem, newerLeftover)
     } catch (setAsideError) {
       return { noteCheckFailureReason: describePapelizNoteCheckVaultFailureReason(setAsideError) }
     }
     removePapelizNoteCheckNewerLeftover(papelizVaultId, vaultFileRelativePath)
-    writePapelizDeviceLogLine(
+    writePapelizNoteChecksDeviceLogLine(
+      papelizVaultId,
       'leftover-save-set-aside',
       `${describeVaultOfNoteCheckForDeviceLog(papelizVaultId, vaultFileRelativePath)}: the note was kept as it was, and the newer typing a stopped save kept went to the vault's trash as ${describeQuotedNamesForDeviceLog(savingFileTrashEntryNames)}.`,
     )

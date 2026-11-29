@@ -43,6 +43,104 @@ type PapelizSyncNoteOldVersionDeleteRequest =
   | { noteOldVersionDeleteKind: 'one-version'; deletedNoteVersion: PapelizSyncNoteVersionReading }
   | { noteOldVersionDeleteKind: 'every-old-version' }
 
+// Counts old versions that hold stored content and can be deleted; the newest version and
+// deletion-marker rows are excluded.
+export function countPapelizSyncDeletableOldNoteVersions(listedNoteVersions: readonly PapelizSyncNoteVersionReading[]): number {
+  return listedNoteVersions.slice(1).filter((noteVersion) => !noteVersion.isSyncNoteDeletedInVersion).length
+}
+
+export interface PapelizSyncNoteOldVersionRowProps {
+  noteVersion: PapelizSyncNoteVersionReading
+  noteVersionIndex: number
+  syncClockTime: number
+  isNoteVersionActionRunning: boolean
+  restoringVaultVersionId: string | null
+  restoredVaultVersionId: string | null
+  shownNoteVersionText: PapelizSyncShownNoteVersionText | null
+  onShowNoteVersionText: (papelizSyncVaultVersionId: string) => void
+  onRestoreNoteVersion: (papelizSyncVaultVersionId: string) => void
+  onRequestDeleteNoteVersion: (noteVersion: PapelizSyncNoteVersionReading) => void
+}
+
+export function PapelizSyncNoteOldVersionRow({
+  noteVersion,
+  noteVersionIndex,
+  syncClockTime,
+  isNoteVersionActionRunning,
+  restoringVaultVersionId,
+  restoredVaultVersionId,
+  shownNoteVersionText,
+  onShowNoteVersionText,
+  onRestoreNoteVersion,
+  onRequestDeleteNoteVersion,
+}: PapelizSyncNoteOldVersionRowProps) {
+  // Shown in the conflict flow's short words ("20 min ago"), with the exact time in its tooltip and the Delete's name.
+  const noteVersionClockTime = describePapelizSyncClockTime(noteVersion.syncNoteVersionSavedAt, syncClockTime)
+  return (
+    <li className="px-3 py-2.5">
+      {/* On a phone the buttons go under the time together, at the right, rather than squeezing it. */}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="min-w-[9rem] flex-1">
+          <p className="text-[13px] font-medium">
+            <time dateTime={new Date(noteVersion.syncNoteVersionSavedAt).toISOString()} title={noteVersionClockTime}>
+              {describePapelizSyncNoteVersionRowTime(noteVersion.syncNoteVersionSavedAt, syncClockTime)}
+            </time>
+            {noteVersionIndex === 0 && <span className="ml-1.5 text-[11.5px] font-semibold text-papeliz-blue">{papelizSyncNoteOldVersionsWords.currentVersionBadge}</span>}
+          </p>
+          <p className="text-[12px] text-papeliz-ink-subtle">
+            {describePapelizSyncNoteVersionDetail(noteVersion.syncNoteVersionDeviceName, noteVersion.isSyncNoteVersionFromThisDevice === true, noteVersion.isSyncNoteDeletedInVersion, noteVersion.syncNoteVersionStoredByteLength)}
+          </p>
+        </div>
+        <div className="flex flex-none items-center gap-2">
+          {noteVersion.isSyncNoteDeletedInVersion ? (
+            <span className="inline-flex h-7 items-center rounded-full bg-papeliz-surface-gray px-2.5 text-[11.5px] font-medium text-papeliz-ink-subtle">
+              {papelizSyncNoteOldVersionsWords.deletedVersionLine}
+            </span>
+          ) : (
+            <>
+              <PapelizPillButton pillButtonVariant="gray" pillButtonSize="small" onClick={() => onShowNoteVersionText(noteVersion.papelizSyncVaultVersionId)}>
+                {papelizSyncNoteOldVersionsWords.lookButtonLabel}
+              </PapelizPillButton>
+              {noteVersionIndex > 0 && (
+                <PapelizPillButton
+                  pillButtonVariant="line"
+                  pillButtonSize="small"
+                  disabled={isNoteVersionActionRunning}
+                  onClick={() => onRestoreNoteVersion(noteVersion.papelizSyncVaultVersionId)}
+                >
+                  {restoringVaultVersionId === noteVersion.papelizSyncVaultVersionId && <PapelizLoadingRing />}
+                  {restoredVaultVersionId === noteVersion.papelizSyncVaultVersionId ? papelizSyncNoteOldVersionsWords.restoredButtonLabel : papelizSyncNoteOldVersionsWords.restoreButtonLabel}
+                </PapelizPillButton>
+              )}
+              {noteVersionIndex > 0 && (
+                <PapelizPillButton
+                  pillButtonVariant="line"
+                  pillButtonSize="small"
+                  aria-label={`Delete the version from ${noteVersionClockTime}`}
+                  disabled={isNoteVersionActionRunning}
+                  onClick={() => onRequestDeleteNoteVersion(noteVersion)}
+                >
+                  {papelizSyncNoteOldVersionsWords.deleteButtonLabel}
+                </PapelizPillButton>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+      {shownNoteVersionText?.papelizSyncVaultVersionId === noteVersion.papelizSyncVaultVersionId &&
+        (shownNoteVersionText.shownNoteVersionFailureWords !== null ? (
+          <PapelizSyncFailureLine className="mt-2">{shownNoteVersionText.shownNoteVersionFailureWords}</PapelizSyncFailureLine>
+        ) : shownNoteVersionText.shownNoteVersionText === null ? (
+          <PapelizSyncLoadingLine>{papelizSyncNoteOldVersionsWords.noteVersionOpeningWords}</PapelizSyncLoadingLine>
+        ) : (
+          <pre className="papeliz-selectable-text mt-2 max-h-56 overflow-y-auto rounded-xl bg-papeliz-surface-soft px-3 py-2 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap">
+            {shownNoteVersionText.shownNoteVersionText}
+          </pre>
+        ))}
+    </li>
+  )
+}
+
 export function PapelizSyncNoteOldVersionsDialog({
   vaultNoteTitle,
   readNoteVersions,
@@ -122,8 +220,8 @@ export function PapelizSyncNoteOldVersionsDialog({
   }
 
   const listedNoteVersions = noteVersionsOutcome?.syncActionOutcome === 'done' ? noteVersionsOutcome.syncActionDoneValue : []
-  // The newest version is listed first and always stays.
-  const oldNoteVersionCount = Math.max(0, listedNoteVersions.length - 1)
+  // The newest version always stays, and deletion-marker rows have no stored version to delete.
+  const oldNoteVersionCount = countPapelizSyncDeletableOldNoteVersions(listedNoteVersions)
   const isNoteVersionActionRunning = restoringVaultVersionId !== null || isNoteOldVersionDeleteRunning
 
   const noteOldVersionDeleteConfirm =
@@ -188,67 +286,21 @@ export function PapelizSyncNoteOldVersionsDialog({
             <p className="text-[13px] text-papeliz-ink-muted">{papelizSyncNoteOldVersionsWords.noteOldVersionsEmptyLine}</p>
           ) : (
             <ol className="divide-y divide-papeliz-line overflow-hidden rounded-2xl border border-papeliz-line">
-              {listedNoteVersions.map((noteVersion, noteVersionIndex) => {
-                // Shown in the conflict flow's short words ("20 min ago"), with the exact time in its tooltip and the Delete's name.
-                const noteVersionClockTime = describePapelizSyncClockTime(noteVersion.syncNoteVersionSavedAt, syncClockTime)
-                return (
-                  <li key={noteVersion.papelizSyncVaultVersionId} className="px-3 py-2.5">
-                    {/* On a phone the buttons go under the time together, at the right, rather than squeezing it. */}
-                    <div className="flex flex-wrap items-center justify-end gap-2">
-                      <div className="min-w-[9rem] flex-1">
-                        <p className="text-[13px] font-medium">
-                          <time dateTime={new Date(noteVersion.syncNoteVersionSavedAt).toISOString()} title={noteVersionClockTime}>
-                            {describePapelizSyncNoteVersionRowTime(noteVersion.syncNoteVersionSavedAt, syncClockTime)}
-                          </time>
-                          {noteVersionIndex === 0 && <span className="ml-1.5 text-[11.5px] font-semibold text-papeliz-blue">{papelizSyncNoteOldVersionsWords.currentVersionBadge}</span>}
-                        </p>
-                        <p className="text-[12px] text-papeliz-ink-subtle">
-                          {describePapelizSyncNoteVersionDetail(noteVersion.syncNoteVersionDeviceName, noteVersion.isSyncNoteVersionFromThisDevice === true, noteVersion.isSyncNoteDeletedInVersion, noteVersion.syncNoteVersionStoredByteLength)}
-                        </p>
-                      </div>
-                      <div className="flex flex-none items-center gap-2">
-                        {!noteVersion.isSyncNoteDeletedInVersion && (
-                          <PapelizPillButton pillButtonVariant="gray" pillButtonSize="small" onClick={() => void showNoteVersionText(noteVersion.papelizSyncVaultVersionId)}>
-                            {papelizSyncNoteOldVersionsWords.lookButtonLabel}
-                          </PapelizPillButton>
-                        )}
-                        {noteVersionIndex > 0 && !noteVersion.isSyncNoteDeletedInVersion && (
-                          <PapelizPillButton
-                            pillButtonVariant="line"
-                            pillButtonSize="small"
-                            disabled={isNoteVersionActionRunning}
-                            onClick={() => void restoreChosenNoteVersion(noteVersion.papelizSyncVaultVersionId)}
-                          >
-                            {restoringVaultVersionId === noteVersion.papelizSyncVaultVersionId && <PapelizLoadingRing />}
-                            {restoredVaultVersionId === noteVersion.papelizSyncVaultVersionId ? papelizSyncNoteOldVersionsWords.restoredButtonLabel : papelizSyncNoteOldVersionsWords.restoreButtonLabel}
-                          </PapelizPillButton>
-                        )}
-                        {noteVersionIndex > 0 && (
-                          <PapelizPillButton
-                            pillButtonVariant="line"
-                            pillButtonSize="small"
-                            aria-label={`Delete the version from ${noteVersionClockTime}`}
-                            disabled={isNoteVersionActionRunning}
-                            onClick={() => setNoteOldVersionDeleteRequest({ noteOldVersionDeleteKind: 'one-version', deletedNoteVersion: noteVersion })}
-                          >
-                            {papelizSyncNoteOldVersionsWords.deleteButtonLabel}
-                          </PapelizPillButton>
-                        )}
-                      </div>
-                    </div>
-                    {shownNoteVersionText?.papelizSyncVaultVersionId === noteVersion.papelizSyncVaultVersionId &&
-                      (shownNoteVersionText.shownNoteVersionFailureWords !== null ? (
-                        <PapelizSyncFailureLine className="mt-2">{shownNoteVersionText.shownNoteVersionFailureWords}</PapelizSyncFailureLine>
-                      ) : shownNoteVersionText.shownNoteVersionText === null ? (
-                        <PapelizSyncLoadingLine>{papelizSyncNoteOldVersionsWords.noteVersionOpeningWords}</PapelizSyncLoadingLine>
-                      ) : (
-                        <pre className="papeliz-selectable-text mt-2 max-h-56 overflow-y-auto rounded-xl bg-papeliz-surface-soft px-3 py-2 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap">
-                          {shownNoteVersionText.shownNoteVersionText}
-                        </pre>
-                      ))}
-                  </li>
-                )
-              })}
+              {listedNoteVersions.map((noteVersion, noteVersionIndex) => (
+                <PapelizSyncNoteOldVersionRow
+                  key={noteVersion.papelizSyncVaultVersionId}
+                  noteVersion={noteVersion}
+                  noteVersionIndex={noteVersionIndex}
+                  syncClockTime={syncClockTime}
+                  isNoteVersionActionRunning={isNoteVersionActionRunning}
+                  restoringVaultVersionId={restoringVaultVersionId}
+                  restoredVaultVersionId={restoredVaultVersionId}
+                  shownNoteVersionText={shownNoteVersionText}
+                  onShowNoteVersionText={(papelizSyncVaultVersionId) => void showNoteVersionText(papelizSyncVaultVersionId)}
+                  onRestoreNoteVersion={(papelizSyncVaultVersionId) => void restoreChosenNoteVersion(papelizSyncVaultVersionId)}
+                  onRequestDeleteNoteVersion={(deletedNoteVersion) => setNoteOldVersionDeleteRequest({ noteOldVersionDeleteKind: 'one-version', deletedNoteVersion })}
+                />
+              ))}
             </ol>
           )}
           {noteRestoreFailureWords !== null && <PapelizSyncFailureLine className="mt-2">{noteRestoreFailureWords}</PapelizSyncFailureLine>}

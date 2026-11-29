@@ -3,6 +3,33 @@
 What changed in Papeliz, newest first, in plain words. These entries record what has been built,
 from the plan to the launch. The website's Changelog page shows the same list.
 
+## 2026-11-29 — 1.0.0
+
+_Version 1. Papeliz Sync is built, and opens in a later update._
+
+- Papeliz for Windows now comes from the Microsoft Store and Papeliz for Android from Google Play, and each store
+  keeps its copy up to date. The web app lives at app.papeliz.com.
+- The Store’s Papeliz for Windows is a new app beside Preview 1’s installer: open your vaults in it once (they stay in
+  their folders) and add your AI providers there. Preview 1 can then be uninstalled.
+- Each app says when a newer version is out for it, and Download opens its own page on papeliz.com. The web app
+  offers Reload, which saves every note first.
+- The start screen: search Recent Vaults or hide one, a vault whose folder is gone is marked Missing in Papeliz for
+  Windows, and New Vault marks each storage place. A problem shows in the panel that’s open, with what to do.
+- Open File opens one .md, .markdown or .txt file on its own, read only, with Add to a Vault, and Recent Files lists
+  them. In Papeliz for Windows, Open With and a double-click open a file this way too.
+- MD View: edit tables and diagrams in place, insert a table, code block or diagram from the note’s menu, draw a
+  flowchart, and add pictures from your device or a link.
+- Safer saves: Papeliz for Windows writes each save to the disk before it replaces the note, and a note left damaged
+  or emptied by a power cut or another app is held until you choose. Typing made during a save clash is kept until
+  you settle it.
+- Notices have More Info with their log, Settings › Logs keeps this device’s log, and the bell lists what waits.
+- End-to-end vaults: a change of encryption runs one at a time and finishes even if its window closes, and Keep the
+  Key on This Device remembers a vault’s key.
+- Papeliz for Windows: Show in Explorer in the file list and the vault switcher, and long names cut short with the
+  whole name on hover.
+- Two independent security reviews’ findings are fixed, among them file access in Papeliz for Windows that stops at
+  the folders you pick.
+
 ## 2026-11-05 — 1.0.0 Preview 1
 
 - Assistant and Plan mode: Plan asks questions only when they matter, and its plan is a card you edit. Build saves

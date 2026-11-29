@@ -76,5 +76,23 @@ describe('text color and size', () => {
     expect(describePapelizTextStyleCss({ textColor: 'purple', textSize: '1.25em' })).toBe('color: var(--color-papeliz-callout-purple-ink); font-size: 1.25em')
     expect(describePapelizTextStyleCss({ textColor: '#7c3aed', textSize: null })).toBe('color: #7c3aed')
     expect(findPapelizTextStyleAround('A <span style="font-size: 2em">big</span> word', 5, 6)).toEqual({ textColor: null, textSize: '2em' })
+    expect(findPapelizTextStyleAround('<span style="color: red">a</span> <span style="color: blue">b</span>', 60, 61)).toEqual({
+      textColor: 'blue',
+      textSize: null,
+    })
+    expect(findPapelizTextStyleAround('<span style="color: red">a</span> x', 33, 33)).toEqual({ textColor: 'red', textSize: null })
+    expect(findPapelizTextStyleAround('<span style="color: red">a</span> x', 34, 34)).toBeNull()
+  })
+
+  it('scans long lines with repeated unclosed style tags in linear time', () => {
+    const repeatedUnclosedSpans = '<span style="color: red">'.repeat(15_000)
+    const startMilliseconds = performance.now()
+    expect(findPapelizTextStyleAround(repeatedUnclosedSpans, 100, 100)).toBeNull()
+    expect(findPapelizTextStyleAround(`${repeatedUnclosedSpans}</span>`, repeatedUnclosedSpans.length, repeatedUnclosedSpans.length)).toEqual({
+      textColor: 'red',
+      textSize: null,
+    })
+    expect(findPapelizTextStyleAround(`${'<span style="color: chartreuse">'.repeat(15_000)}</span>`, 100, 100)).toBeNull()
+    expect(performance.now() - startMilliseconds).toBeLessThan(100)
   })
 })

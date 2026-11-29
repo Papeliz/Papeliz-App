@@ -18,6 +18,20 @@ import { papelizChatSessionsFolderName, papelizEarlierChatSessionsFolderNames, p
 // nothing is erased. Gives back where each chat went, by its earlier path. The moves go through the
 // workspace store, so Sync hears of them at once; the new folder and the emptied one's trip to the
 // trash hold no file, so there is nothing for Sync to hear.
+async function runChatSessionFolderMoveWrite<VaultWriteResult>(
+  papelizVaultAdapter: PapelizVaultAdapter,
+  vaultWrite: () => Promise<VaultWriteResult>,
+): Promise<VaultWriteResult> {
+  const workspaceState = usePapelizWorkspaceStore.getState()
+  if (workspaceState.openVault?.papelizVaultAdapter === papelizVaultAdapter) {
+    return workspaceState.runVaultWriteInWorkspaceOrder(vaultWrite)
+  }
+  if (papelizVaultAdapter.runVaultChangeExclusively !== undefined) {
+    return papelizVaultAdapter.runVaultChangeExclusively(vaultWrite)
+  }
+  return vaultWrite()
+}
+
 export async function movePapelizEarlierChatSessionsIntoChatSessionsFolder(papelizVaultAdapter: PapelizVaultAdapter): Promise<Map<string, string>> {
   const { moveVaultEntryFromAssistant } = usePapelizWorkspaceStore.getState()
   const movedChatSessionPaths = new Map<string, string>()
@@ -55,7 +69,7 @@ export async function movePapelizEarlierChatSessionsIntoChatSessionsFolder(papel
     }
 
     if (isChatSessionsFolderMissing) {
-      await papelizVaultAdapter.createVaultFolder(papelizChatSessionsFolderName)
+      await runChatSessionFolderMoveWrite(papelizVaultAdapter, () => papelizVaultAdapter.createVaultFolder(papelizChatSessionsFolderName))
       takenVaultEntryPaths.add(papelizChatSessionsFolderName.toLowerCase())
     }
     for (const earlierChatSessionPath of earlierChatSessionPaths) {
@@ -68,7 +82,9 @@ export async function movePapelizEarlierChatSessionsIntoChatSessionsFolder(papel
       movedChatSessionPaths.set(earlierChatSessionPath, movedChatSessionPath)
       takenVaultEntryPaths.add(movedChatSessionPath.toLowerCase())
     }
-    if (doesEarlierFolderHoldOnlyChats) await papelizVaultAdapter.moveVaultEntryToTrash(earlierChatSessionsFolderName)
+    if (doesEarlierFolderHoldOnlyChats) {
+      await runChatSessionFolderMoveWrite(papelizVaultAdapter, () => papelizVaultAdapter.moveVaultEntryToTrash(earlierChatSessionsFolderName))
+    }
   }
   return movedChatSessionPaths
 }

@@ -3,7 +3,9 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  describePapelizPopoverMenuItemCutNameTooltipText,
   findPapelizPopoverMenuItemIndexAfterKey,
+  isPapelizPopoverMenuCarryingNames,
   listPapelizPopoverMenuFocusableItemIndexes,
   PapelizPopoverMenuItemButton,
   pressPapelizPopoverMenuItem,
@@ -110,5 +112,46 @@ describe('a menu item with a second line', () => {
     const plainMarkup = renderMenuItemButton(makeTestPopoverMenuItem('Other Model'))
     expect(plainMarkup).toContain('h-9')
     expect(plainMarkup).not.toContain('min-h-11')
+  })
+})
+
+// A label that carries a name: the name is cut with "…" to fit the menu, the words around it stay whole, and the
+// tooltip shows the whole name.
+describe('a menu item whose label carries a name', () => {
+  const longNoteTitle = 'Meeting Notes from the Quarterly Product Planning Review with the Design and Research Team'
+  const pasteMenuItem: PapelizPopoverMenuItem = {
+    menuItemKey: 'paste',
+    menuItemLabel: `Paste “${longNoteTitle}” Here`,
+    menuItemLabelParts: [
+      { labelPartText: 'Paste “', isLabelPartName: false },
+      { labelPartText: longNoteTitle, isLabelPartName: true },
+      { labelPartText: '” Here', isLabelPartName: false },
+    ],
+    onMenuItemSelect: () => undefined,
+  }
+
+  it('cuts only the name, and keeps the words around it whole', () => {
+    const pasteMarkup = renderToStaticMarkup(
+      createElement(PapelizPopoverMenuItemButton, { menuItem: pasteMenuItem, setMenuItemButtonElement: () => undefined, onMenuItemButtonClick: () => undefined }),
+    )
+    expect(pasteMarkup).toContain(`<span data-papeliz-cut-name="" class="min-w-0 truncate">${longNoteTitle}</span>`)
+    expect(pasteMarkup).toContain('<span class="flex-none whitespace-pre">Paste “</span>')
+    expect(pasteMarkup).toContain('<span class="flex-none whitespace-pre">” Here</span>')
+  })
+
+  it('shows the name alone in its tooltip, or two names with the words between them', () => {
+    expect(describePapelizPopoverMenuItemCutNameTooltipText(pasteMenuItem.menuItemLabelParts!)).toBe(longNoteTitle)
+    expect(
+      describePapelizPopoverMenuItemCutNameTooltipText([
+        { labelPartText: 'Customer Interviews', isLabelPartName: true },
+        { labelPartText: ', beside ', isLabelPartName: false },
+        { labelPartText: 'Summary', isLabelPartName: true },
+      ]),
+    ).toBe('Customer Interviews, beside Summary')
+  })
+
+  it('keeps its menu to the narrower width, and a menu with none as it was', () => {
+    expect(isPapelizPopoverMenuCarryingNames([makeTestPopoverMenuItem('Rename'), pasteMenuItem])).toBe(true)
+    expect(isPapelizPopoverMenuCarryingNames([makeTestPopoverMenuItem('Rename'), makeTestPopoverMenuItem('Copy Note')])).toBe(false)
   })
 })

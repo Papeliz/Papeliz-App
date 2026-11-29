@@ -1,4 +1,6 @@
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
+import { validatePapelizProviderBaseUrl } from './papeliz-assistant-provider-base-url'
 import { fetchFromPapelizProviderAddress } from './papeliz-assistant-provider-fetch'
 import { redactPapelizAssistantProviderErrorText } from './papeliz-assistant-provider-error-redaction'
 
@@ -10,8 +12,8 @@ import { redactPapelizAssistantProviderErrorText } from './papeliz-assistant-pro
 // estimate (marked as one) when it does not.
 
 // Who makes the calls, in the unreachable provider's message: a browser page on the web, Papeliz itself
-// in the desktop app.
-const papelizProviderUnreachableCallerName = isPapelizDesktopApp ? 'Papeliz' : 'a browser'
+// in the desktop and phone apps.
+const papelizProviderUnreachableCallerName = isPapelizDesktopApp || isPapelizMobileApp ? 'Papeliz' : 'a browser'
 
 export interface PapelizAssistantProviderConnection {
   providerBaseUrl: string
@@ -87,8 +89,96 @@ interface PapelizChatCompletionRequest {
   fetchFunction?: PapelizFetchFunction
 }
 
+export const papelizProviderErrorBodyByteLimit = 64 * 1024
+export const papelizProviderJsonBodyByteLimit = 16 * 1024 * 1024
+export const papelizProviderStreamLineCharacterLimit = 4 * 1024 * 1024
+export const papelizProviderStreamOutputCharacterLimit = 8 * 1024 * 1024
+export const papelizProviderStreamTotalByteLimit = 32 * 1024 * 1024
+
 export function buildPapelizProviderUrl(providerBaseUrl: string, providerPath: string): string {
-  return `${providerBaseUrl.trim().replace(/\/+$/, '')}/${providerPath}`
+  const providerBaseUrlValidation = validatePapelizProviderBaseUrl(providerBaseUrl)
+  if (!providerBaseUrlValidation.isProviderBaseUrlValid) {
+    throw new PapelizAssistantProviderError(providerBaseUrlValidation.providerBaseUrlProblem, null)
+  }
+  return `${providerBaseUrlValidation.normalizedProviderBaseUrl}/${providerPath.replace(/^\/+/, '')}`
+}
+
+function joinResponseByteChunks(responseByteChunks: readonly Uint8Array[], totalByteLength: number): Uint8Array<ArrayBuffer> {
+  const joinedBytes = new Uint8Array(totalByteLength)
+  let writeOffset = 0
+  for (const responseByteChunk of responseByteChunks) {
+    joinedBytes.set(responseByteChunk, writeOffset)
+    writeOffset += responseByteChunk.byteLength
+  }
+  return joinedBytes
+}
+
+// Reads a Response body with a hard byte cap, checking Content-Length upfront when failing on
+// overflow and streaming via ReadableStream so runaway responses cannot exhaust memory.
+export async function readPapelizBoundedResponseBytes(
+  providerResponse: Response,
+  maximumByteCount: number,
+  overflowBehavior: 'fail-on-overflow' | 'truncate-on-overflow',
+  overflowErrorMessage: string,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const contentLengthHeader = providerResponse.headers.get('content-length')?.trim() ?? ''
+  if (overflowBehavior === 'fail-on-overflow' && /^\d+$/.test(contentLengthHeader)) {
+    const declaredByteCount = Number(contentLengthHeader)
+    if (Number.isSafeInteger(declaredByteCount) && declaredByteCount > maximumByteCount) {
+      await providerResponse.body?.cancel().catch(() => undefined)
+      throw new PapelizAssistantProviderError(overflowErrorMessage, providerResponse.status)
+    }
+  }
+  if (providerResponse.body === null) {
+    const wholeResponseBytes = new Uint8Array(await providerResponse.arrayBuffer())
+    if (wholeResponseBytes.byteLength > maximumByteCount) {
+      if (overflowBehavior === 'truncate-on-overflow') return wholeResponseBytes.slice(0, maximumByteCount)
+      throw new PapelizAssistantProviderError(overflowErrorMessage, providerResponse.status)
+    }
+    return wholeResponseBytes
+  }
+  const responseStreamReader = providerResponse.body.getReader()
+  const responseByteChunks: Uint8Array[] = []
+  let receivedByteCount = 0
+  let shouldCancelReader = false
+  try {
+    while (true) {
+      const { value: responseChunkBytes, done: isReaderDone } = await responseStreamReader.read()
+      if (isReaderDone) break
+      if (responseChunkBytes === undefined || responseChunkBytes.byteLength === 0) continue
+      if (receivedByteCount + responseChunkBytes.byteLength > maximumByteCount) {
+        shouldCancelReader = true
+        if (overflowBehavior === 'truncate-on-overflow') {
+          const remainingByteCount = maximumByteCount - receivedByteCount
+          if (remainingByteCount > 0) {
+            responseByteChunks.push(responseChunkBytes.subarray(0, remainingByteCount))
+            receivedByteCount = maximumByteCount
+          }
+          break
+        }
+        throw new PapelizAssistantProviderError(overflowErrorMessage, providerResponse.status)
+      }
+      responseByteChunks.push(responseChunkBytes)
+      receivedByteCount += responseChunkBytes.byteLength
+    }
+  } catch (streamReadError) {
+    shouldCancelReader = true
+    throw streamReadError
+  } finally {
+    if (shouldCancelReader) await responseStreamReader.cancel().catch(() => undefined)
+    responseStreamReader.releaseLock()
+  }
+  return joinResponseByteChunks(responseByteChunks, receivedByteCount)
+}
+
+export async function readPapelizBoundedResponseText(
+  providerResponse: Response,
+  maximumByteCount: number,
+  overflowBehavior: 'fail-on-overflow' | 'truncate-on-overflow',
+  overflowErrorMessage: string,
+): Promise<string> {
+  const responseBytes = await readPapelizBoundedResponseBytes(providerResponse, maximumByteCount, overflowBehavior, overflowErrorMessage)
+  return new TextDecoder().decode(responseBytes)
 }
 
 function buildProviderHeaders(providerConnection: PapelizAssistantProviderConnection): Record<string, string> {
@@ -108,7 +198,7 @@ function describeProviderHost(providerBaseUrl: string): string {
 // The provider's own words: the message of a JSON error body, or the start of its text. A provider
 // or proxy may repeat the key in them, so they are cleaned of it before they go into an error.
 async function readProviderErrorMessage(providerResponse: Response, providerApiKey: string): Promise<string> {
-  const providerResponseText = await providerResponse.text().catch(() => '')
+  const providerResponseText = await readPapelizBoundedResponseText(providerResponse, papelizProviderErrorBodyByteLimit, 'truncate-on-overflow', '').catch(() => '')
   let providerErrorBodyMessage: string | null = null
   try {
     const providerErrorBody = JSON.parse(providerResponseText) as { error?: { message?: unknown } | string; message?: unknown }
@@ -127,8 +217,15 @@ async function readProviderErrorMessage(providerResponse: Response, providerApiK
 // quote a piece of the body, so a sentence of Papeliz's own is used instead.
 async function readProviderJsonBody(providerConnection: PapelizAssistantProviderConnection, providerResponse: Response): Promise<unknown> {
   try {
-    return await providerResponse.json()
+    const providerResponseText = await readPapelizBoundedResponseText(
+      providerResponse,
+      papelizProviderJsonBodyByteLimit,
+      'fail-on-overflow',
+      'The provider’s answer was too large to read.',
+    )
+    return JSON.parse(providerResponseText) as unknown
   } catch (providerBodyReadError) {
+    if (providerBodyReadError instanceof PapelizAssistantProviderError) throw providerBodyReadError
     if (providerBodyReadError instanceof DOMException && providerBodyReadError.name === 'AbortError') throw providerBodyReadError
     throw new PapelizAssistantProviderError(
       `${describeProviderHost(providerConnection.providerBaseUrl)} answered with something other than JSON. Check the base URL.`,
@@ -152,14 +249,22 @@ async function sendProviderRequest(
   fetchFunction: PapelizFetchFunction,
 ): Promise<Response> {
   if (providerConnection.providerBaseUrl.trim().length === 0) throw new PapelizAssistantProviderError('Set the provider’s base URL first.', null)
+  const providerRequestUrl = buildPapelizProviderUrl(providerConnection.providerBaseUrl, providerPath)
   let providerResponse: Response
   try {
-    providerResponse = await fetchFunction(buildPapelizProviderUrl(providerConnection.providerBaseUrl, providerPath), requestInit)
+    providerResponse = await fetchFunction(providerRequestUrl, { ...requestInit, redirect: 'error' })
   } catch (providerFetchError) {
     if (providerFetchError instanceof DOMException && providerFetchError.name === 'AbortError') throw providerFetchError
     throw new PapelizAssistantProviderError(
       `Could not reach ${describeProviderHost(providerConnection.providerBaseUrl)}. Check the base URL and your connection, and that the provider accepts calls from ${papelizProviderUnreachableCallerName}.`,
       null,
+    )
+  }
+  if (providerResponse.type === 'opaqueredirect' || (providerResponse.status >= 300 && providerResponse.status < 400)) {
+    await providerResponse.body?.cancel().catch(() => undefined)
+    throw new PapelizAssistantProviderError(
+      'The provider tried to redirect this request. Papeliz blocks redirects so your key and notes stay on the chosen address.',
+      providerResponse.status || null,
     )
   }
   if (!providerResponse.ok) {
@@ -366,6 +471,14 @@ async function streamChatCompletionFromProvider(chatCompletionRequest: PapelizCh
   let completionFinishReason: string | null = null
   let reportedTokenUsage: PapelizProviderReportedTokenUsage | null = null
   const toolCallsByIndex = new Map<number, PapelizChatToolCall>()
+  let accumulatedOutputCharacterCount = 0
+
+  const assertStreamOutputWithinLimit = (addedCharacterCount: number) => {
+    accumulatedOutputCharacterCount += addedCharacterCount
+    if (accumulatedOutputCharacterCount > papelizProviderStreamOutputCharacterLimit) {
+      throw new PapelizAssistantProviderError('The provider’s answer was too large to read.', providerResponse.status)
+    }
+  }
 
   const takeChunk = (streamedChunk: PapelizStreamedChunk) => {
     // The counts come on a chunk of their own (with no choices), or on the last one.
@@ -375,6 +488,7 @@ async function streamChatCompletionFromProvider(chatCompletionRequest: PapelizCh
     if (streamedChoice.finish_reason) completionFinishReason = streamedChoice.finish_reason
     const streamedTextDelta = streamedChoice.delta?.content ?? streamedChoice.message?.content ?? ''
     if (streamedTextDelta.length > 0) {
+      assertStreamOutputWithinLimit(streamedTextDelta.length)
       assistantText += streamedTextDelta
       chatCompletionRequest.onAssistantTextDelta?.(streamedTextDelta)
     }
@@ -382,11 +496,20 @@ async function streamChatCompletionFromProvider(chatCompletionRequest: PapelizCh
       const toolCallIndex = toolCallDelta.index ?? toolCallPosition
       const assembledToolCall = toolCallsByIndex.get(toolCallIndex) ?? { id: '', type: 'function' as const, function: { name: '', arguments: '' } }
       if (toolCallDelta.id) assembledToolCall.id = toolCallDelta.id
-      if (toolCallDelta.function?.name) assembledToolCall.function.name += toolCallDelta.function.name
-      if (toolCallDelta.function?.arguments) assembledToolCall.function.arguments += toolCallDelta.function.arguments
+      if (toolCallDelta.function?.name) {
+        assertStreamOutputWithinLimit(toolCallDelta.function.name.length)
+        assembledToolCall.function.name += toolCallDelta.function.name
+      }
+      if (toolCallDelta.function?.arguments) {
+        assertStreamOutputWithinLimit(toolCallDelta.function.arguments.length)
+        assembledToolCall.function.arguments += toolCallDelta.function.arguments
+      }
       toolCallsByIndex.set(toolCallIndex, assembledToolCall)
     }
-    for (const [toolCallPosition, wholeToolCall] of (streamedChoice.message?.tool_calls ?? []).entries()) toolCallsByIndex.set(toolCallPosition, wholeToolCall)
+    for (const [toolCallPosition, wholeToolCall] of (streamedChoice.message?.tool_calls ?? []).entries()) {
+      assertStreamOutputWithinLimit(wholeToolCall.function.name.length + wholeToolCall.function.arguments.length)
+      toolCallsByIndex.set(toolCallPosition, wholeToolCall)
+    }
   }
 
   const isEventStream = (providerResponse.headers.get('content-type') ?? '').includes('text/event-stream')
@@ -397,29 +520,45 @@ async function streamChatCompletionFromProvider(chatCompletionRequest: PapelizCh
     const streamReader = providerResponse.body.getReader()
     const streamDecoder = new TextDecoder()
     let unreadStreamText = ''
+    let streamedByteCount = 0
     let isStreamDone = false
-    while (!isStreamDone) {
-      const { value: streamBytes, done: isReaderDone } = await streamReader.read()
-      if (isReaderDone) break
-      unreadStreamText += streamDecoder.decode(streamBytes, { stream: true })
-      const streamLines = unreadStreamText.split(/\r?\n/)
-      unreadStreamText = streamLines.pop() ?? ''
-      for (const streamLine of streamLines) {
-        if (!streamLine.startsWith('data:')) continue
-        const streamData = streamLine.slice(5).trim()
-        if (streamData === '[DONE]') {
-          isStreamDone = true
-          break
+    try {
+      while (!isStreamDone) {
+        const { value: streamBytes, done: isReaderDone } = await streamReader.read()
+        if (isReaderDone) break
+        streamedByteCount += streamBytes.byteLength
+        if (streamedByteCount > papelizProviderStreamTotalByteLimit) {
+          throw new PapelizAssistantProviderError('The provider’s answer was too large to read.', providerResponse.status)
         }
-        if (streamData.length === 0) continue
-        try {
-          takeChunk(JSON.parse(streamData) as PapelizStreamedChunk)
-        } catch {
-          // A line that isn't JSON (a keep-alive comment, say) is skipped.
+        unreadStreamText += streamDecoder.decode(streamBytes, { stream: true })
+        const streamLines = unreadStreamText.split(/\r?\n/)
+        unreadStreamText = streamLines.pop() ?? ''
+        if (unreadStreamText.length > papelizProviderStreamLineCharacterLimit) {
+          throw new PapelizAssistantProviderError('The provider’s answer was too large to read.', providerResponse.status)
+        }
+        for (const streamLine of streamLines) {
+          if (streamLine.length > papelizProviderStreamLineCharacterLimit) {
+            throw new PapelizAssistantProviderError('The provider’s answer was too large to read.', providerResponse.status)
+          }
+          if (!streamLine.startsWith('data:')) continue
+          const streamData = streamLine.slice(5).trim()
+          if (streamData === '[DONE]') {
+            isStreamDone = true
+            break
+          }
+          if (streamData.length === 0) continue
+          try {
+            takeChunk(JSON.parse(streamData) as PapelizStreamedChunk)
+          } catch (chunkParseError) {
+            if (chunkParseError instanceof PapelizAssistantProviderError) throw chunkParseError
+            // A line that isn't JSON (a keep-alive comment, say) is skipped.
+          }
         }
       }
+    } finally {
+      await streamReader.cancel().catch(() => undefined)
+      streamReader.releaseLock()
     }
-    await streamReader.cancel().catch(() => undefined)
   }
 
   const assistantToolCalls = [...toolCallsByIndex.entries()]

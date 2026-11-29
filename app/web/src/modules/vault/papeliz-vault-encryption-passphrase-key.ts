@@ -104,16 +104,24 @@ async function derivePapelizVaultPassphraseKeyBytes(
     throw new PapelizVaultDecryptionError('malformed', 'The Argon2id settings are outside the allowed bounds.')
   }
   const { argon2idAsync } = await import('@noble/hashes/argon2.js')
-  const passphraseKeyBytes = await argon2idAsync(encodePapelizVaultEncryptionUtf8(normalizePapelizVaultPassphrase(vaultPassphrase)), argon2idSaltBytes, {
-    m: argon2idSettings.argon2idMemoryKibibytes,
-    t: argon2idSettings.argon2idPassCount,
-    p: argon2idSettings.argon2idParallelism,
-    dkLen: papelizVaultEncryptionSymmetricKeyByteLength,
-    maxmem: argon2idSettings.argon2idMemoryKibibytes * 1024 + 1024 * 1024,
-    asyncTick: 10,
-    ...(onArgon2idProgress ? { onProgress: onArgon2idProgress } : {}),
-  })
-  return toPapelizVaultEncryptionWebCryptoBytes(passphraseKeyBytes)
+  const normalizedPassphraseBytes = encodePapelizVaultEncryptionUtf8(normalizePapelizVaultPassphrase(vaultPassphrase))
+  let passphraseKeyBytes: Uint8Array
+  try {
+    passphraseKeyBytes = await argon2idAsync(normalizedPassphraseBytes, argon2idSaltBytes, {
+      m: argon2idSettings.argon2idMemoryKibibytes,
+      t: argon2idSettings.argon2idPassCount,
+      p: argon2idSettings.argon2idParallelism,
+      dkLen: papelizVaultEncryptionSymmetricKeyByteLength,
+      maxmem: argon2idSettings.argon2idMemoryKibibytes * 1024 + 1024 * 1024,
+      asyncTick: 10,
+      ...(onArgon2idProgress ? { onProgress: onArgon2idProgress } : {}),
+    })
+  } finally {
+    normalizedPassphraseBytes.fill(0)
+  }
+  const webCryptoPassphraseKeyBytes = toPapelizVaultEncryptionWebCryptoBytes(passphraseKeyBytes)
+  if (webCryptoPassphraseKeyBytes !== passphraseKeyBytes) passphraseKeyBytes.fill(0)
+  return webCryptoPassphraseKeyBytes
 }
 
 function buildPapelizVaultKeyWrapAssociatedDataFields(papelizEncryptedVaultId: string, vaultKeyDerivation: PapelizVaultArgon2idKeyDerivation): string[] {
@@ -144,26 +152,29 @@ export async function wrapPapelizVaultKeyWithPassphrase(passphraseWrapRequest: {
     argon2idSettings,
     passphraseWrapRequest.onArgon2idProgress,
   )
-  const vaultKeyWrapNonceBytes = createPapelizVaultEncryptionRandomBytes(papelizVaultEncryptionAesGcmNonceByteLength)
-  const vaultKeyDerivation: PapelizVaultArgon2idKeyDerivation = {
-    vaultKeyDerivationAlgorithm: 'argon2id',
-    argon2idMemoryKibibytes: argon2idSettings.argon2idMemoryKibibytes,
-    argon2idPassCount: argon2idSettings.argon2idPassCount,
-    argon2idParallelism: argon2idSettings.argon2idParallelism,
-    vaultKeyDerivationSalt: encodePapelizVaultEncryptionBase64Url(argon2idSaltBytes),
-  }
-  const wrappedVaultKeyBytes = await encryptPapelizVaultEncryptionAesGcm(
-    await importPapelizVaultEncryptionAesGcmKey(passphraseKeyBytes),
-    vaultKeyWrapNonceBytes,
-    passphraseWrapRequest.vaultEncryptionKeyBytes,
-    encodePapelizVaultEncryptionAssociatedData(buildPapelizVaultKeyWrapAssociatedDataFields(passphraseWrapRequest.papelizEncryptedVaultId, vaultKeyDerivation)),
-  )
-  passphraseKeyBytes.fill(0)
-  return {
-    vaultKeyWrapFormat: papelizVaultKeyWrapFormat,
-    vaultKeyDerivation,
-    vaultKeyWrapNonce: encodePapelizVaultEncryptionBase64Url(vaultKeyWrapNonceBytes),
-    wrappedVaultEncryptionKey: encodePapelizVaultEncryptionBase64Url(wrappedVaultKeyBytes),
+  try {
+    const vaultKeyWrapNonceBytes = createPapelizVaultEncryptionRandomBytes(papelizVaultEncryptionAesGcmNonceByteLength)
+    const vaultKeyDerivation: PapelizVaultArgon2idKeyDerivation = {
+      vaultKeyDerivationAlgorithm: 'argon2id',
+      argon2idMemoryKibibytes: argon2idSettings.argon2idMemoryKibibytes,
+      argon2idPassCount: argon2idSettings.argon2idPassCount,
+      argon2idParallelism: argon2idSettings.argon2idParallelism,
+      vaultKeyDerivationSalt: encodePapelizVaultEncryptionBase64Url(argon2idSaltBytes),
+    }
+    const wrappedVaultKeyBytes = await encryptPapelizVaultEncryptionAesGcm(
+      await importPapelizVaultEncryptionAesGcmKey(passphraseKeyBytes),
+      vaultKeyWrapNonceBytes,
+      passphraseWrapRequest.vaultEncryptionKeyBytes,
+      encodePapelizVaultEncryptionAssociatedData(buildPapelizVaultKeyWrapAssociatedDataFields(passphraseWrapRequest.papelizEncryptedVaultId, vaultKeyDerivation)),
+    )
+    return {
+      vaultKeyWrapFormat: papelizVaultKeyWrapFormat,
+      vaultKeyDerivation,
+      vaultKeyWrapNonce: encodePapelizVaultEncryptionBase64Url(vaultKeyWrapNonceBytes),
+      wrappedVaultEncryptionKey: encodePapelizVaultEncryptionBase64Url(wrappedVaultKeyBytes),
+    }
+  } finally {
+    passphraseKeyBytes.fill(0)
   }
 }
 

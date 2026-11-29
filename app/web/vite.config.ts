@@ -1,16 +1,24 @@
-/// <reference types="vitest/config" />
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { build as buildWithVite, defineConfig, type Plugin } from 'vite'
+import { configDefaults } from 'vitest/config'
 import { papelizPdfExportWoff2DecoderAlias } from '../../build_tools/webapp/papeliz-pdf-export-vite-alias.mjs'
 import { papelizHtmlExportCorePlugin } from '../../build_tools/webapp/papeliz-html-export-core-vite-plugin.mjs'
 import { papelizDesktopPlatformPlugin, readPapelizDesktopPlatformEntryFilePath } from '../../build_tools/webapp/papeliz-desktop-platform-vite-plugin.mjs'
 import { papelizMobilePlatformPlugin, readPapelizMobilePlatformEntryFilePath } from '../../build_tools/webapp/papeliz-mobile-platform-vite-plugin.mjs'
 import { papelizSyncEnginePlugin } from '../../build_tools/webapp/papeliz-sync-engine-vite-plugin.mjs'
+import { papelizWebAppVersionPlugin } from '../../build_tools/webapp/papeliz-web-app-version-vite-plugin.mjs'
 import {
   buildPapelizDesktopContentSecurityPolicy,
   buildPapelizWebappContentSecurityPolicy,
 } from '../../build_tools/webapp/papeliz-webapp-content-security-policy.mjs'
+
+// Tests that import the Sync client straight from sync/ (`*.sync-client.test.ts`) run only where the checkout has it:
+// the public repository has no sync/, and the web app installs, builds and tests without it.
+const isPapelizSyncClientInCheckout = existsSync(fileURLToPath(new URL('../../sync/papeliz-sync-client/src/papeliz-sync-engine-core.ts', import.meta.url)))
+const papelizSyncClientTestFilePattern = 'src/**/*.sync-client.test.ts'
 
 // The desktop and mobile builds name their native side's entry (build_tools/desktop and
 // build_tools/mobile set it); the web build never does.
@@ -57,6 +65,7 @@ export default defineConfig(({ command }) => ({
     papelizSyncEnginePlugin(),
     papelizDesktopPlatformPlugin(),
     papelizMobilePlatformPlugin(),
+    papelizWebAppVersionPlugin(),
   ],
   server: {
     host: '127.0.0.1',
@@ -67,5 +76,6 @@ export default defineConfig(({ command }) => ({
   // exported website's. Vitest blanks stylesheets unless they are listed here.
   test: {
     css: { include: [/papeliz-webapp\.css/, /papeliz-html-export-[\w-]+\.css/, /papeliz-site\.css/] },
+    exclude: isPapelizSyncClientInCheckout ? configDefaults.exclude : [...configDefaults.exclude, papelizSyncClientTestFilePattern],
   },
 }))

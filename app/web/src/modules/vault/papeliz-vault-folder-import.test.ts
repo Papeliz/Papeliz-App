@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { writePapelizExportZipFile } from '../export-zip/papeliz-export-zip-file-writer'
 import { createPngPictureWithMetadata, createPngPictureWithoutMetadata } from '../template-gallery/papeliz-template-gallery-fixtures.test-support'
+import { createPapelizDesktopFolderVaultAdapter } from './papeliz-desktop-folder-vault-adapter'
+import { createPapelizFakeDesktopFileSystem } from './papeliz-fake-desktop-file-system.test-support'
+import { createPapelizFakeVaultFolder, readPapelizFakeVaultFolder } from './papeliz-fake-file-system-access.test-support'
 import { PapelizInMemoryVaultAdapter } from './papeliz-in-memory-vault-adapter'
 import {
   makePapelizImportVaultFolderName,
@@ -8,6 +11,8 @@ import {
   planPapelizVaultFolderImport,
   planPapelizVaultFolderImportFromFiles,
   planPapelizVaultFolderImportFromZip,
+  writePapelizVaultImportFiles,
+  writePapelizVaultImportFilesThroughFolderWriter,
   type PapelizVaultImportFile,
 } from './papeliz-vault-folder-import'
 
@@ -28,6 +33,9 @@ describe('importing into a new vault folder', () => {
     expect(makePapelizImportVaultFolderName('.hidden: notes?. ')).toBe('hidden notes')
     expect(makePapelizImportVaultFolderName('...')).toBe('Imported Files')
     expect(makePapelizImportVaultFolderName('a'.repeat(150))).toHaveLength(100)
+    expect(makePapelizImportVaultFolderName('CON')).toBe('CON_')
+    expect(makePapelizImportVaultFolderName('nul.txt')).toBe('nul_.txt')
+    expect(makePapelizImportVaultFolderName('bad\x7fname')).toBe('bad name')
   })
 
   it('brings loose files in under “Imported Files”, and a picked folder under its own name', () => {
@@ -105,5 +113,134 @@ describe('importing into a new vault folder', () => {
     expect(await inMemoryVaultAdapter.readVaultNoteText('Inbox.md')).toBe('# Inbox')
     await inMemoryVaultAdapter.renameVaultEntry('imported files 2', 'Garden')
     expect(await inMemoryVaultAdapter.readVaultNoteText('Garden/One.md')).toBe('# One')
+  })
+
+  it('sanitizes illegal Windows path segments upfront and still excludes spoofed hidden folders', () => {
+    const sanitizedPlan = planPapelizVaultFolderImport('Cross Platform', [
+      createImportFile('sub/a:b.md', '# Colon'),
+      createImportFile('sub/note.', '# Trailing dot'),
+      createImportFile('CON.md', '# Reserved'),
+      createImportFile('nul.txt', '# Reserved text'),
+      createImportFile('sub/bad\x01name.md', '# Control char'),
+      createImportFile('sub /spaced.md ', '# Spaces'),
+      createImportFile('../escape.md', '# Traversal'),
+      createImportFile('.git./config', '# Spoofed git'),
+      createImportFile('.papeliz./vault-name.json', '# Spoofed settings'),
+      createImportFile('.DS_Store.', '# Spoofed leftover'),
+    ])
+    expect(sanitizedPlan.vaultFolderImportFiles.map((importFile) => importFile.importFileRelativePath)).toEqual([
+      'sub/a-b.md',
+      'sub/note',
+      'CON_.md',
+      'nul_.txt',
+      'sub/bad-name.md',
+      'sub/spaced.md',
+    ])
+    expect(sanitizedPlan.skippedImportFileCount).toBe(4)
+  })
+
+  it('disambiguates case-folded file-vs-folder collisions cleanly in both arrival orders', async () => {
+    const folderThenFileRoot = await createPapelizFakeVaultFolder('FolderFirst', {})
+    await writePapelizVaultImportFiles(
+      folderThenFileRoot.asFileSystemDirectoryHandle(),
+      [createImportFile('Notes/a.md', '# A'), createImportFile('notes', 'plain file')],
+      {},
+      async (fileHandle, fileContents) => {
+        const writableStream = await fileHandle.createWritable()
+        await writableStream.write(fileContents)
+        await writableStream.close()
+      },
+    )
+    expect(await readPapelizFakeVaultFolder(folderThenFileRoot)).toEqual({
+      'Notes/': '',
+      'Notes/a.md': '# A',
+      'notes 2': 'plain file',
+    })
+
+    const fileThenFolderRoot = await createPapelizFakeVaultFolder('FileFirst', {})
+    await writePapelizVaultImportFiles(
+      fileThenFolderRoot.asFileSystemDirectoryHandle(),
+      [
+        createImportFile('notes', 'plain file'),
+        createImportFile('Notes/a.md', '# A'),
+        createImportFile('NOTES/b.md', '# B'),
+        createImportFile('Notes 2/c.md', '# C'),
+        createImportFile('Sub/item', 'nested file'),
+        createImportFile('sub/Item/leaf.md', '# Leaf'),
+      ],
+      {},
+      async (fileHandle, fileContents) => {
+        const writableStream = await fileHandle.createWritable()
+        await writableStream.write(fileContents)
+        await writableStream.close()
+      },
+    )
+    expect(await readPapelizFakeVaultFolder(fileThenFolderRoot)).toEqual({
+      notes: 'plain file',
+      'Notes 2/': '',
+      'Notes 2/a.md': '# A',
+      'Notes 2/b.md': '# B',
+      'Notes 2 2/': '',
+      'Notes 2 2/c.md': '# C',
+      'Sub/': '',
+      'Sub/item': 'nested file',
+      'Sub/Item 2/': '',
+      'Sub/Item 2/leaf.md': '# Leaf',
+    })
+
+    // Direct calls to the writer helper also track folders and files together without throwing on collisions.
+    const createdPaths: string[] = []
+    await writePapelizVaultImportFilesThroughFolderWriter(
+      '',
+      [createImportFile('Report/summary.md', '# Summary'), createImportFile('REPORT', 'raw')],
+      {},
+      {
+        makeVaultImportSubfolder: async (parentPath, subfolderName) => {
+          const nextFolderPath = parentPath === '' ? subfolderName : `${parentPath}/${subfolderName}`
+          createdPaths.push(`dir:${nextFolderPath}`)
+          return nextFolderPath
+        },
+        writeVaultImportFile: async (folderPath, fileName) => {
+          createdPaths.push(`file:${folderPath === '' ? fileName : `${folderPath}/${fileName}`}`)
+        },
+      },
+    )
+    expect(createdPaths).toEqual(['dir:Report', 'file:Report/summary.md', 'file:REPORT 2'])
+  })
+
+  it('imports a cross-platform zip with collisions and illegal Windows segment characters into a desktop folder vault without failing mid-write', async () => {
+    const crossPlatformZipBlob = await writePapelizExportZipFile(
+      [
+        { zipEntryPath: 'Archive/Notes/a.md', zipEntryBytes: new TextEncoder().encode('# A') },
+        { zipEntryPath: 'Archive/notes', zipEntryBytes: new TextEncoder().encode('file beside folder') },
+        { zipEntryPath: 'Archive/sub/a:b.md', zipEntryBytes: new TextEncoder().encode('# Colon') },
+        { zipEntryPath: 'Archive/sub/note.', zipEntryBytes: new TextEncoder().encode('# Trailing dot') },
+        { zipEntryPath: 'Archive/CON.md', zipEntryBytes: new TextEncoder().encode('# Reserved') },
+        { zipEntryPath: 'Archive/sub/bad\x01name.md', zipEntryBytes: new TextEncoder().encode('# Control') },
+      ],
+      { zipEntryModifiedDate: new Date(2026, 10, 2) },
+    )
+    const zipImportPlan = planPapelizVaultFolderImportFromZip('CON.zip', new Uint8Array(await crossPlatformZipBlob.arrayBuffer()))
+    expect(zipImportPlan.suggestedVaultFolderName).toBe('CON_')
+    const desktopVaultFolderPath = 'C:\\Users\\Ada\\Field Notes'
+    const fakeDesktopFileSystem = createPapelizFakeDesktopFileSystem(desktopVaultFolderPath, { 'Inbox.md': '# Inbox' })
+    const desktopFolderVaultAdapter = createPapelizDesktopFolderVaultAdapter(desktopVaultFolderPath, fakeDesktopFileSystem)
+    const importedVaultFolderName = await desktopFolderVaultAdapter.importVaultFilesIntoNewFolder(
+      zipImportPlan.suggestedVaultFolderName,
+      zipImportPlan.vaultFolderImportFiles,
+    )
+    expect(importedVaultFolderName).toBe('CON_')
+    expect(fakeDesktopFileSystem.readFakeDesktopFolder(desktopVaultFolderPath)).toEqual({
+      'Inbox.md': '# Inbox',
+      'CON_/': '',
+      'CON_/Notes/': '',
+      'CON_/Notes/a.md': '# A',
+      'CON_/notes 2': 'file beside folder',
+      'CON_/sub/': '',
+      'CON_/sub/a-b.md': '# Colon',
+      'CON_/sub/note': '# Trailing dot',
+      'CON_/CON_.md': '# Reserved',
+      'CON_/sub/bad-name.md': '# Control',
+    })
   })
 })

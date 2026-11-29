@@ -16,16 +16,16 @@ import { PapelizSyncFailureLine, PapelizSyncTextButton } from './papeliz-sync-pa
 // Papeliz for Windows.
 export const papelizSyncSignInWaitingWords = isPapelizDesktopApp
   ? {
-      syncedVaultsWaitingTitle: 'Finish signing in in your browser',
+      syncedVaultsWaitingTitle: 'Finish Signing In in Your Browser',
       syncPageWaitingLead: 'Finish signing in in your browser.',
-      accountWaitingTitle: 'Finish in your browser',
+      accountWaitingTitle: 'Finish in Your Browser',
       signInPageDidNotOpenLead: 'Browser didn’t open?',
       linkCopiedLine: 'Paste it into a browser on this computer to sign in. It won’t work on another device.',
     }
   : {
-      syncedVaultsWaitingTitle: 'Finish signing in in the new tab',
+      syncedVaultsWaitingTitle: 'Finish Signing In in the New Tab',
       syncPageWaitingLead: 'Finish signing in in the new tab.',
-      accountWaitingTitle: 'Finish in the new tab',
+      accountWaitingTitle: 'Finish in the New Tab',
       signInPageDidNotOpenLead: 'Tab didn’t open?',
       linkCopiedLine: 'Paste it into another tab in this browser to sign in. It won’t work in another browser or on another device.',
     }

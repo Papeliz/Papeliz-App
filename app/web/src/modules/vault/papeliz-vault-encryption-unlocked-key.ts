@@ -2,7 +2,7 @@ import { derivePapelizEndToEndVaultKeys, type PapelizEndToEndVaultKeys } from '.
 import { papelizVaultEncryptionSymmetricKeyByteLength } from './papeliz-vault-encryption-primitives'
 
 // An End-to-end vault's key once it is open: the keys its files need, as non-extractable CryptoKeys,
-// and the key's own 32 bytes, kept only so Remember on This Device can seal them. Dropping it (Lock
+// and the key's own 32 bytes, kept only so Keep the Key on This Device can seal them. Dropping it (Lock
 // Now, Close Vault) zeroes the bytes and lets go of the keys; anything still holding the holder then
 // fails with 'Vault Locked'.
 export class PapelizUnlockedVaultEncryptionKeyHolder {

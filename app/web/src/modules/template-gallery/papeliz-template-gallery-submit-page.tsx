@@ -4,18 +4,20 @@ import { PapelizSyncFailureLine, PapelizSyncLoadingLine } from '../sync/papeliz-
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { usePapelizFooterEqualButtonWidthRef } from '../ui/papeliz-footer-equal-button-width'
+import { PapelizFormNotReadyLine } from '../ui/papeliz-form-not-ready-line'
 import { newVaultFormFooterActionButtonColorClassName, newVaultFormFooterButtonClassName, newVaultFormFooterCancelButtonColorClassName } from '../workspace/papeliz-new-vault-form'
 import type { PapelizTemplateCheckRunState } from './papeliz-template-gallery-contract'
 import {
   describeTemplateFileReadProgress,
   isPapelizTemplateGalleryWorkerFeatureComingSoon,
   PapelizTemplateGalleryCheckResultList,
-  PapelizTemplateGalleryComingSoonPill,
 } from './papeliz-template-gallery-page-parts'
+import { showPapelizTemplateGalleryComingSoon } from './papeliz-template-gallery-coming-soon-store'
 
 // Submitting comes with the Templates server and a free Papeliz account.
 const papelizTemplateGallerySubmitOffText = 'Submitting opens with the Templates server, with a free Papeliz account. Every check passed, so this repository is ready for then.'
-// While the Templates Worker is switched off, Submit is greyed, Coming Soon, and a passed Check says so.
+// While the Templates Worker is switched off, Submit stays pressable and a press says in the panel that it's coming; a
+// passed Check says the repository is ready for it.
 const papelizTemplateGallerySubmitComingSoonText = 'Every check passed, so this repository is ready for when submitting opens.'
 
 interface PapelizTemplateGallerySubmitPageProps {
@@ -25,6 +27,8 @@ interface PapelizTemplateGallerySubmitPageProps {
   // The link changed after a Check: its results no longer apply.
   onTemplateCheckRunReset: () => void
   onSubmitTemplatePageClose: () => void
+  // The eye previewer's first look (development builds only): Check pressed with no link typed.
+  isSubmitTemplateCheckPressedFirst?: boolean
 }
 
 // Submit Template: paste a public GitHub repository's link (or "owner/repository") and press Check.
@@ -36,6 +40,7 @@ export function PapelizTemplateGallerySubmitPage({
   onTemplateRepositoryLinkCheck,
   onTemplateCheckRunReset,
   onSubmitTemplatePageClose,
+  isSubmitTemplateCheckPressedFirst = false,
 }: PapelizTemplateGallerySubmitPageProps) {
   const submitTemplateFooterRef = usePapelizFooterEqualButtonWidthRef(128)
   const submitTemplateLinkInputRef = useRef<HTMLInputElement>(null)
@@ -45,6 +50,8 @@ export function PapelizTemplateGallerySubmitPage({
       : `https://github.com/${templateCheckRunState.papelizTemplateGalleryId}`,
   )
   const [isSubmitTemplateWordsShown, setSubmitTemplateWordsShown] = useState(false)
+  // Check pressed with no link typed: the line under the field says so until something is typed.
+  const [isSubmitTemplateLinkMissingShown, setSubmitTemplateLinkMissingShown] = useState(isSubmitTemplateCheckPressedFirst)
 
   // The link field opens ready to paste in.
   useEffect(() => {
@@ -72,12 +79,17 @@ export function PapelizTemplateGallerySubmitPage({
         <p className="mt-0.5 text-[12.5px] text-papeliz-ink-muted">A public GitHub repository with papeliz-template.json at its root.</p>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3 pt-2.5 pb-3">
+      <div className="papeliz-start-card-panel-scroller flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3 pt-2.5 pb-3">
         <form
           className="flex gap-2"
           onSubmit={(submitEvent) => {
             submitEvent.preventDefault()
             setSubmitTemplateWordsShown(false)
+            if (typedSubmitTemplateLink.trim().length === 0) {
+              setSubmitTemplateLinkMissingShown(true)
+              submitTemplateLinkInputRef.current?.focus()
+              return
+            }
             onTemplateRepositoryLinkCheck(typedSubmitTemplateLink)
           }}
         >
@@ -95,15 +107,19 @@ export function PapelizTemplateGallerySubmitPage({
               onChange={(changeEvent) => {
                 setTypedSubmitTemplateLink(changeEvent.target.value)
                 setSubmitTemplateWordsShown(false)
+                setSubmitTemplateLinkMissingShown(false)
                 if (templateCheckRunState.templateCheckRunStage !== 'idle') onTemplateCheckRunReset()
               }}
               className="min-w-0 flex-1 bg-transparent text-[13px] text-papeliz-ink placeholder:text-papeliz-ink-subtle focus:outline-none"
             />
           </label>
-          <PapelizPillButton type="submit" pillButtonVariant="outline" disabled={isTemplateCheckRunning || typedSubmitTemplateLink.trim().length === 0} className="h-9 pointer-coarse:h-10">
+          <PapelizPillButton type="submit" pillButtonVariant="outline" disabled={isTemplateCheckRunning} className="h-9 pointer-coarse:h-10">
             Check
           </PapelizPillButton>
         </form>
+        {isSubmitTemplateLinkMissingShown && typedSubmitTemplateLink.trim().length === 0 && (
+          <PapelizFormNotReadyLine formNotReadyLineWords="Paste the repository’s GitHub link first." className="-mt-1 px-0.5" />
+        )}
 
         {templateCheckRunState.templateCheckRunStage === 'reading-github' && <PapelizSyncLoadingLine>Asking GitHub for {templateCheckRunState.papelizTemplateGalleryId}…</PapelizSyncLoadingLine>}
         {templateCheckRunState.templateCheckRunStage === 'reading-files' && (
@@ -146,12 +162,10 @@ export function PapelizTemplateGallerySubmitPage({
         {isPapelizTemplateGalleryWorkerFeatureComingSoon ? (
           <button
             type="button"
-            aria-disabled="true"
-            title="Submit is Coming Soon"
-            className={joinPapelizClassNames(newVaultFormFooterButtonClassName, 'cursor-not-allowed bg-papeliz-surface-gray text-papeliz-ink-subtle active:scale-100')}
+            onClick={() => showPapelizTemplateGalleryComingSoon('submit')}
+            className={joinPapelizClassNames(newVaultFormFooterButtonClassName, newVaultFormFooterActionButtonColorClassName)}
           >
             Submit
-            <PapelizTemplateGalleryComingSoonPill />
           </button>
         ) : (
           <button

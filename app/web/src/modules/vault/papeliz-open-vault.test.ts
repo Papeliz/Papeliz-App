@@ -83,9 +83,11 @@ describe('opening a folder', () => {
       throw new DOMException('Permission denied.', 'NotAllowedError')
     })
     const openVaultResult = await pickAndOpenPapelizVaultFolder()
-    expect(openVaultResult.openVaultOutcome === 'failed' && openVaultResult.openVaultFailureMessage).toBe(
-      'Couldn’t open the folder. Papeliz needs your permission to change this folder. Try again, and allow it when the browser asks.',
-    )
+    expect(openVaultResult).toEqual({
+      openVaultOutcome: 'failed',
+      openVaultFailureMessage: 'Couldn’t open the folder. Papeliz needs your permission to change this folder. Try again, and allow it when the browser asks.',
+      openVaultFailureCode: 'Permission Not Given',
+    })
   })
 
   it('says plainly when the browser cannot open folders', async () => {
@@ -109,9 +111,11 @@ describe('reopening a recent folder', () => {
     const fakeVaultRootHandle = await createPapelizFakeVaultFolder('Field Notes', {})
     fakeVaultRootHandle.fakePermissionStates = { queryPermissionState: 'prompt', requestPermissionState: 'denied' }
     const openVaultResult = await reopenRememberedPapelizVaultFolder(rememberedVaultFolderFor(fakeVaultRootHandle))
-    expect(openVaultResult.openVaultOutcome === 'failed' && openVaultResult.openVaultFailureMessage).toBe(
-      'Couldn’t open the folder. Papeliz needs your permission to change this folder. Try again, and allow it when the browser asks.',
-    )
+    expect(openVaultResult).toEqual({
+      openVaultOutcome: 'failed',
+      openVaultFailureMessage: 'Couldn’t open the folder. Papeliz needs your permission to change this folder. Try again, and allow it when the browser asks.',
+      openVaultFailureCode: 'Permission Not Given',
+    })
   })
 
   it('explains a folder that has been moved or deleted since', async () => {
@@ -120,7 +124,11 @@ describe('reopening a recent folder', () => {
       throw new DOMException('The folder is gone.', 'NotFoundError')
     }
     const openVaultResult = await reopenRememberedPapelizVaultFolder(rememberedVaultFolderFor(fakeVaultRootHandle))
-    expect(openVaultResult.openVaultOutcome === 'failed' && openVaultResult.openVaultFailureMessage).toBe('Couldn’t open “Field Notes”. The folder was moved, renamed or deleted. Find it on your disk and open it again.')
+    expect(openVaultResult).toEqual({
+      openVaultOutcome: 'failed',
+      openVaultFailureMessage: 'Couldn’t open “Field Notes”. The folder was moved, renamed or deleted. Find it on your disk and open it again.',
+      openVaultFailureCode: 'Folder Not Found',
+    })
   })
 })
 

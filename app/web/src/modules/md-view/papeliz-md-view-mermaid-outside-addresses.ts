@@ -22,16 +22,26 @@ export const papelizMermaidPlaceholderPictureAddress = `data:image/svg+xml;base6
 export const papelizMermaidOutsideAddressErrorMessage = 'it loads a file from outside the vault, which Papeliz doesn’t allow.'
 
 // Mermaid's label sanitizer (DOMPurify) in place of its own `FORBID_TAGS: ['style']`: no element or
-// attribute that loads a file is left in a label's HTML. `svg` goes too, since its `<image>`,
-// `<use>` and `<feImage>` can. A label keeps its text, its formatting and its links.
+// attribute that loads a file or carries inline CSS is left in a label's HTML. `svg` goes too, since
+// its `<image>`, `<use>` and `<feImage>` can load files. A label keeps its text, formatting and links.
 export const papelizMermaidLabelSanitizerSettings = {
   FORBID_TAGS: ['style', 'img', 'image', 'picture', 'source', 'video', 'audio', 'track', 'input', 'iframe', 'frame', 'frameset', 'object', 'embed', 'link', 'meta', 'base', 'svg', 'use', 'feimage', 'mglyph'],
-  FORBID_ATTR: ['src', 'srcset', 'poster', 'background', 'data', 'ping', 'action', 'formaction', 'xlink:href'],
+  FORBID_ATTR: ['src', 'srcset', 'poster', 'background', 'data', 'ping', 'action', 'formaction', 'xlink:href', 'style'],
 }
 
-// Settings a diagram can't change in its own settings: Mermaid's own list, then the label sanitizer
-// and absolute marker links (`url(http://…#arrowhead)`).
-export const papelizMermaidSecureSettingNames = ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'dompurifyConfig', 'arrowMarkerAbsolute']
+// Settings a diagram can't change in its own settings: Mermaid's own list, the label sanitizer,
+// absolute marker links (`url(http://…#arrowhead)`), and whether labels render as HTML.
+export const papelizMermaidSecureSettingNames = [
+  'secure',
+  'securityLevel',
+  'startOnLoad',
+  'maxTextSize',
+  'suppressErrorRendering',
+  'maxEdges',
+  'dompurifyConfig',
+  'arrowMarkerAbsolute',
+  'htmlLabels',
+]
 
 // Goes after the `@` of `@import`, unseen: `@⁠import` is an at-rule CSS doesn't know, so it is
 // skipped. Mermaid's statement reader refuses this character, so a function name is parted from its
@@ -271,31 +281,199 @@ function removePicturesFromMermaidSequenceActors(mermaidDiagramSource: string): 
 // from its keyword to the end of the statement (a `;` or the line's end).
 const papelizMermaidCssStatementPattern = /(?<=^|;)[ \t]*(?:style|classDef|linkStyle|Update\w*Style|Add\w*Tag)\b[^;\n]*/gim
 
+// Opening of a parenthesized C4 style or tag call (`UpdateElementStyle(`, `UpdateRelStyle(`,
+// `AddElementTag(`, `AddRelTag(`), which may span multiple lines and contain nested parentheses.
+const papelizMermaidParenthesizedStyleCallStartPattern = /(?<=^|;)[ \t]*(?:Update\w*Style|Add\w*Tag)[ \t]*\(/gim
+
+function findMermaidParenthesizedCallEnd(mermaidDiagramSource: string, openParenIndex: number): number {
+  let parenDepth = 1
+  let activeQuoteCharacter: '"' | "'" | null = null
+  for (let scanIndex = openParenIndex + 1; scanIndex < mermaidDiagramSource.length; scanIndex += 1) {
+    const scannedCharacter = mermaidDiagramSource[scanIndex] ?? ''
+    if (activeQuoteCharacter !== null) {
+      if (scannedCharacter === '\\') {
+        scanIndex += 1
+        continue
+      }
+      if (scannedCharacter === activeQuoteCharacter) activeQuoteCharacter = null
+      continue
+    }
+    if (scannedCharacter === '"' || scannedCharacter === "'") {
+      activeQuoteCharacter = scannedCharacter
+      continue
+    }
+    if (scannedCharacter === '(') {
+      parenDepth += 1
+    } else if (scannedCharacter === ')') {
+      parenDepth -= 1
+      if (parenDepth === 0) return scanIndex + 1
+    }
+  }
+  return mermaidDiagramSource.length
+}
+
+function neutralizeCssFileLoadingWordsInMermaidParenthesizedStyleCalls(mermaidDiagramSource: string): string {
+  const callEdits: PapelizMermaidSourceEdit[] = []
+  papelizMermaidParenthesizedStyleCallStartPattern.lastIndex = 0
+  for (let callStartMatch = papelizMermaidParenthesizedStyleCallStartPattern.exec(mermaidDiagramSource); callStartMatch !== null; ) {
+    const callStart = callStartMatch.index
+    const openParenIndex = callStart + callStartMatch[0].length - 1
+    const callEnd = findMermaidParenthesizedCallEnd(mermaidDiagramSource, openParenIndex)
+    const callStatementText = mermaidDiagramSource.slice(callStart, callEnd)
+    const neutralizedCallStatementText = neutralizeCssFileLoadingWords(callStatementText)
+    if (neutralizedCallStatementText !== callStatementText) {
+      callEdits.push({ editStart: callStart, editEnd: callEnd, editReplacementText: neutralizedCallStatementText })
+    }
+    papelizMermaidParenthesizedStyleCallStartPattern.lastIndex = callEnd
+    callStartMatch = papelizMermaidParenthesizedStyleCallStartPattern.exec(mermaidDiagramSource)
+  }
+  return callEdits.length === 0 ? mermaidDiagramSource : applyPapelizMermaidSourceEdits(mermaidDiagramSource, callEdits)
+}
+
 // CSS words that load a file are neutralized where the source holds CSS: its settings and its style
-// statements. Elsewhere `url(…)` is ordinary diagram text (a node named `url` with round sides).
+// statements (both single-line statements and multi-line parenthesized C4 style/tag calls). Elsewhere
+// `url(…)` is ordinary diagram text (a node named `url` with round sides).
 function neutralizeCssFileLoadingWordsInMermaidSource(mermaidDiagramSource: string): string {
-  return mermaidDiagramSource
+  const guardedSource = mermaidDiagramSource
     .replace(papelizMermaidFrontmatterPattern, neutralizeCssFileLoadingWords)
     .replace(papelizMermaidDirectivePattern, neutralizeCssFileLoadingWords)
     .replace(papelizMermaidCssStatementPattern, neutralizeCssFileLoadingWords)
+  return neutralizeCssFileLoadingWordsInMermaidParenthesizedStyleCalls(guardedSource)
 }
 
-// An HTML tag in a diagram's source, `<name …>`, with its quoted values read whole.
-export const papelizMermaidSourceHtmlTagPattern = /<[A-Za-z][^\s/>]*(?:[\s/](?:"[^"]*"|'[^']*'|[^"'>])*)?>/g
-// Inside such a tag: a quoted value, kept as it is, or a `style` attribute with its value (in
-// Mermaid's quotes too, `style=#quot;…#quot;`).
-const papelizMermaidSourceHtmlTagStylePartPattern = /"[^"]*"|'[^']*'|(?<=[\s/"'])style\s*=\s*("[^"]*"|'[^']*'|#(?:quot|34);[\s\S]*?#(?:quot|34);|[^\s>]*)/gi
+function isHtmlAsciiWhitespace(scannedCharacter: string): boolean {
+  return scannedCharacter === ' ' || scannedCharacter === '\t' || scannedCharacter === '\n' || scannedCharacter === '\f' || scannedCharacter === '\r'
+}
+
+function isHtmlAsciiLetter(scannedCharacter: string): boolean {
+  const characterCode = scannedCharacter.charCodeAt(0)
+  return (characterCode >= 65 && characterCode <= 90) || (characterCode >= 97 && characterCode <= 122)
+}
+
+const papelizMermaidEntityQuotePrefixPattern = /^#(?:quot|34|39|apos);/i
+const papelizMermaidEntityQuoteClosePattern = /#(?:quot|34|39|apos);/gi
+
+// Scans HTML start tags in a Mermaid diagram source using HTML5 attribute tokenization rules:
+// unquoted attribute values end only at ASCII whitespace or `>`, so embedded quotes (`data-x=a'`)
+// cannot desynchronize scanning and hide following attributes. Matching attributes are removed.
+export function rewritePapelizMermaidSourceHtmlTagAttributes(
+  mermaidDiagramSource: string,
+  isTargetHtmlAttributeName: (htmlAttributeName: string) => boolean,
+  shouldRemoveHtmlAttribute: (htmlAttributeName: string, htmlAttributeRawValue: string | null) => boolean,
+): string {
+  const sourceLength = mermaidDiagramSource.length
+  const sourceEdits: PapelizMermaidSourceEdit[] = []
+  let scanIndex = 0
+  while (scanIndex < sourceLength) {
+    const tagStart = mermaidDiagramSource.indexOf('<', scanIndex)
+    if (tagStart === -1 || tagStart + 1 >= sourceLength) break
+    if (!isHtmlAsciiLetter(mermaidDiagramSource[tagStart + 1] ?? '')) {
+      scanIndex = tagStart + 1
+      continue
+    }
+    let cursor = tagStart + 2
+    while (cursor < sourceLength) {
+      const tagNameCharacter = mermaidDiagramSource[cursor] ?? ''
+      if (isHtmlAsciiWhitespace(tagNameCharacter) || tagNameCharacter === '/' || tagNameCharacter === '>') break
+      cursor += 1
+    }
+    if (cursor >= sourceLength) break
+    if (mermaidDiagramSource[cursor] === '>') {
+      scanIndex = cursor + 1
+      continue
+    }
+    const tagAttributeEdits: PapelizMermaidSourceEdit[] = []
+    let isTagClosed = false
+    while (cursor < sourceLength) {
+      while (cursor < sourceLength) {
+        const separatorCharacter = mermaidDiagramSource[cursor] ?? ''
+        if (isHtmlAsciiWhitespace(separatorCharacter) || separatorCharacter === '/') cursor += 1
+        else break
+      }
+      if (cursor >= sourceLength) break
+      if (mermaidDiagramSource[cursor] === '>') {
+        isTagClosed = true
+        cursor += 1
+        break
+      }
+      const attributeStart = cursor
+      cursor += 1
+      while (cursor < sourceLength) {
+        const attributeNameCharacter = mermaidDiagramSource[cursor] ?? ''
+        if (isHtmlAsciiWhitespace(attributeNameCharacter) || attributeNameCharacter === '/' || attributeNameCharacter === '=' || attributeNameCharacter === '>') break
+        cursor += 1
+      }
+      const htmlAttributeName = mermaidDiagramSource.slice(attributeStart, cursor)
+      const afterAttributeNameCursor = cursor
+      while (cursor < sourceLength && isHtmlAsciiWhitespace(mermaidDiagramSource[cursor] ?? '')) cursor += 1
+      let htmlAttributeRawValue: string | null = null
+      let attributeEnd = afterAttributeNameCursor
+      if (mermaidDiagramSource[cursor] === '=') {
+        cursor += 1
+        while (cursor < sourceLength && isHtmlAsciiWhitespace(mermaidDiagramSource[cursor] ?? '')) cursor += 1
+        if (cursor >= sourceLength) break
+        const valueStart = cursor
+        const valueFirstCharacter = mermaidDiagramSource[cursor] ?? ''
+        if (valueFirstCharacter === '>') {
+          htmlAttributeRawValue = ''
+          attributeEnd = cursor
+        } else if (valueFirstCharacter === '"' || valueFirstCharacter === "'") {
+          const closingQuoteIndex = mermaidDiagramSource.indexOf(valueFirstCharacter, cursor + 1)
+          if (closingQuoteIndex === -1) break
+          cursor = closingQuoteIndex + 1
+          htmlAttributeRawValue = mermaidDiagramSource.slice(valueStart, cursor)
+          attributeEnd = cursor
+        } else {
+          const entityQuoteMatch = isTargetHtmlAttributeName(htmlAttributeName) ? papelizMermaidEntityQuotePrefixPattern.exec(mermaidDiagramSource.slice(cursor)) : null
+          if (entityQuoteMatch !== null) {
+            const entityQuoteTokenLength = entityQuoteMatch[0].length
+            const nextTagCloseIndex = mermaidDiagramSource.indexOf('>', cursor + entityQuoteTokenLength)
+            papelizMermaidEntityQuoteClosePattern.lastIndex = cursor + entityQuoteTokenLength
+            const closingEntityQuoteMatch = papelizMermaidEntityQuoteClosePattern.exec(mermaidDiagramSource)
+            if (closingEntityQuoteMatch !== null && (nextTagCloseIndex === -1 || closingEntityQuoteMatch.index < nextTagCloseIndex)) {
+              cursor = closingEntityQuoteMatch.index + closingEntityQuoteMatch[0].length
+              htmlAttributeRawValue = mermaidDiagramSource.slice(valueStart, cursor)
+              attributeEnd = cursor
+            } else {
+              while (cursor < sourceLength && !isHtmlAsciiWhitespace(mermaidDiagramSource[cursor] ?? '') && mermaidDiagramSource[cursor] !== '>') cursor += 1
+              htmlAttributeRawValue = mermaidDiagramSource.slice(valueStart, cursor)
+              attributeEnd = cursor
+            }
+          } else {
+            while (cursor < sourceLength && !isHtmlAsciiWhitespace(mermaidDiagramSource[cursor] ?? '') && mermaidDiagramSource[cursor] !== '>') cursor += 1
+            htmlAttributeRawValue = mermaidDiagramSource.slice(valueStart, cursor)
+            attributeEnd = cursor
+          }
+        }
+      } else {
+        cursor = afterAttributeNameCursor
+      }
+      if (isTargetHtmlAttributeName(htmlAttributeName) && shouldRemoveHtmlAttribute(htmlAttributeName, htmlAttributeRawValue)) {
+        tagAttributeEdits.push({ editStart: attributeStart, editEnd: attributeEnd, editReplacementText: '' })
+      }
+    }
+    if (isTagClosed) {
+      sourceEdits.push(...tagAttributeEdits)
+      scanIndex = cursor
+    } else {
+      scanIndex = tagStart + 1
+    }
+  }
+  return sourceEdits.length === 0 ? mermaidDiagramSource : applyPapelizMermaidSourceEdits(mermaidDiagramSource, sourceEdits)
+}
 
 // A label's `style` attribute goes when it loads a file, or when it holds an escape (`&#117;`,
 // `#117;`, `\75`) that could spell one once the label is read as HTML.
 function removeFileLoadingStyleAttributesFromMermaidSourceHtml(mermaidDiagramSource: string): string {
-  return mermaidDiagramSource.replace(papelizMermaidSourceHtmlTagPattern, (htmlTagText) =>
-    htmlTagText.replace(papelizMermaidSourceHtmlTagStylePartPattern, (htmlTagPartText: string, styleAttributeValueText: string | undefined) => {
-      if (styleAttributeValueText === undefined) return htmlTagPartText
-      const styleAttributeCssText = styleAttributeValueText.replace(/^(?:["']|#(?:quot|34);)|(?:["']|#(?:quot|34);)$/g, '')
+  return rewritePapelizMermaidSourceHtmlTagAttributes(
+    mermaidDiagramSource,
+    (htmlAttributeName) => htmlAttributeName.toLowerCase() === 'style',
+    (_htmlAttributeName, htmlAttributeRawValue) => {
+      if (htmlAttributeRawValue === null) return false
+      const styleAttributeCssText = htmlAttributeRawValue.replace(/^(?:["']|#(?:quot|34|39|apos);)|(?:["']|#(?:quot|34|39|apos);)$/gi, '')
       const isStyleAttributeEscaped = /[&\\]|#\w+;/.test(styleAttributeCssText)
-      return isStyleAttributeEscaped || findCssFileLoadingWord(styleAttributeCssText) !== null ? '' : htmlTagPartText
-    }),
+      return isStyleAttributeEscaped || findCssFileLoadingWord(styleAttributeCssText) !== null
+    },
   )
 }
 
@@ -343,16 +521,48 @@ function findOutsideAddressInParsedMermaidValues(
   return null
 }
 
+// Read-only zero-argument getters on closure-backed Mermaid diagram DBs whose parsed elements and
+// styles are held in module closures rather than own enumerable properties (such as C4's shapes,
+// boundaries and relationships).
+const papelizMermaidParsedDiagramDbGetterNames = [
+  'getC4ShapeArray',
+  'getBoundaries',
+  'getRels',
+  'getBlocksFlat',
+  'getClasses',
+  'getClassDefs',
+  'getStyleData',
+  'getQuadrantData',
+  'getData',
+] as const
+
 // What a parsed diagram (Mermaid's `db`) would load when drawn, or null: an `img` other than the
 // placeholder picture, an `icon` that is an address (a sequence actor draws it as a picture), or a
 // style or color value with CSS that loads a file.
 export function findOutsideAddressInParsedMermaidDiagram(parsedMermaidDiagramDb: unknown): string | null {
-  return findOutsideAddressInParsedMermaidValues(parsedMermaidDiagramDb, (parsedValueName, parsedValue) => {
+  const findOutsideAddressInParsedValue = (parsedValueName: string, parsedValue: unknown): string | null => {
     if (parsedValueName === 'img') return parsedValue === undefined || parsedValue === null || parsedValue === '' || parsedValue === papelizMermaidPlaceholderPictureAddress ? null : String(parsedValue)
     if (typeof parsedValue !== 'string') return null
     if (parsedValueName === 'icon' && !isMermaidIconName(parsedValue)) return parsedValue
     return papelizMermaidCssValueNamePattern.test(parsedValueName) ? findCssFileLoadingWord(parsedValue) : null
-  })
+  }
+  const ownPropertyOutsideAddress = findOutsideAddressInParsedMermaidValues(parsedMermaidDiagramDb, findOutsideAddressInParsedValue)
+  if (ownPropertyOutsideAddress !== null) return ownPropertyOutsideAddress
+  if (typeof parsedMermaidDiagramDb !== 'object' || parsedMermaidDiagramDb === null) return null
+  const diagramDbRecord = parsedMermaidDiagramDb as Record<string, unknown>
+  for (const diagramDbGetterName of papelizMermaidParsedDiagramDbGetterNames) {
+    const diagramDbGetter = diagramDbRecord[diagramDbGetterName]
+    if (typeof diagramDbGetter !== 'function') continue
+    let closureBackedDbValue: unknown
+    try {
+      closureBackedDbValue = (diagramDbGetter as () => unknown).call(parsedMermaidDiagramDb)
+    } catch {
+      continue
+    }
+    const getterOutsideAddress = findOutsideAddressInParsedMermaidValues(closureBackedDbValue, findOutsideAddressInParsedValue)
+    if (getterOutsideAddress !== null) return getterOutsideAddress
+  }
+  return null
 }
 
 // A diagram's own settings as Mermaid read them (frontmatter `config:` and `%%{init}%%`, with YAML's

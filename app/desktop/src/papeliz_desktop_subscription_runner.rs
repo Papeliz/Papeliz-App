@@ -39,11 +39,15 @@ use crate::papeliz_desktop_subscription_driver_contract::{
     PapelizSubscriptionSignInState, PapelizSubscriptionSignInStateKind,
     PapelizSubscriptionTurnEvent, PapelizSubscriptionTurnRequest,
 };
+use crate::papeliz_desktop_subscription_note_tool_server_link::{
+    convert_papeliz_note_tool_definitions_to_mcp_tools_for_mode,
+    is_note_tool_allowed_in_assistant_mode, PapelizSubscriptionAssistantMode,
+};
 use crate::papeliz_desktop_subscription_program_process::{
     find_papeliz_subscription_program_in_folders, is_papeliz_subscription_program_file,
     papeliz_subscription_path_key, papeliz_subscription_program_search_folder_paths,
     prepare_papeliz_subscription_runner_folder, run_papeliz_subscription_program_command,
-    PapelizSubscriptionProgramProcess,
+    PapelizSubscriptionProgramOutputEvent, PapelizSubscriptionProgramProcess,
 };
 
 // Where the runner keeps its folders, under the app's own local data folder.
@@ -67,6 +71,7 @@ const PAPELIZ_SUBSCRIPTION_EXIT_WAIT_TIME: Duration = Duration::from_secs(2);
 // What reaches a connection while it runs, in order.
 pub(crate) enum PapelizSubscriptionConnectionInput {
     ProgramLine(String),
+    ProgramOutputReadFailed(String),
     ProgramOutputEnded,
     TurnCancelRequested,
     NoteToolCallArrived(PapelizNoteToolCallFromServer),
@@ -83,6 +88,7 @@ pub(crate) struct PapelizSubscriptionConnectionRecord {
     pub has_reported_usage: bool,
     pub was_cancel_requested: bool,
     pub has_program_output_ended: bool,
+    pub program_output_read_failure_detail: Option<String>,
     pub has_answer_time_limit_passed: bool,
     // The one last event already sent to the page, if any.
     pub sent_turn_end_event: Option<PapelizSubscriptionTurnEvent>,
@@ -231,6 +237,13 @@ pub(crate) fn drive_papeliz_subscription_connection(
                 if has_connection_ended || connection_record.sent_turn_end_event.is_some() {
                     break;
                 }
+            }
+            Ok(PapelizSubscriptionConnectionInput::ProgramOutputReadFailed(
+                output_read_failure_detail,
+            )) => {
+                connection_record.program_output_read_failure_detail =
+                    Some(output_read_failure_detail);
+                break;
             }
             Ok(PapelizSubscriptionConnectionInput::ProgramOutputEnded) => {
                 connection_record.has_program_output_ended = true;
@@ -1194,22 +1207,30 @@ impl PapelizSubscriptionRunner {
             PapelizSubscriptionConnectionPurpose::Turn(_)
         );
         let program_launch = subscription_driver.program_launch(launch_context);
-        let (program_line_sender, program_line_receiver) =
-            std::sync::mpsc::channel::<Option<String>>();
+        let (program_output_sender, program_output_receiver) =
+            std::sync::mpsc::channel::<PapelizSubscriptionProgramOutputEvent>();
         // Lines from the program join the connection's other inputs, in order.
         std::thread::spawn(move || {
-            while let Ok(program_output_line) = program_line_receiver.recv() {
-                let connection_input = match program_output_line {
-                    Some(program_output_line) => {
-                        PapelizSubscriptionConnectionInput::ProgramLine(program_output_line)
+            while let Ok(program_output_event) = program_output_receiver.recv() {
+                let (connection_input, should_stop_forwarding) = match program_output_event {
+                    PapelizSubscriptionProgramOutputEvent::LineReceived(program_output_line) => (
+                        PapelizSubscriptionConnectionInput::ProgramLine(program_output_line),
+                        false,
+                    ),
+                    PapelizSubscriptionProgramOutputEvent::ReadFailed(
+                        output_read_failure_detail,
+                    ) => (
+                        PapelizSubscriptionConnectionInput::ProgramOutputReadFailed(
+                            output_read_failure_detail,
+                        ),
+                        true,
+                    ),
+                    PapelizSubscriptionProgramOutputEvent::StreamEnded => {
+                        (PapelizSubscriptionConnectionInput::ProgramOutputEnded, true)
                     }
-                    None => PapelizSubscriptionConnectionInput::ProgramOutputEnded,
                 };
-                let has_output_ended = matches!(
-                    connection_input,
-                    PapelizSubscriptionConnectionInput::ProgramOutputEnded
-                );
-                if connection_input_sender.send(connection_input).is_err() || has_output_ended {
+                if connection_input_sender.send(connection_input).is_err() || should_stop_forwarding
+                {
                     return;
                 }
             }
@@ -1220,7 +1241,7 @@ impl PapelizSubscriptionRunner {
                 &program_launch.program_launch_arguments,
                 &program_launch.program_environment_additions,
                 &prepared_program.runner_working_folder_path,
-                program_line_sender,
+                program_output_sender,
             )?;
         let mut protocol_session = subscription_driver.open_protocol_session(
             PapelizSubscriptionProtocolSessionContext {
@@ -1466,10 +1487,21 @@ impl PapelizSubscriptionRunner {
                 "",
             )
         } else {
-            let start_failure_detail = subscription_driver
-                .read_program_exit(program_exit_code)
-                .filter(|exit_failure| exit_failure.subscription_check_name == PapelizSubscriptionCheckName::Start)
-                .map(|exit_failure| exit_failure.subscription_check_failure_detail)
+            let start_failure_detail = connection_record
+                .program_output_read_failure_detail
+                .as_deref()
+                .map(|output_read_failure_detail| {
+                    format!("{program_name} sent unusable output: {output_read_failure_detail}")
+                })
+                .or_else(|| {
+                    subscription_driver
+                        .read_program_exit(program_exit_code)
+                        .filter(|exit_failure| {
+                            exit_failure.subscription_check_name
+                                == PapelizSubscriptionCheckName::Start
+                        })
+                        .map(|exit_failure| exit_failure.subscription_check_failure_detail)
+                })
                 .unwrap_or_else(|| match program_exit_code {
                     Some(program_exit_code) => format!("{program_name} stopped before it answered (exit code {program_exit_code})."),
                     None => format!("{program_name} didn't answer."),
@@ -1506,6 +1538,7 @@ impl PapelizSubscriptionRunner {
         &self,
         subscription_turn_run_id: &str,
         subscription_turn_request: PapelizSubscriptionTurnRequest,
+        assistant_mode: Option<String>,
         running_subscription_turn: &Arc<PapelizRunningSubscriptionTurn>,
         connection_inputs: &Receiver<PapelizSubscriptionConnectionInput>,
         send_turn_event: &dyn Fn(PapelizSubscriptionTurnEvent),
@@ -1519,6 +1552,46 @@ impl PapelizSubscriptionRunner {
                 turn_failure_detail,
             });
         };
+        let parsed_assistant_mode = match PapelizSubscriptionAssistantMode::from_optional_mode_text(
+            assistant_mode.as_deref(),
+        ) {
+            Ok(parsed_assistant_mode) => parsed_assistant_mode,
+            Err(assistant_mode_error) => {
+                self.record_subscription_check(
+                    subscription_program_id,
+                    subscription_check_result(
+                        PapelizSubscriptionCheckName::Start,
+                        PapelizSubscriptionCheckOutcome::Failed,
+                        &assistant_mode_error,
+                    ),
+                    None,
+                );
+                send_turn_failed(PapelizSubscriptionCheckName::Start, assistant_mode_error);
+                return;
+            }
+        };
+        if parsed_assistant_mode.is_some() {
+            if let Err(note_tool_definition_error) =
+                convert_papeliz_note_tool_definitions_to_mcp_tools_for_mode(
+                    &subscription_turn_request.note_tool_definitions_json,
+                    parsed_assistant_mode,
+                )
+            {
+                let start_failure_detail =
+                    format!("Papeliz's note tools couldn't start: {note_tool_definition_error}");
+                self.record_subscription_check(
+                    subscription_program_id,
+                    subscription_check_result(
+                        PapelizSubscriptionCheckName::Start,
+                        PapelizSubscriptionCheckOutcome::Failed,
+                        &start_failure_detail,
+                    ),
+                    None,
+                );
+                send_turn_failed(PapelizSubscriptionCheckName::Start, start_failure_detail);
+                return;
+            }
+        }
         let Some(subscription_driver) = self.subscription_driver(subscription_program_id) else {
             send_turn_failed(
                 PapelizSubscriptionCheckName::Start,
@@ -1572,12 +1645,52 @@ impl PapelizSubscriptionRunner {
         {
             None => None,
             Some(open_note_tool_server_link) => {
+                if let Err(note_tool_link_error) =
+                    convert_papeliz_note_tool_definitions_to_mcp_tools_for_mode(
+                        &subscription_turn_request.note_tool_definitions_json,
+                        parsed_assistant_mode,
+                    )
+                {
+                    let start_failure_detail =
+                        format!("Papeliz's note tools couldn't start: {note_tool_link_error}");
+                    self.record_subscription_check(
+                        subscription_program_id,
+                        subscription_check_result(
+                            PapelizSubscriptionCheckName::Start,
+                            PapelizSubscriptionCheckOutcome::Failed,
+                            &start_failure_detail,
+                        ),
+                        None,
+                    );
+                    send_turn_failed(PapelizSubscriptionCheckName::Start, start_failure_detail);
+                    return;
+                }
                 let note_tool_call_runner = self.clone();
                 let note_tool_call_turn_run_id = subscription_turn_run_id.to_string();
+                let note_tool_call_running_turn = Arc::clone(running_subscription_turn);
                 let note_tool_call_input_sender =
                     running_subscription_turn.connection_input_sender.clone();
                 let on_note_tool_call =
                     Box::new(move |note_tool_call: PapelizNoteToolCallFromServer| {
+                        if !is_note_tool_allowed_in_assistant_mode(
+                            &note_tool_call.note_tool_name,
+                            parsed_assistant_mode,
+                        ) {
+                            if let Ok(running_note_tool_server_link) =
+                                note_tool_call_running_turn.note_tool_server_link.lock()
+                            {
+                                if let Some(running_note_tool_server_link) =
+                                    running_note_tool_server_link.as_ref()
+                                {
+                                    let _ = running_note_tool_server_link.answer_note_tool_call(
+                                        &note_tool_call.note_tool_call_id,
+                                        r#"{"error":"Changes are made in Write mode only."}"#,
+                                        false,
+                                    );
+                                }
+                            }
+                            return;
+                        }
                         if let Ok(mut note_tool_call_turn_run_ids) =
                             note_tool_call_runner.0.note_tool_call_turn_run_ids.lock()
                         {
@@ -1719,6 +1832,20 @@ impl PapelizSubscriptionRunner {
                             answer_time_limit.as_secs()
                         ),
                     }
+                } else if let Some(program_output_read_failure_detail) =
+                    &connection_record.program_output_read_failure_detail
+                {
+                    let fallback_check_name = if connection_record.has_connection_opened {
+                        PapelizSubscriptionCheckName::Turn
+                    } else {
+                        PapelizSubscriptionCheckName::Start
+                    };
+                    PapelizSubscriptionTurnEvent::TurnFailed {
+                        subscription_check_name: fallback_check_name,
+                        turn_failure_detail: format!(
+                            "{program_name} sent unusable output: {program_output_read_failure_detail}"
+                        ),
+                    }
                 } else {
                     let exit_failure = subscription_driver.read_program_exit(program_exit_code);
                     let fallback_check_name = if connection_record.has_connection_opened {
@@ -1792,10 +1919,26 @@ impl PapelizSubscriptionRunner {
     }
 
     // Starts a turn on its own thread. Its events go to `send_turn_event` until its one last event.
+    #[cfg(test)]
     pub fn start_subscription_turn(
         &self,
         subscription_turn_run_id: String,
         subscription_turn_request: PapelizSubscriptionTurnRequest,
+        send_turn_event: Box<dyn Fn(PapelizSubscriptionTurnEvent) + Send>,
+    ) -> Result<(), String> {
+        self.start_subscription_turn_with_assistant_mode(
+            subscription_turn_run_id,
+            subscription_turn_request,
+            None,
+            send_turn_event,
+        )
+    }
+
+    pub(crate) fn start_subscription_turn_with_assistant_mode(
+        &self,
+        subscription_turn_run_id: String,
+        subscription_turn_request: PapelizSubscriptionTurnRequest,
+        assistant_mode: Option<String>,
         send_turn_event: Box<dyn Fn(PapelizSubscriptionTurnEvent) + Send>,
     ) -> Result<(), String> {
         if !is_valid_subscription_turn_run_id(&subscription_turn_run_id) {
@@ -1825,6 +1968,7 @@ impl PapelizSubscriptionRunner {
             turn_runner.run_subscription_turn(
                 &subscription_turn_run_id,
                 subscription_turn_request,
+                assistant_mode,
                 &running_subscription_turn,
                 &connection_inputs,
                 send_turn_event.as_ref(),
@@ -2081,16 +2225,29 @@ pub async fn choose_papeliz_desktop_subscription_profile_folder_path<R: Runtime>
         .take_dialog_picked_profile_folder_path(subscription_program_id, chosen_profile_folder_path)
 }
 
+// The turn request received by the Tauri command: every field of PapelizSubscriptionTurnRequest
+// plus an optional `assistantMode` ("ask", "plan", or "write") so the native boundary also
+// enforces read-only tool allowlists outside Write mode without breaking callers that omit it.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PapelizDesktopSubscriptionTurnCommandRequest {
+    #[serde(flatten)]
+    pub subscription_turn_request: PapelizSubscriptionTurnRequest,
+    #[serde(default)]
+    pub assistant_mode: Option<String>,
+}
+
 #[tauri::command]
 pub fn start_papeliz_desktop_subscription_turn(
     papeliz_subscription_runner: State<'_, PapelizSubscriptionRunner>,
     subscription_turn_run_id: String,
-    subscription_turn_request: PapelizSubscriptionTurnRequest,
+    subscription_turn_request: PapelizDesktopSubscriptionTurnCommandRequest,
     on_subscription_turn_event: Channel<PapelizSubscriptionTurnEvent>,
 ) -> Result<(), String> {
-    papeliz_subscription_runner.start_subscription_turn(
+    papeliz_subscription_runner.start_subscription_turn_with_assistant_mode(
         subscription_turn_run_id,
-        subscription_turn_request,
+        subscription_turn_request.subscription_turn_request,
+        subscription_turn_request.assistant_mode,
         Box::new(move |subscription_turn_event| {
             let _ = on_subscription_turn_event.send(subscription_turn_event);
         }),
@@ -2792,6 +2949,76 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replacing_a_remembered_subscription_path_updates_the_registry_value_without_writing_a_choices_file(
+    ) {
+        let test_folder_path = runner_test_temp_folder("registry-pick-replace");
+        let first_program_file = test_folder_path.join("tools").join("first-codex.exe");
+        let second_program_file = test_folder_path.join("tools").join("second-codex.exe");
+        let first_profile_folder = test_folder_path.join("profiles").join("first");
+        let second_profile_folder = test_folder_path.join("profiles").join("second");
+        let test_registry_key =
+            crate::papeliz_desktop_registry_text_store::PapelizDesktopTestRegistryKey::new(
+                "Subscription Choices Replace",
+            );
+        let registry_choice_store = || PapelizSubscriptionRegistryChoiceStore {
+            registry_key_path: test_registry_key.test_registry_key_path.clone(),
+        };
+
+        registry_choice_store()
+            .remember_chosen_path(
+                PapelizSubscriptionProgramId::Codex,
+                PapelizSubscriptionChoiceKind::ProgramFile,
+                &first_program_file,
+            )
+            .unwrap();
+        registry_choice_store()
+            .remember_chosen_path(
+                PapelizSubscriptionProgramId::Codex,
+                PapelizSubscriptionChoiceKind::ProfileFolder,
+                &first_profile_folder,
+            )
+            .unwrap();
+        registry_choice_store()
+            .remember_chosen_path(
+                PapelizSubscriptionProgramId::Codex,
+                PapelizSubscriptionChoiceKind::ProgramFile,
+                &second_program_file,
+            )
+            .unwrap();
+        registry_choice_store()
+            .remember_chosen_path(
+                PapelizSubscriptionProgramId::Codex,
+                PapelizSubscriptionChoiceKind::ProfileFolder,
+                &second_profile_folder,
+            )
+            .unwrap();
+
+        let reloaded_choice_store = registry_choice_store();
+        assert_eq!(
+            reloaded_choice_store.read_chosen_path(
+                PapelizSubscriptionProgramId::Codex,
+                PapelizSubscriptionChoiceKind::ProgramFile
+            ),
+            Some(second_program_file)
+        );
+        assert_eq!(
+            reloaded_choice_store.read_chosen_path(
+                PapelizSubscriptionProgramId::Codex,
+                PapelizSubscriptionChoiceKind::ProfileFolder
+            ),
+            Some(second_profile_folder)
+        );
+        // No JSON choices file is written to disk: picks stay in the Windows registry alone.
+        assert!(!test_folder_path
+            .join("papeliz-desktop-subscription-chosen-programs.json")
+            .exists());
+        assert!(!test_folder_path
+            .join("papeliz-desktop-subscription-chosen-profile-folders.json")
+            .exists());
     }
 
     // The page's file access in a test: the folders it reaches, as vaults opened one after another.
@@ -3822,6 +4049,101 @@ mod tests {
         assert!(turn_runner
             .answer_subscription_note_tool_call("no-such-call", "", true)
             .is_err());
+    }
+
+    #[test]
+    fn program_output_read_failure_aborts_connection_and_records_detail() {
+        let (connection_record, _written_lines, _sent_turn_events) = drive_recorded_connection(
+            vec![
+                program_line("opened"),
+                PapelizSubscriptionConnectionInput::ProgramOutputReadFailed(
+                    "The program printed a single output line longer than Papeliz's output limit."
+                        .to_string(),
+                ),
+            ],
+            None,
+            Duration::from_secs(5),
+        );
+        assert!(connection_record.has_connection_opened);
+        assert_eq!(
+            connection_record
+                .program_output_read_failure_detail
+                .as_deref(),
+            Some("The program printed a single output line longer than Papeliz's output limit.")
+        );
+    }
+
+    #[test]
+    fn turn_command_request_accepts_omitted_or_explicit_assistant_mode_and_refuses_write_tools_in_read_only_modes(
+    ) {
+        let base_turn_request_json = serde_json::json!({
+            "subscriptionProgramId": "muse",
+            "subscriptionProgramSettings": {
+                "chosenProgramFilePath": null,
+                "programProfileFolderPath": null,
+                "answerTimeLimitSeconds": null,
+                "contextWindowTokenCountOverride": null
+            },
+            "papelizChatSessionId": "chat-mode-check",
+            "subscriptionTurnText": "hello",
+            "subscriptionTurnPictureDataUrls": [],
+            "papelizAssistantInstructionsText": "",
+            "earlierConversationText": null,
+            "chosenModelName": null,
+            "noteToolDefinitionsJson": serde_json::json!([{
+                "type": "function",
+                "function": {
+                    "name": "proposeVaultNoteEdit",
+                    "description": "Propose an edit.",
+                    "parameters": { "type": "object", "properties": {} }
+                }
+            }]).to_string()
+        });
+
+        // Existing callers omitting assistantMode deserialize cleanly with assistant_mode = None.
+        let omitted_mode_request: PapelizDesktopSubscriptionTurnCommandRequest =
+            serde_json::from_value(base_turn_request_json.clone()).expect("omitted mode parses");
+        assert_eq!(omitted_mode_request.assistant_mode, None);
+
+        // Explicit assistantMode parses cleanly.
+        let mut ask_mode_json = base_turn_request_json.clone();
+        ask_mode_json["assistantMode"] = serde_json::json!("ask");
+        let ask_mode_request: PapelizDesktopSubscriptionTurnCommandRequest =
+            serde_json::from_value(ask_mode_json).expect("ask mode parses");
+        assert_eq!(ask_mode_request.assistant_mode.as_deref(), Some("ask"));
+
+        // Running a turn in Ask or Plan mode with a write tool fails the Start check immediately.
+        let turn_runner = missing_program_runner();
+        for (turn_run_id, disallowed_mode) in [
+            ("ask-mode-write-tool", "ask"),
+            ("plan-mode-write-tool", "plan"),
+            ("unknown-mode", "superuser"),
+        ] {
+            let (turn_event_sender, turn_event_receiver) = std::sync::mpsc::channel();
+            turn_runner
+                .start_subscription_turn_with_assistant_mode(
+                    turn_run_id.to_string(),
+                    ask_mode_request.subscription_turn_request.clone(),
+                    Some(disallowed_mode.to_string()),
+                    Box::new(move |subscription_turn_event| {
+                        let _ = turn_event_sender.send(subscription_turn_event);
+                    }),
+                )
+                .unwrap();
+            let first_event = turn_event_receiver
+                .recv_timeout(Duration::from_secs(10))
+                .expect("a TurnFailed event");
+            assert!(
+                matches!(
+                    first_event,
+                    PapelizSubscriptionTurnEvent::TurnFailed {
+                        subscription_check_name: PapelizSubscriptionCheckName::Start,
+                        ..
+                    }
+                ),
+                "expected Start failure for mode {disallowed_mode}, got {first_event:?}"
+            );
+        }
     }
 
     // ---------------------------------------------------------------------------------------------

@@ -5,14 +5,13 @@
 // app/desktop and the web build never carries them.
 import { getVersion } from '@tauri-apps/api/app'
 import { Channel, invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { sep } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { exists, mkdir, readDir, readFile, readTextFile, remove, rename, stat } from '@tauri-apps/plugin-fs'
 import { fetch as fetchFromTauriNativeSide } from '@tauri-apps/plugin-http'
-import { openUrl } from '@tauri-apps/plugin-opener'
-import { check } from '@tauri-apps/plugin-updater'
+import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import type {
-  PapelizDesktopAppUpdate,
   PapelizDesktopFileSystem,
   PapelizDesktopFileSystemEntry,
   PapelizDesktopFileSystemFailure,
@@ -20,10 +19,12 @@ import type {
   PapelizDesktopFolderPickAnswer,
   PapelizDesktopMaximizeButtonBounds,
   PapelizDesktopMaximizeButtonPointerState,
+  PapelizDesktopOperatingSystem,
   PapelizDesktopPlatform,
   PapelizDesktopPlatformLoadResult,
   PapelizDesktopPreviousRunStop,
   PapelizDesktopSingleFilePickAnswer,
+  PapelizDesktopSyncSignInReturnMessage,
   PapelizDesktopVaultFolderState,
   PapelizDesktopVaultLeftoverSavingFiles,
   PapelizDesktopWindow,
@@ -50,11 +51,15 @@ const papelizDesktopRustCommandNames = {
   forgetVaultFolder: 'forget_papeliz_desktop_vault_folder',
   readNewVaultDefaultParentFolder: 'read_papeliz_desktop_new_vault_default_parent_folder_path',
   readVaultFolderStates: 'read_papeliz_desktop_vault_folder_states',
+  listFolderEntriesWithStats: 'list_papeliz_desktop_folder_entries_with_stats',
   pickSingleFile: 'pick_papeliz_desktop_single_file',
+  readSingleFileEntry: 'read_papeliz_desktop_single_file_entry',
+  readSingleFileText: 'read_papeliz_desktop_single_file_text',
   takeWindowOpenedSingleFile: 'take_papeliz_desktop_window_opened_single_file',
   pickSaveFilePath: 'pick_papeliz_desktop_save_file_path',
   setMaximizeButtonBounds: 'set_papeliz_desktop_maximize_button_bounds',
   rememberVaultEncryptionKey: 'remember_papeliz_desktop_vault_encryption_key',
+  hasRememberedVaultEncryptionKey: 'has_remembered_papeliz_desktop_vault_encryption_key',
   readRememberedVaultEncryptionKey: 'read_remembered_papeliz_desktop_vault_encryption_key',
   forgetRememberedVaultEncryptionKey: 'forget_remembered_papeliz_desktop_vault_encryption_key',
   openNewWindow: 'open_papeliz_desktop_new_window_from_page',
@@ -67,8 +72,11 @@ const papelizDesktopRustCommandNames = {
   startSubscriptionTurn: 'start_papeliz_desktop_subscription_turn',
   cancelSubscriptionTurn: 'cancel_papeliz_desktop_subscription_turn',
   answerSubscriptionNoteToolCall: 'answer_papeliz_desktop_subscription_note_tool_call',
+  startSyncSignInReturnListener: 'start_papeliz_desktop_sync_sign_in_return_listener',
+  stopSyncSignInReturnListener: 'stop_papeliz_desktop_sync_sign_in_return_listener',
 } as const
 const papelizDesktopMaximizeButtonPointerStateEventName = 'papeliz-desktop-maximize-button-pointer-state'
+const papelizDesktopSyncSignInReturnEventName = 'papeliz-desktop-sync-sign-in-return'
 
 function desktopEntryNameFromPath(desktopEntryPath: string): string {
   return desktopEntryPath.split(/[\\/]+/).filter(Boolean).pop() ?? desktopEntryPath
@@ -164,17 +172,12 @@ async function copyDesktopEntryWithin(fromDesktopEntryPath: string, toDesktopEnt
 }
 
 const papelizTauriDesktopFileSystem: PapelizDesktopFileSystem = {
-  // A listing carries names and kinds only; size and last change come from readDesktopEntry, so a
-  // large vault lists in one call instead of one per file.
-  listDesktopFolderEntries: withPapelizDesktopFileSystemFailures(async (desktopFolderPath: string) =>
-    (await readDir(desktopFolderPath)).map(
-      (desktopFolderChild): PapelizDesktopFileSystemEntry => ({
-        desktopEntryName: desktopFolderChild.name,
-        isDesktopEntryFolder: desktopFolderChild.isDirectory,
-        desktopFileByteCount: null,
-        desktopEntryModifiedAt: null,
-      }),
-    ),
+  // Returns each child's name, kind, byte size, and modification time in a single scoped Rust call,
+  // avoiding per-file stat IPC calls and full file reads during Sync scans.
+  listDesktopFolderEntries: withPapelizDesktopFileSystemFailures((desktopFolderPath: string) =>
+    invoke<PapelizDesktopFileSystemEntry[]>(papelizDesktopRustCommandNames.listFolderEntriesWithStats, {
+      desktopFolderPath,
+    }),
   ),
   readDesktopEntry: withPapelizDesktopFileSystemFailures(async (desktopEntryPath: string): Promise<PapelizDesktopFileSystemEntry | null> => {
     if (!(await exists(desktopEntryPath))) return null
@@ -338,7 +341,7 @@ function createPapelizTauriDesktopSubscriptions(): PapelizDesktopSubscriptions {
 }
 
 // The version as people read it: a pre-release's `1.0.0-preview.1` reads "1.0.0 Preview 1". A version with
-// no pre-release part reads as it is. The web app only shows them; the updater compares the semver itself.
+// no pre-release part reads as it is. The new-version check compares the semver itself.
 function describePapelizDesktopAppVersionForPeople(desktopAppSemverVersion: string): string {
   return desktopAppSemverVersion.replace(
     /^(\d+\.\d+\.\d+)-([a-z]+)\.(\d+)$/,
@@ -347,20 +350,12 @@ function describePapelizDesktopAppVersionForPeople(desktopAppSemverVersion: stri
   )
 }
 
-async function checkForPapelizDesktopAppUpdate(desktopAppDistribution: PapelizDesktopAppDistribution): Promise<PapelizDesktopAppUpdate | null> {
-  // The Store package has no updater: the Store updates it.
-  if (desktopAppDistribution === 'microsoft-store') return null
-  try {
-    const availableDesktopAppUpdate = await check()
-    if (!availableDesktopAppUpdate) return null
-    return {
-      desktopAppUpdateVersion: describePapelizDesktopAppVersionForPeople(availableDesktopAppUpdate.version),
-      // On Windows the installer closes Papeliz, installs, and starts it again.
-      installDesktopAppUpdate: () => availableDesktopAppUpdate.downloadAndInstall(),
-    }
-  } catch {
-    return null
-  }
+// The system the window's web view reports: WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux.
+function readPapelizDesktopOperatingSystem(): PapelizDesktopOperatingSystem {
+  const webViewUserAgent = navigator.userAgent
+  if (/Windows/i.test(webViewUserAgent)) return 'windows'
+  if (/Macintosh|Mac OS X/i.test(webViewUserAgent)) return 'macos'
+  return 'linux'
 }
 
 export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatformLoadResult> {
@@ -370,7 +365,9 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
   ])
   const papelizDesktopPlatform: PapelizDesktopPlatform = {
     desktopAppVersion: describePapelizDesktopAppVersionForPeople(desktopAppSemverVersion),
+    desktopAppSemverVersion,
     desktopAppDistribution,
+    desktopOperatingSystem: readPapelizDesktopOperatingSystem(),
     desktopFileSystem: papelizTauriDesktopFileSystem,
     // Rust opens the folder window, refuses a folder inside the app's own folders, and lets the app reach
     // a folder picked for this session.
@@ -382,9 +379,16 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
     // One answer per path; the list of remembered folders stays in Rust.
     readDesktopVaultFolderStates: (desktopVaultFolderPaths) =>
       invoke<PapelizDesktopVaultFolderState[]>(papelizDesktopRustCommandNames.readVaultFolderStates, { vaultFolderPaths: [...desktopVaultFolderPaths] }),
-    // Rust opens the file window and lets the app read the file picked, alone, now and at later starts.
+    // Rust opens the file window and lets the app read the file picked through dedicated read-only IPC
+    // commands, alone, now and at later starts without adding it to writable fs_scope.
     pickDesktopSingleFile: (desktopSingleFilePickerTitle) =>
       invoke<PapelizDesktopSingleFilePickAnswer>(papelizDesktopRustCommandNames.pickSingleFile, { filePickerTitle: desktopSingleFilePickerTitle }),
+    readDesktopSingleFileEntry: withPapelizDesktopFileSystemFailures((desktopSingleFilePath: string) =>
+      invoke<PapelizDesktopFileSystemEntry | null>(papelizDesktopRustCommandNames.readSingleFileEntry, { desktopSingleFilePath }),
+    ),
+    readDesktopSingleFileText: withPapelizDesktopFileSystemFailures((desktopSingleFilePath: string) =>
+      invoke<string>(papelizDesktopRustCommandNames.readSingleFileText, { desktopSingleFilePath }),
+    ),
     // The file Windows opened this window for, once.
     takeDesktopWindowOpenedSingleFilePath: () => invoke<string | null>(papelizDesktopRustCommandNames.takeWindowOpenedSingleFile),
     // Refused as a forbidden path, so a no-permission failure, unless the folder is at or inside one
@@ -398,23 +402,26 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
     // reach only that folder for this session, as if it were picked, and makes nothing.
     readDesktopNewVaultDefaultParentFolderPath: () =>
       invoke<string | null>(papelizDesktopRustCommandNames.readNewVaultDefaultParentFolder),
-    // The Save dialog opens from Rust, which then lets the app write that one file and its
-    // `.papeliz-saving` sibling for the rest of the session.
-    pickDesktopSaveFilePath: (desktopSaveFileRequest) =>
+    // The Save dialog opens from Rust, refuses app/updater folders, and lets the app write only that one file.
+    pickDesktopSaveFilePath: withPapelizDesktopFileSystemFailures((desktopSaveFileRequest) =>
       invoke<string | null>(papelizDesktopRustCommandNames.pickSaveFilePath, {
         suggestedDesktopFileName: desktopSaveFileRequest.suggestedDesktopFileName,
         desktopFileTypeFilters: desktopSaveFileRequest.desktopFileTypeFilters,
       }),
+    ),
     async openLinkInSystemBrowser(externalLinkUrl) {
       const externalLinkProtocol = new URL(externalLinkUrl).protocol
       if (externalLinkProtocol !== 'https:' && externalLinkProtocol !== 'http:') return
       await openUrl(externalLinkUrl)
     },
+    // The opener plugin opens Explorer, Finder or the Linux file manager with the entry selected
+    // (opener:default in capabilities/papeliz-desktop-main-window.json allows it).
+    revealDesktopEntryInFileManager: (desktopEntryPath) => revealItemInDir(desktopEntryPath),
     desktopWindow: createPapelizTauriDesktopWindow(),
-    // The http plugin's allowed hosts are only the providers a web page can't reach
+    // The http plugin's allowed hosts are only the providers a web page can't reach and Papeliz's own
+    // release version files on GitHub, with the host GitHub sends their download to
     // (capabilities/papeliz-desktop-main-window.json); any other address fails there.
     fetchFromDesktopNativeSide: fetchFromTauriNativeSide as typeof fetch,
-    checkForDesktopAppUpdate: () => checkForPapelizDesktopAppUpdate(desktopAppDistribution),
     // How Papeliz stopped last time, from its running mark and the system's log
     // (app/desktop/src/papeliz_desktop_running_mark.rs); found once per start.
     readDesktopPreviousRunStop: () => invoke<PapelizDesktopPreviousRunStop>(papelizDesktopRustCommandNames.readPreviousRunStop),
@@ -429,6 +436,8 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
     // cross to Rust and back as a list of numbers.
     rememberDesktopVaultEncryptionKey: (papelizVaultId, vaultEncryptionKeyBytes) =>
       invoke<void>(papelizDesktopRustCommandNames.rememberVaultEncryptionKey, { papelizVaultId, vaultEncryptionKeyBytes }),
+    hasRememberedDesktopVaultEncryptionKey: (papelizEncryptedVaultId) =>
+      invoke<boolean>(papelizDesktopRustCommandNames.hasRememberedVaultEncryptionKey, { papelizVaultId: papelizEncryptedVaultId }),
     async readRememberedDesktopVaultEncryptionKey(papelizVaultId) {
       const rememberedVaultEncryptionKeyByteValues = await invoke<number[] | null>(
         papelizDesktopRustCommandNames.readRememberedVaultEncryptionKey,
@@ -438,6 +447,17 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
     },
     forgetRememberedDesktopVaultEncryptionKey: (papelizVaultId) =>
       invoke<void>(papelizDesktopRustCommandNames.forgetRememberedVaultEncryptionKey, { papelizVaultId }),
+    startDesktopSyncSignInReturnListener: (papelizSyncSignInState) =>
+      invoke<number>(papelizDesktopRustCommandNames.startSyncSignInReturnListener, { papelizSyncSignInState }),
+    stopDesktopSyncSignInReturnListener: (papelizSyncSignInState) =>
+      invoke<void>(papelizDesktopRustCommandNames.stopSyncSignInReturnListener, { papelizSyncSignInState }),
+    subscribeToDesktopSyncSignInReturn(onDesktopSyncSignInReturn) {
+      return stopListeningLater(
+        listen<PapelizDesktopSyncSignInReturnMessage>(papelizDesktopSyncSignInReturnEventName, (syncSignInReturnEvent) =>
+          onDesktopSyncSignInReturn(syncSignInReturnEvent.payload),
+        ),
+      )
+    },
     desktopSubscriptions: createPapelizTauriDesktopSubscriptions(),
   }
   return { papelizDesktopPlatformAvailability: 'in-the-desktop-app', papelizDesktopPlatform }

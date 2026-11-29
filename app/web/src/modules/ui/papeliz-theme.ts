@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { papelizThemePreferenceSettingName, readPapelizUserSetting, writePapelizUserSetting } from '../settings/papeliz-user-settings'
+import { isPapelizUserSettingsHeldInMemoryForPreview, papelizThemePreferenceSettingName, readPapelizUserSetting, writePapelizUserSetting } from '../settings/papeliz-user-settings'
 
 // Light (the default), dark, or whatever the device uses. "system" leaves it to the
 // `prefers-color-scheme` media query in papeliz-webapp.css; the other two pin it with
@@ -7,7 +7,7 @@ import { papelizThemePreferenceSettingName, readPapelizUserSetting, writePapeliz
 export type PapelizThemePreference = 'system' | 'light' | 'dark'
 
 // The choice is shared with the website and the help site, served from the same domain: they keep it
-// in localStorage under this key (site/main/lib/papeliz-site-theme.ts), with the same three values.
+// in localStorage under this key, in the website's own theme module, with the same three values.
 // public/papeliz-theme-boot.js reads it before the first paint, so a dark choice never flashes light.
 export const papelizThemePreferenceStorageKey = 'papelizThemePreference'
 
@@ -43,6 +43,8 @@ export function readSharedPapelizThemePreference(): PapelizThemePreference | nul
 }
 
 function writeSharedPapelizThemePreference(papelizThemePreference: PapelizThemePreference): void {
+  // A theme picked in a held preview isn't kept, as no setting is then.
+  if (isPapelizUserSettingsHeldInMemoryForPreview()) return
   try {
     window.localStorage.setItem(papelizThemePreferenceStorageKey, papelizThemePreference)
   } catch {

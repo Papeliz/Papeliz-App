@@ -8,6 +8,11 @@ export interface PapelizVaultNoteTextEdit {
   replaceWithText: string
 }
 
+export interface PapelizVaultNoteTextEditsOptions {
+  // When given, an append edit (empty findText) is refused if the note text changed since the proposal was built.
+  expectedBaseVaultNoteTextForAppend?: string
+}
+
 export type PapelizVaultNoteTextEditsResult =
   | { vaultNoteTextEditsOutcome: 'applied'; editedVaultNoteText: string }
   | { vaultNoteTextEditsOutcome: 'refused'; vaultNoteTextEditsProblem: string }
@@ -25,11 +30,21 @@ function countTextOccurrences(searchedText: string, findText: string): number {
 export function applyPapelizVaultNoteTextEdits(
   vaultNoteText: string,
   vaultNoteTextEdits: readonly PapelizVaultNoteTextEdit[],
+  vaultNoteTextEditsOptions?: PapelizVaultNoteTextEditsOptions,
 ): PapelizVaultNoteTextEditsResult {
   let editedVaultNoteText = vaultNoteText
   for (const [vaultNoteTextEditIndex, vaultNoteTextEdit] of vaultNoteTextEdits.entries()) {
     const editLabel = vaultNoteTextEdits.length > 1 ? `Edit ${vaultNoteTextEditIndex + 1}: ` : ''
     if (vaultNoteTextEdit.findText.length === 0) {
+      if (
+        vaultNoteTextEditsOptions?.expectedBaseVaultNoteTextForAppend !== undefined &&
+        vaultNoteText !== vaultNoteTextEditsOptions.expectedBaseVaultNoteTextForAppend
+      ) {
+        return {
+          vaultNoteTextEditsOutcome: 'refused',
+          vaultNoteTextEditsProblem: `${editLabel}the note changed since this addition was proposed.`,
+        }
+      }
       const separator = editedVaultNoteText.length === 0 || editedVaultNoteText.endsWith('\n\n') ? '' : editedVaultNoteText.endsWith('\n') ? '\n' : '\n\n'
       editedVaultNoteText = `${editedVaultNoteText}${separator}${vaultNoteTextEdit.replaceWithText}`
       continue

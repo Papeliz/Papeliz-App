@@ -19,7 +19,6 @@ import {
   formatTemplateGalleryByteSize,
   isPapelizTemplateGalleryWorkerFeatureComingSoon,
   PapelizTemplateGalleryAuthorPicture,
-  PapelizTemplateGalleryComingSoonPill,
   PapelizTemplateGalleryFileTree,
   PapelizTemplateGalleryLicenseTag,
   PapelizTemplateGalleryRecheckButton,
@@ -30,6 +29,7 @@ import {
   papelizTemplateGalleryNoteSizeClassName,
   type PapelizTemplateGalleryScreenModel,
 } from './papeliz-template-gallery-page-parts'
+import { showPapelizTemplateGalleryComingSoon } from './papeliz-template-gallery-coming-soon-store'
 
 // Reporting comes with the Templates server and a free Papeliz account.
 const papelizTemplateGalleryReportingOffText = 'Reporting opens with the Templates server, with a free Papeliz account.'
@@ -154,8 +154,8 @@ export function PapelizTemplateGalleryTemplatePage({
             )}
           </p>
         </div>
-        {/* Recheck and the votes, together at the top right. While they wait for the Templates Worker,
-            Recheck says Coming Soon and the votes are greyed, their tooltip saying why. */}
+        {/* Recheck and the votes, together at the top right. While they wait for the Templates Worker, a press on
+            either says in the panel that it's coming. */}
         <div className="flex flex-none items-center gap-2">
           <PapelizTemplateGalleryRecheckButton
             templateGalleryRow={templateGalleryRow}
@@ -167,7 +167,7 @@ export function PapelizTemplateGalleryTemplatePage({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-2 pb-3">
+      <div className="papeliz-start-card-panel-scroller flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-2 pb-3">
         <PapelizTemplateGalleryRecheckLine
           templateGalleryRow={templateGalleryRow}
           templateRecheckState={templateGalleryScreenModel.templateRecheckState}
@@ -219,18 +219,14 @@ export function PapelizTemplateGalleryTemplatePage({
                 Preview
               </button>
               {isPapelizTemplateGalleryWorkerFeatureComingSoon ? (
-                <span className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-disabled="true"
-                    title="Report is Coming Soon"
-                    className="inline-flex cursor-not-allowed items-center gap-1.5 rounded text-papeliz-ink-muted opacity-55 pointer-coarse:py-2"
-                  >
-                    <Flag className="size-3.5" aria-hidden="true" />
-                    Report
-                  </button>
-                  <PapelizTemplateGalleryComingSoonPill />
-                </span>
+                <button
+                  type="button"
+                  onClick={() => showPapelizTemplateGalleryComingSoon('report')}
+                  className="inline-flex items-center gap-1.5 rounded text-papeliz-blue underline-offset-2 hover:underline pointer-coarse:py-2"
+                >
+                  <Flag className="size-3.5" aria-hidden="true" />
+                  Report
+                </button>
               ) : (
                 <button
                   type="button"
@@ -251,7 +247,7 @@ export function PapelizTemplateGalleryTemplatePage({
           </div>
           <section aria-labelledby={`${templateGalleryPageHeadingId}-whats-inside`} className="h-fit rounded-xl border border-papeliz-line bg-papeliz-surface px-1.5 py-2">
             <h3 id={`${templateGalleryPageHeadingId}-whats-inside`} className="px-1.5 pb-1 text-[12.5px] font-semibold">
-              What’s inside
+              What’s Inside
               <span className="block text-[11.5px] font-normal text-papeliz-ink-subtle tabular-nums">
                 {describeTemplateGalleryFileCount(templateFileListEntries?.length ?? templateGalleryRow.templateIncludedFileCount)} ·{' '}
                 {formatTemplateGalleryByteSize(

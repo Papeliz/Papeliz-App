@@ -11,6 +11,7 @@ import {
   titlePapelizSyncMissingFilesDeleteConfirm,
   titlePapelizSyncMissingFilesDialog,
 } from './papeliz-sync-screen-words'
+import { readPapelizHeldSyncDialogPreview } from './papeliz-sync-dialog-preview-store'
 
 // A vault whose synced files went missing here while it was closed (its status is `files-missing`):
 // the files are still on Sync, and nothing is sent as deleted until a choice here. Download them again
@@ -27,9 +28,11 @@ interface PapelizSyncMissingFilesDialogProps {
 
 export function PapelizSyncMissingFilesDialog({ papelizSyncEngine, papelizVaultId, papelizVaultDisplayName, syncMissingFileCount, isSyncDialogDrawnInPlace }: PapelizSyncMissingFilesDialogProps) {
   const missingFilesDialogTitleId = useId()
-  const [isDeleteConfirmShown, setDeleteConfirmShown] = useState(false)
-  const [isMissingFilesChoiceRunning, setMissingFilesChoiceRunning] = useState(false)
-  const [missingFilesChoiceFailureWords, setMissingFilesChoiceFailureWords] = useState<string | null>(null)
+  // The eye previewer (development builds only) may open it on its confirm, its choice running, or a failure.
+  const [heldSyncDialogPreview] = useState(readPapelizHeldSyncDialogPreview)
+  const [isDeleteConfirmShown, setDeleteConfirmShown] = useState(heldSyncDialogPreview?.isMissingFilesDeleteConfirmShownFirst ?? false)
+  const [isMissingFilesChoiceRunning, setMissingFilesChoiceRunning] = useState(heldSyncDialogPreview?.isMissingFilesChoiceRunningFirst ?? false)
+  const [missingFilesChoiceFailureWords, setMissingFilesChoiceFailureWords] = useState<string | null>(heldSyncDialogPreview?.firstMissingFilesChoiceFailureWords ?? null)
 
   const putOffMissingFiles = () => putOffPapelizSyncMissingFiles(papelizVaultId)
   const runMissingFilesChoice = async (sendMissingFilesChoice: () => Promise<PapelizSyncActionOutcome>) => {

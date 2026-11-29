@@ -59,3 +59,52 @@ export function splitPapelizPreviewerMenuItemsIntoGroups(previewerMenuItems: rea
 export function findPapelizPreviewerGroupHoldingState(previewerGroups: readonly PapelizTopBarPreviewerGroup[]): PapelizTopBarPreviewerGroup | null {
   return previewerGroups.find((previewerGroup) => previewerGroup.previewerGroupMenuItems.some((previewerStateMenuItem) => previewerStateMenuItem.isMenuItemChecked === true)) ?? null
 }
+
+// The previewer's sections, in the menu's order, each a row on its first level. A group sits in the section its heading
+// starts with ("Workspace · Notes" in Workspace); a section listed here with no group isn't shown, and a group whose
+// section isn't listed goes last.
+export const papelizPreviewerSectionNames = [
+  'Start Screen',
+  'Workspace',
+  'Notices',
+  'Encryption',
+  'AI Assistant',
+  'Settings',
+  'Exports',
+  'Templates',
+  'Synced Vaults',
+  'Sync Pages',
+  'Sync in a Vault',
+  'Stand-in Sync',
+  'Updates',
+  'Phone',
+] as const
+
+// One section of the menu: its name, and its groups in the order their states were listed.
+export interface PapelizTopBarPreviewerSection {
+  previewerSectionName: string
+  previewerSectionGroups: PapelizTopBarPreviewerGroup[]
+}
+
+// Gathers the groups into their sections, in the sections' order.
+export function gatherPapelizPreviewerGroupsIntoSections(previewerGroups: readonly PapelizTopBarPreviewerGroup[]): PapelizTopBarPreviewerSection[] {
+  const previewerSections: PapelizTopBarPreviewerSection[] = []
+  for (const previewerGroup of previewerGroups) {
+    const previewerSection = previewerSections.find((listedSection) => listedSection.previewerSectionName === previewerGroup.previewerSectionName)
+    if (previewerSection === undefined) previewerSections.push({ previewerSectionName: previewerGroup.previewerSectionName, previewerSectionGroups: [previewerGroup] })
+    else previewerSection.previewerSectionGroups.push(previewerGroup)
+  }
+  const readSectionPlace = (previewerSectionName: string) => {
+    const sectionPlace = (papelizPreviewerSectionNames as readonly string[]).indexOf(previewerSectionName)
+    return sectionPlace === -1 ? papelizPreviewerSectionNames.length : sectionPlace
+  }
+  return previewerSections
+    .map((previewerSection, firstSeenPlace) => ({ previewerSection, firstSeenPlace }))
+    .sort((firstSection, secondSection) => readSectionPlace(firstSection.previewerSection.previewerSectionName) - readSectionPlace(secondSection.previewerSection.previewerSectionName) || firstSection.firstSeenPlace - secondSection.firstSeenPlace)
+    .map(({ previewerSection }) => previewerSection)
+}
+
+// How many states a section holds, across its groups.
+export function countPapelizPreviewerSectionStates(previewerSection: PapelizTopBarPreviewerSection): number {
+  return previewerSection.previewerSectionGroups.reduce((stateCount, previewerGroup) => stateCount + previewerGroup.previewerGroupMenuItems.length, 0)
+}

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { PapelizInMemoryVaultAdapter } from '../vault/papeliz-in-memory-vault-adapter'
 import { getPapelizVaultSearchClient, startPapelizVaultKnowledgeSync, usePapelizVaultKnowledgeStore } from './papeliz-vault-knowledge-store'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
+import { runPapelizWorkspaceVaultCloseResetListeners } from './papeliz-workspace-vault-close-reset-listeners'
 
 async function waitInTestUntil(isTestConditionMet: () => boolean) {
   for (let attempt = 0; attempt < 100 && !isTestConditionMet(); attempt += 1) {
@@ -43,5 +44,39 @@ describe('the vault search index', () => {
     await waitInTestUntil(() => usePapelizVaultKnowledgeStore.getState().vaultSearchIndexVersion > searchIndexVersionBeforeEdit)
     expect(await searchVaultNotePathsInTest('purple beans')).toEqual([])
     expect(await searchVaultNotePathsInTest('squash')).toEqual(['Garden.md'])
+  })
+
+  it('synchronously clears indexed metadata, cancels pending draft timers, and resets search on vault close', async () => {
+    stopVaultKnowledgeSyncInTest = startPapelizVaultKnowledgeSync()
+    await usePapelizWorkspaceStore.getState().openVaultInWorkspace(
+      {
+        papelizVaultId: 'knowledge-lock-reset-vault',
+        papelizVaultDisplayName: 'Encrypted vault',
+        papelizVaultAdapter: new PapelizInMemoryVaultAdapter([
+          { vaultNoteRelativePath: 'Secret.md', vaultNoteText: '# Secret\n\nConfidential passphrase details.\n' },
+        ]),
+      },
+      { firstVaultNoteRelativePathToOpen: 'Secret.md', firstNoteViewMode: 'md-code', expandAllTopLevelFolders: false },
+    )
+    await waitInTestUntil(() => usePapelizVaultKnowledgeStore.getState().vaultKnowledgeBuildState === 'ready')
+    expect(Object.keys(usePapelizVaultKnowledgeStore.getState().vaultNoteIndexEntriesByRelativePath)).toEqual(['Secret.md'])
+    expect(await searchVaultNotePathsInTest('Confidential')).toEqual(['Secret.md'])
+
+    // Queue a debounced draft reindex right before closing/locking.
+    const loadedSecretNote = usePapelizWorkspaceStore.getState().loadedVaultNotesByRelativePath['Secret.md']!
+    usePapelizWorkspaceStore.getState().updateVaultNoteDraftText(loadedSecretNote.loadedNoteSessionId, '# Secret\n\nPending draft secret.\n')
+
+    // Triggering the vault-close reset listener wipes knowledge state and search synchronously.
+    runPapelizWorkspaceVaultCloseResetListeners()
+    expect(usePapelizVaultKnowledgeStore.getState().indexedOpenVault).toBeNull()
+    expect(usePapelizVaultKnowledgeStore.getState().vaultNoteIndexEntriesByRelativePath).toEqual({})
+    expect(usePapelizVaultKnowledgeStore.getState().vaultKnowledgeBuildState).toBe('idle')
+    expect(await searchVaultNotePathsInTest('Confidential')).toEqual([])
+
+    await usePapelizWorkspaceStore.getState().closeVaultInWorkspace()
+    // Waiting past the 400ms draft reindex debounce must not resurrect any plaintext in the index.
+    await new Promise((resolveWait) => setTimeout(resolveWait, 450))
+    expect(usePapelizVaultKnowledgeStore.getState().vaultNoteIndexEntriesByRelativePath).toEqual({})
+    expect(await searchVaultNotePathsInTest('Pending')).toEqual([])
   })
 })

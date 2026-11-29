@@ -63,10 +63,19 @@ export function insertPapelizNoteTable(noteText: string, cursorTextOffset: numbe
   }
 }
 
-// A code fence longer than any run of backticks in the code it holds, so the code can't close it early.
-function buildCodeBlockFence(codeText: string): string {
-  const longestBacktickRun = Math.max(0, ...[...codeText.matchAll(/`+/g)].map((backtickRunMatch) => backtickRunMatch[0].length))
-  return '`'.repeat(Math.max(3, longestBacktickRun + 1))
+// A code fence longer than any run of the fence character in the code it holds, so the code can't close it early.
+export function buildPapelizCodeBlockFence(codeText: string, fenceCharacter: '`' | '~' = '`'): string {
+  let longestFenceRun = 0
+  let currentFenceRun = 0
+  for (let characterIndex = 0; characterIndex < codeText.length; characterIndex += 1) {
+    if (codeText[characterIndex] === fenceCharacter) {
+      currentFenceRun += 1
+      if (currentFenceRun > longestFenceRun) longestFenceRun = currentFenceRun
+    } else {
+      currentFenceRun = 0
+    }
+  }
+  return fenceCharacter.repeat(Math.max(3, longestFenceRun + 1))
 }
 
 export interface PapelizNoteCodeBlockInsertion {
@@ -90,7 +99,7 @@ export function insertPapelizNoteCodeBlock(noteText: string, selectionFrom: numb
     const lastSelectedOffset = selectionTo > wrappedLinesFrom && noteText[selectionTo - 1] === '\n' ? selectionTo - 1 : selectionTo
     const lineBreakAfterSelection = noteText.indexOf('\n', lastSelectedOffset)
     const wrappedLinesTo = lineBreakAfterSelection === -1 ? noteText.length : lineBreakAfterSelection
-    const codeBlockFence = buildCodeBlockFence(noteText.slice(wrappedLinesFrom, wrappedLinesTo))
+    const codeBlockFence = buildPapelizCodeBlockFence(noteText.slice(wrappedLinesFrom, wrappedLinesTo))
     const openingFenceText = `${codeBlockFence}\n`
     return {
       codeBlockTextChanges: [
@@ -128,9 +137,12 @@ export function insertPapelizNoteMediaBlock(noteText: string, cursorTextOffset: 
   }
 }
 
-// A diagram as a ```mermaid block after the cursor's line; the cursor goes to the line after it.
+// A diagram as a fenced mermaid block after the cursor's line; the fence widens past any backtick
+// runs in the source so the block never closes early. The cursor goes to the line after it.
 export function insertPapelizNoteMermaidDiagram(noteText: string, cursorTextOffset: number, mermaidDiagramSource: string): PapelizNoteBlockInsertion {
-  const mermaidDiagramBlockText = `\`\`\`mermaid\n${mermaidDiagramSource.replace(/\s+$/, '')}\n\`\`\``
+  const trimmedMermaidDiagramSource = mermaidDiagramSource.replace(/\s+$/, '')
+  const mermaidCodeBlockFence = buildPapelizCodeBlockFence(trimmedMermaidDiagramSource)
+  const mermaidDiagramBlockText = `${mermaidCodeBlockFence}mermaid\n${trimmedMermaidDiagramSource}\n${mermaidCodeBlockFence}`
   const noteTextInsertion = insertPapelizBlockAfterCursorLine(noteText, cursorTextOffset, mermaidDiagramBlockText)
   const { insertedBlockFrom, insertedBlockTo } = locateInsertedBlock(noteTextInsertion, mermaidDiagramBlockText)
   return {

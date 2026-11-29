@@ -37,14 +37,65 @@ export const usePapelizAssistantSubscriptionStatusStore = create<PapelizAssistan
 
 const papelizSubscriptionStatusUnreachableText = 'Subscriptions run only in the desktop app.'
 
-// The native side's subscriptions, once the desktop app has loaded it; null in the web app.
+// The eye previewer's stand-in for the programs (development builds only, papeliz-eye-previewer-session.ts), while
+// one is held: every check, location pick and answer goes to it, so no preview starts, finds or asks a real program.
+// Null outside previews.
+let previewDesktopSubscriptions: PapelizDesktopSubscriptions | null = null
+
+// The native side's subscriptions as they are now: the previewer's stand-in while one is held, else the desktop
+// app's, once it has loaded; null in the web app.
+export function readPapelizDesktopSubscriptionsNow(): PapelizDesktopSubscriptions | null {
+  return previewDesktopSubscriptions ?? usePapelizDesktopPlatformStore.getState().papelizDesktopPlatform?.desktopSubscriptions ?? null
+}
+
+// The native side's subscriptions, loading the desktop app's first if it hasn't loaded yet; null in the web app.
 async function loadPapelizDesktopSubscriptions(): Promise<PapelizDesktopSubscriptions | null> {
-  const papelizDesktopPlatform = usePapelizDesktopPlatformStore.getState().papelizDesktopPlatform ?? (await loadPapelizDesktopPlatformOnce())
-  return papelizDesktopPlatform?.desktopSubscriptions ?? null
+  if (previewDesktopSubscriptions === null && usePapelizDesktopPlatformStore.getState().papelizDesktopPlatform === null) await loadPapelizDesktopPlatformOnce()
+  return readPapelizDesktopSubscriptionsNow()
 }
 
 // Each program's newest check, so an older one that answers late never replaces it.
 const latestSubscriptionStatusReadNumberByProgramId = new Map<PapelizSubscriptionProgramId, number>()
+// Moves on each time a stand-in is held or put away, so a check that answers across that is never kept.
+let subscriptionStatusReadGeneration = 0
+// What Settings knew before the stand-in was held, for when it's put away.
+let subscriptionStatusBeforePreview: {
+  subscriptionStatusState: PapelizAssistantSubscriptionStatusState
+  subscriptionStatusReadNumberByProgramId: Map<PapelizSubscriptionProgramId, number>
+} | null = null
+
+// Holds the previewer's stand-in for the programs, or puts it away (null). Putting it away brings back each program's
+// status and checks as they were before, so a program first checked in a preview is checked again for real.
+export function holdPapelizDesktopSubscriptionsForPreview(heldPreviewDesktopSubscriptions: PapelizDesktopSubscriptions | null): void {
+  const wasPreviewHeld = previewDesktopSubscriptions !== null
+  previewDesktopSubscriptions = heldPreviewDesktopSubscriptions
+  if (!wasPreviewHeld && heldPreviewDesktopSubscriptions !== null) {
+    subscriptionStatusReadGeneration += 1
+    subscriptionStatusBeforePreview = {
+      subscriptionStatusState: usePapelizAssistantSubscriptionStatusStore.getState(),
+      subscriptionStatusReadNumberByProgramId: new Map(latestSubscriptionStatusReadNumberByProgramId),
+    }
+  } else if (wasPreviewHeld && heldPreviewDesktopSubscriptions === null && subscriptionStatusBeforePreview !== null) {
+    subscriptionStatusReadGeneration += 1
+    latestSubscriptionStatusReadNumberByProgramId.clear()
+    for (const [subscriptionProgramId, subscriptionStatusReadNumber] of subscriptionStatusBeforePreview.subscriptionStatusReadNumberByProgramId) {
+      latestSubscriptionStatusReadNumberByProgramId.set(subscriptionProgramId, subscriptionStatusReadNumber)
+    }
+    const { subscriptionProgramStatusByProgramId, subscriptionChecksOpenRequest } = subscriptionStatusBeforePreview.subscriptionStatusState
+    // A check still running when the first preview began answers too late to be kept, so none is running now.
+    const subscriptionProgramStatusEntriesBefore = Object.entries(subscriptionProgramStatusByProgramId) as Array<[PapelizSubscriptionProgramId, PapelizSubscriptionProgramStatusEntry]>
+    usePapelizAssistantSubscriptionStatusStore.setState({
+      subscriptionProgramStatusByProgramId: Object.fromEntries(
+        subscriptionProgramStatusEntriesBefore.map(([subscriptionProgramId, subscriptionProgramStatusEntry]) => [
+          subscriptionProgramId,
+          { ...subscriptionProgramStatusEntry, isSubscriptionStatusReading: false },
+        ]),
+      ),
+      subscriptionChecksOpenRequest,
+    })
+    subscriptionStatusBeforePreview = null
+  }
+}
 
 function updatePapelizSubscriptionProgramStatusEntry(
   subscriptionProgramId: PapelizSubscriptionProgramId,
@@ -72,7 +123,9 @@ export async function readPapelizSubscriptionProgramStatus(
 ): Promise<void> {
   const subscriptionStatusReadNumber = (latestSubscriptionStatusReadNumberByProgramId.get(subscriptionProgramId) ?? 0) + 1
   latestSubscriptionStatusReadNumberByProgramId.set(subscriptionProgramId, subscriptionStatusReadNumber)
-  const isLatestSubscriptionStatusRead = () => latestSubscriptionStatusReadNumberByProgramId.get(subscriptionProgramId) === subscriptionStatusReadNumber
+  const subscriptionStatusReadGenerationAtStart = subscriptionStatusReadGeneration
+  const isLatestSubscriptionStatusRead = () =>
+    latestSubscriptionStatusReadNumberByProgramId.get(subscriptionProgramId) === subscriptionStatusReadNumber && subscriptionStatusReadGeneration === subscriptionStatusReadGenerationAtStart
   updatePapelizSubscriptionProgramStatusEntry(subscriptionProgramId, { isSubscriptionStatusReading: true })
   try {
     const papelizDesktopSubscriptions = await loadPapelizDesktopSubscriptions()

@@ -248,6 +248,10 @@ export interface PapelizSyncVaultTransferProgress {
   syncVaultTransferKind: 'first-upload' | 'first-download' | 'connect'
   syncTransferredFileCount: number
   syncTransferFileCount: number
+  // Cumulative bytes transferred so far and total known bytes for this transfer; omitted or null
+  // when real sizes are not known yet.
+  syncTransferredByteCount?: number | null
+  syncTransferByteCount?: number | null
 }
 
 // When a synced vault sends its changes, chosen per vault on each device and kept there.
@@ -529,6 +533,11 @@ export interface PapelizSyncSignInOptions {
   // A new account is made in this place. Null when the screen hasn't asked: then the sign-in page asks
   // a new user itself. An existing account keeps its place.
   papelizSyncStoragePlaceForNewAccount: PapelizSyncStoragePlace | null
+  // Optional 43-character base64url state prepared before the attempt starts (for example, bound to a
+  // desktop loopback return listener). When omitted, the engine generates a fresh random state.
+  papelizSyncSignInState?: string
+  // Optional loopback return port (1024..65535) for the desktop app's browser sign-in return listener.
+  papelizSyncDesktopReturnPort?: number | null
 }
 
 // One kept version of a synced vault: the whole vault as one sync left it. Every sync is kept for an

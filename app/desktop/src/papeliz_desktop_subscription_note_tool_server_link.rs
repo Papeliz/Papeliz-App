@@ -43,14 +43,75 @@ const PAPELIZ_NOTE_TOOL_ANSWER_MAXIMUM_BYTE_COUNT: usize = 4 * 1024 * 1024;
 // a few more connections than that, and closes any beyond.
 const PAPELIZ_NOTE_TOOL_SERVER_LINK_MAXIMUM_CONNECTION_COUNT: usize = 8;
 
-// The tools that only look. The others only propose a change, which waits for the person's card, so
-// none of the seven changes anything by itself; the look-only ones are marked read-only for the program.
+// The canonical vault note tools exposed by Papeliz: four look-only tools and three write-proposal
+// tools. No other tool name is accepted at the native boundary.
 const PAPELIZ_NOTE_LOOK_ONLY_TOOL_NAMES: [&str; 4] = [
     "searchVaultNotes",
     "readVaultNote",
     "listVaultNoteLinks",
     "listVaultNotes",
 ];
+const PAPELIZ_NOTE_WRITE_PROPOSAL_TOOL_NAMES: [&str; 3] = [
+    "proposeVaultNoteEdit",
+    "proposeVaultNoteCreate",
+    "proposeVaultEntriesTrash",
+];
+// Moving vault entries into `.trash` can apply immediately when Bypass permission is on, so MCP
+// marks it destructive.
+const PAPELIZ_NOTE_DESTRUCTIVE_TOOL_NAMES: [&str; 1] = ["proposeVaultEntriesTrash"];
+
+// The assistant mode carried optionally on a subscription turn. Ask and Plan allow look-only tools
+// only; Write allows all seven canonical vault note tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PapelizSubscriptionAssistantMode {
+    Ask,
+    Plan,
+    Write,
+}
+
+impl PapelizSubscriptionAssistantMode {
+    pub(crate) fn from_optional_mode_text(
+        assistant_mode_text: Option<&str>,
+    ) -> Result<Option<Self>, String> {
+        let Some(assistant_mode_text) = assistant_mode_text else {
+            return Ok(None);
+        };
+        match assistant_mode_text.trim() {
+            "ask" => Ok(Some(PapelizSubscriptionAssistantMode::Ask)),
+            "plan" => Ok(Some(PapelizSubscriptionAssistantMode::Plan)),
+            "write" => Ok(Some(PapelizSubscriptionAssistantMode::Write)),
+            _ => Err("The turn named an unknown assistant mode.".to_string()),
+        }
+    }
+
+    pub(crate) fn allows_write_note_tools(self) -> bool {
+        matches!(self, PapelizSubscriptionAssistantMode::Write)
+    }
+}
+
+pub(crate) fn is_canonical_papeliz_look_only_note_tool_name(note_tool_name: &str) -> bool {
+    PAPELIZ_NOTE_LOOK_ONLY_TOOL_NAMES.contains(&note_tool_name)
+}
+
+pub(crate) fn is_canonical_papeliz_note_tool_name(note_tool_name: &str) -> bool {
+    is_canonical_papeliz_look_only_note_tool_name(note_tool_name)
+        || PAPELIZ_NOTE_WRITE_PROPOSAL_TOOL_NAMES.contains(&note_tool_name)
+}
+
+pub(crate) fn is_note_tool_allowed_in_assistant_mode(
+    note_tool_name: &str,
+    assistant_mode: Option<PapelizSubscriptionAssistantMode>,
+) -> bool {
+    if !is_canonical_papeliz_note_tool_name(note_tool_name) {
+        return false;
+    }
+    match assistant_mode {
+        Some(assistant_mode) if !assistant_mode.allows_write_note_tools() => {
+            is_canonical_papeliz_look_only_note_tool_name(note_tool_name)
+        }
+        _ => true,
+    }
+}
 
 // Note tool call IDs are unique across turns, since the page answers by the ID alone.
 static NEXT_PAPELIZ_NOTE_TOOL_CALL_NUMBER: AtomicU64 = AtomicU64::new(1);
@@ -144,18 +205,18 @@ pub(crate) fn write_papeliz_note_tool_server_line(
 // The turn's tools, as MCP tools
 // ---------------------------------------------------------------------------------------------------
 
-fn is_usable_note_tool_name(note_tool_name: &str) -> bool {
-    !note_tool_name.is_empty()
-        && note_tool_name.len() <= 64
-        && note_tool_name.chars().all(|name_character| {
-            name_character.is_ascii_alphanumeric() || name_character == '_' || name_character == '-'
-        })
-}
-
 // The turn request's definitions (`{ type: "function", function: { name, description, parameters } }`,
 // the assistant's own papelizAssistantVaultToolDefinitions) as MCP tools for tools/list.
+#[cfg(test)]
 pub(crate) fn convert_papeliz_note_tool_definitions_to_mcp_tools(
     note_tool_definitions_json: &str,
+) -> Result<Vec<Value>, String> {
+    convert_papeliz_note_tool_definitions_to_mcp_tools_for_mode(note_tool_definitions_json, None)
+}
+
+pub(crate) fn convert_papeliz_note_tool_definitions_to_mcp_tools_for_mode(
+    note_tool_definitions_json: &str,
+    assistant_mode: Option<PapelizSubscriptionAssistantMode>,
 ) -> Result<Vec<Value>, String> {
     let note_tool_definitions: Vec<Value> = serde_json::from_str(note_tool_definitions_json)
         .map_err(|_| "The note tool definitions aren't a JSON list.".to_string())?;
@@ -172,8 +233,13 @@ pub(crate) fn convert_papeliz_note_tool_definitions_to_mcp_tools(
         let note_tool_name = note_tool_function
             .get("name")
             .and_then(Value::as_str)
-            .filter(|note_tool_name| is_usable_note_tool_name(note_tool_name))
-            .ok_or("A note tool's name is missing, or isn't letters, digits, _ and -.")?;
+            .filter(|note_tool_name| is_canonical_papeliz_note_tool_name(note_tool_name))
+            .ok_or("A note tool's name isn't one of Papeliz's vault note tools.")?;
+        if !is_note_tool_allowed_in_assistant_mode(note_tool_name, assistant_mode) {
+            return Err(format!(
+                "The note tool {note_tool_name} isn't allowed outside Write mode."
+            ));
+        }
         if !note_tool_names.insert(note_tool_name.to_string()) {
             return Err(format!("The note tool {note_tool_name} is defined twice."));
         }
@@ -183,14 +249,16 @@ pub(crate) fn convert_papeliz_note_tool_definitions_to_mcp_tools(
                 note_tool_parameters.get("type") == Some(&json!("object"))
             })
             .ok_or_else(|| format!("The note tool {note_tool_name} has no object parameters."))?;
-        let is_look_only_note_tool = PAPELIZ_NOTE_LOOK_ONLY_TOOL_NAMES.contains(&note_tool_name);
+        let is_look_only_note_tool = is_canonical_papeliz_look_only_note_tool_name(note_tool_name);
+        let is_destructive_note_tool =
+            PAPELIZ_NOTE_DESTRUCTIVE_TOOL_NAMES.contains(&note_tool_name);
         note_tool_mcp_tools.push(json!({
             "name": note_tool_name,
             "description": note_tool_function.get("description").and_then(Value::as_str).unwrap_or(""),
             "inputSchema": note_tool_parameters,
             "annotations": {
                 "readOnlyHint": is_look_only_note_tool,
-                "destructiveHint": false,
+                "destructiveHint": is_destructive_note_tool,
                 "idempotentHint": is_look_only_note_tool,
                 "openWorldHint": false,
             },
@@ -209,6 +277,7 @@ struct PapelizNoteToolServerLinkTurnState {
     note_tool_link_secret: String,
     note_tool_mcp_tools: Vec<Value>,
     note_tool_names: HashSet<String>,
+    assistant_mode: Option<PapelizSubscriptionAssistantMode>,
     on_note_tool_call: Box<PapelizNoteToolCallHandler>,
     // Each call waiting for the page's answer, by its ID. None once the link is closed: a call then
     // fails at once, and dropping the waiting senders ends every call still waiting.
@@ -305,7 +374,13 @@ fn serve_papeliz_note_tool_server_link_connection(
         else {
             return Ok(());
         };
-        let note_tool_answer = if link_turn_state.note_tool_names.contains(&note_tool_name) {
+        let is_note_tool_allowed_for_turn =
+            link_turn_state.note_tool_names.contains(&note_tool_name)
+                && is_note_tool_allowed_in_assistant_mode(
+                    &note_tool_name,
+                    link_turn_state.assistant_mode,
+                );
+        let note_tool_answer = if is_note_tool_allowed_for_turn {
             wait_for_papeliz_note_tool_call_answer(
                 link_turn_state,
                 note_tool_name,
@@ -373,10 +448,13 @@ pub(crate) struct PapelizNoteToolServerLinkForTurn {
 impl PapelizNoteToolServerLinkForTurn {
     fn open_for_turn(
         note_tool_definitions_json: &str,
+        assistant_mode: Option<PapelizSubscriptionAssistantMode>,
         on_note_tool_call: Box<PapelizNoteToolCallHandler>,
     ) -> Result<Self, String> {
-        let note_tool_mcp_tools =
-            convert_papeliz_note_tool_definitions_to_mcp_tools(note_tool_definitions_json)?;
+        let note_tool_mcp_tools = convert_papeliz_note_tool_definitions_to_mcp_tools_for_mode(
+            note_tool_definitions_json,
+            assistant_mode,
+        )?;
         let note_tool_names = note_tool_mcp_tools
             .iter()
             .filter_map(|note_tool_mcp_tool| note_tool_mcp_tool.get("name").and_then(Value::as_str))
@@ -398,6 +476,7 @@ impl PapelizNoteToolServerLinkForTurn {
             )?,
             note_tool_mcp_tools,
             note_tool_names,
+            assistant_mode,
             on_note_tool_call,
             waiting_note_tool_call_answer_senders: Mutex::new(Some(HashMap::new())),
             link_connection_count: AtomicUsize::new(0),
@@ -463,6 +542,7 @@ pub(crate) fn open_papeliz_note_tool_server_link(
 ) -> Result<Box<dyn PapelizNoteToolServerLink>, String> {
     let note_tool_server_link = PapelizNoteToolServerLinkForTurn::open_for_turn(
         &note_tool_server_link_request.note_tool_definitions_json,
+        None,
         on_note_tool_call,
     )?;
     Ok(Box::new(note_tool_server_link))
@@ -1002,6 +1082,7 @@ mod tests {
             note_tool_names: ["readVaultNote", "proposeVaultNoteCreate"]
                 .map(str::to_string)
                 .into(),
+            assistant_mode: None,
             note_tool_mcp_tools,
             on_note_tool_call,
             waiting_note_tool_call_answer_senders: Mutex::new(Some(HashMap::new())),
@@ -1060,6 +1141,16 @@ mod tests {
             )])
             .to_string(),
             json!([function_definition(
+                "runShellCommand",
+                object_parameters.clone()
+            )])
+            .to_string(),
+            json!([function_definition(
+                "deleteVaultFile",
+                object_parameters.clone()
+            )])
+            .to_string(),
+            json!([function_definition(
                 "readVaultNote",
                 json!({ "type": "string" })
             )])
@@ -1076,6 +1167,155 @@ mod tests {
                 "{refused_definitions_json}"
             );
         }
+    }
+
+    #[test]
+    fn all_seven_canonical_tools_convert_with_accurate_destructive_hint_and_mode_guards() {
+        let build_definitions_json = |tool_names: &[&str]| {
+            Value::Array(
+                tool_names
+                    .iter()
+                    .map(|note_tool_name| {
+                        json!({
+                            "type": "function",
+                            "function": {
+                                "name": note_tool_name,
+                                "description": "tool",
+                                "parameters": { "type": "object", "properties": {} }
+                            }
+                        })
+                    })
+                    .collect(),
+            )
+            .to_string()
+        };
+        let all_seven_tool_names = [
+            "searchVaultNotes",
+            "readVaultNote",
+            "listVaultNoteLinks",
+            "listVaultNotes",
+            "proposeVaultNoteEdit",
+            "proposeVaultNoteCreate",
+            "proposeVaultEntriesTrash",
+        ];
+        let read_only_tool_names = [
+            "searchVaultNotes",
+            "readVaultNote",
+            "listVaultNoteLinks",
+            "listVaultNotes",
+        ];
+        let all_seven_json = build_definitions_json(&all_seven_tool_names);
+        let read_only_json = build_definitions_json(&read_only_tool_names);
+
+        // Omitting mode or specifying Write mode allows all seven canonical tools.
+        for assistant_mode in [None, Some(PapelizSubscriptionAssistantMode::Write)] {
+            let mcp_tools = convert_papeliz_note_tool_definitions_to_mcp_tools_for_mode(
+                &all_seven_json,
+                assistant_mode,
+            )
+            .expect("all seven canonical tools convert");
+            assert_eq!(mcp_tools.len(), 7);
+            for mcp_tool in &mcp_tools {
+                let tool_name = mcp_tool["name"].as_str().unwrap();
+                let is_read_only = read_only_tool_names.contains(&tool_name);
+                let is_trash = tool_name == "proposeVaultEntriesTrash";
+                assert_eq!(mcp_tool["annotations"]["readOnlyHint"], is_read_only);
+                assert_eq!(mcp_tool["annotations"]["idempotentHint"], is_read_only);
+                assert_eq!(mcp_tool["annotations"]["destructiveHint"], is_trash);
+                assert_eq!(mcp_tool["annotations"]["openWorldHint"], false);
+            }
+        }
+
+        // Ask and Plan modes accept read-only tools and refuse every write tool.
+        for read_only_mode in [
+            PapelizSubscriptionAssistantMode::Ask,
+            PapelizSubscriptionAssistantMode::Plan,
+        ] {
+            let allowed_tools = convert_papeliz_note_tool_definitions_to_mcp_tools_for_mode(
+                &read_only_json,
+                Some(read_only_mode),
+            )
+            .expect("read-only tools allowed");
+            assert_eq!(allowed_tools.len(), 4);
+
+            for write_tool_name in [
+                "proposeVaultNoteEdit",
+                "proposeVaultNoteCreate",
+                "proposeVaultEntriesTrash",
+            ] {
+                let refused = convert_papeliz_note_tool_definitions_to_mcp_tools_for_mode(
+                    &build_definitions_json(&["readVaultNote", write_tool_name]),
+                    Some(read_only_mode),
+                )
+                .unwrap_err();
+                assert!(
+                    refused.contains("Write mode"),
+                    "expected Write mode refusal for {write_tool_name}: {refused}"
+                );
+            }
+        }
+
+        // Mode parsing accepts ask/plan/write/None and refuses unknown or blank strings.
+        assert_eq!(
+            PapelizSubscriptionAssistantMode::from_optional_mode_text(None),
+            Ok(None)
+        );
+        assert_eq!(
+            PapelizSubscriptionAssistantMode::from_optional_mode_text(Some("ask")),
+            Ok(Some(PapelizSubscriptionAssistantMode::Ask))
+        );
+        assert_eq!(
+            PapelizSubscriptionAssistantMode::from_optional_mode_text(Some("plan")),
+            Ok(Some(PapelizSubscriptionAssistantMode::Plan))
+        );
+        assert_eq!(
+            PapelizSubscriptionAssistantMode::from_optional_mode_text(Some("write")),
+            Ok(Some(PapelizSubscriptionAssistantMode::Write))
+        );
+        assert!(PapelizSubscriptionAssistantMode::from_optional_mode_text(Some("")).is_err());
+        assert!(PapelizSubscriptionAssistantMode::from_optional_mode_text(Some("admin")).is_err());
+
+        // Defense-in-depth at runtime call dispatch: a write tool call in Ask mode never reaches
+        // the page even if its name were present in the link's tool name set.
+        let read_only_turn_state = Arc::new(PapelizNoteToolServerLinkTurnState {
+            note_tool_link_secret: "a-made-up-test-secret".into(),
+            note_tool_names: ["readVaultNote", "proposeVaultEntriesTrash"]
+                .map(str::to_string)
+                .into(),
+            assistant_mode: Some(PapelizSubscriptionAssistantMode::Ask),
+            note_tool_mcp_tools: convert_papeliz_note_tool_definitions_to_mcp_tools_for_mode(
+                &read_only_json,
+                Some(PapelizSubscriptionAssistantMode::Ask),
+            )
+            .unwrap(),
+            on_note_tool_call: Box::new(|_| panic!("write tool call must not reach the page")),
+            waiting_note_tool_call_answer_senders: Mutex::new(Some(HashMap::new())),
+            link_connection_count: AtomicUsize::new(0),
+        });
+        let mut link_reader = Cursor::new(link_lines(&[
+            PapelizNoteToolLinkMessage::Hello {
+                note_tool_link_secret: "a-made-up-test-secret".into(),
+            },
+            PapelizNoteToolLinkMessage::NoteToolCall {
+                note_tool_name: "proposeVaultEntriesTrash".into(),
+                note_tool_arguments_json: r#"{"wholeVault":true,"reason":"test"}"#.into(),
+            },
+        ]));
+        let mut link_writer = Vec::new();
+        serve_papeliz_note_tool_server_link_connection(
+            &mut link_reader,
+            &mut link_writer,
+            &read_only_turn_state,
+        )
+        .unwrap();
+        let link_messages = read_link_messages(&link_writer);
+        assert!(matches!(
+            &link_messages[1],
+            PapelizNoteToolLinkMessage::NoteToolAnswer {
+                note_tool_call_succeeded: false,
+                ..
+            }
+        ));
     }
 
     #[test]

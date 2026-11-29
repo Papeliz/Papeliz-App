@@ -1,12 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
 
-// The start screen's cover names what is opening: "Opening the file" for a single file (Open File, Recent Files,
-// a window Windows opened for a file), "Opening the vault" for a vault. While Open File's own window is open, no
-// cover shows, as for the folder window.
+// While something opens, the start card's panel shows what, in place of its content: "Opening the File" for a single
+// file (Open File, Recent Files, a window Windows opened for a file), "Opening the Vault" for a vault. While Open File's
+// own window is open, nothing shows, as for the folder window.
 // - The system's windows can't be answered in a test, so each is stood in for by one the test answers: on the web
 //   a file or folder in the browser's private storage, in Papeliz for Windows the stood-in native side's answer.
-// - To see the cover while it shows, the test holds a read: a file's text, or a permission check.
-// - Every cover that appears is also written down as it appears, for opens too quick to hold.
+// - To see the panel's wait while it shows, the test holds a read: a file's text, or a permission check.
+// - Every wait that appears is also written down as it appears, for opens too quick to hold.
 
 const papelizDesktopBuildOrigin = 'http://127.0.0.1:14253'
 const meetingNotesFileName = 'meeting-notes.md'
@@ -21,7 +21,7 @@ type PapelizOpeningCoverTestWindow = Window & {
   papelizTestLetHeldReadGoOn?: () => void
 }
 
-// Writes down the words of every loading cover as it appears.
+// Writes down the title of every wait the start card's panel shows for an opening, as it appears.
 async function writeDownEveryCover(page: Page) {
   await page.addInitScript(() => {
     const coverTestWindow = window as PapelizOpeningCoverTestWindow
@@ -30,9 +30,11 @@ async function writeDownEveryCover(page: Page) {
       for (const pageChange of pageChanges) {
         for (const addedNode of pageChange.addedNodes) {
           if (!(addedNode instanceof Element)) continue
-          const addedCoverCards = addedNode.matches('.papeliz-loading-cover-card') ? [addedNode] : [...addedNode.querySelectorAll('.papeliz-loading-cover-card')]
-          for (const addedCoverCard of addedCoverCards) {
-            coverTestWindow.papelizTestSeenCoverWords!.push(addedCoverCard.querySelector('.papeliz-loading-cover-card-words')?.textContent ?? '')
+          const addedOpeningWaits = addedNode.matches('[data-papeliz-start-card-opening-wait]')
+            ? [addedNode]
+            : [...addedNode.querySelectorAll('[data-papeliz-start-card-opening-wait]')]
+          for (const addedOpeningWait of addedOpeningWaits) {
+            coverTestWindow.papelizTestSeenCoverWords!.push(addedOpeningWait.querySelector('h3')?.textContent ?? '')
           }
         }
       }
@@ -70,10 +72,10 @@ const holdReads = (page: Page) =>
 
 const letHeldReadsGoOn = (page: Page) => page.evaluate(() => (window as PapelizOpeningCoverTestWindow).papelizTestLetHeldReadGoOn?.())
 
-// The opening covers seen so far, leaving out any other cover (a list reloading, say).
+// The opening waits seen so far.
 const readSeenCoverWords = (page: Page) =>
   page.evaluate(() =>
-    ((window as PapelizOpeningCoverTestWindow).papelizTestSeenCoverWords ?? []).filter((seenCoverWords) => seenCoverWords === 'Opening the file' || seenCoverWords === 'Opening the vault'),
+    ((window as PapelizOpeningCoverTestWindow).papelizTestSeenCoverWords ?? []).filter((seenCoverWords) => seenCoverWords === 'Opening the File' || seenCoverWords === 'Opening the Vault'),
   )
 
 const openingCover = (page: Page, openingCoverWords: string) => page.getByRole('status').filter({ hasText: openingCoverWords })
@@ -124,7 +126,7 @@ async function openTheWebStartScreen(page: Page, browserName: string) {
   test.skip(!isBrowserStorageOn, 'This browser refuses its private storage, so the file window can’t be stood in for.')
 }
 
-test('Open File: no cover while its window is open, then “Opening the file”, and Recent Files says the same', async ({ page, browserName }) => {
+test('Open File: nothing in the panel while its window is open, then “Opening the File”, and Recent Files says the same', async ({ page, browserName }) => {
   await writeDownEveryCover(page)
   await letTheTestHoldReads(page)
   await standInForTheFileWindow(page)
@@ -134,34 +136,36 @@ test('Open File: no cover while its window is open, then “Opening the file”,
   const openFileButton = startRegion.getByRole('button', { name: /^Open File/ })
   await openFileButton.click()
   await expect.poll(() => page.evaluate(() => (window as PapelizOpeningCoverTestWindow).papelizTestIsFileWindowOpen)).toBe(true)
-  // The start screen is opening (its buttons wait), and with the file window open no cover shows.
+  // The start screen is opening (its buttons wait), and with the file window open the panel shows no wait.
   await expect(openFileButton).toBeDisabled()
   await expect(page.getByRole('status').filter({ hasText: /^Opening the/ })).toHaveCount(0)
   expect(await readSeenCoverWords(page)).toEqual([])
 
-  // The window answers; the file's text is held, so the cover stays while the file opens.
+  // The window answers; the file's text is held, so the wait stays while the file opens.
   await holdReads(page)
   await page.evaluate(() => (window as PapelizOpeningCoverTestWindow).papelizTestAnswerFileWindow?.())
-  await expect(openingCover(page, 'Opening the file')).toBeVisible()
-  await expect(openingCover(page, 'Opening the vault')).toHaveCount(0)
+  await expect(openingCover(page, 'Opening the File')).toBeVisible()
+  await expect(openingCover(page, 'Opening the Vault')).toHaveCount(0)
   await letHeldReadsGoOn(page)
   await expect(page.getByRole('region', { name: 'Read Only' })).toBeVisible()
-  expect(await readSeenCoverWords(page)).toEqual(['Opening the file'])
+  expect(await readSeenCoverWords(page)).toEqual(['Opening the File'])
 
-  // Recent Files on the start screen again: the same cover, and never the vault's.
+  // Recent Files on Open File's page: the same wait, and never the vault's. With a file opened before, Open File shows
+  // its page rather than the file window.
   await page.goto('/')
-  const recentFileRow = page.getByRole('region', { name: 'Recent Vaults' }).getByRole('button', { name: /^meeting-notes\.md File · Read Only/ })
+  await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^Open File/ }).click()
+  const recentFileRow = page.getByRole('region', { name: 'Open File' }).getByRole('button', { name: /^meeting-notes\.md File · Read Only/ })
   await expect(recentFileRow).toBeVisible()
   await holdReads(page)
   await recentFileRow.click()
-  await expect(openingCover(page, 'Opening the file')).toBeVisible()
-  await expect(openingCover(page, 'Opening the vault')).toHaveCount(0)
+  await expect(openingCover(page, 'Opening the File')).toBeVisible()
+  await expect(openingCover(page, 'Opening the Vault')).toHaveCount(0)
   await letHeldReadsGoOn(page)
   await expect(page.getByRole('region', { name: 'Read Only' })).toBeVisible()
-  expect(await readSeenCoverWords(page)).toEqual(['Opening the file'])
+  expect(await readSeenCoverWords(page)).toEqual(['Opening the File'])
 })
 
-test('Open Vault and Recent Vaults: the cover says “Opening the vault”', async ({ page, browserName }) => {
+test('Open Vault and Recent Vaults: the panel says “Opening the Vault”', async ({ page, browserName }) => {
   await writeDownEveryCover(page)
   await letTheTestHoldReads(page)
   await standInForTheFolderWindow(page)
@@ -170,22 +174,22 @@ test('Open Vault and Recent Vaults: the cover says “Opening the vault”', asy
   await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^Open Vault/ }).click()
   const vaultSwitcherButton = page.getByRole('complementary', { name: 'Files' }).getByTitle('Switch Vault')
   await expect(vaultSwitcherButton).toHaveText(testVaultFolderName, { timeout: 20_000 })
-  expect(await readSeenCoverWords(page)).not.toContain('Opening the file')
+  expect(await readSeenCoverWords(page)).not.toContain('Opening the File')
 
-  // Back on the start screen, its row opens it again under the vault's cover, held at its permission check.
+  // Back on the start screen, its row opens it again, with the vault's wait in the panel, held at its permission check.
   await vaultSwitcherButton.click()
   await page.getByRole('menu', { name: 'Vaults' }).getByRole('menuitem', { name: 'All Vaults' }).click()
   const recentVaultRow = page.getByRole('region', { name: 'Recent Vaults' }).getByRole('button', { name: new RegExp(`^${testVaultFolderName}`) }).first()
   await expect(recentVaultRow).toBeVisible()
   await holdReads(page)
   await recentVaultRow.click()
-  await expect(openingCover(page, 'Opening the vault')).toBeVisible()
-  await expect(openingCover(page, 'Opening the file')).toHaveCount(0)
+  await expect(openingCover(page, 'Opening the Vault')).toBeVisible()
+  await expect(openingCover(page, 'Opening the File')).toHaveCount(0)
   await letHeldReadsGoOn(page)
   await expect(vaultSwitcherButton).toHaveText(testVaultFolderName)
   const seenCoverWords = await readSeenCoverWords(page)
-  expect(seenCoverWords).toContain('Opening the vault')
-  expect(seenCoverWords).not.toContain('Opening the file')
+  expect(seenCoverWords).toContain('Opening the Vault')
+  expect(seenCoverWords).not.toContain('Opening the File')
 })
 
 // Papeliz for Windows, on the desktop build with its native side stood in (papeliz-desktop-platform-browser-test-entry.ts).
@@ -209,7 +213,7 @@ async function openTheDesktopBuild(page: Page) {
   await page.goto(`${papelizDesktopBuildOrigin}/`)
 }
 
-test('Papeliz for Windows, Open File: no cover while Windows’ file window is open, then “Opening the file”', async ({ page }) => {
+test('Papeliz for Windows, Open File: nothing in the panel while Windows’ file window is open, then “Opening the File”', async ({ page }) => {
   await openTheDesktopBuild(page)
   // Windows' file window stays open until the test answers it.
   await page.evaluate((meetingNotesPath) => {
@@ -230,10 +234,10 @@ test('Papeliz for Windows, Open File: no cover while Windows’ file window is o
   await page.evaluate(() => (window as PapelizOpeningCoverTestWindow).papelizTestAnswerFileWindow?.())
   await expect(page.getByRole('region', { name: 'Read Only' })).toBeVisible()
   await expect(page.locator('footer')).toContainText(meetingNotesFilePath)
-  expect(await readSeenCoverWords(page)).toEqual(['Opening the file'])
+  expect(await readSeenCoverWords(page)).toEqual(['Opening the File'])
 })
 
-test('Papeliz for Windows, a window Windows opened for a file (Open with): the cover says “Opening the file”', async ({ page }) => {
+test('Papeliz for Windows, a window Windows opened for a file (Open with): the panel says “Opening the File”', async ({ page }) => {
   await openTheDesktopBuild(page)
   // Every load after this one comes with the file Windows opened the window for.
   await page.addInitScript((meetingNotesPath) => {
@@ -242,5 +246,5 @@ test('Papeliz for Windows, a window Windows opened for a file (Open with): the c
   await page.reload()
   await expect(page.getByRole('region', { name: 'Read Only' })).toBeVisible()
   await expect(page.locator('footer')).toContainText(meetingNotesFilePath)
-  expect(await readSeenCoverWords(page)).toEqual(['Opening the file'])
+  expect(await readSeenCoverWords(page)).toEqual(['Opening the File'])
 })

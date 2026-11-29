@@ -45,6 +45,14 @@
   font-weight: 600;
 }
 
+/* Papeliz, and a Nightly copy's badge beside it. */
+.papeliz-mobile-top-bar-name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
 .papeliz-mobile-top-bar-title small {
   max-width: 100%;
   overflow: hidden;
@@ -206,6 +214,12 @@
 
 .papeliz-mobile-bottom-bar-item[aria-current='page'] .papeliz-mobile-bottom-bar-icon {
   background: var(--color-papeliz-blue-soft);
+}
+
+/* The app's notices sit 8px above the bottom bar, never over it. The layout keeps the bar's measured height in
+   --papeliz-mobile-bottom-bar-height. */
+.papeliz-mobile-workspace [data-papeliz-workspace-notice-stack] {
+  bottom: calc(var(--papeliz-mobile-bottom-bar-height, 66px) + 8px);
 }
 
 /* What opens from the top bar (More's menu, the Export sheet, Move to Trash's question) sits inside the

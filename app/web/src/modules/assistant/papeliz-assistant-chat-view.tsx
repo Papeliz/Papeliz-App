@@ -1,6 +1,5 @@
 import { BookOpenText, ChevronRight, CircleAlert, FileSearch, FileText, Link2, Search, Tags, WandSparkles } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizLoadingClock, usePapelizLoadingStartedAtMilliseconds } from '../ui/papeliz-loading-clock'
@@ -20,6 +19,7 @@ import {
   type PapelizAssistantChatEntry,
 } from './papeliz-assistant-conversation-store'
 import { requestPapelizSubscriptionChecksOpen } from './papeliz-assistant-subscription-status-store'
+import { papelizAssistantCallsFromPlaceName } from './papeliz-assistant-calls-from-place-name'
 import {
   describePapelizSubscriptionFirstUseNotice,
   describePapelizSubscriptionTurnFailure,
@@ -373,6 +373,8 @@ export function PapelizAssistantChatView() {
   const activeVaultMarkdownNoteRelativePath = usePapelizWorkspaceStore(selectActiveVaultMarkdownNoteRelativePath)
   const chatScrollAreaRef = useRef<HTMLDivElement>(null)
   const pendingProposalCount = Object.values(assistantProposalsById).filter((assistantProposal) => assistantProposal.proposalStatus === 'pending').length
+  const applyingProposalCount = Object.values(assistantProposalsById).filter((assistantProposal) => assistantProposal.proposalStatus === 'applying').length
+  const waitingProposalCount = pendingProposalCount + applyingProposalCount
   // The settings and the desktop platform above are read, so this follows them.
   const assistantAnswerRouteProblem = readPapelizAssistantAnswerRouteProblem()
   const isAssistantReadyToAnswer = assistantAnswerRouteProblem === null
@@ -417,9 +419,7 @@ export function PapelizAssistantChatView() {
           </span>
           <h3 className="text-[17px] font-semibold">Set up the AI Assistant</h3>
           <p className="text-sm text-papeliz-ink-muted">
-            {isPapelizDesktopApp
-              ? 'Runs on your own API key, sent straight from this computer to the provider you pick.'
-              : 'Runs on your own API key, sent straight from this browser to the provider you pick.'}
+            {`Runs on your own API key, sent straight from ${papelizAssistantCallsFromPlaceName} to the provider you pick.`}
           </p>
           {/* Half set up: what is still missing ("Add your OpenAI API key."). */}
           {assistantAnswerRouteProblem !== null && assistantAnswerRouteProblem !== papelizAssistantProviderNotChosenProblem && (
@@ -470,10 +470,16 @@ export function PapelizAssistantChatView() {
           />
         ),
       )}
-      {pendingProposalCount > 1 && !isAssistantRunning && (
+      {waitingProposalCount > 1 && !isAssistantRunning && (
         <div className="papeliz-pop-enter sticky bottom-0 flex items-center gap-2 rounded-full border border-papeliz-blue-line bg-papeliz-surface px-3 py-1.5 shadow-papeliz-card">
-          <span className="text-[13px] text-papeliz-ink-muted">{pendingProposalCount} changes waiting</span>
-          <PapelizPillButton pillButtonVariant="primary" pillButtonSize="small" className="ml-auto" onClick={() => void acceptAllPendingAssistantProposals()}>
+          <span className="text-[13px] text-papeliz-ink-muted">{waitingProposalCount} changes waiting</span>
+          <PapelizPillButton
+            pillButtonVariant="primary"
+            pillButtonSize="small"
+            className="ml-auto"
+            disabled={applyingProposalCount > 0 || pendingProposalCount === 0}
+            onClick={() => void acceptAllPendingAssistantProposals()}
+          >
             Accept All
           </PapelizPillButton>
         </div>

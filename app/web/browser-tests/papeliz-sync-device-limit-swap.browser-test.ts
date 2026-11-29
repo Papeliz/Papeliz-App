@@ -6,7 +6,8 @@ import { expect, test, type Page } from '@playwright/test'
 // with no dialog over the window; Cancel and Esc bring the list back, and Remove Device signs this browser in,
 // with a line naming the device it replaced.
 
-// In the sample vault, whose settings panel is the web app's full 314 px; the start screen's is shorter.
+// In the sample vault, whose settings panel is the web app's full 314 px; on the start screen Settings fills the start
+// card's right-hand panel.
 async function signInFromTheFreeCard(page: Page, isVaultOpened = true) {
   await page.goto('/?papeliz-sync-fake-engine=device-limit-reached')
   if (isVaultOpened) {
@@ -52,16 +53,18 @@ test('names the two devices, centered under the switch, with Remove on each row'
   expect(Math.abs(stepPlace.roomAboveStep - stepPlace.roomBelowStep)).toBeLessThanOrEqual(2)
 })
 
-test('scrolls inside the page area where the room is shorter, as on the start screen, and the panel keeps its height', async ({ page }) => {
+test('on the start screen it shows whole in the start card’s panel, and the panel keeps its height', async ({ page }) => {
   await signInFromTheFreeCard(page, false)
   const settingsPanel = page.getByRole('dialog', { name: 'Settings' })
-  const panelHeightWithStep = (await settingsPanel.boundingBox())?.height
+  // Settings covers the start card's right-hand panel whole.
+  const startCardPanelBox = await page.locator('[data-papeliz-start-card-settings-panel-host]').boundingBox()
+  const panelBoxWithStep = await settingsPanel.boundingBox()
+  expect(panelBoxWithStep).toEqual(startCardPanelBox)
   const stepPlace = await readStepPlaceInRoom(page, '[data-papeliz-sync-device-limit-step]')
-  expect(stepPlace.pageScrollRange).toBeGreaterThan(0)
-  await page.getByRole('button', { name: 'See Plans for More Devices', exact: true }).scrollIntoViewIfNeeded()
+  expect(stepPlace.pageScrollRange).toBeLessThanOrEqual(1)
   await expect(page.getByRole('button', { name: 'See Plans for More Devices', exact: true })).toBeInViewport()
   await page.getByRole('button', { name: 'Account', exact: true }).click()
-  expect((await settingsPanel.boundingBox())?.height).toBe(panelHeightWithStep)
+  expect((await settingsPanel.boundingBox())?.height).toBe(panelBoxWithStep?.height)
 })
 
 test('opens the confirm inside the panel in the step’s place, and Cancel and Esc bring the list back', async ({ page }) => {

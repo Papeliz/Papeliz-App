@@ -284,6 +284,13 @@ impl PapelizSubscriptionDriver for PapelizSubscriptionDriverCodex {
                     format!("mcp_servers.{own_tool_server_name}.enabled=false")
                 }),
         );
+        let mut program_environment_additions = launch_context
+            .program_profile_folder_path
+            .as_deref()
+            .map(|program_profile_folder_path| {
+                self.profile_folder_environment_additions(program_profile_folder_path)
+            })
+            .unwrap_or_default();
         match &launch_context.note_tool_server_launch {
             Some(note_tool_server_launch) => {
                 codex_settings.push("features.code_mode_host=true".to_string());
@@ -308,15 +315,27 @@ impl PapelizSubscriptionDriver for PapelizSubscriptionDriverCodex {
                 codex_settings.push(format!(
                     "{note_tool_server_key}.args=[{note_tool_server_arguments_toml}]"
                 ));
+                // Keep the pipe name and link secret in the child process environment rather than
+                // command-line arguments, and tell Codex which environment variable names to
+                // forward to the note tool server.
+                let mut forwarded_environment_variable_names = Vec::new();
                 for (environment_variable_name, environment_variable_value) in
                     &note_tool_server_launch.note_tool_server_environment
                 {
                     if is_codex_bare_settings_key(environment_variable_name) {
-                        codex_settings.push(format!(
-                            "{note_tool_server_key}.env.{environment_variable_name}={}",
-                            codex_settings_string_value(environment_variable_value)
+                        forwarded_environment_variable_names
+                            .push(codex_settings_string_value(environment_variable_name));
+                        program_environment_additions.push((
+                            environment_variable_name.clone(),
+                            environment_variable_value.clone(),
                         ));
                     }
+                }
+                if !forwarded_environment_variable_names.is_empty() {
+                    codex_settings.push(format!(
+                        "{note_tool_server_key}.env_vars=[{}]",
+                        forwarded_environment_variable_names.join(",")
+                    ));
                 }
                 codex_settings.push(format!("{note_tool_server_key}.tool_timeout_sec={PAPELIZ_CODEX_NOTE_TOOL_TIME_LIMIT_SECONDS}"));
             }
@@ -328,13 +347,6 @@ impl PapelizSubscriptionDriver for PapelizSubscriptionDriverCodex {
             program_launch_arguments.push("-c".to_string());
             program_launch_arguments.push(codex_setting);
         }
-        let program_environment_additions = launch_context
-            .program_profile_folder_path
-            .as_deref()
-            .map(|program_profile_folder_path| {
-                self.profile_folder_environment_additions(program_profile_folder_path)
-            })
-            .unwrap_or_default();
         PapelizSubscriptionProgramLaunch {
             program_launch_arguments,
             program_environment_additions,
@@ -1317,6 +1329,9 @@ mod tests {
     #[test]
     fn the_note_tool_server_is_the_one_tool_server_with_code_mode_on_and_a_profile_sets_codex_home()
     {
+        let note_tool_pipe_name = r"\\.\pipe\papeliz-note-tools-0123456789abcdef0123456789abcdef";
+        let note_tool_link_secret =
+            "deadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567";
         let codex_launch =
             PapelizSubscriptionDriverCodex.program_launch(&PapelizSubscriptionLaunchContext {
                 runner_working_folder_path: PathBuf::from(r"C:\runner\codex"),
@@ -1326,10 +1341,16 @@ mod tests {
                         r"C:\Program Files\Papeliz\papeliz.exe",
                     ),
                     note_tool_server_arguments: vec!["--papeliz-note-tool-server".to_string()],
-                    note_tool_server_environment: vec![(
-                        "PAPELIZ_NOTE_TOOL_LINK".to_string(),
-                        r"\\.\pipe\papeliz-1".to_string(),
-                    )],
+                    note_tool_server_environment: vec![
+                        (
+                            "PAPELIZ_NOTE_TOOL_SERVER_LINK_PIPE_NAME".to_string(),
+                            note_tool_pipe_name.to_string(),
+                        ),
+                        (
+                            "PAPELIZ_NOTE_TOOL_SERVER_LINK_SECRET".to_string(),
+                            note_tool_link_secret.to_string(),
+                        ),
+                    ],
                 }),
                 own_tool_server_names_to_turn_off: Vec::new(),
             });
@@ -1338,7 +1359,7 @@ mod tests {
             "features.code_mode_host=true",
             r#"mcp_servers.papeliz.command="C:\\Program Files\\Papeliz\\papeliz.exe""#,
             r#"mcp_servers.papeliz.args=["--papeliz-note-tool-server"]"#,
-            r#"mcp_servers.papeliz.env.PAPELIZ_NOTE_TOOL_LINK="\\\\.\\pipe\\papeliz-1""#,
+            r#"mcp_servers.papeliz.env_vars=["PAPELIZ_NOTE_TOOL_SERVER_LINK_PIPE_NAME","PAPELIZ_NOTE_TOOL_SERVER_LINK_SECRET"]"#,
             "mcp_servers.papeliz.tool_timeout_sec=3600.0",
         ] {
             assert!(
@@ -1351,9 +1372,80 @@ mod tests {
         assert!(!codex_launch_arguments
             .iter()
             .any(|codex_launch_argument| codex_launch_argument == "features.code_mode_host=false"));
+        assert!(codex_launch_arguments.iter().all(|codex_launch_argument| {
+            !codex_launch_argument.contains("mcp_servers.papeliz.env.")
+                && !codex_launch_argument.contains(note_tool_link_secret)
+                && !codex_launch_argument.contains(note_tool_pipe_name)
+                && !codex_launch_argument.contains("papeliz-note-tools-")
+        }));
         assert_eq!(
             codex_launch.program_environment_additions,
-            vec![("CODEX_HOME".to_string(), r"D:\Codex Work".to_string())]
+            vec![
+                ("CODEX_HOME".to_string(), r"D:\Codex Work".to_string()),
+                (
+                    "PAPELIZ_NOTE_TOOL_SERVER_LINK_PIPE_NAME".to_string(),
+                    note_tool_pipe_name.to_string(),
+                ),
+                (
+                    "PAPELIZ_NOTE_TOOL_SERVER_LINK_SECRET".to_string(),
+                    note_tool_link_secret.to_string(),
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn note_tool_server_secret_and_pipe_never_appear_on_codex_command_line() {
+        let note_tool_pipe_name = r"\\.\pipe\papeliz-note-tools-fedcba9876543210fedcba9876543210";
+        let note_tool_link_secret =
+            "9f8e7d6c5b4a392817161514131211100f0e0d0c0b0a09080706050403020100";
+        let codex_launch =
+            PapelizSubscriptionDriverCodex.program_launch(&PapelizSubscriptionLaunchContext {
+                runner_working_folder_path: PathBuf::from(r"C:\runner\codex"),
+                program_profile_folder_path: None,
+                note_tool_server_launch: Some(
+                    crate::papeliz_desktop_subscription_note_tool_server_link::build_papeliz_note_tool_server_launch(
+                        Path::new(r"C:\Program Files\Papeliz\papeliz-desktop.exe"),
+                        note_tool_pipe_name,
+                        note_tool_link_secret,
+                    ),
+                ),
+                own_tool_server_names_to_turn_off: Vec::new(),
+            });
+        for codex_launch_argument in &codex_launch.program_launch_arguments {
+            assert!(
+                !codex_launch_argument.contains(note_tool_link_secret),
+                "link secret leaked into Codex launch argument"
+            );
+            assert!(
+                !codex_launch_argument.contains(note_tool_pipe_name),
+                "pipe name leaked into Codex launch argument"
+            );
+            assert!(
+                !codex_launch_argument.contains("fedcba9876543210"),
+                "escaped pipe name leaked into Codex launch argument"
+            );
+            assert!(
+                !codex_launch_argument.contains(".env."),
+                "inline env setting leaked into Codex launch argument"
+            );
+        }
+        assert!(codex_launch.program_launch_arguments.iter().any(|argument| {
+            argument
+                == r#"mcp_servers.papeliz.env_vars=["PAPELIZ_NOTE_TOOL_SERVER_LINK_PIPE_NAME","PAPELIZ_NOTE_TOOL_SERVER_LINK_SECRET"]"#
+        }));
+        assert_eq!(
+            codex_launch.program_environment_additions,
+            vec![
+                (
+                    "PAPELIZ_NOTE_TOOL_SERVER_LINK_PIPE_NAME".to_string(),
+                    note_tool_pipe_name.to_string(),
+                ),
+                (
+                    "PAPELIZ_NOTE_TOOL_SERVER_LINK_SECRET".to_string(),
+                    note_tool_link_secret.to_string(),
+                ),
+            ]
         );
     }
 

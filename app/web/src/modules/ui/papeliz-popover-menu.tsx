@@ -2,12 +2,23 @@ import { Check, type LucideIcon } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { joinPapelizClassNames } from './papeliz-class-names'
+import { papelizCutNameAttributeName, usePapelizCutNameTooltip } from './papeliz-cut-name-tooltip'
 import { givePapelizFocusBackWithTitleHeldBack } from './papeliz-focus-back-with-title-held-back'
 import { subscribeToPapelizWindowWidthChange } from './papeliz-window-width-change'
+
+// One part of a label that carries a name: the name itself, or the words around it.
+export interface PapelizPopoverMenuItemLabelPart {
+  labelPartText: string
+  isLabelPartName: boolean
+}
 
 export interface PapelizPopoverMenuItem {
   menuItemKey: string
   menuItemLabel: string
+  // The label in parts, for a label that carries a note's, file's, folder's or vault's name ("Paste “", the name,
+  // "” Here"). A long name is cut with "…" so the menu keeps its width; the words around it stay whole, and the whole
+  // name shows in a tooltip. `menuItemLabel` stays the whole label, which names the row.
+  menuItemLabelParts?: readonly PapelizPopoverMenuItemLabelPart[]
   MenuItemIcon?: LucideIcon
   isDangerousMenuItem?: boolean
   // Shown greyed out; the arrow keys pass over it and a click does nothing.
@@ -48,6 +59,22 @@ interface PapelizPopoverMenuProps {
 }
 
 const papelizPopoverMenuViewportMargin = 8
+
+// The words a label's tooltip shows: its names, and whatever sits between two of them ("<folder>, beside <note>").
+export function describePapelizPopoverMenuItemCutNameTooltipText(menuItemLabelParts: readonly PapelizPopoverMenuItemLabelPart[]): string {
+  const firstNamePartIndex = menuItemLabelParts.findIndex((menuItemLabelPart) => menuItemLabelPart.isLabelPartName)
+  const lastNamePartIndex = menuItemLabelParts.findLastIndex((menuItemLabelPart) => menuItemLabelPart.isLabelPartName)
+  if (firstNamePartIndex === -1) return ''
+  return menuItemLabelParts
+    .slice(firstNamePartIndex, lastNamePartIndex + 1)
+    .map((menuItemLabelPart) => menuItemLabelPart.labelPartText)
+    .join('')
+}
+
+// Whether a menu carries a name in a label, which keeps it to its narrower width.
+export function isPapelizPopoverMenuCarryingNames(menuItems: readonly PapelizPopoverMenuItem[]): boolean {
+  return menuItems.some((menuItem) => menuItem.menuItemLabelParts?.some((menuItemLabelPart) => menuItemLabelPart.isLabelPartName) === true)
+}
 // A right-click this recent opened the menu that is opening now.
 const papelizRightClickMenuOpeningMilliseconds = 1000
 const papelizFocusableElementSelector = 'button, a[href], input, select, textarea, [tabindex]'
@@ -121,8 +148,15 @@ interface PapelizPopoverMenuItemButtonProps {
 }
 
 export function PapelizPopoverMenuItemButton({ menuItem, setMenuItemButtonElement, onMenuItemButtonClick }: PapelizPopoverMenuItemButtonProps) {
+  const menuItemLabelParts = menuItem.menuItemLabelParts
+  const { cutNameTooltipTriggerHandlers, cutNameTooltip } = usePapelizCutNameTooltip(
+    menuItemLabelParts === undefined ? '' : describePapelizPopoverMenuItemCutNameTooltipText(menuItemLabelParts),
+  )
   return (
     <button
+      {...(menuItemLabelParts === undefined ? {} : cutNameTooltipTriggerHandlers)}
+      // A label in parts is read as the whole label, with no breaks between its parts.
+      aria-label={menuItemLabelParts === undefined ? undefined : menuItem.menuItemLabel}
       ref={setMenuItemButtonElement}
       type="button"
       role={menuItem.isMenuItemChecked === undefined ? 'menuitem' : 'menuitemradio'}
@@ -138,8 +172,23 @@ export function PapelizPopoverMenuItemButton({ menuItem, setMenuItemButtonElemen
       )}
     >
       {menuItem.MenuItemIcon !== undefined && <menuItem.MenuItemIcon className="size-4 flex-none opacity-80" aria-hidden="true" />}
-      {/* A label keeps to one row: the menu grows to fit it, then keeps inside the window. */}
-      {menuItem.menuItemDetailText === undefined ? (
+      {/* A label keeps to one row: the menu grows to fit it, then keeps inside the window. A label with a name keeps to
+          the menu's narrower width instead, the name cut with "…" and the words around it whole. */}
+      {menuItemLabelParts !== undefined ? (
+        <span className="flex min-w-0 whitespace-nowrap">
+          {menuItemLabelParts.map((menuItemLabelPart, menuItemLabelPartIndex) =>
+            menuItemLabelPart.isLabelPartName ? (
+              <span key={menuItemLabelPartIndex} {...{ [papelizCutNameAttributeName]: '' }} className="min-w-0 truncate">
+                {menuItemLabelPart.labelPartText}
+              </span>
+            ) : (
+              <span key={menuItemLabelPartIndex} className="flex-none whitespace-pre">
+                {menuItemLabelPart.labelPartText}
+              </span>
+            ),
+          )}
+        </span>
+      ) : menuItem.menuItemDetailText === undefined ? (
         <span className="whitespace-nowrap">{menuItem.menuItemLabel}</span>
       ) : (
         <span className="flex min-w-0 flex-col leading-tight">
@@ -172,6 +221,7 @@ export function PapelizPopoverMenuItemButton({ menuItem, setMenuItemButtonElemen
           aria-hidden="true"
         />
       )}
+      {cutNameTooltip}
     </button>
   )
 }
@@ -196,17 +246,17 @@ export function PapelizPopoverMenu({ menuLabel, menuPosition, menuItems, menuCon
   useLayoutEffect(() => {
     const popoverMenuElement = popoverMenuRef.current
     if (popoverMenuElement === null) return
-    const popoverMenuRect = popoverMenuElement.getBoundingClientRect()
-    // Its laid-out width, not its box on screen, which the popping-in scale still shrinks toward its top left.
+    // Its laid-out size, not its box on screen, which the popping-in scale still shrinks toward its top left, so a
+    // menu at the window's edge keeps its whole margin.
     const unclampedMenuAnchorLeft = menuPosition.menuAnchorRight === undefined ? menuPosition.menuAnchorLeft : menuPosition.menuAnchorRight - popoverMenuElement.offsetWidth
     setClampedMenuPosition({
       menuAnchorLeft: Math.max(
         papelizPopoverMenuViewportMargin,
-        Math.min(unclampedMenuAnchorLeft, window.innerWidth - popoverMenuRect.width - papelizPopoverMenuViewportMargin),
+        Math.min(unclampedMenuAnchorLeft, window.innerWidth - popoverMenuElement.offsetWidth - papelizPopoverMenuViewportMargin),
       ),
       menuAnchorTop: Math.max(
         papelizPopoverMenuViewportMargin,
-        Math.min(menuPosition.menuAnchorTop, window.innerHeight - popoverMenuRect.height - papelizPopoverMenuViewportMargin),
+        Math.min(menuPosition.menuAnchorTop, window.innerHeight - popoverMenuElement.offsetHeight - papelizPopoverMenuViewportMargin),
       ),
     })
   }, [menuPosition, menuContentKey])
@@ -265,7 +315,11 @@ export function PapelizPopoverMenu({ menuLabel, menuPosition, menuItems, menuCon
       onKeyDown={moveMenuFocus}
       // The browser's own menu never opens over this one.
       onContextMenu={(contextMenuEvent) => contextMenuEvent.preventDefault()}
-      className="papeliz-pop-enter fixed z-50 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] min-w-48 overflow-y-auto rounded-2xl border border-papeliz-line bg-papeliz-surface p-1 shadow-papeliz-pop"
+      className={joinPapelizClassNames(
+        'papeliz-pop-enter fixed z-50 max-h-[calc(100dvh-16px)] min-w-48 overflow-y-auto rounded-2xl border border-papeliz-line bg-papeliz-surface p-1 shadow-papeliz-pop',
+        // A menu whose label carries a name keeps to 288 px, the name cut to fit, so a long name never stretches it.
+        isPapelizPopoverMenuCarryingNames(menuItems) ? 'max-w-[min(288px,calc(100vw-16px))]' : 'max-w-[calc(100vw-16px)]',
+      )}
       style={{ left: clampedMenuPosition.menuAnchorLeft, top: clampedMenuPosition.menuAnchorTop }}
     >
       {menuItems.map((menuItem, menuItemIndex) => (

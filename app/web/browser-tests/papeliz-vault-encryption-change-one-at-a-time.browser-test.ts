@@ -255,7 +255,7 @@ test('a switch to a locked End-to-end vault, left at the question, lets that vau
   const endToEndBrowserStorageChoice = endToEndVaultForm.getByRole('radio', { name: /^Browser Storage/ })
   if (await endToEndBrowserStorageChoice.isVisible().catch(() => false)) await endToEndBrowserStorageChoice.check()
   await endToEndVaultForm.getByLabel('Vault Name').fill('Locked Notes')
-  await endToEndVaultForm.getByRole('radio', { name: /^End-to-end/ }).check()
+  await endToEndVaultForm.getByRole('radio', { name: /^End-to-End/ }).check()
   await endToEndVaultForm.getByLabel('Vault passphrase').fill(testVaultPassphrase)
   await endToEndVaultForm.getByLabel('Type it again').fill(testVaultPassphrase)
   await endToEndVaultForm.getByRole('button', { name: 'Create Vault' }).click()
@@ -334,7 +334,7 @@ test('Change Passphrase keeps its window up through a change of window width', a
   const endToEndBrowserStorageChoice = endToEndVaultForm.getByRole('radio', { name: /^Browser Storage/ })
   if (await endToEndBrowserStorageChoice.isVisible().catch(() => false)) await endToEndBrowserStorageChoice.check()
   await endToEndVaultForm.getByLabel('Vault Name').fill('Private Notes')
-  await endToEndVaultForm.getByRole('radio', { name: /^End-to-end/ }).check()
+  await endToEndVaultForm.getByRole('radio', { name: /^End-to-End/ }).check()
   await endToEndVaultForm.getByLabel('Vault passphrase').fill(testVaultPassphrase)
   await endToEndVaultForm.getByLabel('Type it again').fill(testVaultPassphrase)
   await endToEndVaultForm.getByRole('button', { name: 'Create Vault' }).click()
@@ -436,7 +436,7 @@ async function makeRememberedVaultWithStoppedChangeToStandard(page: Page): Promi
   const endToEndBrowserStorageChoice = endToEndVaultForm.getByRole('radio', { name: /^Browser Storage/ })
   if (await endToEndBrowserStorageChoice.isVisible().catch(() => false)) await endToEndBrowserStorageChoice.check()
   await endToEndVaultForm.getByLabel('Vault Name').fill('Private Notes')
-  await endToEndVaultForm.getByRole('radio', { name: /^End-to-end/ }).check()
+  await endToEndVaultForm.getByRole('radio', { name: /^End-to-End/ }).check()
   await endToEndVaultForm.getByLabel('Vault passphrase').fill(testVaultPassphrase)
   await endToEndVaultForm.getByLabel('Type it again').fill(testVaultPassphrase)
   await endToEndVaultForm.getByRole('button', { name: 'Create Vault' }).click()
@@ -524,13 +524,17 @@ test('a remembered key opens a vault whose change to Standard stopped part-way o
   }, stoppedChangeVaultId)
   await page.getByRole('button', { name: /^Private Notes/ }).first().click()
   const unlockPanel = page.getByRole('region', { name: 'Unlock Private Notes' })
-  await expect(unlockPanel.getByRole('alert')).toContainText('Couldn’t finish changing “Private Notes”. This vault’s encryption is already being changed. Wait for that to finish.', {
-    timeout: 20_000,
-  })
+  // Unlock says why in place of its passphrase, with Cancel alone, since this device's key can't be typed again.
+  const unlockFailure = unlockPanel.getByRole('alert')
+  await expect(unlockFailure).toContainText('Couldn’t Unlock', { timeout: 20_000 })
+  await expect(unlockFailure).toContainText('This vault’s encryption is already being changed. Wait for that to finish.')
   await expect(statusBar(page)).toHaveCount(0)
 
   // Once the other tab is done, the same row carries the change on first, then opens the vault.
   await page.evaluate(() => (window as unknown as { endPapelizOtherTabChange: () => void }).endPapelizOtherTabChange())
+  // Cancel brings the passphrase back, and the form's own Cancel goes back to Recent Vaults.
+  await unlockPanel.getByRole('button', { name: 'Cancel' }).click()
+  await expect(unlockPanel.getByRole('textbox', { name: 'Passphrase' })).toBeVisible()
   await unlockPanel.getByRole('button', { name: 'Cancel' }).click()
   await page.getByRole('button', { name: /^Private Notes/ }).first().click()
   await expectVaultOpenAsStandardWithEveryNote(page)

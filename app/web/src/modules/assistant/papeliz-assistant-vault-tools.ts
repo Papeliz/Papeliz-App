@@ -6,7 +6,6 @@ import {
   isVaultNoteFileName,
   isVaultRelativePathWritableByPapeliz,
   papelizVaultNoteFileExtension,
-  splitVaultRelativePath,
 } from '../vault/papeliz-vault-relative-paths'
 import { getPapelizVaultSearchClient, readLatestPapelizVaultNoteText, usePapelizVaultKnowledgeStore } from '../workspace/papeliz-vault-knowledge-store'
 import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
@@ -25,6 +24,8 @@ import { applyPapelizVaultNoteTextEdits, type PapelizVaultNoteTextEdit } from '.
 
 export interface PapelizAssistantProposalDraft {
   assistantProposalKind: 'edit-note' | 'create-note' | 'trash-entries'
+  // The vault open when this proposal was created, so it can never be applied to a different vault.
+  papelizVaultId?: string
   // The note an edit or a new note is for; for 'trash-entries', the first entry.
   vaultNoteRelativePath: string
   proposalReason: string
@@ -174,6 +175,20 @@ function readStringArgument(toolArguments: Record<string, unknown>, argumentName
   return typeof argumentValue === 'string' ? argumentValue : ''
 }
 
+// eslint-disable-next-line no-control-regex
+const papelizProposedNoteControlCharacterPattern = /[\u0000-\u001f\u007f]/
+const papelizProposedNoteWindowsReservedNamePattern = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:[ .]*\.|$)/i
+const papelizReservedChatSessionTopLevelFolderNamesLowerCase = new Set(['.csessions', '.chatsession', 'chat sessions'])
+
+function findProposedVaultNoteSegmentProblem(rawVaultPathSegment: string): string | null {
+  if (rawVaultPathSegment.length === 0 || rawVaultPathSegment.trim().length === 0) return 'Name Empty'
+  if (rawVaultPathSegment !== rawVaultPathSegment.trim()) return 'Has A Blocked Character'
+  if (papelizProposedNoteControlCharacterPattern.test(rawVaultPathSegment)) return 'Has A Blocked Character'
+  if (rawVaultPathSegment.endsWith('.')) return 'Ends With A Dot'
+  if (papelizProposedNoteWindowsReservedNamePattern.test(rawVaultPathSegment)) return 'Has A Blocked Character'
+  return describeVaultEntryNameProblem(rawVaultPathSegment)
+}
+
 function failedToolOutcome(toolActivityLabel: string, toolProblem: string): PapelizAssistantToolOutcome {
   return {
     toolResultText: JSON.stringify({ error: toolProblem }),
@@ -307,6 +322,7 @@ export async function executePapelizAssistantVaultTool(toolCall: PapelizChatTool
           toolActivityVaultNoteRelativePaths: [vaultNoteRelativePath],
           proposalDraft: {
             assistantProposalKind: 'edit-note',
+            papelizVaultId: openVault.papelizVaultId,
             vaultNoteRelativePath,
             proposalReason: readStringArgument(toolArguments, 'reason'),
             vaultNoteTextEdits,
@@ -320,18 +336,69 @@ export async function executePapelizAssistantVaultTool(toolCall: PapelizChatTool
       }
     }
     case 'proposeVaultNoteCreate': {
-      const typedVaultNoteRelativePath = readStringArgument(toolArguments, 'vaultNoteRelativePath').trim().replace(/^\/+/, '')
-      const vaultNoteRelativePath = isVaultNoteFileName(typedVaultNoteRelativePath) ? typedVaultNoteRelativePath : `${typedVaultNoteRelativePath}${papelizVaultNoteFileExtension}`
-      const vaultPathProblem = splitVaultRelativePath(vaultNoteRelativePath)
-        .map((vaultPathSegment) => describeVaultEntryNameProblem(vaultPathSegment))
-        .find((vaultPathSegmentProblem) => vaultPathSegmentProblem !== null)
-      if (typedVaultNoteRelativePath.length === 0 || vaultPathProblem !== undefined) {
-        return failedToolOutcome('Propose a note', vaultPathProblem ?? 'The new note needs a name.')
+      const rawVaultNoteRelativePath = readStringArgument(toolArguments, 'vaultNoteRelativePath')
+      if (rawVaultNoteRelativePath.trim().length === 0) {
+        return failedToolOutcome('Propose a note', 'The new note needs a name.')
       }
-      const isNameTaken = Object.keys(knowledgeState.vaultNoteIndexEntriesByRelativePath).some(
-        (existingVaultNoteRelativePath) => existingVaultNoteRelativePath.toLowerCase() === vaultNoteRelativePath.toLowerCase(),
-      )
-      if (isNameTaken) return failedToolOutcome('Propose a note', `“${vaultNoteRelativePath}” already exists. Use proposeVaultNoteEdit to change it.`)
+      if (rawVaultNoteRelativePath.startsWith('/') || rawVaultNoteRelativePath.endsWith('/')) {
+        return failedToolOutcome('Propose a note', 'Has A Blocked Character')
+      }
+      const rawVaultPathSegments = rawVaultNoteRelativePath.split('/')
+      if (rawVaultPathSegments.some((vaultPathSegment) => vaultPathSegment.length === 0)) {
+        return failedToolOutcome('Propose a note', 'Has A Blocked Character')
+      }
+      const rawSegmentProblem = rawVaultPathSegments
+        .map((rawVaultPathSegment) => findProposedVaultNoteSegmentProblem(rawVaultPathSegment))
+        .find((segmentProblem) => segmentProblem !== null)
+      if (rawSegmentProblem !== undefined) {
+        return failedToolOutcome('Propose a note', rawSegmentProblem)
+      }
+      const vaultNoteRelativePath = isVaultNoteFileName(rawVaultNoteRelativePath)
+        ? rawVaultNoteRelativePath
+        : `${rawVaultNoteRelativePath}${papelizVaultNoteFileExtension}`
+      const finalVaultPathSegments = vaultNoteRelativePath.split('/')
+      const finalSegmentProblem = finalVaultPathSegments
+        .map((vaultPathSegment) => findProposedVaultNoteSegmentProblem(vaultPathSegment))
+        .find((segmentProblem) => segmentProblem !== null)
+      if (finalSegmentProblem !== undefined) {
+        return failedToolOutcome('Propose a note', finalSegmentProblem)
+      }
+      const topLevelFolderNameLowerCase = (finalVaultPathSegments[0] ?? '').toLowerCase()
+      if (
+        isPapelizChatSessionNotePath(vaultNoteRelativePath) ||
+        papelizReservedChatSessionTopLevelFolderNamesLowerCase.has(topLevelFolderNameLowerCase) ||
+        !isVaultRelativePathWritableByPapeliz(vaultNoteRelativePath)
+      ) {
+        return failedToolOutcome('Propose a note', 'Notes cannot be created inside saved chats or hidden folders.')
+      }
+      const lowerCaseTargetPath = vaultNoteRelativePath.toLowerCase()
+      const ancestorFolderPathsLowerCase = new Set<string>()
+      for (let segmentIndex = 1; segmentIndex < finalVaultPathSegments.length; segmentIndex += 1) {
+        ancestorFolderPathsLowerCase.add(finalVaultPathSegments.slice(0, segmentIndex).join('/').toLowerCase())
+      }
+      const vaultTreeEntries = usePapelizWorkspaceStore.getState().vaultTreeEntries
+      const existingNotePathsLowerCase = new Set(Object.keys(knowledgeState.vaultNoteIndexEntriesByRelativePath).map((notePath) => notePath.toLowerCase()))
+      const existingExactTreeEntry = vaultTreeEntries.find((vaultTreeEntry) => vaultTreeEntry.vaultEntryRelativePath.toLowerCase() === lowerCaseTargetPath)
+      if (existingNotePathsLowerCase.has(lowerCaseTargetPath) || existingExactTreeEntry?.vaultEntryKind === 'note') {
+        return failedToolOutcome('Propose a note', `“${vaultNoteRelativePath}” already exists. Use proposeVaultNoteEdit to change it.`)
+      }
+      if (existingExactTreeEntry !== undefined) {
+        return failedToolOutcome('Propose a note', `“${vaultNoteRelativePath}” already exists in the vault.`)
+      }
+      const hasFileAncestorCollision =
+        vaultTreeEntries.some(
+          (vaultTreeEntry) => vaultTreeEntry.vaultEntryKind !== 'folder' && ancestorFolderPathsLowerCase.has(vaultTreeEntry.vaultEntryRelativePath.toLowerCase()),
+        ) || [...existingNotePathsLowerCase].some((existingNotePathLowerCase) => ancestorFolderPathsLowerCase.has(existingNotePathLowerCase))
+      if (hasFileAncestorCollision) {
+        return failedToolOutcome('Propose a note', `A file already exists where one of “${vaultNoteRelativePath}”’s folders would go.`)
+      }
+      const targetAsFolderPrefixLowerCase = `${lowerCaseTargetPath}/`
+      const hasDescendantCollision =
+        vaultTreeEntries.some((vaultTreeEntry) => vaultTreeEntry.vaultEntryRelativePath.toLowerCase().startsWith(targetAsFolderPrefixLowerCase)) ||
+        [...existingNotePathsLowerCase].some((existingNotePathLowerCase) => existingNotePathLowerCase.startsWith(targetAsFolderPrefixLowerCase))
+      if (hasDescendantCollision) {
+        return failedToolOutcome('Propose a note', `A folder named “${vaultNoteRelativePath}” already exists in the vault.`)
+      }
       return {
         toolResultText: JSON.stringify({ proposed: true, vaultNoteRelativePath, note: 'The user will decide whether to create it.' }),
         toolActivityKind: 'proposed',
@@ -339,6 +406,7 @@ export async function executePapelizAssistantVaultTool(toolCall: PapelizChatTool
         toolActivityVaultNoteRelativePaths: [],
         proposalDraft: {
           assistantProposalKind: 'create-note',
+          papelizVaultId: openVault.papelizVaultId,
           vaultNoteRelativePath,
           proposalReason: readStringArgument(toolArguments, 'reason'),
           vaultNoteTextEdits: [],
@@ -391,6 +459,7 @@ export async function executePapelizAssistantVaultTool(toolCall: PapelizChatTool
         toolActivityVaultNoteRelativePaths: trashedVaultEntryRelativePaths.filter(isVaultNoteFileName),
         proposalDraft: {
           assistantProposalKind: 'trash-entries',
+          papelizVaultId: openVault.papelizVaultId,
           vaultNoteRelativePath: trashedVaultEntryRelativePaths[0] ?? '',
           proposalReason: readStringArgument(toolArguments, 'reason'),
           vaultNoteTextEdits: [],

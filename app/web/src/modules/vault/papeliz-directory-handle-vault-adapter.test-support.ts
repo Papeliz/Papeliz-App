@@ -162,6 +162,28 @@ export function describePapelizDirectoryHandleVaultAdapterCases(
       expect(Object.keys(vaultFolderContents).filter((vaultRelativePath) => vaultRelativePath.toLowerCase() === 'inbox.md')).toEqual(['INBOX.md'])
     })
 
+    it('preserves a pre-existing .papeliz-renaming entry during a case-only rename, including when copying fails partway', async () => {
+      const { fakeVaultRootHandle, directoryHandleVaultAdapter } = await createTestDirectoryHandleVault()
+      await addPapelizFakeVaultFiles(fakeVaultRootHandle, {
+        'Inbox.md.papeliz-renaming': 'keep me intact',
+      })
+      await directoryHandleVaultAdapter.renameVaultEntry('Inbox.md', 'INBOX.md')
+      const vaultFolderContentsAfterRename = await readPapelizFakeVaultFolder(fakeVaultRootHandle)
+      expect(vaultFolderContentsAfterRename['INBOX.md']).toBe('# Inbox')
+      expect(vaultFolderContentsAfterRename['Inbox.md.papeliz-renaming']).toBe('keep me intact')
+
+      const inboxFileHandle = await fakeVaultRootHandle.getFileHandle('INBOX.md')
+      inboxFileHandle.getFile = async () => {
+        throw new DOMException('The file is locked.', 'NoModificationAllowedError')
+      }
+      await expect(directoryHandleVaultAdapter.renameVaultEntry('INBOX.md', 'inbox.md')).rejects.toThrow()
+      const vaultFolderContentsAfterFailure = await readPapelizFakeVaultFolder(fakeVaultRootHandle)
+      expect(vaultFolderContentsAfterFailure['Inbox.md.papeliz-renaming']).toBe('keep me intact')
+      expect(Object.keys(vaultFolderContentsAfterFailure).filter((entryPath) => entryPath.endsWith('.papeliz-renaming'))).toEqual([
+        'Inbox.md.papeliz-renaming',
+      ])
+    })
+
     it('refuses to rename onto a name that is taken', async () => {
       const { directoryHandleVaultAdapter } = await createTestDirectoryHandleVault()
       await expect(directoryHandleVaultAdapter.renameVaultEntry('Ideas/Deep/Notes.md', 'Ideas/OFFLINE-FIRST APPS.md')).rejects.toThrow('Name Taken')

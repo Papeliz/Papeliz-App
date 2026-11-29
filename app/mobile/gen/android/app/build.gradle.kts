@@ -14,18 +14,16 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// The release key's file, alias and passwords: app/mobile/papeliz-mobile-android-release-signing.properties
-// (Git-ignored, from the template beside it), or the file PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE
-// names, so a build from a clean copy of the repository can use the one kept here. Without either, the
-// release build stays unsigned. The passwords are never printed.
-val papelizAndroidReleaseSigningPropertiesFile: File =
+// The signing key's file, alias and passwords: the file PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE names.
+// The build command names its channel's own file there (build_tools/mobile/papeliz-mobile-tauri-command.mjs): Stable's
+// for Google Play's upload key, Nightly's for the Nightly key, each Git-ignored, from the template beside them. No other
+// file is read, so a build never signs with another channel's key. Without one, the release build stays unsigned. The
+// passwords are never printed.
+val papelizAndroidReleaseSigningPropertiesFile: File? =
     System.getenv("PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE")?.trim()?.takeIf { it.isNotEmpty() }?.let { file(it) }
-        ?: rootProject.file("../../papeliz-mobile-android-release-signing.properties")
 val papelizAndroidReleaseSigningProperties: Properties? =
-    if (papelizAndroidReleaseSigningPropertiesFile.exists()) {
-        Properties().apply { papelizAndroidReleaseSigningPropertiesFile.inputStream().use { load(it) } }
-    } else {
-        null
+    papelizAndroidReleaseSigningPropertiesFile?.takeIf { it.exists() }?.let { signingPropertiesFile ->
+        Properties().apply { signingPropertiesFile.inputStream().use { load(it) } }
     }
 
 fun readPapelizAndroidReleaseSigningProperty(signingPropertyName: String): String {

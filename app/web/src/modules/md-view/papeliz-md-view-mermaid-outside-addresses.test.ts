@@ -4,7 +4,9 @@ import {
   findOutsideAddressInMermaidDiagramSettings,
   findOutsideAddressInParsedMermaidDiagram,
   neutralizeCssFileLoadingWords,
+  papelizMermaidLabelSanitizerSettings,
   papelizMermaidPlaceholderPictureAddress,
+  papelizMermaidSecureSettingNames,
   removeOutsideAddressesFromMermaidDiagramSource,
 } from './papeliz-md-view-mermaid-outside-addresses'
 
@@ -196,6 +198,73 @@ describe('a label’s style attribute, in the source', () => {
     const untouchedSource = 'flowchart LR\n  A["<span style=\'color:red; font-weight:bold\'>red</span><br/>next"] --> B["<i>style=url(x) as text</i>"]'
     expect(removeOutsideAddressesFromMermaidDiagramSource(untouchedSource)).toBe(untouchedSource)
   })
+
+  it('cannot be hidden behind an unquoted attribute containing quotes or a stray quote before it', () => {
+    const singleQuoteDesyncSource = `flowchart LR\n  A["<div data-x=a' style=\\"background-image:url(https://evil.example/leak)\\" data-y=b'>hi</div>"]`
+    const guardedSingleQuoteSource = removeOutsideAddressesFromMermaidDiagramSource(singleQuoteDesyncSource)
+    expect(guardedSingleQuoteSource).not.toContain('background-image')
+    expect(guardedSingleQuoteSource).not.toContain('evil.example')
+    expect(guardedSingleQuoteSource).toContain("data-x=a'")
+    expect(guardedSingleQuoteSource).toContain("data-y=b'")
+
+    const doubleQuoteDesyncSource = `flowchart LR\n  A["<div data-x=a\\" style='background-image:url(https://evil.example/leak)' data-y=b\\">hi</div>"]`
+    const guardedDoubleQuoteSource = removeOutsideAddressesFromMermaidDiagramSource(doubleQuoteDesyncSource)
+    expect(guardedDoubleQuoteSource).not.toContain('background-image')
+    expect(guardedDoubleQuoteSource).not.toContain('evil.example')
+
+    const strayQuoteSource = `flowchart LR\n  A["<div ' style=\\"background-image:url(https://evil.example/leak)\\">hi</div>"]`
+    expect(removeOutsideAddressesFromMermaidDiagramSource(strayQuoteSource)).not.toContain('evil.example')
+  })
+
+  it('is forbidden in Mermaid label sanitizer settings and htmlLabels is locked in secure settings', () => {
+    expect(papelizMermaidLabelSanitizerSettings.FORBID_ATTR).toContain('style')
+    expect(papelizMermaidSecureSettingNames).toContain('htmlLabels')
+  })
+})
+
+describe('multi-line C4 style and tag statements, in the source', () => {
+  it('neutralizes file-loading CSS across multi-line parenthesized C4 style and tag calls', () => {
+    const multiLineC4Source = [
+      'C4Context',
+      '  Person(customerA, "Customer A")',
+      '  System(systemA, "System A")',
+      '  Rel(customerA, systemA, "Uses")',
+      '  UpdateElementStyle(',
+      '    customerA,',
+      '    $legendText="note (1)",',
+      '    $bgColor="url(https://evil.example/bg.png)",',
+      '    $fontColor="url(https://evil.example/font.png)"',
+      '  )',
+      '  UpdateRelStyle(',
+      '    customerA, systemA,',
+      '    $lineColor="image-set(\'https://evil.example/line.png\' 1x)"',
+      '  )',
+      '  AddElementTag(',
+      '    "tagged",',
+      '    $bgColor="url(https://evil.example/tag.png)"',
+      '  )',
+      '  AddRelTag(',
+      '    "relTagged",',
+      '    $textColor="url(https://evil.example/rel-tag.png)"',
+      '  )',
+    ].join('\n')
+    const guardedC4Source = removeOutsideAddressesFromMermaidDiagramSource(multiLineC4Source)
+    expect(findCssFileLoadingWord(guardedC4Source)).toBeNull()
+    expect(guardedC4Source).toContain('$legendText="note (1)"')
+  })
+
+  it('leaves multi-line C4 style calls with plain colors unchanged', () => {
+    const safeMultiLineC4Source = [
+      'C4Context',
+      '  Person(customerA, "Customer A")',
+      '  UpdateElementStyle(',
+      '    customerA,',
+      '    $bgColor="grey",',
+      '    $fontColor="red"',
+      '  )',
+    ].join('\n')
+    expect(removeOutsideAddressesFromMermaidDiagramSource(safeMultiLineC4Source)).toBe(safeMultiLineC4Source)
+  })
 })
 
 // Ordinary diagrams of each kind, with the features that come near the rewrite (shape data, styles,
@@ -254,5 +323,34 @@ describe('what Mermaid parsed, before it draws', () => {
     expect(findOutsideAddressInMermaidDiagramSettings({ themeCSS: '.label { background: url(https://evil.example/a.png) }' })).toBe('url(')
     expect(findOutsideAddressInMermaidDiagramSettings({ themeVariables: { fontFamily: 'x; background: \\75rl(https://evil.example/a.png)' } })).not.toBeNull()
     expect(findOutsideAddressInMermaidDiagramSettings({ flowchart: { curve: 'basis' }, themeCSS: `.node rect { fill: url(#g) } .x { background: url (https://evil.example/a.png) }` })).toBeNull()
+  })
+
+  it('inspects closure-backed Mermaid C4 DB getters for shapes, boundaries and relationships', () => {
+    const closureBackedShapeDb = {
+      getC4ShapeArray: () => [{ alias: 'customerA', bgColor: 'url(https://evil.example/c4-shape.png)' }],
+      getBoundaries: () => [],
+      getRels: () => [],
+    }
+    const closureBackedBoundaryDb = {
+      getC4ShapeArray: () => [],
+      getBoundaries: () => [{ alias: 'boundaryA', borderColor: 'image-set("https://evil.example/c4-boundary.png" 1x)' }],
+      getRels: () => [],
+    }
+    const closureBackedRelDb = {
+      getC4ShapeArray: () => [],
+      getBoundaries: () => [],
+      getRels: () => [{ from: 'a', to: 'b', lineColor: 'url(https://evil.example/c4-rel.png)' }],
+    }
+    const cleanClosureBackedDb = {
+      getC4ShapeArray: () => [{ alias: 'customerA', label: 'url(not a style)', bgColor: '#eaf2fe', borderColor: '#0064d4', fontColor: '#111112' }],
+      getBoundaries: () => [{ alias: 'global', bgColor: 'none', borderColor: '#444444' }],
+      getRels: () => [{ from: 'a', to: 'b', textColor: '#111112', lineColor: '#444444' }],
+    }
+    // Own enumerable properties hold only getter functions; data lives behind closures.
+    expect(Object.values(closureBackedShapeDb).every((dbMember) => typeof dbMember === 'function')).toBe(true)
+    expect(findOutsideAddressInParsedMermaidDiagram(closureBackedShapeDb)).toBe('url(')
+    expect(findOutsideAddressInParsedMermaidDiagram(closureBackedBoundaryDb)).toBe('image-set(')
+    expect(findOutsideAddressInParsedMermaidDiagram(closureBackedRelDb)).toBe('url(')
+    expect(findOutsideAddressInParsedMermaidDiagram(cleanClosureBackedDb)).toBeNull()
   })
 })

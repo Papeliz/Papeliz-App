@@ -1,6 +1,5 @@
 import { Plus, Settings } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
-import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { PapelizIconButton, PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import {
@@ -30,10 +29,8 @@ import {
   describePapelizSubscriptionSavedProviderLine,
   type PapelizSubscriptionStatusCardTone,
 } from './papeliz-assistant-subscription-status-words'
-
-// Where the assistant's calls start, in the page's words: this browser on the web, this computer in
-// the desktop app.
-const papelizAssistantCallsFromPlaceName = isPapelizDesktopApp ? 'this computer' : 'this browser'
+import { usePapelizAssistantProviderEditorPreviewStore } from './papeliz-assistant-provider-editor-preview-store'
+import { papelizAssistantCallsFromPlaceName } from './papeliz-assistant-calls-from-place-name'
 
 const papelizSubscriptionSavedProviderDotClassNames: Record<PapelizSubscriptionStatusCardTone, string> = {
   ok: 'bg-papeliz-ok',
@@ -79,7 +76,16 @@ function PapelizSubscriptionSavedProviderLine({ savedProviderSettings }: { saved
 export function PapelizAssistantProviderSettingsPage() {
   const savedProvidersHeadingId = useId()
   const providerSettingsByProviderId = usePapelizAssistantProviderSettingsStore((settingsState) => settingsState.providerSettingsByProviderId)
-  const [providerEditorRequest, setProviderEditorRequest] = useState<PapelizAssistantProviderEditorRequest | null>(null)
+  // The eye previewer (development builds only) may hold the provider window open, in a first look.
+  const heldProviderEditorPreview = usePapelizAssistantProviderEditorPreviewStore((providerEditorPreviewState) => providerEditorPreviewState.heldProviderEditorPreview)
+  const [providerEditorRequest, setProviderEditorRequest] = useState<PapelizAssistantProviderEditorRequest | null>(
+    () => heldProviderEditorPreview?.previewProviderEditorRequest ?? null,
+  )
+  const [shownProviderEditorPreview, setShownProviderEditorPreview] = useState(heldProviderEditorPreview)
+  if (shownProviderEditorPreview !== heldProviderEditorPreview) {
+    setShownProviderEditorPreview(heldProviderEditorPreview)
+    setProviderEditorRequest(heldProviderEditorPreview?.previewProviderEditorRequest ?? null)
+  }
   const savedProviderIds = listPapelizSavedAssistantProviderIds(providerSettingsByProviderId)
 
   // A failed answer's Open Checks: that subscription's settings, with Checks open and the check marked.
@@ -164,9 +170,12 @@ export function PapelizAssistantProviderSettingsPage() {
       {savedProviderIds.length > 0 && <PapelizAssistantModelsForEachTaskSection onAddProvider={() => setProviderEditorRequest({ providerEditorKind: 'add' })} />}
       {providerEditorRequest !== null && (
         <PapelizAssistantProviderEditorDialog
-          key={providerEditorRequest.providerEditorKind === 'edit' ? providerEditorRequest.papelizAssistantProviderId : 'add'}
+          key={`${providerEditorRequest.providerEditorKind === 'edit' ? providerEditorRequest.papelizAssistantProviderId : 'add'} ${heldProviderEditorPreview?.providerEditorPreviewNumber ?? 'live'}`}
           providerEditorRequest={providerEditorRequest}
           onProviderEditorClose={() => setProviderEditorRequest(null)}
+          providerEditorPreview={
+            heldProviderEditorPreview !== null && providerEditorRequest === heldProviderEditorPreview.previewProviderEditorRequest ? heldProviderEditorPreview : undefined
+          }
         />
       )}
     </>

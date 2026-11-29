@@ -17,6 +17,9 @@ export interface PapelizMobilePlatform {
   mobileAppStorageFileSystem: PapelizDesktopFileSystem
   // Opens an http or https link in the phone's own browser, never inside Papeliz.
   openLinkInSystemBrowser(externalLinkUrl: string): Promise<void>
+  // A fetch made from the app's native side, which no browser rule applies to, for Papeliz's own release
+  // version files on GitHub, which send no cross-site header. Any other address fails.
+  fetchFromMobileNativeSide: typeof fetch
   // Opens the phone's own save screen (Android's Create Document) with the file's name and type
   // filled in, and writes the file where the person picks. Unlike the browser's save dialog, it has
   // no time limit after the click.

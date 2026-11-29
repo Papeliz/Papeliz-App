@@ -440,10 +440,18 @@ export function PapelizAssistantPlanCard({ planEntry, planCardPlacement }: Papel
     ...(() => {
       const activeNoteFolderRelativePath = activeVaultMarkdownNoteRelativePath === null ? null : getVaultEntryParentFolderRelativePath(activeVaultMarkdownNoteRelativePath)
       if (activeNoteFolderRelativePath === null || activeNoteFolderRelativePath === papelizVaultRootFolderRelativePath || activeNoteFolderRelativePath === papelizAssistantPlansFolderName) return []
+      const activeNoteFolderName = getVaultEntryName(activeNoteFolderRelativePath)
+      const activeNoteTitle = getVaultNoteTitle(activeVaultMarkdownNoteRelativePath ?? '')
       return [
         {
           menuItemKey: 'beside-open-note',
-          menuItemLabel: `${getVaultEntryName(activeNoteFolderRelativePath)}, beside ${getVaultNoteTitle(activeVaultMarkdownNoteRelativePath ?? '')}`,
+          menuItemLabel: `${activeNoteFolderName}, beside ${activeNoteTitle}`,
+          // Each name is cut on its own to fit the menu, and the tooltip shows both whole.
+          menuItemLabelParts: [
+            { labelPartText: activeNoteFolderName, isLabelPartName: true },
+            { labelPartText: ', beside ', isLabelPartName: false },
+            { labelPartText: activeNoteTitle, isLabelPartName: true },
+          ],
           MenuItemIcon: Folder,
           onMenuItemSelect: () => void saveAssistantPlanAsNote(planChatEntryId, activeNoteFolderRelativePath),
         },

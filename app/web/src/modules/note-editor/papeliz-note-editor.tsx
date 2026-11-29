@@ -9,6 +9,7 @@ import { createPapelizInlineEditExtension, type PapelizInlineEditEditorHandlers 
 import { papelizMdCodePresentation } from '../md-code/papeliz-md-code-presentation'
 import { createPapelizMdViewPresentation, type PapelizMdViewWikilinkHandlers } from '../md-view/papeliz-md-view-presentation'
 import { papelizNoteEditorFrontmatterSyntax, papelizNoteEditorWikilinkSyntax } from './papeliz-note-editor-markdown-syntax'
+import { clearPapelizEditorViewSessionIdentity, setPapelizEditorViewSessionIdentity } from './papeliz-note-editor-session-identity'
 import { papelizNoteEditorBaseTheme } from './papeliz-note-editor-theme'
 import { createPapelizNoteContextMenuExtension, type PapelizNoteContextMenuEditorHandlers } from './papeliz-note-context-menu-extension'
 import { papelizNoteFormattingKeymapExtension } from './papeliz-note-formatting-commands'
@@ -21,6 +22,7 @@ export type PapelizNoteViewMode = 'md-code' | 'md-view'
 // switching tabs or views keeps undo working, plus what MD View needs to draw wikilinks.
 export interface PapelizNoteEditorSessionCache {
   editorStatesByLoadedNoteSessionId: Map<number, EditorState>
+  shouldRetainEditorStateForSession: { current: (loadedNoteSessionId: number) => boolean }
   wikilinkCompletionNoteTitles: { current: readonly string[] }
   mdViewWikilinkHandlers: { current: PapelizMdViewWikilinkHandlers }
   mdViewPresentation: Extension
@@ -38,6 +40,7 @@ export function createPapelizNoteEditorSessionCache(): PapelizNoteEditorSessionC
   }
   return {
     editorStatesByLoadedNoteSessionId: new Map(),
+    shouldRetainEditorStateForSession: { current: () => true },
     wikilinkCompletionNoteTitles: { current: [] },
     mdViewWikilinkHandlers,
     mdViewPresentation: createPapelizMdViewPresentation(mdViewWikilinkHandlers),
@@ -46,6 +49,28 @@ export function createPapelizNoteEditorSessionCache(): PapelizNoteEditorSessionC
     inlineEditHandlers: { current: { openInlineEdit: () => undefined } },
     noteContextMenuHandlers: { current: { openNoteContextMenu: () => undefined } },
   }
+}
+
+export function setPapelizNoteEditorStateRetentionCheck(
+  noteEditorSessionCache: PapelizNoteEditorSessionCache,
+  shouldRetainEditorStateForSession: (loadedNoteSessionId: number) => boolean,
+): void {
+  noteEditorSessionCache.shouldRetainEditorStateForSession.current = shouldRetainEditorStateForSession
+}
+
+export function evictPapelizNoteEditorSessionStates(
+  noteEditorSessionCache: PapelizNoteEditorSessionCache,
+  retainedLoadedNoteSessionIds: ReadonlySet<number>,
+): void {
+  for (const cachedLoadedNoteSessionId of [...noteEditorSessionCache.editorStatesByLoadedNoteSessionId.keys()]) {
+    if (!retainedLoadedNoteSessionIds.has(cachedLoadedNoteSessionId)) {
+      noteEditorSessionCache.editorStatesByLoadedNoteSessionId.delete(cachedLoadedNoteSessionId)
+    }
+  }
+}
+
+export function clearPapelizNoteEditorSessionStates(noteEditorSessionCache: PapelizNoteEditorSessionCache): void {
+  noteEditorSessionCache.editorStatesByLoadedNoteSessionId.clear()
 }
 
 // The cache's holders are set only through these functions, from effects: the editor reads them
@@ -101,12 +126,14 @@ function getNoteEditingLockExtension(isNoteEditingLocked: boolean): Extension {
 
 function createWikilinkCompletionSource(wikilinkCompletionNoteTitles: { current: readonly string[] }) {
   return (completionContext: CompletionContext): CompletionResult | null => {
+    if (completionContext.state.readOnly) return null
     const typedWikilinkStart = completionContext.matchBefore(/\[\[[^[\]|#\n]*$/)
     if (typedWikilinkStart === null) return null
     const wikilinkNameStart = typedWikilinkStart.from + 2
     const wikilinkNoteOptions: Completion[] = wikilinkCompletionNoteTitles.current.map((noteTitle) => ({
       label: noteTitle,
       apply: (editorView, _completion, applyFrom, applyTo) => {
+        if (editorView.state.readOnly) return
         const hasClosingBrackets = editorView.state.sliceDoc(applyTo, applyTo + 2) === ']]'
         const insertedText = hasClosingBrackets ? noteTitle : `${noteTitle}]]`
         editorView.dispatch({
@@ -213,8 +240,21 @@ function getOrCreateNoteEditorState(
   )
 }
 
+function storeOrEvictCachedNoteEditorState(
+  noteEditorSessionCache: PapelizNoteEditorSessionCache,
+  loadedNoteSessionId: number,
+  noteEditorState: EditorState,
+): void {
+  if (noteEditorSessionCache.shouldRetainEditorStateForSession.current(loadedNoteSessionId)) {
+    noteEditorSessionCache.editorStatesByLoadedNoteSessionId.set(loadedNoteSessionId, noteEditorState)
+  } else {
+    noteEditorSessionCache.editorStatesByLoadedNoteSessionId.delete(loadedNoteSessionId)
+  }
+}
+
 interface PapelizNoteEditorProps {
   loadedNoteSessionId: number
+  papelizVaultId?: string | null
   vaultNoteText: string
   noteEditorSessionCache: PapelizNoteEditorSessionCache
   noteViewMode: PapelizNoteViewMode
@@ -226,6 +266,7 @@ interface PapelizNoteEditorProps {
 // so the file stays byte-for-byte what was typed.
 export function PapelizNoteEditor({
   loadedNoteSessionId,
+  papelizVaultId = null,
   vaultNoteText,
   noteEditorSessionCache,
   noteViewMode,
@@ -236,11 +277,11 @@ export function PapelizNoteEditor({
   const noteEditorViewRef = useRef<EditorView | null>(null)
   const shownLoadedNoteSessionIdRef = useRef<number | null>(null)
   const onVaultNoteTextChangeRef = useRef(onVaultNoteTextChange)
-  const latestPropsRef = useRef({ loadedNoteSessionId, vaultNoteText, noteViewMode, isNoteEditingLocked })
+  const latestPropsRef = useRef({ loadedNoteSessionId, papelizVaultId, vaultNoteText, noteViewMode, isNoteEditingLocked })
 
   useEffect(() => {
     onVaultNoteTextChangeRef.current = onVaultNoteTextChange
-    latestPropsRef.current = { loadedNoteSessionId, vaultNoteText, noteViewMode, isNoteEditingLocked }
+    latestPropsRef.current = { loadedNoteSessionId, papelizVaultId, vaultNoteText, noteViewMode, isNoteEditingLocked }
   })
 
   // Create the editor once; later notes swap their state into the same view.
@@ -260,7 +301,10 @@ export function PapelizNoteEditor({
       dispatchTransactions: (editorTransactions, dispatchingEditorView) => {
         dispatchingEditorView.update(editorTransactions)
         const shownLoadedNoteSessionId = shownLoadedNoteSessionIdRef.current
-        if (shownLoadedNoteSessionId !== null && editorTransactions.some((editorTransaction) => editorTransaction.docChanged)) {
+        const hasLocalDocumentChange = editorTransactions.some(
+          (editorTransaction) => editorTransaction.docChanged && !editorTransaction.isUserEvent('input.papeliz-outside-change'),
+        )
+        if (shownLoadedNoteSessionId !== null && hasLocalDocumentChange) {
           onVaultNoteTextChangeRef.current(shownLoadedNoteSessionId, dispatchingEditorView.state.doc.toString())
         }
       },
@@ -268,12 +312,17 @@ export function PapelizNoteEditor({
     noteEditorViewRef.current = noteEditorView
     rememberActiveNoteEditorView(noteEditorSessionCache, noteEditorView)
     shownLoadedNoteSessionIdRef.current = mountProps.loadedNoteSessionId
+    setPapelizEditorViewSessionIdentity(noteEditorView, {
+      loadedNoteSessionId: mountProps.loadedNoteSessionId,
+      papelizVaultId: mountProps.papelizVaultId,
+    })
     applyNoteViewModeAndLock(noteEditorView, noteEditorSessionCache, mountProps.noteViewMode, mountProps.isNoteEditingLocked)
     syncNoteEditorViewToText(noteEditorView, mountProps.vaultNoteText)
     return () => {
       if (shownLoadedNoteSessionIdRef.current !== null) {
-        noteEditorSessionCache.editorStatesByLoadedNoteSessionId.set(shownLoadedNoteSessionIdRef.current, noteEditorView.state)
+        storeOrEvictCachedNoteEditorState(noteEditorSessionCache, shownLoadedNoteSessionIdRef.current, noteEditorView.state)
       }
+      clearPapelizEditorViewSessionIdentity(noteEditorView)
       noteEditorView.destroy()
       noteEditorViewRef.current = null
       forgetActiveNoteEditorView(noteEditorSessionCache, noteEditorView)
@@ -284,18 +333,23 @@ export function PapelizNoteEditor({
 
   useEffect(() => {
     const noteEditorView = noteEditorViewRef.current
-    if (noteEditorView === null || shownLoadedNoteSessionIdRef.current === loadedNoteSessionId) return
+    if (noteEditorView === null) return
+    if (shownLoadedNoteSessionIdRef.current === loadedNoteSessionId) {
+      setPapelizEditorViewSessionIdentity(noteEditorView, { loadedNoteSessionId, papelizVaultId })
+      return
+    }
     if (shownLoadedNoteSessionIdRef.current !== null) {
-      noteEditorSessionCache.editorStatesByLoadedNoteSessionId.set(shownLoadedNoteSessionIdRef.current, noteEditorView.state)
+      storeOrEvictCachedNoteEditorState(noteEditorSessionCache, shownLoadedNoteSessionIdRef.current, noteEditorView.state)
     }
     shownLoadedNoteSessionIdRef.current = loadedNoteSessionId
+    setPapelizEditorViewSessionIdentity(noteEditorView, { loadedNoteSessionId, papelizVaultId })
     const latestProps = latestPropsRef.current
     noteEditorView.setState(
       getOrCreateNoteEditorState(noteEditorSessionCache, loadedNoteSessionId, latestProps.vaultNoteText, latestProps.noteViewMode, latestProps.isNoteEditingLocked),
     )
     applyNoteViewModeAndLock(noteEditorView, noteEditorSessionCache, latestProps.noteViewMode, latestProps.isNoteEditingLocked)
     syncNoteEditorViewToText(noteEditorView, latestProps.vaultNoteText)
-  }, [loadedNoteSessionId, noteEditorSessionCache])
+  }, [loadedNoteSessionId, noteEditorSessionCache, papelizVaultId])
 
   useEffect(() => {
     const noteEditorView = noteEditorViewRef.current

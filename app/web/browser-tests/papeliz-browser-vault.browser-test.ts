@@ -58,7 +58,7 @@ async function readBrowserVaultNoteText(page: Page, papelizBrowserVaultName: str
   )
 }
 
-test('the start page offers browser vaults, and no folder actions that can’t work', async ({ page }) => {
+test('the start page offers browser vaults, and Open Vault even where folders can’t open', async ({ page }) => {
   const isFolderVaultOffered = await isFolderOnDiskOffered(page)
   // The blue panel's New Vault; the empty Recent Vaults list has one too.
   await expect(page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ })).toContainText(
@@ -66,7 +66,8 @@ test('the start page offers browser vaults, and no folder actions that can’t w
   )
   // Importing happens inside an open vault, not from the start page.
   await expect(page.getByRole('button', { name: /^Import Vault/ })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: /^Open Vault/ })).toHaveCount(isFolderVaultOffered ? 1 : 0)
+  // Where folders can't open, a press on it says why (papeliz-start-card-panel-error.browser-test.ts).
+  await expect(page.getByRole('button', { name: /^Open Vault/ })).toHaveCount(1)
 })
 
 test('a new browser vault keeps its notes across a reload', async ({ page }) => {
@@ -78,10 +79,13 @@ test('a new browser vault keeps its notes across a reload', async ({ page }) => 
   const newVaultNameField = newVaultForm.getByLabel('Vault Name')
   await expect(newVaultNameField).toBeFocused()
   if (await isFolderOnDiskOffered(page)) await newVaultForm.getByRole('radio', { name: /^Browser Storage/ }).click()
-  // Every vault has a name: without one, Create Vault stays off.
+  // Every vault has a name: Create Vault pressed without one says so under the field, and puts focus there.
   await newVaultNameField.fill('')
-  await expect(newVaultForm.getByRole('button', { name: 'Create Vault' })).toBeDisabled()
+  await newVaultForm.getByRole('button', { name: 'Create Vault' }).click()
+  await expect(newVaultForm.getByText('Type a name for the vault first.')).toBeVisible()
+  await expect(newVaultNameField).toBeFocused()
   await newVaultNameField.fill('Field Notes')
+  await expect(newVaultForm.getByText('Type a name for the vault first.')).toHaveCount(0)
   await newVaultForm.getByRole('button', { name: 'Create Vault' }).click()
   // A new vault opens in MD View, and its first note is written there.
   await expect(page.getByRole('group', { name: 'Note view' }).getByRole('button', { name: 'MD View' })).toHaveAttribute('aria-pressed', 'true')

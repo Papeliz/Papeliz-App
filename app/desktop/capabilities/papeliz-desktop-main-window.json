@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "papeliz-desktop-main-window",
-  "description": "What the page in each Papeliz window may ask of the desktop app: its own window's buttons, files only in the folders and files the person picks in the app's own dialogs (opened from Rust) and never in the app's own folders, links in the system browser, updates, calls to the providers a web page can't reach, and assistant turns through the person's own AI program (the native side starts only the known programs, never a command line from the page).",
+  "description": "What the page in each Papeliz window may ask of the desktop app: its own window's buttons, files only in the folders and files the person picks in the app's own dialogs (opened from Rust) and never in the app's own folders or an updater's temporary installer folders, links in the system browser, calls to the providers a web page can't reach, assistant turns through the person's own AI program (the native side starts only the known programs, never a command line from the page), and the explicit set of Papeliz desktop app commands.",
   "windows": ["main", "papeliz-window-*"],
   "permissions": [
     "core:default",
@@ -11,6 +11,21 @@
     "core:window:allow-start-dragging",
     "core:window:allow-destroy",
     "fs:deny-default",
+    {
+      "identifier": "fs:scope",
+      "deny": [
+        "$TEMP/Papeliz-*-updater-*",
+        "$TEMP/Papeliz-*-updater-*/**",
+        "$TEMP/papeliz-desktop-*-updater-*",
+        "$TEMP/papeliz-desktop-*-updater-*/**",
+        "$TEMP/tauri_current_app*",
+        "$TEMP/tauri_current_app*/**",
+        "$TEMP/tauri_updated_app*",
+        "$TEMP/tauri_updated_app*/**",
+        "$TEMP/tauri_*_update*",
+        "$TEMP/tauri_*_update*/**"
+      ]
+    },
     "fs:allow-read-dir",
     "fs:allow-read-file",
     "fs:allow-read-text-file",
@@ -25,8 +40,47 @@
     "opener:default",
     {
       "identifier": "http:default",
-      "allow": [{ "url": "https://ollama.com/*" }, { "url": "https://opencode.ai/*" }]
+      "allow": [
+        { "url": "https://ollama.com/*" },
+        { "url": "https://opencode.ai/*" },
+        { "url": "https://github.com/Papeliz/Papeliz-App/releases/*" },
+        { "url": "https://release-assets.githubusercontent.com/*" }
+      ]
     },
-    "updater:default"
+    "allow-get-papeliz-desktop-app-distribution",
+    "allow-save-papeliz-desktop-file-whole-flushed",
+    "allow-copy-papeliz-desktop-file-flushed-command",
+    "allow-read-papeliz-desktop-previous-run-stop",
+    "allow-append-papeliz-desktop-device-log-line",
+    "allow-read-papeliz-desktop-device-log-text",
+    "allow-find-papeliz-desktop-vault-leftover-saving-files",
+    "allow-pick-papeliz-desktop-vault-folder",
+    "allow-remember-papeliz-desktop-vault-folder",
+    "allow-forget-papeliz-desktop-vault-folder",
+    "allow-read-papeliz-desktop-new-vault-default-parent-folder-path",
+    "allow-read-papeliz-desktop-vault-folder-states",
+    "allow-list-papeliz-desktop-folder-entries-with-stats",
+    "allow-pick-papeliz-desktop-single-file",
+    "allow-read-papeliz-desktop-single-file-entry",
+    "allow-read-papeliz-desktop-single-file-text",
+    "allow-take-papeliz-desktop-window-opened-single-file",
+    "allow-pick-papeliz-desktop-save-file-path",
+    "allow-set-papeliz-desktop-maximize-button-bounds",
+    "allow-remember-papeliz-desktop-vault-encryption-key",
+    "allow-has-remembered-papeliz-desktop-vault-encryption-key",
+    "allow-read-remembered-papeliz-desktop-vault-encryption-key",
+    "allow-forget-remembered-papeliz-desktop-vault-encryption-key",
+    "allow-open-papeliz-desktop-new-window-from-page",
+    "allow-claim-papeliz-desktop-window-vault",
+    "allow-release-papeliz-desktop-window-vault",
+    "allow-bring-forward-papeliz-desktop-window-with-vault",
+    "allow-read-papeliz-desktop-subscription-program-status",
+    "allow-choose-papeliz-desktop-subscription-program-file-path",
+    "allow-choose-papeliz-desktop-subscription-profile-folder-path",
+    "allow-start-papeliz-desktop-subscription-turn",
+    "allow-cancel-papeliz-desktop-subscription-turn",
+    "allow-answer-papeliz-desktop-subscription-note-tool-call",
+    "allow-start-papeliz-desktop-sync-sign-in-return-listener",
+    "allow-stop-papeliz-desktop-sync-sign-in-return-listener"
   ]
 }

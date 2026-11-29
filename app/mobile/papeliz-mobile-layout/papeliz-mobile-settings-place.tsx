@@ -1,5 +1,7 @@
 import { Accessibility, ArrowLeft, ChevronRight, Lock, LogOut, Settings, WandSparkles } from 'lucide-react'
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { followPapelizAssistantProviderSettingsPageRequests, usePapelizAssistantPanelUiStore } from '../../web/src/modules/assistant/papeliz-assistant-panel-ui-store'
+import { usePapelizMobileLayoutPreviewStore } from '../../web/src/modules/mobile/papeliz-mobile-layout-preview-store'
 import { isPapelizEndToEndVaultAdapter } from '../../web/src/modules/vault/papeliz-vault-encryption'
 import { PapelizSettingsGearAccessibilityPage, PapelizSettingsGearSettingsPage } from '../../web/src/modules/workspace/papeliz-settings-gear-pages'
 import { papelizLockEndToEndVaultNowLabel, papelizLockEndToEndVaultNowTooltipText } from '../../web/src/modules/workspace/papeliz-vault-encryption-screen-words'
@@ -33,7 +35,32 @@ function renderPapelizMobileSettingsPage(mobileSettingsPage: PapelizMobileSettin
 // Settings on the bottom bar: the gear's list as a page, and each of the web app's own Settings pages
 // opening over it with a back arrow. The stores update the app, so there is no Updates page.
 export function PapelizMobileSettingsPlace() {
-  const [openMobileSettingsPage, setOpenMobileSettingsPage] = useState<PapelizMobileSettingsPage | null>(null)
+  // The eye previewer (development builds only) may hold a page open. The Assistant's ask for its provider settings
+  // (Choose a Provider, the model chip, an error's link) opens AI Provider, as the web's gear does.
+  const [openMobileSettingsPage, setOpenMobileSettingsPage] = useState<PapelizMobileSettingsPage | null>(
+    () =>
+      usePapelizMobileLayoutPreviewStore.getState().heldMobileLayoutPreview?.firstMobileSettingsPage ??
+      (usePapelizAssistantPanelUiStore.getState().isAssistantProviderSettingsPageRequested ? 'ai-provider' : null),
+  )
+  // The ask is taken back once AI Provider is open, here or while Settings already shows.
+  useEffect(
+    () =>
+      followPapelizAssistantProviderSettingsPageRequests(() => {
+        usePapelizAssistantPanelUiStore.getState().clearAssistantProviderSettingsPageRequest()
+        setOpenMobileSettingsPage('ai-provider')
+      }),
+    [],
+  )
+  useEffect(
+    () =>
+      usePapelizMobileLayoutPreviewStore.subscribe((mobileLayoutPreviewState, earlierMobileLayoutPreviewState) => {
+        const heldMobileLayoutPreview = mobileLayoutPreviewState.heldMobileLayoutPreview
+        if (heldMobileLayoutPreview !== null && heldMobileLayoutPreview !== earlierMobileLayoutPreviewState.heldMobileLayoutPreview) {
+          setOpenMobileSettingsPage(heldMobileLayoutPreview.firstMobileSettingsPage)
+        }
+      }),
+    [],
+  )
   const setVaultCloseConfirmationShown = usePapelizWorkspaceStore((workspaceState) => workspaceState.setVaultCloseConfirmationShown)
   const lockOpenEndToEndVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.lockOpenEndToEndVault)
   const isOpenVaultEndToEnd = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault !== null && isPapelizEndToEndVaultAdapter(workspaceState.openVault.papelizVaultAdapter))

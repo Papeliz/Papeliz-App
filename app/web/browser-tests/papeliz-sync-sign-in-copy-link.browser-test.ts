@@ -31,6 +31,12 @@ async function pressSignInAndCloseItsTab(page: Page, signInButton: ReturnType<Pa
   await (await signInTabOpened).close()
 }
 
+// Papeliz for Windows signs in through the computer's browser, which the stand-in native side only records, so no tab
+// opens here.
+async function pressSignInInPapelizForWindows(signInButton: ReturnType<Page['getByRole']>) {
+  await signInButton.click()
+}
+
 async function openSettingsPanelPage(page: Page, settingsPanelPageName: 'Sync' | 'Account') {
   await page.goto('/?papeliz-sync-fake-engine=signed-out')
   await page.getByRole('button', { name: 'Try Sample' }).first().click()
@@ -94,7 +100,7 @@ test('the Account page offers Copy Link under Waiting for sign-in', async ({ pag
 test('in Papeliz for Windows the waiting step names the computer’s browser, and a copied link any browser on it', { tag: '@papeliz-desktop-app' }, async ({ page }, testInfo) => {
   test.skip(!isPapelizDesktopBrowserTestProject(testInfo.project.name), 'The desktop build only.')
   const settingsPanel = await openSettingsPanelPage(page, 'Account')
-  await pressSignInAndCloseItsTab(page, settingsPanel.getByRole('button', { name: /^Sign In/ }).first())
+  await pressSignInInPapelizForWindows(settingsPanel.getByRole('button', { name: /^Sign In/ }).first())
   await expect(settingsPanel.getByText('Finish in your browser')).toBeVisible()
   await expect(settingsPanel.getByText('Browser didn’t open?')).toBeVisible()
   await settingsPanel.getByRole('button', { name: 'Copy Link', exact: true }).click()

@@ -192,4 +192,56 @@ describe('Remove Metadata', () => {
     expect(() => stripPapelizAssistantImageMetadata(testWebpBytes.subarray(0, testWebpBytes.length - 30))).toThrow(PapelizAssistantImageMetadataStripError)
     expect(() => stripPapelizAssistantImageMetadata(latin1Bytes('GIF89a not a supported picture'))).toThrow('isn’t a PNG, JPEG or WebP file')
   })
+
+  it('strips inter-scan APPn/COM metadata in progressive JPEGs while preserving byte stuffing and restart markers, and truncates post-EOI payloads', () => {
+    const firstProgressiveScan = joinTestBytes(
+      buildJpegSegment(0xda, Uint8Array.from([1, 1, 0, 0, 0, 0])),
+      // Entropy bytes with byte-stuffed 0xFF 0x00, RST0 (0xFF 0xD0), RST7 (0xFF 0xD7), and a stuffed 0xFF 0x00 followed by 0xD9 (not EOI).
+      Uint8Array.from([0x11, 0xff, 0x00, 0x22, 0xff, 0xd0, 0x33, 0xff, 0xd7, 0x44, 0xff, 0x00, 0xd9, 0x55]),
+    )
+    const interScanHuffmanSegment = buildJpegSegment(0xc4, Uint8Array.from([0x00, 0x01, 0x02]))
+    const secondProgressiveScan = joinTestBytes(
+      buildJpegSegment(0xda, Uint8Array.from([1, 1, 0, 1, 0x3f, 0])),
+      Uint8Array.from([0xaa, 0xff, 0x00, 0xbb]),
+    )
+    const postEoiTrailingPayload = joinTestBytes(
+      latin1Bytes('ftypmp42motion-photo-and-'),
+      testC2paManifestBytes,
+      Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]),
+    )
+    const progressiveJpegBytes = joinTestBytes(
+      Uint8Array.from([0xff, 0xd8]),
+      testJpegJfifSegment,
+      testJpegFrameSegment,
+      firstProgressiveScan,
+      buildJpegSegment(0xe1, latin1Bytes('Exif\0\0MM\0*\0\0\0\b')),
+      buildJpegSegment(0xeb, joinTestBytes(latin1Bytes('JP\0\x01\0\0\0\x01'), testC2paManifestBytes)),
+      buildJpegSegment(0xfe, latin1Bytes('Hidden inter-scan comment')),
+      interScanHuffmanSegment,
+      secondProgressiveScan,
+      Uint8Array.from([0xff, 0xd9]),
+      postEoiTrailingPayload,
+    )
+
+    const stripResult = stripPapelizAssistantImageMetadata(progressiveJpegBytes)
+    expect(stripResult.removedImageMetadataNames).toEqual(['EXIF', 'C2PA (JUMBF)', 'comment', 'trailing data'])
+    expect(stripResult.strippedImageFileBytes).toEqual(
+      joinTestBytes(
+        Uint8Array.from([0xff, 0xd8]),
+        testJpegJfifSegment,
+        testJpegFrameSegment,
+        firstProgressiveScan,
+        interScanHuffmanSegment,
+        secondProgressiveScan,
+        Uint8Array.from([0xff, 0xd9]),
+      ),
+    )
+    expect(containsBytes(stripResult.strippedImageFileBytes, testC2paManifestBytes)).toBe(false)
+    expect(containsBytes(stripResult.strippedImageFileBytes, latin1Bytes('motion-photo'))).toBe(false)
+    expect(listPapelizAssistantImageMetadataNames(stripResult.strippedImageFileBytes)).toEqual([])
+
+    // Truncated inside scan data with no EOI marker must be refused.
+    const jpegMissingEoi = joinTestBytes(Uint8Array.from([0xff, 0xd8]), testJpegFrameSegment, firstProgressiveScan)
+    expect(() => stripPapelizAssistantImageMetadata(jpegMissingEoi)).toThrow(PapelizAssistantImageMetadataStripError)
+  })
 })

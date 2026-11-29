@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { registerPapelizWorkspaceVaultCloseResetListener } from '../workspace/papeliz-workspace-vault-close-reset-listeners'
 import { usePapelizAssistantConversationStore } from './papeliz-assistant-conversation-store'
 import { makePapelizImaginePictures, usePapelizImagineStore } from './papeliz-assistant-imagine-store'
 import { resolvePapelizAssistantMediaModelNow } from './papeliz-assistant-media-model-choices-store'
@@ -25,6 +26,8 @@ interface PapelizChatImagineState {
 }
 
 let nextChatImagineRunNumber = 1
+let chatImagineVaultResetGeneration = 0
+const activeChatImagineAbortControllers = new Set<AbortController>()
 
 export const usePapelizChatImagineStore = create<PapelizChatImagineState>()((setChatImagineState) => {
   const updateChatImagineRun = (chatImagineRunId: string, chatImagineRunChanges: Partial<PapelizChatImagineRun>) =>
@@ -38,6 +41,7 @@ export const usePapelizChatImagineStore = create<PapelizChatImagineState>()((set
     imagineInChat: async (imaginePromptText) => {
       const trimmedPromptText = imaginePromptText.trim()
       if (trimmedPromptText.length === 0) return
+      const runVaultResetGeneration = chatImagineVaultResetGeneration
       const chatImagineRunId = `papeliz-chat-imagine-${nextChatImagineRunNumber++}`
       const imageModelChoice = resolvePapelizAssistantMediaModelNow('image-generation')
       setChatImagineState((chatImagineState) => ({
@@ -58,18 +62,32 @@ export const usePapelizChatImagineStore = create<PapelizChatImagineState>()((set
       }))
       usePapelizAssistantConversationStore.getState().appendImaginePicturesChatEntry(chatImagineRunId, trimmedPromptText)
       if (imageModelChoice === null) return
+      const chatImagineAbortController = new AbortController()
+      activeChatImagineAbortControllers.add(chatImagineAbortController)
       try {
         const madeImaginePictures = await makePapelizImaginePictures({
           imageModelChoice,
           imagePromptText: trimmedPromptText,
           storedImageShapeText: usePapelizImagineStore.getState().imagineImageAspectRatio,
           pictureCount: 1,
+          abortSignal: chatImagineAbortController.signal,
           imaginePromptPlace: 'chat',
         })
+        if (chatImagineVaultResetGeneration !== runVaultResetGeneration) return
         updateChatImagineRun(chatImagineRunId, { chatImagineRunStage: 'made', imaginePictureIds: madeImaginePictures.map((imaginePicture) => imaginePicture.imaginePictureId) })
       } catch (chatImagineError) {
+        if (chatImagineVaultResetGeneration !== runVaultResetGeneration) return
         updateChatImagineRun(chatImagineRunId, { chatImagineRunStage: 'failed', chatImagineRunProblem: describePapelizAssistantMediaProblem(chatImagineError) })
+      } finally {
+        activeChatImagineAbortControllers.delete(chatImagineAbortController)
       }
     },
   }
+})
+
+registerPapelizWorkspaceVaultCloseResetListener(() => {
+  chatImagineVaultResetGeneration += 1
+  for (const chatImagineAbortController of activeChatImagineAbortControllers) chatImagineAbortController.abort()
+  activeChatImagineAbortControllers.clear()
+  usePapelizChatImagineStore.setState({ chatImagineRunsById: {} })
 })

@@ -14,6 +14,7 @@ import {
   FileText,
   Folder,
   FolderPlus,
+  FolderSearch,
   GripVertical,
   Lock,
   LockOpen,
@@ -27,13 +28,15 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { PapelizVaultSearchResult } from '../search/papeliz-vault-search-core'
 import { splitVaultSearchSnippetAtMatchedWords } from '../search/papeliz-vault-search-snippets'
+import { usePapelizShowInFileManager } from '../desktop/papeliz-desktop-show-in-file-manager'
 import { PapelizIconButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
+import { papelizCutNameAttributeName, usePapelizCutNameTooltip } from '../ui/papeliz-cut-name-tooltip'
 import { PapelizNoteCheckFileListLabel } from '../note-checks/papeliz-note-check-file-list-label'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizLoadingCoverCard } from '../ui/papeliz-loading-cover-card'
 import { listPapelizSyncNoteVersionHistoryMenuItems, usePapelizSyncNoteVersionHistoryOffered } from '../sync/papeliz-sync-note-version-history-menu-item'
-import { PapelizPopoverMenu, type PapelizPopoverMenuItem, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
+import { PapelizPopoverMenu, type PapelizPopoverMenuItem, type PapelizPopoverMenuItemLabelPart, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
 import type { PapelizVaultEntryKind, PapelizVaultTreeEntry } from '../vault/papeliz-vault-adapter'
 import {
   getVaultEntryName,
@@ -96,6 +99,15 @@ function buildFileExplorerTree(vaultTreeEntries: readonly PapelizVaultTreeEntry[
 
 function getVaultEntryDisplayName(vaultEntryRelativePath: string, vaultEntryKind: PapelizVaultEntryKind): string {
   return vaultEntryKind === 'note' ? getVaultNoteTitle(vaultEntryRelativePath) : getVaultEntryName(vaultEntryRelativePath)
+}
+
+// Paste's label, "Paste “<name>” Here", with the copied note's or folder's name cut to fit the menu.
+function buildPasteHereMenuItemLabelParts(copiedVaultEntryDisplayName: string): PapelizPopoverMenuItemLabelPart[] {
+  return [
+    { labelPartText: 'Paste “', isLabelPartName: false },
+    { labelPartText: copiedVaultEntryDisplayName, isLabelPartName: true },
+    { labelPartText: '” Here', isLabelPartName: false },
+  ]
 }
 function focusNoteEditorText(): void {
   requestAnimationFrame(() => document.querySelector<HTMLElement>('.papeliz-note-editor .cm-content')?.focus())
@@ -161,6 +173,9 @@ export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorer
   const createVaultFolderInFolder = usePapelizWorkspaceStore((workspaceState) => workspaceState.createVaultFolderInFolder)
   const moveVaultEntryToTrash = usePapelizWorkspaceStore((workspaceState) => workspaceState.moveVaultEntryToTrash)
   const startRenamingVaultEntry = usePapelizWorkspaceStore((workspaceState) => workspaceState.startRenamingVaultEntry)
+  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  // Show in Explorer (Finder, or Folder on Linux): only in the desktop app, for a vault kept in a folder on disk.
+  const showInFileManager = usePapelizShowInFileManager(openVault?.papelizVaultAdapter ?? null)
 
   const [noteNameFilterText, setNoteNameFilterText] = useState('')
   const noteSearchInputRef = useRef<HTMLInputElement>(null)
@@ -344,6 +359,13 @@ export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorer
   const folderForNewEntries =
     activeVaultNoteRelativePath === null ? papelizVaultRootFolderRelativePath : getVaultEntryParentFolderRelativePath(activeVaultNoteRelativePath)
 
+  // Opens the file manager at a note, file or folder ('' is the vault's own folder), or says it couldn't.
+  const showVaultEntryInFileManager = (vaultEntryRelativePath: string, vaultEntryDisplayName: string) => {
+    showInFileManager?.showVaultEntryInFileManager(vaultEntryRelativePath).catch(() => {
+      showWorkspaceNotice('error', `Couldn’t show “${vaultEntryDisplayName}” in its folder.`)
+    })
+  }
+
   const openVaultEntryMenu = (menuVaultEntry: PapelizVaultTreeEntry, menuPosition: PapelizPopoverMenuPosition) => {
     if (menuVaultEntry.vaultEntryRelativePath === papelizVaultTrashFolderName) return
     setFileExplorerMenuState({ menuPosition, menuVaultEntry })
@@ -379,7 +401,8 @@ export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorer
         },
       )
     }
-    // Rename, then the lock and Version History, the order, the copies, and the trash last.
+    // Rename, Color and Icon, the lock, then Show in Explorer and Version History; the order, the copies, and the trash
+    // last.
     vaultEntryMenuItems.push({
       menuItemKey: 'rename',
       menuItemLabel: 'Rename',
@@ -401,6 +424,16 @@ export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorer
       MenuItemIcon: isMenuVaultEntryLocked ? LockOpen : Lock,
       onMenuItemSelect: () => setVaultEntryEditingLocked(menuVaultEntry.vaultEntryRelativePath, !isMenuVaultEntryLocked),
     })
+    // An End-to-end vault's notes are encrypted files with hidden names on disk, so they have none.
+    if (showInFileManager?.areVaultEntriesShownInFileManager === true) {
+      vaultEntryMenuItems.push({
+        menuItemKey: 'show-in-file-manager',
+        menuItemLabel: showInFileManager.showInFileManagerLabel,
+        MenuItemIcon: FolderSearch,
+        onMenuItemSelect: () =>
+          showVaultEntryInFileManager(menuVaultEntry.vaultEntryRelativePath, getVaultEntryDisplayName(menuVaultEntry.vaultEntryRelativePath, menuVaultEntry.vaultEntryKind)),
+      })
+    }
     vaultEntryMenuItems.push(...listPapelizSyncNoteVersionHistoryMenuItems(isNoteVersionHistoryOffered, openPapelizVaultId, menuVaultEntry))
     const siblingVaultEntryNames = listVaultFolderEntryNamesInOrder(
       vaultTreeEntries,
@@ -446,9 +479,11 @@ export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorer
       },
     )
     if (copiedVaultEntry !== null) {
+      const copiedVaultEntryDisplayName = getVaultEntryDisplayName(copiedVaultEntry.vaultEntryRelativePath, copiedVaultEntry.vaultEntryKind)
       vaultEntryMenuItems.push({
         menuItemKey: 'paste',
-        menuItemLabel: `Paste “${getVaultEntryDisplayName(copiedVaultEntry.vaultEntryRelativePath, copiedVaultEntry.vaultEntryKind)}” Here`,
+        menuItemLabel: `Paste “${copiedVaultEntryDisplayName}” Here`,
+        menuItemLabelParts: buildPasteHereMenuItemLabelParts(copiedVaultEntryDisplayName),
         MenuItemIcon: ClipboardPaste,
         onMenuItemSelect: () => void pasteCopiedVaultEntry(pasteTargetVaultFolderRelativePath),
       })
@@ -480,8 +515,8 @@ export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorer
     },
   ]
 
-  // The top of the vault: what the header's New does, at the top, and Paste when a note or folder is
-  // copied.
+  // The top of the vault: what the header's New does, at the top, Paste when a note or folder is copied, and Show in
+  // Explorer for the vault's own folder, in a group of its own.
   const getVaultTopMenuItems = (): PapelizPopoverMenuItem[] => [
     {
       menuItemKey: 'new-note-at-top',
@@ -501,8 +536,20 @@ export function PapelizFileExplorer({ fileListFootSection }: PapelizFileExplorer
           {
             menuItemKey: 'paste-at-top',
             menuItemLabel: `Paste “${getVaultEntryDisplayName(copiedVaultEntry.vaultEntryRelativePath, copiedVaultEntry.vaultEntryKind)}” Here`,
+            menuItemLabelParts: buildPasteHereMenuItemLabelParts(getVaultEntryDisplayName(copiedVaultEntry.vaultEntryRelativePath, copiedVaultEntry.vaultEntryKind)),
             MenuItemIcon: ClipboardPaste,
             onMenuItemSelect: () => void pasteCopiedVaultEntry(papelizVaultRootFolderRelativePath),
+          },
+        ]),
+    ...(showInFileManager === null
+      ? []
+      : [
+          {
+            menuItemKey: 'show-vault-folder-in-file-manager',
+            menuItemLabel: showInFileManager.showInFileManagerLabel,
+            MenuItemIcon: FolderSearch,
+            menuItemGroupHeading: ' ',
+            onMenuItemSelect: () => showVaultEntryInFileManager(papelizVaultRootFolderRelativePath, openVault.papelizVaultDisplayName),
           },
         ]),
   ]
@@ -907,6 +954,8 @@ function PapelizFileExplorerRow({
   const moveVaultEntryUpOrDown = usePapelizWorkspaceStore((workspaceState) => workspaceState.moveVaultEntryUpOrDown)
 
   const vaultEntryDisplayName = getVaultEntryDisplayName(vaultEntryRelativePath, vaultEntryKind)
+  // A name cut with "…" shows whole in a tooltip, on hover and on keyboard focus.
+  const { cutNameTooltipTriggerHandlers, cutNameTooltip } = usePapelizCutNameTooltip(vaultEntryDisplayName)
   const rowIndentStyle = { paddingLeft: getFileExplorerRowIndent(fileExplorerRowDepth) }
   const childTreeGuideAncestorContinuations = useMemo(
     () => (fileExplorerRowDepth === 0 ? noTreeGuideAncestorContinuations : [...treeGuideAncestorContinuations, !isLastTreeSibling]),
@@ -1098,6 +1147,7 @@ function PapelizFileExplorerRow({
             isActiveNote={isActiveNote}
           />
           <button
+            {...cutNameTooltipTriggerHandlers}
             type="button"
             data-papeliz-vault-entry-path={vaultEntryRelativePath}
             aria-expanded={vaultEntryKind === 'folder' ? isExpandedFolder : undefined}
@@ -1122,7 +1172,7 @@ function PapelizFileExplorerRow({
               aria-hidden="true"
             />
             {/* The open note's name keeps the highlight's ink, so it reads on the blue; its icon keeps the color. */}
-            <span className="truncate" style={isActiveNote ? undefined : vaultEntryLookColorStyle}>
+            <span {...{ [papelizCutNameAttributeName]: '' }} className="truncate" style={isActiveNote ? undefined : vaultEntryLookColorStyle}>
               {vaultEntryDisplayName}
             </span>
             {isVaultEntryLocked && (
@@ -1156,6 +1206,7 @@ function PapelizFileExplorerRow({
           >
             <GripVertical className="size-3.5" />
           </span>
+          {cutNameTooltip}
         </div>
       )}
       {vaultEntryKind === 'folder' && (fileExplorerTreeNode.childTreeNodes.length > 0 || isNewFolderNamedInHere) && (
@@ -1214,9 +1265,11 @@ function PapelizFileExplorerFolderChildrenSlide({ isFolderExpanded, children }: 
   if (folderChildrenSlidePhase === 'hidden') return null
   const areFolderChildrenDrawnShut = folderChildrenSlidePhase === 'closing'
   return (
+    // Its one column may be narrower than its rows' names, so a long name inside a folder is cut with "…" at the
+    // list's edge, as a name at the vault's top is, rather than running past it.
     <div
       className={joinPapelizClassNames(
-        'papeliz-file-explorer-folder-children',
+        'papeliz-file-explorer-folder-children grid-cols-[minmax(0,1fr)]',
         folderChildrenSlidePhase === 'opening' && 'papeliz-file-explorer-folder-children-opening',
       )}
       data-papeliz-folder-children-drawn-shut={areFolderChildrenDrawnShut}

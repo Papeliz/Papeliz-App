@@ -5,11 +5,15 @@ import { findPapelizTemplatePictureFormatByName, stripPapelizTemplatePictureMeta
 import type { PapelizVaultFileContentsWriter } from './papeliz-directory-handle-vault-adapter'
 import { PapelizVaultOperationError } from './papeliz-vault-adapter'
 import {
+  isImportedVaultPathSegmentSafeForDisk,
+  isWindowsReservedVaultEntryName,
   papelizVaultChatSessionFolderName,
   papelizVaultEarlierChatSessionFolderName,
+  papelizVaultEntryNameLongestLength,
   papelizVaultSettingsFolderName,
   papelizVaultTrashFolderName,
   pickFreeVaultEntryName,
+  splitVaultFileNameAtExtension,
 } from './papeliz-vault-relative-paths'
 
 // Files coming into a vault from outside, written as they are: a new vault's files (an import, a
@@ -75,8 +79,12 @@ export const papelizVaultFolderImportMostFileByteCount = isPapelizDesktopApp ? 1
 export const papelizImportedFilesVaultFolderName = 'Imported Files'
 
 const papelizImportLeftoverFileNames: ReadonlySet<string> = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
-const papelizImportLeftoverFolderName = '__MACOSX'
+const papelizImportLeftoverFolderName = '__macosx'
 const papelizImportGitFolderName = '.git'
+const papelizSanitizedImportFolderFallbackName = 'Imported Folder'
+const papelizSanitizedImportFileFallbackName = 'Imported File'
+// eslint-disable-next-line no-control-regex
+const papelizImportPathSegmentBlockedCharacterPattern = /[\\/:*?"<>|\u0000-\u001f\u007f]/g
 // Papeliz's own folders, as an import's top may hold them (a backup does).
 const papelizImportOwnTopFolderNames: ReadonlySet<string> = new Set(
   [papelizVaultSettingsFolderName, papelizVaultChatSessionFolderName, papelizVaultEarlierChatSessionFolderName, papelizVaultTrashFolderName].map((ownTopFolderName) =>
@@ -87,20 +95,89 @@ const papelizImportOwnTopFolderNames: ReadonlySet<string> = new Set(
 // A leftover another system adds, in any import (a new vault's too).
 export function isPapelizImportLeftover(importFilePathSegments: readonly string[]): boolean {
   const importFileName = importFilePathSegments.at(-1)?.toLowerCase() ?? ''
-  return importFilePathSegments.includes(papelizImportLeftoverFolderName) || papelizImportLeftoverFileNames.has(importFileName)
+  return (
+    importFilePathSegments.some((importFilePathSegment) => importFilePathSegment.toLowerCase() === papelizImportLeftoverFolderName) ||
+    papelizImportLeftoverFileNames.has(importFileName)
+  )
+}
+
+function defuseWindowsReservedVaultEntryName(vaultEntryName: string, maxCharacterCount: number): string {
+  if (!isWindowsReservedVaultEntryName(vaultEntryName)) return vaultEntryName
+  const firstDotIndex = vaultEntryName.indexOf('.')
+  if (firstDotIndex === -1) return `${vaultEntryName.trimEnd().slice(0, Math.max(1, maxCharacterCount - 1))}_`
+  const reservedDeviceStem = vaultEntryName.slice(0, firstDotIndex).trimEnd()
+  const remainderFromFirstDot = vaultEntryName.slice(firstDotIndex)
+  const maxRemainderLength = Math.max(0, maxCharacterCount - reservedDeviceStem.length - 1)
+  const defusedEntryName = `${reservedDeviceStem}_${remainderFromFirstDot.slice(0, maxRemainderLength)}`.replace(/[\s.]+$/, '')
+  return defusedEntryName.length > 0 ? defusedEntryName : `${reservedDeviceStem}_`
 }
 
 // "Field Notes.zip", "P1-Workflow" -> a name a vault folder can have: no character a system refuses, no
-// dot or space at either end, 100 characters at most; "Imported Files" when nothing is left.
+// dot or space at either end, no Windows reserved device name, 100 characters at most; "Imported Files"
+// when nothing is left.
 export function makePapelizImportVaultFolderName(importSourceName: string): string {
   const importVaultFolderName = importSourceName
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
+    .replace(papelizImportPathSegmentBlockedCharacterPattern, ' ')
     .replace(/\s+/g, ' ')
     .replace(/^[\s.]+/, '')
     .slice(0, 100)
     .replace(/[\s.]+$/, '')
-  return importVaultFolderName.length > 0 ? importVaultFolderName : papelizImportedFilesVaultFolderName
+  if (importVaultFolderName.length === 0) return papelizImportedFilesVaultFolderName
+  return defuseWindowsReservedVaultEntryName(importVaultFolderName, 100)
+}
+
+// Turns one imported folder or file segment into a name every operating system and browser vault accepts.
+// Valid segments (including dot-prefixed hidden entries such as `.gitignore` or `.trash`) pass through untouched.
+export function sanitizePapelizImportPathSegment(rawImportPathSegment: string, isImportFolderSegment: boolean): string {
+  if (isImportedVaultPathSegmentSafeForDisk(rawImportPathSegment)) return rawImportPathSegment
+  const fallbackSegmentName = isImportFolderSegment ? papelizSanitizedImportFolderFallbackName : papelizSanitizedImportFileFallbackName
+  let sanitizedImportPathSegment = rawImportPathSegment
+    .replace(papelizImportPathSegmentBlockedCharacterPattern, '-')
+    .trim()
+    .replace(/[\s.]+$/, '')
+  if (sanitizedImportPathSegment.length === 0 || sanitizedImportPathSegment === '.' || sanitizedImportPathSegment === '..') {
+    return fallbackSegmentName
+  }
+  if (sanitizedImportPathSegment.length > papelizVaultEntryNameLongestLength) {
+    if (!isImportFolderSegment) {
+      const { vaultFileBaseName, vaultFileExtension } = splitVaultFileNameAtExtension(sanitizedImportPathSegment)
+      if (vaultFileExtension.length > 0 && vaultFileExtension.length <= 40) {
+        const truncatedBaseName = vaultFileBaseName.slice(0, papelizVaultEntryNameLongestLength - vaultFileExtension.length).replace(/[\s.]+$/, '')
+        sanitizedImportPathSegment = truncatedBaseName.length > 0 ? `${truncatedBaseName}${vaultFileExtension}` : sanitizedImportPathSegment.slice(0, papelizVaultEntryNameLongestLength).replace(/[\s.]+$/, '')
+      } else {
+        sanitizedImportPathSegment = sanitizedImportPathSegment.slice(0, papelizVaultEntryNameLongestLength).replace(/[\s.]+$/, '')
+      }
+    } else {
+      sanitizedImportPathSegment = sanitizedImportPathSegment.slice(0, papelizVaultEntryNameLongestLength).replace(/[\s.]+$/, '')
+    }
+  }
+  if (sanitizedImportPathSegment.length === 0 || sanitizedImportPathSegment === '.' || sanitizedImportPathSegment === '..') {
+    return fallbackSegmentName
+  }
+  sanitizedImportPathSegment = defuseWindowsReservedVaultEntryName(sanitizedImportPathSegment, papelizVaultEntryNameLongestLength)
+  return isImportedVaultPathSegmentSafeForDisk(sanitizedImportPathSegment) ? sanitizedImportPathSegment : fallbackSegmentName
+}
+
+// Sanitizes every path segment of an already-normalized relative import path upfront before any write begins.
+export function sanitizePapelizImportRelativePath(normalizedImportRelativePath: string, isImportFolderPath: boolean): string {
+  const importRelativePathSegments = normalizedImportRelativePath.split('/')
+  let hasChangedSegment = false
+  const sanitizedImportPathSegments = importRelativePathSegments.map((importPathSegment, importPathSegmentIndex) => {
+    const isFolderSegment = isImportFolderPath || importPathSegmentIndex < importRelativePathSegments.length - 1
+    const sanitizedImportPathSegment = sanitizePapelizImportPathSegment(importPathSegment, isFolderSegment)
+    if (sanitizedImportPathSegment !== importPathSegment) hasChangedSegment = true
+    return sanitizedImportPathSegment
+  })
+  return hasChangedSegment ? sanitizedImportPathSegments.join('/') : normalizedImportRelativePath
+}
+
+function isVaultFolderImportPathExcluded(importFilePathSegments: readonly string[]): boolean {
+  const lowerCasePathSegments = importFilePathSegments.map((importFilePathSegment) => importFilePathSegment.toLowerCase())
+  return (
+    isPapelizImportLeftover(importFilePathSegments) ||
+    lowerCasePathSegments.includes(papelizImportGitFolderName) ||
+    papelizImportOwnTopFolderNames.has(lowerCasePathSegments[0] ?? '')
+  )
 }
 
 // A PNG, JPEG or WebP picture's bytes without its metadata, as they're read.
@@ -120,9 +197,9 @@ function stripImportedPictureMetadata(vaultImportFile: PapelizVaultImportFile): 
   }
 }
 
-// Leaves out what an open vault never takes, checks the limits, and strips pictures as they're read.
-// Fails with "Too Many Files" or "Import Too Large" (too much in all on the web, one file too big in
-// the desktop app).
+// Leaves out what an open vault never takes, normalizes and sanitizes path segments upfront, checks the
+// limits, and strips pictures as they're read. Fails with "Too Many Files" or "Import Too Large" (too
+// much in all on the web, one file too big in the desktop app).
 export function planPapelizVaultFolderImport(
   suggestedVaultFolderName: string,
   rawVaultImportFiles: readonly PapelizVaultImportFile[],
@@ -131,23 +208,32 @@ export function planPapelizVaultFolderImport(
   let skippedImportFileCount = alreadySkippedImportFileCount
   const vaultFolderImportFiles: PapelizVaultImportFile[] = []
   for (const rawVaultImportFile of rawVaultImportFiles) {
-    const importFilePathSegments = rawVaultImportFile.importFileRelativePath.split('/')
-    const lowerCasePathSegments = importFilePathSegments.map((importFilePathSegment) => importFilePathSegment.toLowerCase())
-    const isLeftOut =
-      isPapelizImportLeftover(importFilePathSegments) ||
-      lowerCasePathSegments.includes(papelizImportGitFolderName) ||
-      papelizImportOwnTopFolderNames.has(lowerCasePathSegments[0] ?? '')
-    if (isLeftOut) {
+    const normalizedImportFilePath = normalizePapelizImportZipEntryPath(rawVaultImportFile.importFileRelativePath)
+    if (normalizedImportFilePath === null) {
       if (!rawVaultImportFile.isImportFileFolder) skippedImportFileCount += 1
       continue
     }
-    vaultFolderImportFiles.push(stripImportedPictureMetadata(rawVaultImportFile))
+    const rawImportFilePathSegments = normalizedImportFilePath.split('/')
+    if (isVaultFolderImportPathExcluded(rawImportFilePathSegments)) {
+      if (!rawVaultImportFile.isImportFileFolder) skippedImportFileCount += 1
+      continue
+    }
+    const sanitizedImportFilePath = sanitizePapelizImportRelativePath(normalizedImportFilePath, rawVaultImportFile.isImportFileFolder)
+    if (isVaultFolderImportPathExcluded(sanitizedImportFilePath.split('/'))) {
+      if (!rawVaultImportFile.isImportFileFolder) skippedImportFileCount += 1
+      continue
+    }
+    const plannedVaultImportFile =
+      sanitizedImportFilePath === rawVaultImportFile.importFileRelativePath
+        ? rawVaultImportFile
+        : { ...rawVaultImportFile, importFileRelativePath: sanitizedImportFilePath }
+    vaultFolderImportFiles.push(stripImportedPictureMetadata(plannedVaultImportFile))
   }
   const importedFiles = vaultFolderImportFiles.filter((vaultFolderImportFile) => !vaultFolderImportFile.isImportFileFolder)
   const importTotalByteCount = importedFiles.reduce((totalByteCount, importedFile) => totalByteCount + importedFile.importFileByteCount, 0)
   if (importedFiles.length > papelizVaultFolderImportMostFileCount) throw new PapelizVaultOperationError('Too Many Files')
   if (importTotalByteCount > papelizVaultFolderImportMostTotalByteCount) throw new PapelizVaultOperationError('Import Too Large')
-  if (importedFiles.some((importedFile) => importedFile.importFileByteCount > papelizVaultFolderImportMostFileByteCount)) {
+  if (importedFiles.some((importedFile) => !Number.isFinite(importedFile.importFileByteCount) || importedFile.importFileByteCount < 0 || importedFile.importFileByteCount > papelizVaultFolderImportMostFileByteCount)) {
     throw new PapelizVaultOperationError('Import Too Large')
   }
   return {
@@ -167,8 +253,14 @@ export function planPapelizVaultFolderImportFromZip(zipFileName: string, zipFile
   const keptZipEntries = importZipEntries.filter((importZipEntry) => !isPapelizImportLeftover(importZipEntry.importZipEntryPath.split('/')))
   const skippedLeftoverFileCount = importZipEntries.filter((importZipEntry) => !importZipEntry.isImportZipEntryFolder && !keptZipEntries.includes(importZipEntry)).length
   const topFolderNames = new Set(keptZipEntries.map((keptZipEntry) => keptZipEntry.importZipEntryPath.split('/')[0] ?? ''))
+  const [onlyTopFolderName] = [...topFolderNames]
+  const isSingleTopFolderExcluded =
+    onlyTopFolderName !== undefined &&
+    (isVaultFolderImportPathExcluded([onlyTopFolderName]) || isVaultFolderImportPathExcluded([sanitizePapelizImportPathSegment(onlyTopFolderName, true)]))
   const isEverythingInOneTopFolder =
-    topFolderNames.size === 1 && keptZipEntries.every((keptZipEntry) => keptZipEntry.importZipEntryPath.includes('/') || keptZipEntry.isImportZipEntryFolder)
+    topFolderNames.size === 1 &&
+    !isSingleTopFolderExcluded &&
+    keptZipEntries.every((keptZipEntry) => keptZipEntry.importZipEntryPath.includes('/') || keptZipEntry.isImportZipEntryFolder)
   const rawVaultImportFiles = keptZipEntries.flatMap((importZipEntry): PapelizVaultImportFile[] => {
     const importFileRelativePath = isEverythingInOneTopFolder ? importZipEntry.importZipEntryPath.split('/').slice(1).join('/') : importZipEntry.importZipEntryPath
     if (importFileRelativePath.length === 0) return []
@@ -216,29 +308,56 @@ export interface PapelizVaultImportFolderWriter<VaultImportFolder> {
 }
 
 // Writes the files into a folder through the writer, making their folders: the same names, progress
-// and stop for every kind of vault folder.
+// and stop for every kind of vault folder. Folders and files share one case-folded namespace per
+// parent folder so file-vs-folder name collisions disambiguate cleanly instead of failing mid-import.
 export async function writePapelizVaultImportFilesThroughFolderWriter<VaultImportFolder>(
   importVaultFolder: VaultImportFolder,
   vaultImportFiles: readonly PapelizVaultImportFile[],
   vaultImportOptions: PapelizVaultImportOptions,
   vaultImportFolderWriter: PapelizVaultImportFolderWriter<VaultImportFolder>,
 ): Promise<void> {
-  // Names compare without case, as everywhere in a vault: "a.md" beside "A.md" comes in as "a 2.md".
-  const importFoldersByLowerCasePath = new Map<string, VaultImportFolder>([['', importVaultFolder]])
-  const takenLowerCaseNamesByFolderPath = new Map<string, Set<string>>()
-  const getImportFolder = async (importFolderPathSegments: readonly string[]): Promise<VaultImportFolder> => {
-    let importFolder = importVaultFolder
+  // Names compare without case, as everywhere in a vault: "a.md" beside "A.md" comes in as "a 2.md",
+  // and a file named "notes" beside a folder "Notes/" disambiguates whichever arrives second.
+  const importFoldersByLogicalLowerCasePath = new Map<string, { importFolder: VaultImportFolder; actualLowerCaseFolderPath: string }>([
+    ['', { importFolder: importVaultFolder, actualLowerCaseFolderPath: '' }],
+  ])
+  const takenLowerCaseEntryNamesByFolderPath = new Map<string, Set<string>>()
+  const getTakenLowerCaseEntryNames = (actualLowerCaseFolderPath: string): Set<string> => {
+    const existingTakenEntryNames = takenLowerCaseEntryNamesByFolderPath.get(actualLowerCaseFolderPath)
+    if (existingTakenEntryNames !== undefined) return existingTakenEntryNames
+    const nextTakenEntryNames = new Set<string>()
+    takenLowerCaseEntryNamesByFolderPath.set(actualLowerCaseFolderPath, nextTakenEntryNames)
+    return nextTakenEntryNames
+  }
+  const getImportFolder = async (importFolderPathSegments: readonly string[]): Promise<{ importFolder: VaultImportFolder; actualLowerCaseFolderPath: string }> => {
+    let currentImportFolderRecord = importFoldersByLogicalLowerCasePath.get('')!
+    let logicalLowerCaseFolderPath = ''
     for (let segmentIndex = 0; segmentIndex < importFolderPathSegments.length; segmentIndex += 1) {
-      const lowerCaseFolderPath = importFolderPathSegments.slice(0, segmentIndex + 1).join('/').toLowerCase()
-      const knownImportFolder = importFoldersByLowerCasePath.get(lowerCaseFolderPath)
-      if (knownImportFolder !== undefined) {
-        importFolder = knownImportFolder
+      const importSubfolderName = importFolderPathSegments[segmentIndex] ?? ''
+      const lowerCaseSubfolderSegment = importSubfolderName.toLowerCase()
+      logicalLowerCaseFolderPath =
+        logicalLowerCaseFolderPath === '' ? lowerCaseSubfolderSegment : `${logicalLowerCaseFolderPath}/${lowerCaseSubfolderSegment}`
+      const knownImportFolderRecord = importFoldersByLogicalLowerCasePath.get(logicalLowerCaseFolderPath)
+      if (knownImportFolderRecord !== undefined) {
+        currentImportFolderRecord = knownImportFolderRecord
         continue
       }
-      importFolder = await vaultImportFolderWriter.makeVaultImportSubfolder(importFolder, importFolderPathSegments[segmentIndex] ?? '')
-      importFoldersByLowerCasePath.set(lowerCaseFolderPath, importFolder)
+      const takenLowerCaseEntryNames = getTakenLowerCaseEntryNames(currentImportFolderRecord.actualLowerCaseFolderPath)
+      const freeImportSubfolderName = pickFreeVaultEntryName(importSubfolderName, '', (candidateSubfolderName) =>
+        takenLowerCaseEntryNames.has(candidateSubfolderName.toLowerCase()),
+      )
+      const lowerCaseFreeSubfolderName = freeImportSubfolderName.toLowerCase()
+      takenLowerCaseEntryNames.add(lowerCaseFreeSubfolderName)
+      const createdImportFolder = await vaultImportFolderWriter.makeVaultImportSubfolder(currentImportFolderRecord.importFolder, freeImportSubfolderName)
+      const actualLowerCaseSubfolderPath =
+        currentImportFolderRecord.actualLowerCaseFolderPath === ''
+          ? lowerCaseFreeSubfolderName
+          : `${currentImportFolderRecord.actualLowerCaseFolderPath}/${lowerCaseFreeSubfolderName}`
+      const nextImportFolderRecord = { importFolder: createdImportFolder, actualLowerCaseFolderPath: actualLowerCaseSubfolderPath }
+      importFoldersByLogicalLowerCasePath.set(logicalLowerCaseFolderPath, nextImportFolderRecord)
+      currentImportFolderRecord = nextImportFolderRecord
     }
-    return importFolder
+    return currentImportFolderRecord
   }
 
   let importedFileCount = 0
@@ -249,18 +368,14 @@ export async function writePapelizVaultImportFilesThroughFolderWriter<VaultImpor
       await getImportFolder(importFilePathSegments)
     } else {
       const importFolderPathSegments = importFilePathSegments.slice(0, -1)
-      const importFolder = await getImportFolder(importFolderPathSegments)
-      const lowerCaseFolderPath = importFolderPathSegments.join('/').toLowerCase()
-      const takenLowerCaseNames = takenLowerCaseNamesByFolderPath.get(lowerCaseFolderPath) ?? new Set<string>()
-      takenLowerCaseNamesByFolderPath.set(lowerCaseFolderPath, takenLowerCaseNames)
+      const { importFolder, actualLowerCaseFolderPath } = await getImportFolder(importFolderPathSegments)
+      const takenLowerCaseEntryNames = getTakenLowerCaseEntryNames(actualLowerCaseFolderPath)
       const importFileName = importFilePathSegments.at(-1) ?? ''
-      const dotIndex = importFileName.lastIndexOf('.')
-      const freeImportFileName = pickFreeVaultEntryName(
-        dotIndex > 0 ? importFileName.slice(0, dotIndex) : importFileName,
-        dotIndex > 0 ? importFileName.slice(dotIndex) : '',
-        (candidateImportFileName) => takenLowerCaseNames.has(candidateImportFileName.toLowerCase()),
+      const { vaultFileBaseName, vaultFileExtension } = splitVaultFileNameAtExtension(importFileName)
+      const freeImportFileName = pickFreeVaultEntryName(vaultFileBaseName, vaultFileExtension, (candidateImportFileName) =>
+        takenLowerCaseEntryNames.has(candidateImportFileName.toLowerCase()),
       )
-      takenLowerCaseNames.add(freeImportFileName.toLowerCase())
+      takenLowerCaseEntryNames.add(freeImportFileName.toLowerCase())
       await vaultImportFolderWriter.writeVaultImportFile(importFolder, freeImportFileName, () => vaultImportFile.readImportFileBytes())
     }
     importedFileCount += 1

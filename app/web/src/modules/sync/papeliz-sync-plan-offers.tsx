@@ -1,3 +1,4 @@
+import { CloudOff } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
@@ -15,7 +16,8 @@ import {
 } from './papeliz-sync-engine-contract'
 import { choosePapelizSyncPlan, isPapelizSyncSubscriptionCurrent, startPapelizSyncSignInFromClick } from './papeliz-sync-flow-store'
 import { PapelizSyncSignInFailureLine } from './papeliz-sync-sign-in-failure-line'
-import { PapelizSyncChip, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncTextButton } from './papeliz-sync-page-parts'
+import { PapelizSyncChip, PapelizSyncFailureLine, PapelizSyncLoadingLine, PapelizSyncPageEmptyState } from './papeliz-sync-page-parts'
+import { readPapelizSyncActionPreviewFirstLook } from './papeliz-sync-engine-preview-store'
 import { PapelizSyncPlanChangeDialog } from './papeliz-sync-plan-change-dialog'
 import {
   describePapelizSyncActionFailureNow,
@@ -153,9 +155,21 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
   )
   const pickedSyncPlanOfferRef = useRef<HTMLLIElement>(null)
   // The card whose change is being asked about, the service's answer for the confirm, and why asking failed.
-  const [askingSyncPlanOfferKey, setAskingSyncPlanOfferKey] = useState<string | null>(null)
-  const [syncPlanChangeReading, setSyncPlanChangeReading] = useState<PapelizSyncPlanChangeReading | null>(null)
-  const [syncPlanChangeFailureWords, setSyncPlanChangeFailureWords] = useState<string | null>(null)
+  // A held preview (development builds only) can start with a card asking, asking failed, or the confirm open.
+  const [askingSyncPlanOfferKey, setAskingSyncPlanOfferKey] = useState<string | null>(() => {
+    const { isSyncActionRunningFirst, previewSyncActionLook } = readPapelizSyncActionPreviewFirstLook('plan-change-asking')
+    const previewSyncPlanChangeReading = previewSyncActionLook?.previewSyncPlanChangeReading
+    return isSyncActionRunningFirst && previewSyncPlanChangeReading !== undefined
+      ? `${previewSyncPlanChangeReading.nextSyncPlanName}-${previewSyncPlanChangeReading.nextSyncBillingPeriod}`
+      : null
+  })
+  const [syncPlanChangeReading, setSyncPlanChangeReading] = useState<PapelizSyncPlanChangeReading | null>(
+    () =>
+      readPapelizSyncActionPreviewFirstLook('plan-change-other-period-asking').previewSyncActionLook?.previewSyncPlanChangeReading ??
+      readPapelizSyncActionPreviewFirstLook('plan-change-confirming').previewSyncActionLook?.previewSyncPlanChangeReading ??
+      null,
+  )
+  const [syncPlanChangeFailureWords, setSyncPlanChangeFailureWords] = useState<string | null>(() => readPapelizSyncActionPreviewFirstLook('plan-change-asking').firstSyncActionFailureWords)
   const isSyncAccountOnFreePlan = syncAccount?.syncPlanName === 'free' && currentPaidSyncPlanName === null
   // The blue card: the paid plan being paid for, else a plan the website picked, else Free for an account on Free,
   // else Plus.
@@ -198,17 +212,18 @@ export function PapelizSyncPlanOffersSection({ papelizSyncEngine, syncEngineSnap
 
   if (planOffersState.planOffersStateKind === 'failed') {
     return (
-      <PapelizSyncFailureLine className="mt-3">
-        {planOffersState.planOffersFailureWords}{' '}
-        <PapelizSyncTextButton
+      <PapelizSyncPageEmptyState SyncPageEmptyStateIcon={CloudOff} syncPageEmptyStateTitle="Plans Didn’t Load" syncPageEmptyStateLine={planOffersState.planOffersFailureWords}>
+        <PapelizPillButton
+          pillButtonVariant="primary"
+          className="mt-2 pointer-coarse:h-10"
           onClick={() => {
             setPlanOffersState({ planOffersStateKind: 'loading' })
             setPlanOffersReadCount(planOffersReadCount + 1)
           }}
         >
           Try Again
-        </PapelizSyncTextButton>
-      </PapelizSyncFailureLine>
+        </PapelizPillButton>
+      </PapelizSyncPageEmptyState>
     )
   }
   if (planOffersState.planOffersStateKind === 'loading') return <PapelizSyncLoadingLine>Loading the plans…</PapelizSyncLoadingLine>

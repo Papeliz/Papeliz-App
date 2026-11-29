@@ -7,9 +7,16 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 // from its row puts focus on Back, and Back lights the row it came from. With Reduce Motion nothing
 // slides or sinks.
 
-async function openSampleVaultSettingsPanel(page: Page) {
+async function openSampleVaultWorkspace(page: Page) {
   await page.goto('/')
   await page.getByRole('button', { name: 'Try Sample' }).first().click()
+  // Wait for the workspace to replace the start page header before interacting with the workspace gear.
+  await expect(page.getByRole('region', { name: 'Start' })).toHaveCount(0)
+  await expect(page.locator('.cm-content, .papeliz-md-view-article').first()).toBeVisible()
+}
+
+async function openSampleVaultSettingsPanel(page: Page) {
+  await openSampleVaultWorkspace(page)
   // The vault's name leaves the top bar on a phone; the gear stays.
   await page.locator('header').getByRole('button', { name: 'Settings' }).click()
   const settingsPanel = page.getByRole('dialog', { name: 'Settings' })
@@ -31,8 +38,6 @@ async function readHighlightAgainstRow(settingsPanel: Locator, settingsGearRowNa
     return { topGap: Math.round(highlightRect.top - rowRect.top), heightGap: Math.round(highlightRect.height - rowRect.height), highlightOpacity: getComputedStyle(slidingHighlightElement).opacity }
   })
 }
-
-const readRowOutlineStyle = (settingsGearRow: Locator) => settingsGearRow.evaluate((settingsGearRowElement) => getComputedStyle(settingsGearRowElement).outlineStyle)
 
 test('the open page’s row sits on the blue highlight, which slides to the next row picked', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
@@ -83,37 +88,39 @@ test('the keyboard’s ring shows after Tab only, and goes when the pointer move
   const accessibilityRow = findSettingsGearRow(settingsPanel, 'Accessibility')
   // Opened by a click: focus is on the open page's row, with no ring.
   await expect(accessibilityRow).toBeFocused()
-  expect(await readRowOutlineStyle(accessibilityRow)).toBe('none')
+  await expect(accessibilityRow).toHaveCSS('outline-style', 'none')
   await expect(settingsPanel).toHaveAttribute('data-papeliz-settings-gear-input', 'pointer')
 
   await page.keyboard.press('Tab')
   const aiProviderRow = findSettingsGearRow(settingsPanel, 'AI Provider')
   await expect(aiProviderRow).toBeFocused()
   await expect(settingsPanel).toHaveAttribute('data-papeliz-settings-gear-input', 'keyboard')
-  expect(await readRowOutlineStyle(aiProviderRow)).toBe('solid')
+  await expect(aiProviderRow).toHaveCSS('outline-style', 'solid')
   // Shift+Tab back onto the open page's row: the ring inside the highlight's edge.
   await page.keyboard.press('Shift+Tab')
   await expect(accessibilityRow).toBeFocused()
-  expect(await readRowOutlineStyle(accessibilityRow)).toBe('solid')
+  await expect(accessibilityRow).toHaveCSS('outline-style', 'solid')
 
   // The pointer moving over the list puts the ring away, so a ring and a hover grey never sit side by side.
   const settingsRowBox = (await findSettingsGearRow(settingsPanel, 'Settings').boundingBox())!
   await page.mouse.move(settingsRowBox.x + 20, settingsRowBox.y + 10)
   await page.mouse.move(settingsRowBox.x + 30, settingsRowBox.y + 12)
   await expect(settingsPanel).toHaveAttribute('data-papeliz-settings-gear-input', 'pointer')
-  expect(await readRowOutlineStyle(accessibilityRow)).toBe('none')
+  await expect(accessibilityRow).toHaveCSS('outline-style', 'none')
 })
 
 test('opened with Enter on the gear, the ring shows at once', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Try Sample' }).first().click()
+  await openSampleVaultWorkspace(page)
   const settingsGearButton = page.locator('header').getByRole('button', { name: 'Settings' })
   await settingsGearButton.focus()
+  await expect(settingsGearButton).toBeFocused()
   await page.keyboard.press('Enter')
   const settingsPanel = page.getByRole('dialog', { name: 'Settings' })
+  const accessibilityRow = findSettingsGearRow(settingsPanel, 'Accessibility')
   await expect(settingsPanel).toHaveAttribute('data-papeliz-settings-gear-input', 'keyboard')
-  expect(await readRowOutlineStyle(findSettingsGearRow(settingsPanel, 'Accessibility'))).toBe('solid')
+  await expect(accessibilityRow).toBeFocused()
+  await expect(accessibilityRow).toHaveCSS('outline-style', 'solid')
 })
 
 test('on a phone a page opened from its row puts focus on Back, and Back lights the row it came from', async ({ browser }) => {

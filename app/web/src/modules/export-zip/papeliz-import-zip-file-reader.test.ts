@@ -86,12 +86,16 @@ describe('reading a zip to import', () => {
     expect(decodePapelizCp437Bytes(new Uint8Array(Array.from({ length: 128 }, (_, byteIndex) => 128 + byteIndex)))).toHaveLength(128)
   })
 
-  it('skips paths that would leave the vault, and keeps folder entries', () => {
+  it('skips paths that would leave the vault or hold empty segments, and keeps folder entries', () => {
     expect(normalizePapelizImportZipEntryPath('Ideas\\Deep/Notes.md')).toBe('Ideas/Deep/Notes.md')
     expect(normalizePapelizImportZipEntryPath('../outside.md')).toBeNull()
     expect(normalizePapelizImportZipEntryPath('Ideas/../../outside.md')).toBeNull()
+    expect(normalizePapelizImportZipEntryPath('Ideas/./Notes.md')).toBeNull()
+    expect(normalizePapelizImportZipEntryPath('Ideas//Notes.md')).toBeNull()
     expect(normalizePapelizImportZipEntryPath('/etc/passwd')).toBeNull()
     expect(normalizePapelizImportZipEntryPath('C:/Windows/notes.md')).toBeNull()
+    expect(normalizePapelizImportZipEntryPath('')).toBeNull()
+    expect(normalizePapelizImportZipEntryPath('/')).toBeNull()
     const unsafeZipBytes = writeHandMadeZipBytes(utf8Encoder.encode('../outside.md'), 0x0800)
     expect(readPapelizImportZipFile(unsafeZipBytes)).toMatchObject({ importZipEntries: [], skippedUnsafeZipEntryCount: 1 })
     const folderZipBytes = writeHandMadeZipBytes(utf8Encoder.encode('Empty folder/'), 0x0800)
@@ -160,17 +164,141 @@ describe('import zip limits', () => {
     expect(() => readPapelizImportZipFile(threeFileZipBytes)).toThrow('Zip Too Large')
   })
 
-  it('refuses a file that unpacks to more than 200 times its packed size', async () => {
-    const zipBytes = await writeTestZipBytes({ 'zeros.txt': '0'.repeat(4 * 1024 * 1024) })
-    expect(() => readPapelizImportZipFile(zipBytes)).toThrow('Zip Unsafe')
-    // Small files may pack as tightly as they like.
-    expect(readPapelizImportZipFile(await writeTestZipBytes({ 'zeros.txt': '0'.repeat(500_000) })).importZipEntries).toHaveLength(1)
+  it('refuses a file over 16 KB or an archive over 1 MB that unpacks to more than 200 times its packed size', async () => {
+    const fourMegabyteZerosZipBytes = await writeTestZipBytes({ 'zeros.txt': '0'.repeat(4 * 1024 * 1024) })
+    expect(() => readPapelizImportZipFile(fourMegabyteZerosZipBytes)).toThrow('Zip Unsafe')
+    // A 1 MiB all-zero entry is also rejected rather than exempted.
+    const oneMegabyteZerosZipBytes = await writeTestZipBytes({ 'zeros.txt': '0'.repeat(1024 * 1024) })
+    expect(() => readPapelizImportZipFile(oneMegabyteZerosZipBytes)).toThrow('Zip Unsafe')
+    const halfMegabyteZerosZipBytes = await writeTestZipBytes({ 'zeros.txt': '0'.repeat(500_000) })
+    expect(() => readPapelizImportZipFile(halfMegabyteZerosZipBytes)).toThrow('Zip Unsafe')
+    // Tiny files at or under 16 KB may pack tightly when the whole zip stays small.
+    expect(readPapelizImportZipFile(await writeTestZipBytes({ 'zeros.txt': '0'.repeat(8_000) })).importZipEntries).toHaveLength(1)
+
+    // Many small 16 KB all-zero entries stay below the per-entry threshold individually but fail the
+    // archive-wide aggregate ratio check once total unpacked bytes pass 1 MiB.
+    const aggregateBombEntries: Record<string, string> = {}
+    const sixteenKilobyteZeros = '0'.repeat(16 * 1024)
+    for (let entryIndex = 0; entryIndex < 75; entryIndex += 1) aggregateBombEntries[`z${entryIndex}.txt`] = sixteenKilobyteZeros
+    const aggregateBombZipBytes = await writeTestZipBytes(aggregateBombEntries)
+    expect(() => readPapelizImportZipFile(aggregateBombZipBytes)).toThrow('Zip Unsafe')
   })
 
-  it('refuses files that share packed bytes', async () => {
+  it('refuses files that share packed bytes directly or via crafted local extra field lengths', async () => {
     const zipBytes = await writeTestZipBytes({ 'a.md': 'first note', 'b.md': 'other note' })
     const zipView = new DataView(zipBytes.buffer)
     zipView.setUint32(findCentralDirectoryEntryOffset(zipView, 1) + 42, zipView.getUint32(findCentralDirectoryEntryOffset(zipView, 0) + 42, true), true)
     expect(() => readPapelizImportZipFile(zipBytes)).toThrow('Zip Unsafe')
+
+    // Build two non-overlapping 30-byte local headers where the first header's localExtraByteCount skips
+    // past the second header so both entries read the exact same compressed payload.
+    const firstNameBytes = utf8Encoder.encode('a.md')
+    const secondNameBytes = utf8Encoder.encode('b.md')
+    const sharedPayloadBytes = utf8Encoder.encode('shared payload bytes')
+    const firstHeaderByteCount = 30 + firstNameBytes.length
+    const secondHeaderByteCount = 30 + secondNameBytes.length
+    const secondHeaderOffset = firstHeaderByteCount
+    const sharedPayloadOffset = secondHeaderOffset + secondHeaderByteCount
+    const centralDirectoryOffset = sharedPayloadOffset + sharedPayloadBytes.length
+    const firstCentralDirectoryBytes = new Uint8Array(46 + firstNameBytes.length)
+    const firstCentralDirectoryView = new DataView(firstCentralDirectoryBytes.buffer)
+    firstCentralDirectoryView.setUint32(0, 0x02014b50, true)
+    firstCentralDirectoryView.setUint16(8, 0x0800, true)
+    firstCentralDirectoryView.setUint32(20, sharedPayloadBytes.length, true)
+    firstCentralDirectoryView.setUint32(24, sharedPayloadBytes.length, true)
+    firstCentralDirectoryView.setUint16(28, firstNameBytes.length, true)
+    firstCentralDirectoryView.setUint32(42, 0, true)
+    firstCentralDirectoryBytes.set(firstNameBytes, 46)
+
+    const secondCentralDirectoryBytes = new Uint8Array(46 + secondNameBytes.length)
+    const secondCentralDirectoryView = new DataView(secondCentralDirectoryBytes.buffer)
+    secondCentralDirectoryView.setUint32(0, 0x02014b50, true)
+    secondCentralDirectoryView.setUint16(8, 0x0800, true)
+    secondCentralDirectoryView.setUint32(20, sharedPayloadBytes.length, true)
+    secondCentralDirectoryView.setUint32(24, sharedPayloadBytes.length, true)
+    secondCentralDirectoryView.setUint16(28, secondNameBytes.length, true)
+    secondCentralDirectoryView.setUint32(42, secondHeaderOffset, true)
+    secondCentralDirectoryBytes.set(secondNameBytes, 46)
+
+    const centralDirectoryByteCount = firstCentralDirectoryBytes.length + secondCentralDirectoryBytes.length
+    const craftedOverlapZipBytes = new Uint8Array(centralDirectoryOffset + centralDirectoryByteCount + 22)
+    const craftedOverlapZipView = new DataView(craftedOverlapZipBytes.buffer)
+    // Local header 0: localExtraByteCount = secondHeaderByteCount so its payload starts at sharedPayloadOffset.
+    craftedOverlapZipView.setUint32(0, 0x04034b50, true)
+    craftedOverlapZipView.setUint16(6, 0x0800, true)
+    craftedOverlapZipView.setUint32(18, sharedPayloadBytes.length, true)
+    craftedOverlapZipView.setUint32(22, sharedPayloadBytes.length, true)
+    craftedOverlapZipView.setUint16(26, firstNameBytes.length, true)
+    craftedOverlapZipView.setUint16(28, secondHeaderByteCount, true)
+    craftedOverlapZipBytes.set(firstNameBytes, 30)
+    // Local header 1 placed immediately after header 0's name (inside header 0's extra field).
+    craftedOverlapZipView.setUint32(secondHeaderOffset, 0x04034b50, true)
+    craftedOverlapZipView.setUint16(secondHeaderOffset + 6, 0x0800, true)
+    craftedOverlapZipView.setUint32(secondHeaderOffset + 18, sharedPayloadBytes.length, true)
+    craftedOverlapZipView.setUint32(secondHeaderOffset + 22, sharedPayloadBytes.length, true)
+    craftedOverlapZipView.setUint16(secondHeaderOffset + 26, secondNameBytes.length, true)
+    craftedOverlapZipView.setUint16(secondHeaderOffset + 28, 0, true)
+    craftedOverlapZipBytes.set(secondNameBytes, secondHeaderOffset + 30)
+    craftedOverlapZipBytes.set(sharedPayloadBytes, sharedPayloadOffset)
+    craftedOverlapZipBytes.set(firstCentralDirectoryBytes, centralDirectoryOffset)
+    craftedOverlapZipBytes.set(secondCentralDirectoryBytes, centralDirectoryOffset + firstCentralDirectoryBytes.length)
+    const endOfCentralDirectoryOffset = centralDirectoryOffset + centralDirectoryByteCount
+    craftedOverlapZipView.setUint32(endOfCentralDirectoryOffset, 0x06054b50, true)
+    craftedOverlapZipView.setUint16(endOfCentralDirectoryOffset + 8, 2, true)
+    craftedOverlapZipView.setUint16(endOfCentralDirectoryOffset + 10, 2, true)
+    craftedOverlapZipView.setUint32(endOfCentralDirectoryOffset + 12, centralDirectoryByteCount, true)
+    craftedOverlapZipView.setUint32(endOfCentralDirectoryOffset + 16, centralDirectoryOffset, true)
+
+    expect(() => readPapelizImportZipFile(craftedOverlapZipBytes)).toThrow('Zip Unsafe')
+  })
+
+  it('rejects a forged 1 GiB declared entry with a truncated deflate stream cleanly without pre-allocating 1 GiB', async () => {
+    const forgedEntryNameBytes = utf8Encoder.encode('forged.txt')
+    // 5.4 MB stored for 1 GiB declared stays below the 200:1 unpack ratio so the entry reaches inflateZipEntryBytes.
+    const forgedDeclaredByteCount = 1024 * 1024 * 1024
+    const forgedStoredByteCount = 5_400_000
+    const localHeaderByteCount = 30 + forgedEntryNameBytes.length
+    const centralDirectoryByteCount = 46 + forgedEntryNameBytes.length
+    const forgedZipBytes = new Uint8Array(localHeaderByteCount + forgedStoredByteCount + centralDirectoryByteCount + 22)
+    const forgedZipView = new DataView(forgedZipBytes.buffer)
+    // Local file header (deflate method = 8).
+    forgedZipView.setUint32(0, 0x04034b50, true)
+    forgedZipView.setUint16(6, 0x0800, true)
+    forgedZipView.setUint16(8, 8, true)
+    forgedZipView.setUint32(18, forgedStoredByteCount, true)
+    forgedZipView.setUint32(22, forgedDeclaredByteCount, true)
+    forgedZipView.setUint16(26, forgedEntryNameBytes.length, true)
+    forgedZipBytes.set(forgedEntryNameBytes, 30)
+    // Final empty raw-deflate block (0x03, 0x00) inflates to 0 bytes instead of 1 GiB.
+    forgedZipBytes[localHeaderByteCount] = 0x03
+    forgedZipBytes[localHeaderByteCount + 1] = 0x00
+    const centralDirectoryOffset = localHeaderByteCount + forgedStoredByteCount
+    forgedZipView.setUint32(centralDirectoryOffset, 0x02014b50, true)
+    forgedZipView.setUint16(centralDirectoryOffset + 8, 0x0800, true)
+    forgedZipView.setUint16(centralDirectoryOffset + 10, 8, true)
+    forgedZipView.setUint32(centralDirectoryOffset + 20, forgedStoredByteCount, true)
+    forgedZipView.setUint32(centralDirectoryOffset + 24, forgedDeclaredByteCount, true)
+    forgedZipView.setUint16(centralDirectoryOffset + 28, forgedEntryNameBytes.length, true)
+    forgedZipView.setUint32(centralDirectoryOffset + 42, 0, true)
+    forgedZipBytes.set(forgedEntryNameBytes, centralDirectoryOffset + 46)
+    const endOfCentralDirectoryOffset = centralDirectoryOffset + centralDirectoryByteCount
+    forgedZipView.setUint32(endOfCentralDirectoryOffset, 0x06054b50, true)
+    forgedZipView.setUint16(endOfCentralDirectoryOffset + 8, 1, true)
+    forgedZipView.setUint16(endOfCentralDirectoryOffset + 10, 1, true)
+    forgedZipView.setUint32(endOfCentralDirectoryOffset + 12, centralDirectoryByteCount, true)
+    forgedZipView.setUint32(endOfCentralDirectoryOffset + 16, centralDirectoryOffset, true)
+
+    const { importZipEntries } = readPapelizImportZipFile(forgedZipBytes)
+    expect(importZipEntries).toHaveLength(1)
+    await expect(importZipEntries[0]!.readImportZipEntryBytes()).rejects.toThrow('Zip Damaged')
+  })
+
+  it('rejects a central directory entry whose variable-length fields run past the central directory bounds', async () => {
+    const truncatedCentralDirectoryZipBytes = await writeTestZipBytes({ 'note.md': '# Note' })
+    const truncatedZipView = new DataView(truncatedCentralDirectoryZipBytes.buffer)
+    const centralDirectoryEntryOffset = findCentralDirectoryEntryOffset(truncatedZipView, 0)
+    // Inflate the declared entry name length past the end of the central directory / archive.
+    truncatedZipView.setUint16(centralDirectoryEntryOffset + 28, 500, true)
+    expect(() => readPapelizImportZipFile(truncatedCentralDirectoryZipBytes)).toThrow('Zip Damaged')
   })
 })

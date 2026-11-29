@@ -38,6 +38,7 @@ export const papelizFolderWindowShortestHumanCancelMilliseconds = 400
 // that opened it.
 export const papelizOpenVaultDesktopFolderPickerTitle = 'Open Vault'
 export const papelizNewVaultDesktopFolderPickerTitle = 'New Vault'
+export const papelizDownloadSyncedVaultDesktopFolderPickerTitle = 'Download Synced Vault'
 
 // Choose Again's folder window, opened at a recent vault's folder that Papeliz for Windows no longer
 // remembers.
@@ -73,13 +74,19 @@ export interface PapelizOpenVault {
   papelizVaultAdapter: PapelizVaultAdapter
 }
 
+// The failure codes a vault's opening names for the start card's Error Window, in the app's own failure code names
+// (papeliz-failure-code-words.ts).
+export type PapelizOpenVaultFailureCode = 'Permission Not Given' | 'Folder Not Found'
+
 export type PapelizOpenVaultResult =
   | { openVaultOutcome: 'opened'; papelizOpenVault: PapelizOpenVault }
   // The folder window was closed, or a folder was picked and the browser didn't let Papeliz edit it:
   // its "edit files" question was turned down, it refuses without asking, or it won't share that
   // system folder. Browsers report these the same way.
   | { openVaultOutcome: 'cancelled' }
-  | { openVaultOutcome: 'failed'; openVaultFailureMessage: string }
+  // Its code, where the start card says how to fix it in its Error Window: a picked or remembered folder the browser
+  // wasn't allowed to change, or a remembered folder gone from its place. Other failures carry their words alone.
+  | { openVaultOutcome: 'failed'; openVaultFailureMessage: string; openVaultFailureCode?: PapelizOpenVaultFailureCode }
   // The folder window failed to open from the user's own click: opening a folder is off for this
   // page until tried again.
   | { openVaultOutcome: 'chooser-unavailable' }
@@ -124,7 +131,11 @@ export async function pickPapelizVaultFolderHandle(): Promise<PapelizVaultFolder
     }
     if (folderPickerError instanceof DOMException && folderPickerError.name === 'SecurityError') return { openVaultOutcome: 'chooser-unavailable' }
     if (folderPickerError instanceof DOMException && folderPickerError.name === 'NotAllowedError') {
-      return { openVaultOutcome: 'failed', openVaultFailureMessage: describePapelizFailureCodeMessage('Couldn’t open the folder', 'Permission Not Given') }
+      return {
+        openVaultOutcome: 'failed',
+        openVaultFailureMessage: describePapelizFailureCodeMessage('Couldn’t open the folder', 'Permission Not Given'),
+        openVaultFailureCode: 'Permission Not Given',
+      }
     }
     return { openVaultOutcome: 'failed', openVaultFailureMessage: describePapelizFailureCodeMessage('Couldn’t open the folder', 'Unknown Error') }
   }
@@ -429,10 +440,18 @@ export async function openPapelizVaultFolderHandle(papelizVaultFolderHandle: Fil
   try {
     papelizVaultFolderPermission = await ensureVaultFolderPermission(papelizVaultFolderHandle)
   } catch {
-    return { openVaultOutcome: 'failed', openVaultFailureMessage: describePapelizFailureCodeMessage(`Couldn’t open “${papelizVaultFolderHandle.name}”`, 'Folder Not Found') }
+    return {
+      openVaultOutcome: 'failed',
+      openVaultFailureMessage: describePapelizFailureCodeMessage(`Couldn’t open “${papelizVaultFolderHandle.name}”`, 'Folder Not Found'),
+      openVaultFailureCode: 'Folder Not Found',
+    }
   }
   if (papelizVaultFolderPermission !== 'granted') {
-    return { openVaultOutcome: 'failed', openVaultFailureMessage: describePapelizFailureCodeMessage('Couldn’t open the folder', 'Permission Not Given') }
+    return {
+      openVaultOutcome: 'failed',
+      openVaultFailureMessage: describePapelizFailureCodeMessage('Couldn’t open the folder', 'Permission Not Given'),
+      openVaultFailureCode: 'Permission Not Given',
+    }
   }
   const folderVaultAdapter = new PapelizFolderOnDiskVaultAdapter(papelizVaultFolderHandle)
   const folderVaultOwnNameRead = await readPapelizFolderVaultOwnNameBeforeUnlock(folderVaultAdapter)
@@ -464,7 +483,7 @@ export async function renameOpenPapelizFolderVault(papelizOpenVault: PapelizOpen
 // path, or why there is none. It is never "chooser-unavailable", since no page can stop the native
 // picker from opening. A folder inside Papeliz's own folders is asked about, and the picker opens again
 // for another; with no one to ask, it fails with the same words.
-async function pickPapelizDesktopFolderPath(
+export async function pickPapelizDesktopFolderPath(
   papelizDesktopPlatform: PapelizDesktopPlatform,
   desktopFolderPickerTitle: string,
   {
@@ -605,7 +624,11 @@ export async function openPapelizDesktopVaultFolderPath(
   try {
     const desktopVaultFolderEntry = await desktopFileSystem.readDesktopEntry(desktopVaultFolderPath)
     if (desktopVaultFolderEntry === null || !desktopVaultFolderEntry.isDesktopEntryFolder) {
-      return { openVaultOutcome: 'failed', openVaultFailureMessage: describePapelizFailureCodeMessage(`Couldn’t open “${papelizVaultDisplayName}”`, 'Folder Not Found') }
+      return {
+        openVaultOutcome: 'failed',
+        openVaultFailureMessage: describePapelizFailureCodeMessage(`Couldn’t open “${papelizVaultDisplayName}”`, 'Folder Not Found'),
+        openVaultFailureCode: 'Folder Not Found',
+      }
     }
   } catch (desktopVaultFolderReadError) {
     return { openVaultOutcome: 'failed', openVaultFailureMessage: describePapelizFailureMessage(`Couldn’t open “${papelizVaultDisplayName}”`, desktopVaultFolderReadError) }

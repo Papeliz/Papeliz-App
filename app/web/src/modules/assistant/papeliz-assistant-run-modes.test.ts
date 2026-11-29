@@ -166,16 +166,18 @@ describe('the AI Assistant’s modes, questions, steering and queue', () => {
     const pictureVaultAdapter = new PapelizInMemoryVaultAdapter([{ vaultNoteRelativePath: 'Garden.md', vaultNoteText: '# Garden' }])
     await openTestVault(pictureVaultAdapter)
 
-    await usePapelizAssistantConversationStore.getState().addAssistantAttachmentFiles([new File([new Uint8Array([1, 2])], 'leaf.png', { type: 'image/png' })])
+    const cleanOneByOnePngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='
+    const cleanOneByOnePngBytes = Uint8Array.from(Buffer.from(cleanOneByOnePngBase64, 'base64'))
+    await usePapelizAssistantConversationStore.getState().addAssistantAttachmentFiles([new File([cleanOneByOnePngBytes], 'leaf.png', { type: 'image/png' })])
     await usePapelizAssistantConversationStore.getState().sendAssistantMessage('What is this?')
     const sentUserMessage = providerRequestBodies[0]?.messages.find((providerMessage) => providerMessage.role === 'user') as { content?: unknown } | undefined
     expect(sentUserMessage?.content).toEqual([
       { type: 'text', text: 'What is this?' },
-      { type: 'image_url', image_url: { url: 'data:image/png;base64,AQI=' } },
+      { type: 'image_url', image_url: { url: `data:image/png;base64,${cleanOneByOnePngBase64}` } },
     ])
     expect(usePapelizAssistantConversationStore.getState().pendingAssistantAttachments).toEqual([])
     await waitUntil(() => pictureVaultAdapter.readVaultAttachmentFile('.csessions/attachments/leaf.png') !== null)
-    expect(pictureVaultAdapter.readVaultAttachmentFile('.csessions/attachments/leaf.png')?.size).toBe(2)
+    expect(pictureVaultAdapter.readVaultAttachmentFile('.csessions/attachments/leaf.png')?.size).toBe(cleanOneByOnePngBytes.byteLength)
   })
 
   it('reads a steering message before its next step, and sends a queued one after the answer', async () => {

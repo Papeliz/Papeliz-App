@@ -20,20 +20,25 @@ view: Android's WebView (Chrome's engine) and iOS's WKWebView.
 | | Windows | Any OS |
 | --- | --- | --- |
 | Run on a phone or emulator | `build_tools\mobile\windows\start.bat` | `pnpm mobile:android:dev` |
-| Build the APK | `build_tools\mobile\windows\build.bat` | `pnpm mobile:android:build` |
-| Build the APK and the app bundle | | `pnpm mobile:android:build:release` |
+| Build the Nightly APK | `build_tools\mobile\windows\build.bat` | `pnpm mobile:android:build:nightly` (or `pnpm mobile:android:build`) |
+| Build for Stable (Google Play’s App Bundle) | | `pnpm mobile:android:build:release` |
 
 - `mobile:android:dev` starts the webapp's Vite server on port 14208 and opens the app on the phone
   or emulator that `adb devices` lists.
-- `mobile:android:build` builds the webapp into `app/mobile/papeliz-mobile-webapp-build/`, then the
-  release APK. `mobile:android:build:release` builds the app bundle (`.aab`) as well.
-- **With the release key,** Gradle signs both:
+- `mobile:android:build:nightly` (and `mobile:android:build`) builds the webapp into
+  `app/mobile/papeliz-mobile-webapp-build/` for the Nightly channel, then the release APK, the one people download.
+  `mobile:android:build:release` builds for the Stable channel, the app bundle (`.aab`) for Google Play and an APK
+  beside it for testing. The channel (`--release-channel stable|nightly`) is what the web app reads as
+  `VITE_PAPELIZ_RELEASE_CHANNEL`: the version file its new-version notice reads, and the download page its Download
+  opens.
+- **With the channel's key,** Gradle signs what the build makes:
   `gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk` and
-  `gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab`. The key's file,
-  alias and passwords come from `papeliz-mobile-android-release-signing.properties` in this folder,
-  a Git-ignored copy of `papeliz-mobile-android-release-signing.template.properties` that you fill in.
-  The keystore itself stays outside the repository. A build from another copy of the repository finds
-  the file through `PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE`, set to its full path.
+  `gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab`. Each channel names its own key
+  in its own file in this folder, a Git-ignored copy of `papeliz-mobile-android-release-signing.template.properties`
+  that you fill in: `papeliz-mobile-android-stable-signing.properties` for Google Play’s upload key, and
+  `papeliz-mobile-android-nightly-signing.properties` for the Nightly key. A build reads only its own channel’s file.
+  The keystore itself stays outside the repository. A build from another copy of the repository finds the file
+  through `PAPELIZ_MOBILE_ANDROID_RELEASE_SIGNING_PROPERTIES_FILE`, set to its full path.
 - **Without it,** the release APK is left unsigned (`app-universal-release-unsigned.apk`). Android
   installs only signed apps, so a copy is signed with this computer's Android debug key,
   `app-universal-release-debug-signed.apk` beside it, for testing on a phone.

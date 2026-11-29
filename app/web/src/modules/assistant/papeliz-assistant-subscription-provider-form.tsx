@@ -4,6 +4,7 @@ import type { PapelizSubscriptionCheckName, PapelizSubscriptionProgramSettings }
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
+import type { PapelizAssistantProviderEditorPreview } from './papeliz-assistant-provider-editor-preview-store'
 import {
   createDefaultPapelizAssistantSubscriptionProviderSettings,
   normalizePapelizSubscriptionProgramSettings,
@@ -297,6 +298,7 @@ export function PapelizAssistantSubscriptionProviderForm({
   highlightedSubscriptionCheckName,
   isSubscriptionChecksOpenAtStart,
   onProviderDialogClose,
+  providerEditorPreview,
 }: {
   papelizAssistantProviderId: string
   providerEditorKind: 'add' | 'edit'
@@ -305,6 +307,8 @@ export function PapelizAssistantSubscriptionProviderForm({
   highlightedSubscriptionCheckName: PapelizSubscriptionCheckName | null
   isSubscriptionChecksOpenAtStart: boolean
   onProviderDialogClose: () => void
+  // The eye previewer's first look (development builds only): Advanced or the remove question open.
+  providerEditorPreview?: PapelizAssistantProviderEditorPreview
 }) {
   const subscriptionFieldIdPrefix = useId()
   const subscriptionProviderPreset = findPapelizAssistantSubscriptionProviderPreset(papelizAssistantProviderId)
@@ -319,9 +323,9 @@ export function PapelizAssistantSubscriptionProviderForm({
   const [typedContextWindowText, setTypedContextWindowText] = useState(String(savedProgramSettings.contextWindowTokenCountOverride ?? ''))
   const [typedAnswerTimeLimitText, setTypedAnswerTimeLimitText] = useState(String(savedProgramSettings.answerTimeLimitSeconds ?? ''))
   const [isChecksOpen, setIsChecksOpen] = useState(providerEditorKind === 'add' || isSubscriptionChecksOpenAtStart)
-  const [isAdvancedOpen, setIsAdvancedOpen] = useState(false)
+  const [isAdvancedOpen, setIsAdvancedOpen] = useState(providerEditorPreview?.isAdvancedOpenFirst ?? false)
   const [isUpdateCommandShown, setIsUpdateCommandShown] = useState(false)
-  const [isRemovalQuestionOpen, setIsRemovalQuestionOpen] = useState(false)
+  const [isRemovalQuestionOpen, setIsRemovalQuestionOpen] = useState(providerEditorPreview?.isRemovalQuestionOpenFirst ?? false)
   const subscriptionProgramStatusEntry = usePapelizAssistantSubscriptionStatusStore((subscriptionStatusState) =>
     subscriptionProgramId === null ? undefined : subscriptionStatusState.subscriptionProgramStatusByProgramId[subscriptionProgramId],
   )

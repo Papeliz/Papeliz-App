@@ -15,6 +15,7 @@ import {
   writePapelizUserSetting,
 } from '../settings/papeliz-user-settings'
 import type { PapelizAssistantProviderConnection } from './papeliz-openai-compatible-client'
+import { normalizePapelizProviderBaseUrl, validatePapelizProviderBaseUrl } from './papeliz-assistant-provider-base-url'
 import {
   findPapelizAssistantProviderPreset,
   papelizAssistantProviderPresets,
@@ -169,10 +170,11 @@ function normalizePapelizAssistantProviderSettings(providerSettings: PapelizAssi
   const providerContextWindowTokenCount = readPapelizProviderTokenCount(providerSettings.providerContextWindowTokenCount)
   const providerMaximumOutputTokenCount = readPapelizProviderTokenCount(providerSettings.providerMaximumOutputTokenCount)
   const providerTemperature = readPapelizProviderTemperature(providerSettings.providerTemperature)
+  const normalizedProviderBaseUrl = normalizePapelizProviderBaseUrl(providerSettings.providerBaseUrl) ?? providerSettings.providerBaseUrl.trim()
   return {
     papelizAssistantProviderId: providerSettings.papelizAssistantProviderId,
     papelizAssistantProviderKind: 'api-key',
-    providerBaseUrl: providerSettings.providerBaseUrl.trim(),
+    providerBaseUrl: normalizedProviderBaseUrl,
     providerApiKey: providerSettings.providerApiKey.trim(),
     enabledProviderModelNames,
     ...(providerContextWindowTokenCount === undefined ? {} : { providerContextWindowTokenCount }),
@@ -191,7 +193,7 @@ export function buildPapelizAssistantProviderConnection(
   const providerMaximumOutputTokenCount = readPapelizProviderTokenCount(providerSettings.providerMaximumOutputTokenCount)
   const providerTemperature = readPapelizProviderTemperature(providerSettings.providerTemperature)
   return {
-    providerBaseUrl: providerSettings.providerBaseUrl.trim(),
+    providerBaseUrl: normalizePapelizProviderBaseUrl(providerSettings.providerBaseUrl) ?? providerSettings.providerBaseUrl.trim(),
     providerApiKey: providerSettings.providerApiKey.trim(),
     providerModelName,
     ...(providerPreset.providerExtraRequestHeaders === undefined ? {} : { providerExtraRequestHeaders: providerPreset.providerExtraRequestHeaders }),
@@ -341,6 +343,11 @@ export const usePapelizAssistantProviderSettingsStore = create<PapelizAssistantP
   },
 
   saveAssistantProviderSettings: async (providerSettingsList) => {
+    for (const providerSettings of providerSettingsList) {
+      if (readPapelizAssistantProviderKind(providerSettings) === 'subscription') continue
+      const providerBaseUrlValidation = validatePapelizProviderBaseUrl(providerSettings.providerBaseUrl)
+      if (!providerBaseUrlValidation.isProviderBaseUrlValid) throw new Error(providerBaseUrlValidation.providerBaseUrlProblem)
+    }
     const normalizedProviderSettingsList = providerSettingsList.map(normalizePapelizAssistantProviderSettings)
     const activeProviderModelBeforeSave = resolvePapelizActiveAssistantProviderModel(getSettingsState())
     setSettingsState((settingsState) => ({
@@ -432,7 +439,10 @@ export function getActivePapelizAssistantProviderConnection():
   if (readPapelizAssistantProviderKind(providerSettings) === 'subscription') {
     return { providerConnectionOutcome: 'not-set-up', providerSetupProblem: `${providerPreset.providerPresetDisplayName} answers in the chat only. Pick a model with an API key for this.` }
   }
-  if (providerSettings.providerBaseUrl.length === 0) return { providerConnectionOutcome: 'not-set-up', providerSetupProblem: 'Set the provider’s base URL.' }
+  const providerBaseUrlValidation = validatePapelizProviderBaseUrl(providerSettings.providerBaseUrl)
+  if (!providerBaseUrlValidation.isProviderBaseUrlValid) {
+    return { providerConnectionOutcome: 'not-set-up', providerSetupProblem: providerBaseUrlValidation.providerBaseUrlProblem }
+  }
   if (providerPreset.isProviderApiKeyRequired && providerSettings.providerApiKey.length === 0) {
     return { providerConnectionOutcome: 'not-set-up', providerSetupProblem: `Add your ${providerPreset.providerPresetDisplayName} API key.` }
   }

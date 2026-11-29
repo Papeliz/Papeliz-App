@@ -1,13 +1,15 @@
-import { AppWindow, Ban, Check, ChevronsUpDown, CloudCheck, FolderLock, FolderOpen, FolderPlus, HardDrive, LayoutGrid, Lock, type LucideIcon } from 'lucide-react'
+import { AppWindow, Ban, Check, ChevronsUpDown, CloudCheck, CloudOff, FolderLock, FolderOpen, FolderPlus, FolderSearch, HardDrive, LayoutGrid, Lock, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
 import { isPapelizSyncEngineInThisBuild } from 'virtual:papeliz-sync-engine-availability'
 import type { PapelizDesktopVaultFolderState } from '../desktop/papeliz-desktop-platform-contract'
+import { describePapelizShowInFileManagerLabel, usePapelizShowInFileManager, type PapelizShowInFileManager } from '../desktop/papeliz-desktop-show-in-file-manager'
 import { isPapelizSyncUsedOnThisDevice, readPapelizSyncDevFakeEngineScenarioText, usePapelizSyncEngineSnapshot } from '../sync/papeliz-sync-engine-store'
 import { papelizSyncAccountBannedWords } from '../sync/papeliz-sync-screen-words'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
+import { papelizCutNameAttributeName, usePapelizCutNameTooltip } from '../ui/papeliz-cut-name-tooltip'
 import { subscribeToPapelizWindowWidthChange } from '../ui/papeliz-window-width-change'
 import { detectPapelizBrowserVaultSupport } from '../vault/papeliz-browser-vault-support'
 import { describePapelizFolderAccessOffReason } from '../vault/papeliz-folder-access-support'
@@ -29,6 +31,9 @@ import { papelizEndToEndVaultBadgeColorClassName, papelizVaultRowBadgeClassName 
 import { papelizEndToEndVaultBadgeWords } from './papeliz-vault-encryption-screen-words'
 import { startPapelizWorkspaceIssueLog } from './papeliz-workspace-issue-log-store'
 import { describePapelizFolderOpenFailedNotice, describePapelizNoFolderOpenedNotice, describePapelizVaultOpenFailedNotice } from './papeliz-workspace-notice-catalogue'
+import { showPapelizEyePreviewerPreviewOnlyNotice } from './papeliz-eye-previewer-notice'
+import { isPapelizEyePreviewerVaultId } from './papeliz-eye-previewer-vault-id'
+import { usePapelizVaultSwitcherPreviewStore } from './papeliz-vault-switcher-preview-store'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 // The vault switcher, at the file list's bottom left: the open vault's name with its pill (Temporary
@@ -37,7 +42,7 @@ import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 // Vault…, New Vault… and All Vaults, the start screen. The vault in use stays open until the new one
 // opens, so a refusal leaves you where you were, with the app's own notice. An End-to-end vault that
 // needs its passphrase, and New Vault…, go on at the start screen, where Unlock and New Vault's form are.
-// In Papeliz for Windows a folder it no longer remembers says Choose Again, as on the start screen, and
+// In Papeliz for Windows a folder it no longer remembers says Needs Access, as on the start screen, and
 // picking it opens the folder window there.
 
 // The sample vault's notes are lost when it closes, so leaving it through the menu asks first, with the
@@ -99,7 +104,11 @@ function PapelizVaultSwitcherSyncBadge({ recentVaultSyncBadgeKind }: { recentVau
     )
   }
   if (recentVaultSyncBadgeKind === 'local') {
-    return <PapelizVaultSwitcherBadge vaultSwitcherBadgeClassName="bg-papeliz-callout-orange-ground text-papeliz-callout-orange-ink">Local</PapelizVaultSwitcherBadge>
+    return (
+      <PapelizVaultSwitcherBadge vaultSwitcherBadgeClassName="bg-papeliz-callout-orange-ground text-papeliz-callout-orange-ink" VaultSwitcherBadgeIcon={CloudOff}>
+        Local
+      </PapelizVaultSwitcherBadge>
+    )
   }
   return (
     <PapelizVaultSwitcherBadge vaultSwitcherBadgeClassName="bg-papeliz-callout-green-ground text-papeliz-callout-green-ink" VaultSwitcherBadgeIcon={CloudCheck}>
@@ -120,10 +129,12 @@ interface PapelizVaultSwitcherVaultRowProps {
 }
 
 // One vault in the menu: where it's kept as its icon (a window for Browser Storage, a drive for Folder
-// Storage), its name and its badges; the open one is checked.
+// Storage), its name and its badges; the open one is checked. A name cut with "…" shows whole in a tooltip.
 function PapelizVaultSwitcherVaultRow({ vaultRowName, VaultRowPlaceIcon, vaultRowBadges, isVaultRowOpen, onVaultRowSelect }: PapelizVaultSwitcherVaultRowProps) {
+  const { cutNameTooltipTriggerHandlers, cutNameTooltip } = usePapelizCutNameTooltip(vaultRowName)
   return (
     <button
+      {...cutNameTooltipTriggerHandlers}
       type="button"
       role="menuitemradio"
       aria-checked={isVaultRowOpen}
@@ -133,10 +144,13 @@ function PapelizVaultSwitcherVaultRow({ vaultRowName, VaultRowPlaceIcon, vaultRo
     >
       <VaultRowPlaceIcon className="size-4 flex-none text-papeliz-ink-subtle" aria-hidden="true" />
       <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className={joinPapelizClassNames('truncate text-[14px]', isVaultRowOpen ? 'font-semibold' : 'font-medium')}>{vaultRowName}</span>
+        <span {...{ [papelizCutNameAttributeName]: '' }} className={joinPapelizClassNames('truncate text-[14px]', isVaultRowOpen ? 'font-semibold' : 'font-medium')}>
+          {vaultRowName}
+        </span>
         <span className="flex flex-wrap items-center gap-[5px] empty:hidden">{vaultRowBadges}</span>
       </span>
       {isVaultRowOpen && <Check className="ml-2 size-4 flex-none text-papeliz-blue" aria-hidden="true" />}
+      {cutNameTooltip}
     </button>
   )
 }
@@ -163,6 +177,27 @@ export function PapelizVaultSwitcher() {
   const closeVaultInWorkspace = usePapelizWorkspaceStore((workspaceState) => workspaceState.closeVaultInWorkspace)
   const askBeforeVaultClose = usePapelizWorkspaceStore((workspaceState) => workspaceState.askBeforeVaultClose)
   const showWorkspaceIssueNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceIssueNotice)
+  const showWorkspaceNotice = usePapelizWorkspaceStore((workspaceState) => workspaceState.showWorkspaceNotice)
+  // The eye previewer's made-up vault (development builds only): its menu lists the made-up rows the previewer holds, or
+  // none, and never reads this device's vaults; picking one only says it's a preview.
+  const isEyePreviewerVaultOpen = openVault !== null && isPapelizEyePreviewerVaultId(openVault.papelizVaultId)
+  const heldVaultSwitcherPreview = usePapelizVaultSwitcherPreviewStore((vaultSwitcherPreviewState) => vaultSwitcherPreviewState.heldVaultSwitcherPreview)
+  // Show in Explorer for the open vault's own folder, under its row: only in the desktop app, for a folder vault.
+  const liveShowInFileManager = usePapelizShowInFileManager(openVault?.papelizVaultAdapter ?? null)
+  const showInFileManager: PapelizShowInFileManager | null =
+    isEyePreviewerVaultOpen && heldVaultSwitcherPreview?.isOpenVaultShownInFileManager === true
+      ? {
+          showInFileManagerLabel: describePapelizShowInFileManagerLabel('windows'),
+          areVaultEntriesShownInFileManager: false,
+          showVaultEntryInFileManager: async () => showPapelizEyePreviewerPreviewOnlyNotice('Nothing opened: this is only a preview.'),
+        }
+      : liveShowInFileManager
+  // The vault's name at the file list's foot, cut with "…" when long, shows whole in a tooltip.
+  const {
+    cutNameTooltipTriggerHandlers: vaultSwitcherButtonCutNameTooltipHandlers,
+    cutNameTooltip: vaultSwitcherButtonCutNameTooltip,
+    isCutNameTooltipShown: isVaultSwitcherButtonCutNameTooltipShown,
+  } = usePapelizCutNameTooltip(openVault?.papelizVaultDisplayName ?? '')
   const askBrowserToKeepStorage = usePapelizBrowserStorageStore((browserStorageState) => browserStorageState.askBrowserToKeepStorage)
   const vaultSwitcherButtonRef = useRef<HTMLButtonElement>(null)
   const vaultSwitcherMenuRef = useRef<HTMLDivElement>(null)
@@ -177,20 +212,30 @@ export function PapelizVaultSwitcher() {
   const [vaultSwitchAwaitingSampleVaultClose, setVaultSwitchAwaitingSampleVaultClose] = useState<PapelizVaultSwitch | null>(null)
   const [isVaultSwitching, setIsVaultSwitching] = useState(false)
   const isVaultSwitcherMenuOpen = vaultSwitcherMenuPlace !== null
+  // What the menu shows: the made-up rows in the eye previewer's made-up vault, else what was read.
+  const shownVaultSwitcherRecentVaults = isEyePreviewerVaultOpen ? (heldVaultSwitcherPreview === null ? [] : heldVaultSwitcherPreview.previewRecentVaults) : vaultSwitcherRecentVaults
+  const shownAccessAskingRecentVaultIds: ReadonlySet<string> = isEyePreviewerVaultOpen
+    ? new Set(heldVaultSwitcherPreview?.previewAccessAskingRecentVaultIds ?? [])
+    : accessAskingRecentVaultIds
+  const shownRecentDesktopVaultFolderStates = isEyePreviewerVaultOpen
+    ? (heldVaultSwitcherPreview?.previewRecentDesktopVaultFolderStates ?? new Map<string, PapelizDesktopVaultFolderState>())
+    : recentDesktopVaultFolderStates
 
   // Sync's badges, where the build has Sync, once its engine has loaded (as on the start screen).
   const isSyncBadgeShown = useMemo(() => isPapelizSyncEngineInThisBuild || readPapelizSyncDevFakeEngineScenarioText() !== null, [])
   const isPapelizSyncExpectedOnThisDevice = useMemo(() => isPapelizSyncUsedOnThisDevice() || readPapelizSyncDevFakeEngineScenarioText() !== null, [])
   const syncEngineSnapshot = usePapelizSyncEngineSnapshot()?.syncEngineSnapshot ?? null
-  const recentVaultSyncBadges = useMemo(
+  const liveRecentVaultSyncBadges = useMemo(
     () => (isSyncBadgeShown ? readPapelizRecentVaultSyncBadges({ isPapelizSyncExpectedOnThisDevice, syncEngineSnapshot }) : null),
     [isSyncBadgeShown, isPapelizSyncExpectedOnThisDevice, syncEngineSnapshot],
   )
+  const recentVaultSyncBadges = isEyePreviewerVaultOpen && heldVaultSwitcherPreview !== null ? heldVaultSwitcherPreview.previewRecentVaultSyncBadges : liveRecentVaultSyncBadges
 
   const closeVaultSwitcherMenu = () => setVaultSwitcherMenuPlace(null)
 
   useEffect(() => {
     if (!isVaultSwitcherMenuOpen) return
+    if (isEyePreviewerVaultOpen) return
     let isRecentVaultReadingWanted = true
     // Papeliz for Windows lists no browser vault: every vault there is a folder.
     const isBrowserVaultListRead = !isPapelizDesktopApp && detectPapelizBrowserVaultSupport().browserVaultOffReason === null
@@ -216,7 +261,7 @@ export function PapelizVaultSwitcher() {
     return () => {
       isRecentVaultReadingWanted = false
     }
-  }, [isVaultSwitcherMenuOpen])
+  }, [isVaultSwitcherMenuOpen, isEyePreviewerVaultOpen])
 
   useEffect(() => {
     if (!isVaultSwitcherMenuOpen) return
@@ -302,6 +347,11 @@ export function PapelizVaultSwitcher() {
       await closeVaultInWorkspace()
       return
     }
+    // A made-up row opens nothing.
+    if (isEyePreviewerVaultOpen && vaultSwitch.vaultSwitchKind === 'recent-vault') {
+      showPapelizEyePreviewerPreviewOnlyNotice('Nothing opened: this is only a preview.')
+      return
+    }
     setIsVaultSwitching(true)
     try {
       if (vaultSwitch.vaultSwitchKind === 'open-vault') {
@@ -309,7 +359,7 @@ export function PapelizVaultSwitcher() {
         return
       }
       const { switchedToRecentVault } = vaultSwitch
-      const recentDesktopVaultFolderState = recentDesktopVaultFolderStates.get(switchedToRecentVault.papelizVaultId)
+      const recentDesktopVaultFolderState = shownRecentDesktopVaultFolderStates.get(switchedToRecentVault.papelizVaultId)
       if (isPapelizRecentDesktopFolderVault(switchedToRecentVault)) {
         // Inside Papeliz's own folders: it can never open, so the question shows at once.
         if (recentDesktopVaultFolderState === 'inside-papeliz-app-folders') {
@@ -318,7 +368,7 @@ export function PapelizVaultSwitcher() {
           }
           return
         }
-        // No longer remembered: Choose Again. Closing its folder window says nothing.
+        // No longer remembered (Needs Access): its folder window opens there, to pick it again. Closing it says nothing.
         if (recentDesktopVaultFolderState === 'not-remembered') {
           const chooseAgainResult = await chooseRecentDesktopVaultFolderAgain(switchedToRecentVault, desktopVaultFolderQuestions)
           if (chooseAgainResult !== null) await finishVaultSwitch(chooseAgainResult, 'opened-from-recent-vaults', switchedToRecentVault)
@@ -384,14 +434,14 @@ export function PapelizVaultSwitcher() {
     </PapelizVaultSwitcherBadge>
   ) : null
 
-  const openRecentVault = vaultSwitcherRecentVaults?.find((recentVault) => recentVault.papelizVaultId === openVault.papelizVaultId)
-  const otherRecentVaults = vaultSwitcherRecentVaults?.filter((recentVault) => recentVault.papelizVaultId !== openVault.papelizVaultId) ?? []
+  const openRecentVault = shownVaultSwitcherRecentVaults?.find((recentVault) => recentVault.papelizVaultId === openVault.papelizVaultId)
+  const otherRecentVaults = shownVaultSwitcherRecentVaults?.filter((recentVault) => recentVault.papelizVaultId !== openVault.papelizVaultId) ?? []
 
   const renderRecentVaultBadges = (recentVault: PapelizStartScreenRecentVault) => (
     <>
-      {recentDesktopVaultFolderStates.get(recentVault.papelizVaultId) === 'not-remembered' && (
+      {shownRecentDesktopVaultFolderStates.get(recentVault.papelizVaultId) === 'not-remembered' && (
         <PapelizVaultSwitcherBadge vaultSwitcherBadgeClassName="bg-papeliz-callout-yellow-ground text-papeliz-callout-yellow-ink" VaultSwitcherBadgeIcon={FolderLock}>
-          Choose Again
+          Needs Access
         </PapelizVaultSwitcherBadge>
       )}
       {recentVaultSyncBadges !== null && <PapelizVaultSwitcherSyncBadge recentVaultSyncBadgeKind={readPapelizRecentVaultSyncBadgeKind(recentVaultSyncBadges, recentVault.papelizVaultId)} />}
@@ -400,7 +450,7 @@ export function PapelizVaultSwitcher() {
           {papelizEndToEndVaultBadgeWords}
         </PapelizVaultSwitcherBadge>
       )}
-      {accessAskingRecentVaultIds.has(recentVault.papelizVaultId) && (
+      {shownAccessAskingRecentVaultIds.has(recentVault.papelizVaultId) && (
         <PapelizVaultSwitcherBadge vaultSwitcherBadgeClassName="bg-papeliz-callout-yellow-ground text-papeliz-callout-yellow-ink" VaultSwitcherBadgeIcon={FolderLock}>
           Asks for Access
         </PapelizVaultSwitcherBadge>
@@ -411,12 +461,14 @@ export function PapelizVaultSwitcher() {
   return (
     <div className="-mx-2.5 -mb-2.5 flex-none border-t border-papeliz-line p-1.5">
       <button
+        {...vaultSwitcherButtonCutNameTooltipHandlers}
         ref={vaultSwitcherButtonRef}
         type="button"
         aria-haspopup="menu"
         aria-expanded={isVaultSwitcherMenuOpen}
         aria-busy={isVaultSwitching || undefined}
-        title="Switch Vault"
+        // The browser's own tooltip gives way while the app's shows the vault's whole name.
+        title={isVaultSwitcherButtonCutNameTooltipShown ? undefined : 'Switch Vault'}
         onClick={(clickEvent) => {
           if (isVaultSwitcherMenuOpen) {
             closeVaultSwitcherMenu()
@@ -428,9 +480,12 @@ export function PapelizVaultSwitcher() {
         className="flex h-10 w-full items-center gap-2 rounded-xl px-2.5 text-left text-[13.5px] font-semibold text-papeliz-ink transition-[background-color,transform] duration-150 hover:bg-papeliz-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-papeliz-blue active:scale-[0.99] aria-expanded:bg-papeliz-press pointer-coarse:h-11"
       >
         <ChevronsUpDown className="size-4 flex-none text-papeliz-ink-muted" aria-hidden="true" />
-        <span className="min-w-0 truncate">{openVault.papelizVaultDisplayName}</span>
+        <span {...{ [papelizCutNameAttributeName]: '' }} className="min-w-0 truncate">
+          {openVault.papelizVaultDisplayName}
+        </span>
         {openVaultPill}
       </button>
+      {vaultSwitcherButtonCutNameTooltip}
 
       {vaultSwitcherMenuPlace !== null &&
         createPortal(
@@ -462,6 +517,19 @@ export function PapelizVaultSwitcher() {
                 vaultSwitcherButtonRef.current?.focus({ preventScroll: true })
               }}
             />
+            {showInFileManager !== null && (
+              <PapelizVaultSwitcherActionItem
+                actionItemLabel={showInFileManager.showInFileManagerLabel}
+                ActionItemIcon={FolderSearch}
+                onActionItemSelect={() => {
+                  closeVaultSwitcherMenu()
+                  vaultSwitcherButtonRef.current?.focus({ preventScroll: true })
+                  showInFileManager.showVaultEntryInFileManager('').catch(() => {
+                    showWorkspaceNotice('error', `Couldn’t show “${openVault.papelizVaultDisplayName}” in its folder.`)
+                  })
+                }}
+              />
+            )}
             {otherRecentVaults.map((otherRecentVault) => (
               <PapelizVaultSwitcherVaultRow
                 key={otherRecentVault.papelizVaultId}

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { registerPapelizWorkspaceVaultCloseResetListener } from '../workspace/papeliz-workspace-vault-close-reset-listeners'
 import { describePapelizAssistantMediaProblem } from './papeliz-assistant-media-problem-words'
 import { resolvePapelizAssistantMediaModelNow } from './papeliz-assistant-media-model-choices-store'
 import { getActivePapelizAssistantProviderConnection, selectActivePapelizAssistantProviderModelName, usePapelizAssistantProviderSettingsStore } from './papeliz-assistant-provider-settings-store'
@@ -40,6 +41,7 @@ interface PapelizImagineAskState {
 
 let nextImagineAskEntryNumber = 1
 let activeImagineAskAbortController: AbortController | null = null
+let imagineAskVaultResetGeneration = 0
 
 function createImagineAskEntryId(): string {
   return `papeliz-imagine-ask-entry-${nextImagineAskEntryNumber++}`
@@ -106,6 +108,7 @@ export const usePapelizImagineAskStore = create<PapelizImagineAskState>()((setIm
       if (askQuestionText.length === 0 || activeImagineAskAbortController !== null || activeProviderConnection.providerConnectionOutcome !== 'ready') return
       const imagineAskAbortController = new AbortController()
       activeImagineAskAbortController = imagineAskAbortController
+      const runVaultResetGeneration = imagineAskVaultResetGeneration
       // The talk so far: each question with the words of its answer (an answer that failed is left out).
       const earlierChatMessages: PapelizChatMessage[] = imagineAskEntries.flatMap((imagineAskEntry): PapelizChatMessage[] =>
         imagineAskEntry.imagineAskEntryKind === 'question'
@@ -140,8 +143,12 @@ export const usePapelizImagineAskStore = create<PapelizImagineAskState>()((setIm
             { role: 'user', content: askQuestionText },
           ],
           abortSignal: imagineAskAbortController.signal,
-          onAssistantTextDelta: (askAnswerTextDelta) => updateAskAnswerEntry(askAnswerEntryId, (askAnswerText) => ({ askAnswerText: askAnswerText + askAnswerTextDelta })),
+          onAssistantTextDelta: (askAnswerTextDelta) => {
+            if (imagineAskVaultResetGeneration !== runVaultResetGeneration) return
+            updateAskAnswerEntry(askAnswerEntryId, (askAnswerText) => ({ askAnswerText: askAnswerText + askAnswerTextDelta }))
+          },
         })
+        if (imagineAskVaultResetGeneration !== runVaultResetGeneration) return
         updateAskAnswerEntry(askAnswerEntryId, () => ({
           askAnswerText: askCompletionResult.assistantText,
           isAskAnswerStreaming: false,
@@ -156,6 +163,7 @@ export const usePapelizImagineAskStore = create<PapelizImagineAskState>()((setIm
           ),
         }))
       } catch (imagineAskError) {
+        if (imagineAskVaultResetGeneration !== runVaultResetGeneration) return
         const isAskAnswerStopped = imagineAskError instanceof DOMException && imagineAskError.name === 'AbortError'
         updateAskAnswerEntry(askAnswerEntryId, () => ({
           isAskAnswerStreaming: false,
@@ -171,6 +179,17 @@ export const usePapelizImagineAskStore = create<PapelizImagineAskState>()((setIm
       activeImagineAskAbortController?.abort()
     },
   }
+})
+
+registerPapelizWorkspaceVaultCloseResetListener(() => {
+  imagineAskVaultResetGeneration += 1
+  activeImagineAskAbortController?.abort()
+  activeImagineAskAbortController = null
+  usePapelizImagineAskStore.setState({
+    imagineAskDraftText: '',
+    imagineAskEntries: [],
+    imagineAskTokenUsage: papelizEmptyChatSessionTokenUsage,
+  })
 })
 
 export function selectIsPapelizImagineAskAnswering(imagineAskState: Pick<PapelizImagineAskState, 'imagineAskEntries'>): boolean {

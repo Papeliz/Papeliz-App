@@ -44,6 +44,7 @@ import {
   type PapelizAssistantModelTokenUsageTally,
   type PapelizAssistantTokenUsageTally,
 } from './papeliz-assistant-token-usage'
+import { usePapelizAssistantChatPreviewStore } from './papeliz-assistant-chat-preview-store'
 
 // The context ring beside the model chip: how full the model's context window is for this
 // conversation, after the last answer (that request's input plus its output). Always there: an empty
@@ -113,6 +114,13 @@ export function PapelizAssistantContextWindowRing({
   const contextWindowCardRef = useRef<HTMLDivElement>(null)
   const contextWindowCardId = useId()
   const [contextWindowCardOpenWay, setContextWindowCardOpenWay] = useState<PapelizContextWindowCardOpenWay>('closed')
+  // The eye previewer (development builds only) pins the card open while its state is held.
+  const heldAssistantChatPreview = usePapelizAssistantChatPreviewStore((chatPreviewState) => chatPreviewState.heldAssistantChatPreview)
+  const [followedAssistantChatPreview, setFollowedAssistantChatPreview] = useState<typeof heldAssistantChatPreview>(null)
+  if (followedAssistantChatPreview !== heldAssistantChatPreview) {
+    setFollowedAssistantChatPreview(heldAssistantChatPreview)
+    if (heldAssistantChatPreview?.isContextWindowCardPinnedFirst === true) setContextWindowCardOpenWay('pinned')
+  }
   const contextWindowCardHoverTimerRef = useRef<number | null>(null)
   // Focus given back to the ring as the card closes doesn't open it again.
   const isRingFocusFromClosingCardRef = useRef(false)

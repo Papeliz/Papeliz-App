@@ -1,4 +1,10 @@
 import type { PapelizChatUserContentPart } from './papeliz-openai-compatible-client'
+import {
+  detectPapelizAssistantImageFileFormat,
+  detectPapelizSupportedPictureMimeType,
+  papelizAssistantImageFileMimeTypes,
+  stripPapelizAssistantImageMetadata,
+} from './papeliz-assistant-image-metadata-strip'
 
 // Files and pictures added to a message for the AI Assistant, with the + button, by pasting or by
 // dropping them on the box. A picture goes to the model as a picture (for models that can see); a
@@ -22,12 +28,12 @@ const papelizAssistantTextFileByteLimit = 1024 * 1024
 const papelizAssistantTextFileCharacterLimit = 100_000
 // The pictures the providers take.
 const papelizAssistantImageMimeTypes: readonly string[] = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+const papelizAssistantImageFileNamePattern = /\.(png|jpe?g|webp|gif)$/i
 const papelizAssistantTextFileNamePattern = /\.(md|markdown|txt|text|csv|tsv|json|jsonl|ya?ml|xml|html?|css|js|jsx|mjs|ts|tsx|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|sh|ps1|sql|log|ini|toml|env)$/i
 
 let nextAssistantAttachmentNumber = 1
 
-async function readBlobAsDataUrl(attachmentBlob: Blob, attachmentMimeType: string): Promise<string> {
-  const attachmentBytes = new Uint8Array(await attachmentBlob.arrayBuffer())
+function encodeAttachmentBytesAsDataUrl(attachmentBytes: Uint8Array, attachmentMimeType: string): string {
   let attachmentBinaryText = ''
   for (let byteOffset = 0; byteOffset < attachmentBytes.length; byteOffset += 0x8000) {
     attachmentBinaryText += String.fromCharCode(...attachmentBytes.subarray(byteOffset, byteOffset + 0x8000))
@@ -36,26 +42,61 @@ async function readBlobAsDataUrl(attachmentBlob: Blob, attachmentMimeType: strin
 }
 
 // Reads one file the user added, or says why it can't be added, as a short code ("Over 10 MB") whose
-// sentence people read (papeliz-failure-code-words.ts).
+// sentence people read (papeliz-failure-code-words.ts). Picture attachments are verified by magic
+// bytes and stripped of EXIF, GPS, XMP, and C2PA metadata before saving or sending.
 export async function readPapelizAssistantAttachmentFile(
   attachmentFile: File,
 ): Promise<{ attachmentReadOutcome: 'read'; assistantAttachment: PapelizAssistantAttachment } | { attachmentReadOutcome: 'refused'; attachmentRefusedBecause: string }> {
   const assistantAttachmentId = `papeliz-attachment-${nextAssistantAttachmentNumber++}`
-  if (attachmentFile.type.startsWith('image/')) {
-    if (!papelizAssistantImageMimeTypes.includes(attachmentFile.type)) return { attachmentReadOutcome: 'refused', attachmentRefusedBecause: 'Picture Type Not Supported' }
-    if (attachmentFile.size > papelizAssistantImageByteLimit) return { attachmentReadOutcome: 'refused', attachmentRefusedBecause: 'Over 10 MB' }
-    return {
-      attachmentReadOutcome: 'read',
-      assistantAttachment: {
-        assistantAttachmentId,
-        attachmentFileName: attachmentFile.name || 'picture.png',
-        attachmentKind: 'image',
-        attachmentImageDataUrl: await readBlobAsDataUrl(attachmentFile, attachmentFile.type),
-        attachmentFileText: null,
-        attachmentFileBlob: attachmentFile,
-        savedAttachmentVaultFileRelativePath: null,
-      },
+  const normalizedAttachmentMimeType = attachmentFile.type.trim().toLowerCase()
+  const isImageAttachmentCandidate =
+    normalizedAttachmentMimeType.startsWith('image/') || (normalizedAttachmentMimeType === '' && papelizAssistantImageFileNamePattern.test(attachmentFile.name))
+  if (isImageAttachmentCandidate) {
+    if (normalizedAttachmentMimeType.startsWith('image/') && !papelizAssistantImageMimeTypes.includes(normalizedAttachmentMimeType)) {
+      return { attachmentReadOutcome: 'refused', attachmentRefusedBecause: 'Picture Type Not Supported' }
     }
+    if (attachmentFile.size > papelizAssistantImageByteLimit) return { attachmentReadOutcome: 'refused', attachmentRefusedBecause: 'Over 10 MB' }
+    const rawAttachmentBytes = new Uint8Array(await attachmentFile.arrayBuffer())
+    if (rawAttachmentBytes.byteLength > papelizAssistantImageByteLimit) return { attachmentReadOutcome: 'refused', attachmentRefusedBecause: 'Over 10 MB' }
+    const strippableImageFormat = detectPapelizAssistantImageFileFormat(rawAttachmentBytes)
+    if (strippableImageFormat !== null) {
+      let cleanedImageBytes: Uint8Array<ArrayBuffer>
+      let cleanedImageMimeType: string
+      try {
+        const stripResult = stripPapelizAssistantImageMetadata(rawAttachmentBytes)
+        cleanedImageBytes = stripResult.strippedImageFileBytes
+        cleanedImageMimeType = papelizAssistantImageFileMimeTypes[stripResult.imageFileFormat]
+      } catch {
+        return { attachmentReadOutcome: 'refused', attachmentRefusedBecause: 'Picture Type Not Supported' }
+      }
+      return {
+        attachmentReadOutcome: 'read',
+        assistantAttachment: {
+          assistantAttachmentId,
+          attachmentFileName: attachmentFile.name || 'picture.png',
+          attachmentKind: 'image',
+          attachmentImageDataUrl: encodeAttachmentBytesAsDataUrl(cleanedImageBytes, cleanedImageMimeType),
+          attachmentFileText: null,
+          attachmentFileBlob: new Blob([cleanedImageBytes], { type: cleanedImageMimeType }),
+          savedAttachmentVaultFileRelativePath: null,
+        },
+      }
+    }
+    if (detectPapelizSupportedPictureMimeType(rawAttachmentBytes) === 'image/gif') {
+      return {
+        attachmentReadOutcome: 'read',
+        assistantAttachment: {
+          assistantAttachmentId,
+          attachmentFileName: attachmentFile.name || 'picture.gif',
+          attachmentKind: 'image',
+          attachmentImageDataUrl: encodeAttachmentBytesAsDataUrl(rawAttachmentBytes, 'image/gif'),
+          attachmentFileText: null,
+          attachmentFileBlob: new Blob([rawAttachmentBytes], { type: 'image/gif' }),
+          savedAttachmentVaultFileRelativePath: null,
+        },
+      }
+    }
+    return { attachmentReadOutcome: 'refused', attachmentRefusedBecause: 'Picture Type Not Supported' }
   }
   if (attachmentFile.type.startsWith('text/') || papelizAssistantTextFileNamePattern.test(attachmentFile.name)) {
     if (attachmentFile.size > papelizAssistantTextFileByteLimit) return { attachmentReadOutcome: 'refused', attachmentRefusedBecause: 'Over 1 MB' }

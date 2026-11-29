@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 import { PapelizPillButton } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { buildThenSavePapelizExportFile } from '../workspace/papeliz-export-file-save'
+import { showPapelizEyePreviewerPreviewOnlyNotice } from '../workspace/papeliz-eye-previewer-notice'
+import { usePapelizDeviceLogPreviewStore, type PapelizDeviceLogPreviewRead } from './papeliz-device-log-preview-store'
 import { listPapelizDeviceLogLinesNewestFirst, readPapelizDeviceLogText } from './papeliz-device-log-read'
 
 // The Device Log, at the top of Settings › Logs: a row that says what the log is, and Open Log, which opens it in a
@@ -14,7 +16,9 @@ export const papelizDeviceLogLinesOrderSentence = 'Newest first. Times are in UT
 export const papelizDeviceLogSaveFileName = 'papeliz-device-log.txt'
 
 export function PapelizDeviceLogSettingsRow() {
-  const [isDeviceLogDialogOpen, setIsDeviceLogDialogOpen] = useState(false)
+  // The eye previewer (development builds only) opens the window at once, on its own made-up read.
+  const heldDeviceLogPreviewRead = usePapelizDeviceLogPreviewStore((deviceLogPreviewState) => deviceLogPreviewState.heldDeviceLogPreviewRead)
+  const [isDeviceLogDialogOpen, setIsDeviceLogDialogOpen] = useState(heldDeviceLogPreviewRead !== null)
   return (
     <div id="papeliz-device-log-settings-row" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-papeliz-line px-3.5 py-3">
       <ScrollText className="size-4 flex-none text-papeliz-ink-muted" aria-hidden="true" />
@@ -25,7 +29,9 @@ export function PapelizDeviceLogSettingsRow() {
       <PapelizPillButton pillButtonVariant="outline" pillButtonSize="small" id="papeliz-open-device-log-button" onClick={() => setIsDeviceLogDialogOpen(true)}>
         Open Log
       </PapelizPillButton>
-      {isDeviceLogDialogOpen && <PapelizDeviceLogDialog onDeviceLogDialogClose={() => setIsDeviceLogDialogOpen(false)} />}
+      {isDeviceLogDialogOpen && (
+        <PapelizDeviceLogDialog deviceLogPreviewRead={heldDeviceLogPreviewRead ?? undefined} onDeviceLogDialogClose={() => setIsDeviceLogDialogOpen(false)} />
+      )}
     </div>
   )
 }
@@ -33,10 +39,12 @@ export function PapelizDeviceLogSettingsRow() {
 type PapelizDeviceLogNote = { deviceLogNoteWords: string; isDeviceLogNoteFailure: boolean } | null
 
 // The log in a window of its own, on the browser's own <dialog> (focus stays inside, Esc closes).
-function PapelizDeviceLogDialog({ onDeviceLogDialogClose }: { onDeviceLogDialogClose: () => void }) {
+// In a preview the log isn't read: the made-up read shows, and Copy Log and Save as File only say it's a preview.
+function PapelizDeviceLogDialog({ deviceLogPreviewRead, onDeviceLogDialogClose }: { deviceLogPreviewRead?: PapelizDeviceLogPreviewRead; onDeviceLogDialogClose: () => void }) {
   const deviceLogDialogRef = useRef<HTMLDialogElement>(null)
-  const [deviceLogText, setDeviceLogText] = useState<string | null>(null)
-  const [isDeviceLogUnreadable, setIsDeviceLogUnreadable] = useState(false)
+  const [deviceLogText, setDeviceLogText] = useState<string | null>(deviceLogPreviewRead?.deviceLogPreviewReadKind === 'read' ? deviceLogPreviewRead.deviceLogPreviewText : null)
+  const [isDeviceLogUnreadable, setIsDeviceLogUnreadable] = useState(deviceLogPreviewRead?.deviceLogPreviewReadKind === 'unreadable')
+  const isDeviceLogPreview = deviceLogPreviewRead !== undefined
   const [deviceLogNote, setDeviceLogNote] = useState<PapelizDeviceLogNote>(null)
 
   useEffect(() => {
@@ -47,6 +55,7 @@ function PapelizDeviceLogDialog({ onDeviceLogDialogClose }: { onDeviceLogDialogC
   }, [])
 
   useEffect(() => {
+    if (isDeviceLogPreview) return
     let isDialogStillOpen = true
     readPapelizDeviceLogText().then(
       (readDeviceLogText) => {
@@ -59,7 +68,7 @@ function PapelizDeviceLogDialog({ onDeviceLogDialogClose }: { onDeviceLogDialogC
     return () => {
       isDialogStillOpen = false
     }
-  }, [])
+  }, [isDeviceLogPreview])
 
   useEffect(() => {
     if (deviceLogNote === null) return
@@ -70,6 +79,10 @@ function PapelizDeviceLogDialog({ onDeviceLogDialogClose }: { onDeviceLogDialogC
   const deviceLogLinesNewestFirst = deviceLogText === null ? [] : listPapelizDeviceLogLinesNewestFirst(deviceLogText)
 
   const copyDeviceLog = async () => {
+    if (isDeviceLogPreview) {
+      showPapelizEyePreviewerPreviewOnlyNotice('Nothing copied: this is only a preview.')
+      return
+    }
     try {
       await navigator.clipboard.writeText(deviceLogText ?? '')
       setDeviceLogNote({ deviceLogNoteWords: 'Copied', isDeviceLogNoteFailure: false })
@@ -79,6 +92,10 @@ function PapelizDeviceLogDialog({ onDeviceLogDialogClose }: { onDeviceLogDialogC
   }
 
   const saveDeviceLogAsFile = async () => {
+    if (isDeviceLogPreview) {
+      showPapelizEyePreviewerPreviewOnlyNotice('Nothing saved: this is only a preview.')
+      return
+    }
     try {
       const { exportFileSaveOutcome } = await buildThenSavePapelizExportFile(
         papelizDeviceLogSaveFileName,

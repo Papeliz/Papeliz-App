@@ -1,8 +1,8 @@
 import { X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { PapelizDesktopAppUpdateToast } from '../desktop/papeliz-desktop-app-update-parts'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { PapelizNameHighlightedWords } from '../ui/papeliz-name-highlighted-words'
+import { PapelizNewVersionBottomNotice } from './papeliz-new-version-notice-parts'
 import { findPapelizTopbarPanelAnchorElement, papelizTopbarBellAttributeName } from './papeliz-topbar-panel-anchor'
 import type { PapelizWorkspaceNoticeTone } from './papeliz-workspace-issue-log-store'
 import { PapelizWorkspaceNoticeMoreInfoDialog } from './papeliz-workspace-notice-more-info-dialog'
@@ -58,8 +58,8 @@ interface PapelizWorkspaceNoticeCardProps {
 }
 
 // One notice: green, amber or red with a strong outline in its own ink, its filled icon inside a ring that counts down
-// the time it has left, its words, and More Info across its foot. It has no X and no action of its own: More Info
-// opens its window, where the action is. The pointer resting on it, keyboard focus inside it, or its More Info window
+// the time it has left, its words, and More Info at its right, all in one row. It has no X and no action of its own:
+// More Info opens its window, where the action is. The pointer resting on it, keyboard focus inside it, or its More Info window
 // open pauses the countdown, and the ring stops where it is; once none of them holds it, the countdown goes on from the
 // time it had left. Esc lets it go.
 function PapelizWorkspaceNoticeCard({ workspaceNotice, isNoticeMoreInfoOpen, onWorkspaceNoticeEnd, onWorkspaceNoticeMoreInfoOpen }: PapelizWorkspaceNoticeCardProps) {
@@ -225,7 +225,8 @@ interface PapelizWorkspaceNoticeMoreInfoRequest {
 }
 
 // The notices at the bottom right, just above the status bar, clear of the note tabs, in the workspace and on the start
-// screen; on a phone they run across the bottom, between the side gutters. They stack, newest on top, at most three at
+// screen; on a phone they run across the bottom, between the side gutters, and the phone app's layout lifts them above
+// its bottom bar. They stack, newest on top, at most three at
 // once. A notice that waits on the person stays closest to the corner, under the others, and keeps its place while they
 // count down and go. More Info opens a notice's window over the page.
 export function PapelizWorkspaceNotice({ dockedAssistantPanelWidth = null }: PapelizWorkspaceNoticeProps) {
@@ -247,11 +248,12 @@ export function PapelizWorkspaceNotice({ dockedAssistantPanelWidth = null }: Pap
     <>
       <div
         aria-live="polite"
+        data-papeliz-workspace-notice-stack=""
         className="pointer-events-none fixed bottom-10 z-[60] flex flex-col items-end gap-2 pl-4 max-sm:left-4 max-sm:pl-0"
         style={{ right: dockedAssistantPanelWidth === null ? 16 : `calc(min(${dockedAssistantPanelWidth}px, 45vw) + 16px)` }}
       >
-        {/* Papeliz for Windows: a newer version ready, above the notices, until it is pressed or closed. */}
-        <PapelizDesktopAppUpdateToast />
+        {/* The desktop and mobile apps: a newer version out for this copy, at every launch until it's installed. */}
+        <PapelizNewVersionBottomNotice />
         {shownEverydayNotices.map((workspaceNotice) => (
           <PapelizWorkspaceNoticeCard
             key={workspaceNotice.workspaceNoticeId}

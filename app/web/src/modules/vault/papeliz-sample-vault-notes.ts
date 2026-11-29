@@ -1,12 +1,13 @@
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import type { PapelizInMemoryVaultNote } from './papeliz-in-memory-vault-adapter'
 
 export const papelizSampleVaultDisplayName = 'Sample vault'
 export const papelizSampleVaultFirstNoteRelativePath = 'Start here.md'
 
 // The sample notes' words about where the vault lives and where Close Vault leads: a browser tab and
-// the start page on the web; memory and the start screen in the desktop app, which has no tab to reload.
-const papelizSampleVaultPlaceWords = isPapelizDesktopApp
+// the start page on the web; memory and the start screen in the desktop and phone apps, which have no tab to reload.
+const papelizSampleVaultPlaceWords = isPapelizDesktopApp || isPapelizMobileApp
   ? {
       sampleVaultKeptInMemoryWhileWords: 'while Papeliz is open',
       sampleVaultLivesOnlySentences: 'This sample vault lives only in memory. Close it and it starts fresh.',

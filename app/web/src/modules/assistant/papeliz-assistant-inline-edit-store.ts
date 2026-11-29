@@ -1,5 +1,7 @@
 import type { EditorView } from '@codemirror/view'
 import { create } from 'zustand'
+import { usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
+import { registerPapelizWorkspaceVaultCloseResetListener } from '../workspace/papeliz-workspace-vault-close-reset-listeners'
 import { readPapelizInlineEditRange, setPapelizInlineEditRangeEffect } from './papeliz-assistant-inline-edit-extension'
 import { runPapelizInlineEdit } from './papeliz-assistant-inline-edit-run'
 
@@ -8,6 +10,7 @@ export type PapelizInlineEditStage = 'composing' | 'running' | 'review' | 'faile
 
 interface PapelizInlineEditState {
   inlineEditEditorView: EditorView | null
+  inlineEditVaultId: string | null
   selectedPassageText: string
   vaultNoteTitle: string
   inlineEditStage: PapelizInlineEditStage
@@ -23,29 +26,35 @@ interface PapelizInlineEditState {
   closeInlineEdit: () => void
 }
 
-let activeInlineEditAbortController: AbortController | null = null
-
-export const usePapelizInlineEditStore = create<PapelizInlineEditState>()((setInlineEditState, getInlineEditState) => ({
+const papelizEmptyInlineEditFields = {
   inlineEditEditorView: null,
+  inlineEditVaultId: null,
   selectedPassageText: '',
   vaultNoteTitle: '',
-  inlineEditStage: 'composing',
+  inlineEditStage: 'composing' as PapelizInlineEditStage,
   inlineEditInstruction: '',
   replacementPassageText: '',
   inlineEditProblem: null,
+}
+
+let activeInlineEditAbortController: AbortController | null = null
+let inlineEditVaultResetGeneration = 0
+
+export const usePapelizInlineEditStore = create<PapelizInlineEditState>()((setInlineEditState, getInlineEditState) => ({
+  ...papelizEmptyInlineEditFields,
   inlineEditOpenCount: 0,
 
   openInlineEdit: (inlineEditEditorView, selectedPassageText, vaultNoteTitle) => {
     activeInlineEditAbortController?.abort()
+    activeInlineEditAbortController = null
+    const openPapelizVaultId = usePapelizWorkspaceStore.getState().openVault?.papelizVaultId ?? null
     setInlineEditState((inlineEditState) => ({
+      ...papelizEmptyInlineEditFields,
       inlineEditOpenCount: inlineEditState.inlineEditOpenCount + 1,
       inlineEditEditorView,
+      inlineEditVaultId: openPapelizVaultId,
       selectedPassageText,
       vaultNoteTitle,
-      inlineEditStage: 'composing',
-      inlineEditInstruction: '',
-      replacementPassageText: '',
-      inlineEditProblem: null,
     }))
   },
 
@@ -57,6 +66,7 @@ export const usePapelizInlineEditStore = create<PapelizInlineEditState>()((setIn
     activeInlineEditAbortController?.abort()
     const inlineEditAbortController = new AbortController()
     activeInlineEditAbortController = inlineEditAbortController
+    const runVaultResetGeneration = inlineEditVaultResetGeneration
     setInlineEditState({ inlineEditInstruction, inlineEditStage: 'running', replacementPassageText: '', inlineEditProblem: null })
     try {
       const replacementPassageText = await runPapelizInlineEdit({
@@ -64,22 +74,34 @@ export const usePapelizInlineEditStore = create<PapelizInlineEditState>()((setIn
         selectedPassageText,
         vaultNoteTitle,
         abortSignal: inlineEditAbortController.signal,
-        onReplacementTextDelta: (replacementTextDelta) =>
-          setInlineEditState((inlineEditState) => ({ replacementPassageText: inlineEditState.replacementPassageText + replacementTextDelta })),
+        onReplacementTextDelta: (replacementTextDelta) => {
+          if (inlineEditVaultResetGeneration !== runVaultResetGeneration || activeInlineEditAbortController !== inlineEditAbortController) return
+          setInlineEditState((inlineEditState) => ({ replacementPassageText: inlineEditState.replacementPassageText + replacementTextDelta }))
+        },
       })
-      if (activeInlineEditAbortController === inlineEditAbortController) setInlineEditState({ replacementPassageText, inlineEditStage: 'review' })
+      if (inlineEditVaultResetGeneration === runVaultResetGeneration && activeInlineEditAbortController === inlineEditAbortController) {
+        setInlineEditState({ replacementPassageText, inlineEditStage: 'review' })
+      }
     } catch (inlineEditError) {
+      if (inlineEditVaultResetGeneration !== runVaultResetGeneration) return
       if (inlineEditError instanceof DOMException && inlineEditError.name === 'AbortError') return
-      setInlineEditState({
-        inlineEditStage: 'failed',
-        inlineEditProblem: inlineEditError instanceof Error ? inlineEditError.message : 'The assistant could not edit the passage.',
-      })
+      if (activeInlineEditAbortController === inlineEditAbortController) {
+        setInlineEditState({
+          inlineEditStage: 'failed',
+          inlineEditProblem: inlineEditError instanceof Error ? inlineEditError.message : 'The assistant could not edit the passage.',
+        })
+      }
     }
   },
 
   acceptInlineEdit: () => {
-    const { inlineEditEditorView, selectedPassageText, replacementPassageText } = getInlineEditState()
+    const { inlineEditEditorView, inlineEditVaultId, selectedPassageText, replacementPassageText } = getInlineEditState()
     if (inlineEditEditorView === null) return
+    const openPapelizVaultId = usePapelizWorkspaceStore.getState().openVault?.papelizVaultId ?? null
+    if (inlineEditVaultId !== null && openPapelizVaultId !== inlineEditVaultId) {
+      getInlineEditState().closeInlineEdit()
+      return
+    }
     const inlineEditRange = readPapelizInlineEditRange(inlineEditEditorView.state)
     if (inlineEditRange === null || inlineEditEditorView.state.sliceDoc(inlineEditRange.inlineEditFrom, inlineEditRange.inlineEditTo) !== selectedPassageText) {
       setInlineEditState({ inlineEditStage: 'failed', inlineEditProblem: 'The passage changed while the assistant worked. Select it again.' })
@@ -93,7 +115,7 @@ export const usePapelizInlineEditStore = create<PapelizInlineEditState>()((setIn
       userEvent: 'input.papeliz-inline-edit',
     })
     inlineEditEditorView.focus()
-    setInlineEditState({ inlineEditEditorView: null })
+    setInlineEditState({ ...papelizEmptyInlineEditFields })
   },
 
   closeInlineEdit: () => {
@@ -104,6 +126,13 @@ export const usePapelizInlineEditStore = create<PapelizInlineEditState>()((setIn
       inlineEditEditorView.dispatch({ effects: setPapelizInlineEditRangeEffect.of(null) })
       inlineEditEditorView.focus()
     }
-    setInlineEditState({ inlineEditEditorView: null })
+    setInlineEditState({ ...papelizEmptyInlineEditFields })
   },
 }))
+
+registerPapelizWorkspaceVaultCloseResetListener(() => {
+  inlineEditVaultResetGeneration += 1
+  activeInlineEditAbortController?.abort()
+  activeInlineEditAbortController = null
+  usePapelizInlineEditStore.setState({ ...papelizEmptyInlineEditFields })
+})

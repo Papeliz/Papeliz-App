@@ -235,7 +235,7 @@ function PapelizMdViewTableCellMenu({
 let closeOpenPapelizMdViewTableCellMenu: ((isActionChosen: boolean) => void) | null = null
 
 // Opens the menu over the page; a second right-click replaces the first menu.
-export function openPapelizMdViewTableCellMenu(tableCellMenuRequest: PapelizMdViewTableCellMenuRequest): void {
+export function openPapelizMdViewTableCellMenu(tableCellMenuRequest: PapelizMdViewTableCellMenuRequest): () => void {
   closeOpenPapelizMdViewTableCellMenu?.(false)
   const tableCellMenuHostElement = document.createElement('div')
   document.body.append(tableCellMenuHostElement)
@@ -254,4 +254,6 @@ export function openPapelizMdViewTableCellMenu(tableCellMenuRequest: PapelizMdVi
   }
   closeOpenPapelizMdViewTableCellMenu = closeTableCellMenu
   tableCellMenuRoot.render(<PapelizMdViewTableCellMenu {...tableCellMenuRequest} onTableCellMenuClose={closeTableCellMenu} />)
+  // Closes it from outside with nothing chosen, as Esc would.
+  return () => closeTableCellMenu(false)
 }

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { describePapelizErrorSentence, describePapelizFailureCodeMessage, describePapelizFailureMessage } from '../vault/papeliz-failure-code-words'
+import { PapelizVaultOperationError } from '../vault/papeliz-vault-adapter'
 import {
   describeVaultEntryNameProblem,
   getVaultEntryName,
@@ -12,6 +13,7 @@ import {
 } from '../vault/papeliz-vault-relative-paths'
 import { readLatestPapelizVaultNoteText, usePapelizVaultKnowledgeStore } from '../workspace/papeliz-vault-knowledge-store'
 import { selectActiveVaultMarkdownNoteRelativePath, usePapelizWorkspaceStore } from '../workspace/papeliz-workspace-store'
+import { registerPapelizWorkspaceVaultCloseResetListener } from '../workspace/papeliz-workspace-vault-close-reset-listeners'
 import {
   buildPapelizChatSessionNotePath,
   formatPapelizChatSessionFile,
@@ -39,7 +41,6 @@ import {
   type PapelizAssistantPlanDocument,
   type PapelizAssistantPlanStepStatus,
 } from './papeliz-assistant-plan-document'
-import { usePapelizDesktopPlatformStore } from '../desktop/papeliz-desktop-platform-store'
 import type { PapelizDesktopSubscriptions } from '../desktop/papeliz-desktop-subscriptions-contract'
 import {
   getActivePapelizAssistantProviderConnection,
@@ -49,6 +50,7 @@ import {
   type PapelizActiveSubscriptionProvider,
 } from './papeliz-assistant-provider-settings-store'
 import { isPapelizSubscriptionNoteToolCallSucceeded, runPapelizSubscriptionNoteToolCall } from './papeliz-assistant-subscription-note-tools-bridge'
+import { readPapelizDesktopSubscriptionsNow } from './papeliz-assistant-subscription-status-store'
 import {
   buildPapelizSubscriptionTurnMessage,
   describePapelizSubscriptionProgramName,
@@ -125,7 +127,11 @@ import { applyPapelizVaultNoteTextEdits } from './papeliz-vault-note-text-edits'
 // run, and the answer is the user's next message. While it answers, a message typed in steers it
 // (it reads the message before its next step) or waits in the queue until the answer ends.
 
-export type PapelizAssistantProposalStatus = 'pending' | 'accepted' | 'rejected' | 'failed'
+export type PapelizAssistantProposalStatus = 'pending' | 'applying' | 'accepted' | 'rejected' | 'failed'
+
+function isAssistantProposalUndecided(proposalStatus: PapelizAssistantProposalStatus): boolean {
+  return proposalStatus === 'pending' || proposalStatus === 'applying'
+}
 
 // Which plan step a run builds: entries it makes are drawn under that step on the plan card.
 export interface PapelizAssistantPlanStepRunTag {
@@ -349,7 +355,7 @@ type PapelizAssistantAnswerRoute =
 function resolvePapelizAssistantAnswerRoute(): { assistantAnswerRoute: PapelizAssistantAnswerRoute } | { assistantAnswerRouteProblem: string } {
   const activeSubscriptionProvider = selectActivePapelizSubscriptionProvider(usePapelizAssistantProviderSettingsStore.getState())
   if (activeSubscriptionProvider !== null) {
-    const desktopSubscriptions = usePapelizDesktopPlatformStore.getState().papelizDesktopPlatform?.desktopSubscriptions ?? null
+    const desktopSubscriptions = readPapelizDesktopSubscriptionsNow()
     if (desktopSubscriptions === null) return { assistantAnswerRouteProblem: 'A subscription answers in the Papeliz desktop app only. Pick a model with an API key.' }
     return { assistantAnswerRoute: { assistantAnswerRouteKind: 'subscription', activeSubscriptionProvider, desktopSubscriptions } }
   }
@@ -389,6 +395,9 @@ let pendingSteeringMessageTexts: string[] = []
 let activeAssistantPlanStepRun: PapelizAssistantPlanStepRunTag | null = null
 // A plan whose next step waits for the answer running now to end.
 let assistantPlanWaitingForRunEndChatEntryId: string | null = null
+let conversationVaultResetGeneration = 0
+let isAcceptingAllAssistantProposals = false
+let resetConversationStoreForVaultCloseCallback: (() => void) | null = null
 
 const papelizAssistantLookUpToolNames: readonly string[] = ['searchVaultNotes', 'readVaultNote', 'listVaultNoteLinks', 'listVaultNotes']
 
@@ -551,7 +560,8 @@ function describeAssistantProposalForTranscript(assistantProposal: PapelizAssist
       : assistantProposal.assistantProposalKind === 'trash-entries'
         ? 'Proposed deleting'
         : 'Proposed an edit to'
-  return `${proposalActivityLabel} ${proposedVaultEntryLinks} · ${assistantProposal.proposalStatus}`
+  const transcriptProposalStatus = assistantProposal.proposalStatus === 'applying' ? 'pending' : assistantProposal.proposalStatus
+  return `${proposalActivityLabel} ${proposedVaultEntryLinks} · ${transcriptProposalStatus}`
 }
 
 // The conversation as the saved transcript: each question, then everything the assistant did and
@@ -835,14 +845,29 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
   }
 
   // Writes a proposal into the vault and marks it accepted, or failed with the reason. Saved chats,
-  // hidden folders and locked notes are checked again first, since a lock may have come since.
+  // hidden folders, vault binding and locked notes are checked again first, since a lock or vault
+  // switch may have happened since.
   const applyAssistantProposalToVault = async (assistantProposalId: string): Promise<boolean> => {
-    const assistantProposal = getConversationState().assistantProposalsById[assistantProposalId]
+    const conversationState = getConversationState()
+    const assistantProposal = conversationState.assistantProposalsById[assistantProposalId]
     const workspaceState = usePapelizWorkspaceStore.getState()
     if (assistantProposal === undefined || assistantProposal.proposalStatus !== 'pending' || workspaceState.openVault === null) return false
+    const expectedPapelizVaultId = assistantProposal.papelizVaultId ?? conversationState.chatVaultId
+    if (expectedPapelizVaultId === null || workspaceState.openVault.papelizVaultId !== expectedPapelizVaultId) {
+      updateProposal(assistantProposalId, { proposalStatus: 'failed', proposalProblem: 'This proposal belongs to another vault.' })
+      return false
+    }
+    const applyVaultResetGeneration = conversationVaultResetGeneration
+    // Mark as applying synchronously before awaiting so double clicks or Accept All cannot run twice.
+    updateProposal(assistantProposalId, { proposalStatus: 'applying', proposalProblem: null })
     try {
       if (assistantProposal.assistantProposalKind === 'create-note') {
-        await workspaceState.createVaultNoteFromAssistant(assistantProposal.vaultNoteRelativePath, assistantProposal.newVaultNoteText)
+        await workspaceState.createVaultNoteFromAssistant(
+          assistantProposal.vaultNoteRelativePath,
+          assistantProposal.newVaultNoteText,
+          'accepted-change',
+          expectedPapelizVaultId,
+        )
       } else if (assistantProposal.assistantProposalKind === 'trash-entries') {
         const vaultEntryTrashProblem = assistantProposal.trashedVaultEntryRelativePaths
           .map((trashedVaultEntryRelativePath) =>
@@ -850,24 +875,33 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
           )
           .find((trashProblem) => trashProblem !== null)
         if (vaultEntryTrashProblem !== undefined && vaultEntryTrashProblem !== null) {
+          if (conversationVaultResetGeneration !== applyVaultResetGeneration) return false
           updateProposal(assistantProposalId, { proposalStatus: 'failed', proposalProblem: vaultEntryTrashProblem })
           return false
         }
-        await workspaceState.moveVaultEntriesToTrashFromAssistant(assistantProposal.trashedVaultEntryRelativePaths)
+        await workspaceState.moveVaultEntriesToTrashFromAssistant(assistantProposal.trashedVaultEntryRelativePaths, expectedPapelizVaultId)
       } else {
-        // Applied to the note as it is now, so edits typed since the proposal are kept.
-        const latestVaultNoteText = await readLatestPapelizVaultNoteText(workspaceState.openVault, assistantProposal.vaultNoteRelativePath)
-        const vaultNoteTextEditsResult = applyPapelizVaultNoteTextEdits(latestVaultNoteText, assistantProposal.vaultNoteTextEdits)
-        if (vaultNoteTextEditsResult.vaultNoteTextEditsOutcome === 'refused') {
-          updateProposal(assistantProposalId, { proposalStatus: 'failed', proposalProblem: vaultNoteTextEditsResult.vaultNoteTextEditsProblem })
-          return false
-        }
-        await workspaceState.writeVaultNoteTextFromAssistant(assistantProposal.vaultNoteRelativePath, vaultNoteTextEditsResult.editedVaultNoteText)
+        // Applied to the note as it stands inside one exclusive workspace turn, so edits since the proposal are kept.
+        await workspaceState.editVaultNoteTextFromAssistant(
+          assistantProposal.vaultNoteRelativePath,
+          (latestVaultNoteText) => {
+            const vaultNoteTextEditsResult = applyPapelizVaultNoteTextEdits(latestVaultNoteText, assistantProposal.vaultNoteTextEdits, {
+              expectedBaseVaultNoteTextForAppend: assistantProposal.originalVaultNoteText,
+            })
+            if (vaultNoteTextEditsResult.vaultNoteTextEditsOutcome === 'refused') {
+              throw new PapelizVaultOperationError(vaultNoteTextEditsResult.vaultNoteTextEditsProblem)
+            }
+            return vaultNoteTextEditsResult.editedVaultNoteText
+          },
+          expectedPapelizVaultId,
+        )
       }
+      if (conversationVaultResetGeneration !== applyVaultResetGeneration) return false
       updateProposal(assistantProposalId, { proposalStatus: 'accepted', proposalProblem: null })
       closeAssistantProposalPreviewFor(assistantProposalId)
       return true
     } catch (proposalAcceptError) {
+      if (conversationVaultResetGeneration !== applyVaultResetGeneration) return false
       updateProposal(assistantProposalId, { proposalStatus: 'failed', proposalProblem: describePapelizErrorSentence(proposalAcceptError) })
       return false
     }
@@ -894,11 +928,18 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     }
     if (toolOutcome.proposalDraft === null) return null
     const proposalDraft = toolOutcome.proposalDraft
+    const proposalPapelizVaultId = proposalDraft.papelizVaultId ?? usePapelizWorkspaceStore.getState().openVault?.papelizVaultId
     const assistantProposalId = `papeliz-proposal-${createChatEntryId()}`
     setConversationState((latestState) => ({
       assistantProposalsById: {
         ...latestState.assistantProposalsById,
-        [assistantProposalId]: { ...proposalDraft, assistantProposalId, proposalStatus: 'pending', proposalProblem: null },
+        [assistantProposalId]: {
+          ...proposalDraft,
+          ...(proposalPapelizVaultId === undefined ? {} : { papelizVaultId: proposalPapelizVaultId }),
+          assistantProposalId,
+          proposalStatus: 'pending',
+          proposalProblem: null,
+        },
       },
     }))
     // The step's proposals: it is answered once each is decided.
@@ -951,7 +992,7 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
       return [
         {
           proposalDescription: describeAssistantProposalForProvider(assistantProposal),
-          proposalStatus: assistantProposal.proposalStatus,
+          proposalStatus: assistantProposal.proposalStatus === 'applying' ? 'pending' : assistantProposal.proposalStatus,
           proposalProblem: assistantProposal.proposalProblem,
         },
       ]
@@ -973,17 +1014,59 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     })
   }
 
+  // Saves the conversation to its note in `.csessions`, one save at a time. Each save keeps the
+  // chat as it was when asked, so a save still waiting after New chat writes the chat it was for.
+  let chatSessionSaveQueue: Promise<void> = Promise.resolve()
+  // The note each chat was first saved to, so its later saves go to the same note.
+  const chatSessionVaultNoteRelativePathsByChatSessionId = new Map<string, string>()
+
+  const resetConversationForVaultClose = () => {
+    conversationVaultResetGeneration += 1
+    isNewAssistantChatWaitingForRun = false
+    isAcceptingAllAssistantProposals = false
+    activeAssistantAbortController?.abort()
+    activeAssistantAbortController = null
+    pendingSteeringMessageTexts = []
+    activeAssistantPlanStepRun = null
+    assistantPlanWaitingForRunEndChatEntryId = null
+    lastAssistantAnswerRetryPoint = null
+    chatSessionVaultNoteRelativePathsByChatSessionId.clear()
+    closeAssistantProposalPreviewFor(null)
+    setConversationState({
+      chatVaultId: null,
+      ...createFreshChatSessionFields(),
+      chatEntries: [],
+      providerChatMessages: [],
+      assistantProposalsById: {},
+      isAssistantRunning: false,
+      assistantContextMode: papelizDefaultAssistantContextChoice.assistantContextMode,
+      assistantContextSelectedNoteRelativePaths: papelizDefaultAssistantContextChoice.contextSelectedNoteRelativePaths,
+      assistantContextFolderRelativePath: papelizDefaultAssistantContextChoice.contextFolderRelativePath,
+      pendingSelectionContext: null,
+      composerDraftText: '',
+      queuedAssistantMessages: [],
+      pendingAssistantAttachments: [],
+      fullHeightAssistantPlanChatEntryId: null,
+      retryableAssistantErrorChatEntryId: null,
+    })
+  }
+  resetConversationStoreForVaultCloseCallback = resetConversationForVaultClose
+
   // A new vault starts a new conversation.
   const ensureConversationBelongsToOpenVault = () => {
     const openVaultId = usePapelizWorkspaceStore.getState().openVault?.papelizVaultId ?? null
     if (getConversationState().chatVaultId !== openVaultId) {
       assistantPlanWaitingForRunEndChatEntryId = null
+      lastAssistantAnswerRetryPoint = null
       setConversationState({
         chatVaultId: openVaultId,
         chatEntries: [],
         providerChatMessages: [],
         assistantProposalsById: {},
         pendingSelectionContext: null,
+        composerDraftText: '',
+        queuedAssistantMessages: [],
+        pendingAssistantAttachments: [],
         fullHeightAssistantPlanChatEntryId: null,
         ...createFreshChatSessionFields(),
         // Another vault's notes and folders mean nothing here.
@@ -996,14 +1079,11 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     }
   }
 
-  // Saves the conversation to its note in `.csessions`, one save at a time. Each save keeps the
-  // chat as it was when asked, so a save still waiting after New chat writes the chat it was for.
-  let chatSessionSaveQueue: Promise<void> = Promise.resolve()
-  // The note each chat was first saved to, so its later saves go to the same note.
-  const chatSessionVaultNoteRelativePathsByChatSessionId = new Map<string, string>()
   const saveChatSessionToVault = () => {
     const conversationState = getConversationState()
+    const saveVaultResetGeneration = conversationVaultResetGeneration
     chatSessionSaveQueue = chatSessionSaveQueue.then(async () => {
+      if (conversationVaultResetGeneration !== saveVaultResetGeneration) return
       const workspaceState = usePapelizWorkspaceStore.getState()
       if (workspaceState.openVault === null || workspaceState.openVault.papelizVaultId !== conversationState.chatVaultId) return
       // A file opened on its own has no vault to keep the chat in.
@@ -1080,7 +1160,9 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
   // time. A note that has gone since is made again where it was.
   let assistantPlanNoteWriteQueue: Promise<void> = Promise.resolve()
   const writeAssistantPlanNote = (planChatEntryId: string): Promise<void> => {
+    const writePlanVaultResetGeneration = conversationVaultResetGeneration
     assistantPlanNoteWriteQueue = assistantPlanNoteWriteQueue.then(async () => {
+      if (conversationVaultResetGeneration !== writePlanVaultResetGeneration) return
       const planEntry = findAssistantPlanEntry(planChatEntryId)
       const planVaultNoteRelativePath = planEntry?.savedPlanVaultNoteRelativePath ?? null
       const workspaceState = usePapelizWorkspaceStore.getState()
@@ -1107,8 +1189,10 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
   // keeps where it went. Gives back the note's path, or null when it couldn't be written (a notice
   // says why).
   const createAssistantPlanNote = async (planChatEntryId: string, planNoteFolderRelativePath: string): Promise<string | null> => {
+    const createPlanVaultResetGeneration = conversationVaultResetGeneration
     // The chat's own save first, so the note can name the chat.
     await chatSessionSaveQueue
+    if (conversationVaultResetGeneration !== createPlanVaultResetGeneration) return null
     const planEntry = findAssistantPlanEntry(planChatEntryId)
     const workspaceState = usePapelizWorkspaceStore.getState()
     if (planEntry === null || workspaceState.openVault === null) return null
@@ -1239,7 +1323,7 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
       }
       return settleAssistantPlanStep(planChatEntryId, planStepId, 'done')
     }
-    if (stepProposals.some((stepProposal) => stepProposal.proposalStatus === 'pending')) {
+    if (stepProposals.some((stepProposal) => isAssistantProposalUndecided(stepProposal.proposalStatus))) {
       updateAssistantPlanDocument(planChatEntryId, (planDocument) => updatePapelizAssistantPlanStep(planDocument, planStepId, { planStepStatus: 'needs-review' }))
       return false
     }
@@ -1255,7 +1339,7 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
       if (planStep === undefined) continue
       if (planStep.planStepStatus !== 'needs-review') return
       const stepProposals = listAssistantPlanStepProposals(planStep.planStepProposalIds)
-      if (stepProposals.some((stepProposal) => stepProposal.proposalStatus === 'pending')) return
+      if (stepProposals.some((stepProposal) => isAssistantProposalUndecided(stepProposal.proposalStatus))) return
       if (settleAssistantPlanStepFromProposals(chatEntry.chatEntryId, planStep.planStepId, stepProposals)) continueAssistantPlanBuildWhenFree(chatEntry.chatEntryId)
       return
     }
@@ -1291,6 +1375,7 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     runProviderModelName,
     runProviderDisplayName,
     abortSignal,
+    runVaultResetGeneration,
   }: {
     activeSubscriptionProvider: PapelizActiveSubscriptionProvider
     desktopSubscriptions: PapelizDesktopSubscriptions
@@ -1307,6 +1392,7 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     runProviderModelName: string
     runProviderDisplayName: string
     abortSignal: AbortSignal
+    runVaultResetGeneration: number
   }): Promise<string> => {
     const { subscriptionProgramId, subscriptionProgramSettings, chosenModelName } = activeSubscriptionProvider
     const subscriptionModelTallyName = buildPapelizSubscriptionModelTallyName(subscriptionProgramId, runProviderModelName)
@@ -1338,6 +1424,9 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
       // is answered exactly as an API key's: a change is answered at once as waiting on its card, which
       // alone decides whether it is made (or it applies now, with Bypass permission on).
       const runSubscriptionNoteToolCall = async (calledNoteToolCall: PapelizChatToolCall): Promise<PapelizSubscriptionNoteToolAnswer> => {
+        if (conversationVaultResetGeneration !== runVaultResetGeneration) {
+          return { noteToolOutcomeText: JSON.stringify({ error: 'The vault closed.' }), noteToolCallSucceeded: false }
+        }
         noteToolCallCount += 1
         if (noteToolCallCount > papelizAssistantSubscriptionMaximumNoteToolCalls) {
           return { noteToolOutcomeText: JSON.stringify({ error: 'Too many steps in one answer. Reply with what you have.' }), noteToolCallSucceeded: false }
@@ -1347,6 +1436,9 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
           { subscriptionTurnEventKind: 'note-tool-call', noteToolCallId: noteToolCall.id, noteToolName: noteToolCall.function.name, noteToolArgumentsJson: noteToolCall.function.arguments },
           (vaultToolCall) => runAssistantVaultToolInMode(vaultToolCall, runAssistantMode, executePapelizAssistantVaultTool),
         )
+        if (conversationVaultResetGeneration !== runVaultResetGeneration) {
+          return { noteToolOutcomeText: JSON.stringify({ error: 'The vault closed.' }), noteToolCallSucceeded: false }
+        }
         const { toolResultText, assistantProposalId } = await recordAssistantToolOutcome(noteToolCall, toolOutcome, planStepRunTag, appendRunChatEntry, planStepRunFailedChangeToolLabels)
         if (assistantProposalId !== null) shownAssistantProposalIds.push(assistantProposalId)
         return { noteToolOutcomeText: toolResultText, noteToolCallSucceeded: isPapelizSubscriptionNoteToolCallSucceeded(toolOutcome) }
@@ -1372,8 +1464,10 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
             noteToolDefinitions: subscriptionNoteTools,
           },
           abortSignal,
-          onAnswerTextDelta: (answerTextDelta) =>
-            updateAssistantMessageEntry(assistantEntryId, (chatEntryText) => ({ chatEntryText: chatEntryText + answerTextDelta, isChatEntryStreaming: true })),
+          onAnswerTextDelta: (answerTextDelta) => {
+            if (conversationVaultResetGeneration !== runVaultResetGeneration) return
+            updateAssistantMessageEntry(assistantEntryId, (chatEntryText) => ({ chatEntryText: chatEntryText + answerTextDelta, isChatEntryStreaming: true }))
+          },
           runSubscriptionNoteToolCall,
         })
       } catch (subscriptionTurnError) {
@@ -1383,8 +1477,11 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
         }
         throw subscriptionTurnError
       } finally {
-        updateAssistantMessageEntry(assistantEntryId, (chatEntryText) => ({ chatEntryText, isChatEntryStreaming: false }))
+        if (conversationVaultResetGeneration === runVaultResetGeneration) {
+          updateAssistantMessageEntry(assistantEntryId, (chatEntryText) => ({ chatEntryText, isChatEntryStreaming: false }))
+        }
       }
+      if (conversationVaultResetGeneration !== runVaultResetGeneration) return lastReplyText
       addSubscriptionTurnTokenUsage(runChatSessionId, subscriptionModelTallyName, subscriptionTurnResult.subscriptionTurnTokenUsage)
       const subscriptionAnswerText = subscriptionTurnResult.subscriptionAnswerText
       if (subscriptionAnswerText.trim().length === 0) {
@@ -1443,6 +1540,13 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     const trimmedUserMessageText = userMessageText.trim()
     const sentAttachments = planStepRunTag === null ? getConversationState().pendingAssistantAttachments : []
     if (trimmedUserMessageText.length === 0 && sentAttachments.length === 0) return
+    if (planStepRunTag !== null && isPapelizAssistantOnSingleFile()) {
+      finishAssistantPlanStepRun(planStepRunTag, {
+        planStepRunOutcome: 'failed',
+        planStepRunProblem: 'This file is opened on its own, read only. Open its folder as a vault to build plans.',
+      })
+      return
+    }
     if (getConversationState().isAssistantRunning) {
       // A step that couldn't start waits for the answer running now.
       if (planStepRunTag !== null) {
@@ -1454,8 +1558,11 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
       return
     }
     ensureConversationBelongsToOpenVault()
-    const appendRunChatEntry = (chatEntry: PapelizAssistantChatEntry) =>
+    const runVaultResetGeneration = conversationVaultResetGeneration
+    const appendRunChatEntry = (chatEntry: PapelizAssistantChatEntry) => {
+      if (conversationVaultResetGeneration !== runVaultResetGeneration) return
       appendChatEntry(planStepRunTag === null ? chatEntry : { ...chatEntry, assistantPlanStepRun: planStepRunTag })
+    }
     if (planStepRunTag === null) markOpenQuestionAnswered(trimmedUserMessageText)
     const workspaceState = usePapelizWorkspaceStore.getState()
     const openVault = workspaceState.openVault
@@ -1496,7 +1603,8 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
       void usePapelizWorkspaceStore
         .getState()
         .createChatAttachmentFileFromAssistant(sentAttachment.attachmentFileName, sentAttachment.attachmentFileBlob)
-        .then((savedAttachmentVaultFileRelativePath) =>
+        .then((savedAttachmentVaultFileRelativePath) => {
+          if (conversationVaultResetGeneration !== runVaultResetGeneration) return
           setConversationState((latestState) => ({
             chatEntries: latestState.chatEntries.map((chatEntry) =>
               chatEntry.chatEntryId === userMessageEntryId && chatEntry.chatEntryKind === 'user-message'
@@ -1510,11 +1618,12 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
                   }
                 : chatEntry,
             ),
-          })),
-        )
-        .catch((attachmentSaveError: unknown) =>
-          usePapelizWorkspaceStore.getState().showWorkspaceNotice('error', describePapelizFailureMessage(`Couldn’t save “${sentAttachment.attachmentFileName}”`, attachmentSaveError)),
-        )
+          }))
+        })
+        .catch((attachmentSaveError: unknown) => {
+          if (conversationVaultResetGeneration !== runVaultResetGeneration) return
+          usePapelizWorkspaceStore.getState().showWorkspaceNotice('error', describePapelizFailureMessage(`Couldn’t save “${sentAttachment.attachmentFileName}”`, attachmentSaveError))
+        })
     }
 
     const assistantAnswerRouteResult = resolvePapelizAssistantAnswerRoute()
@@ -1543,19 +1652,23 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
         continue
       }
       const readContextNoteText = await readLatestPapelizVaultNoteText(openVault, contextNoteRelativePath).catch(() => null)
+      if (conversationVaultResetGeneration !== runVaultResetGeneration) return
       if (readContextNoteText === null) continue
       const contextNoteText = readContextNoteText.slice(0, papelizAssistantContextNoteCharacterLimit)
       contextNotesCharacterCount += contextNoteText.length
       contextNotes.push({ vaultNoteRelativePath: contextNoteRelativePath, contextNoteText })
     }
+    if (conversationVaultResetGeneration !== runVaultResetGeneration) return
     const providerChatMessages: PapelizChatMessage[] = [
       ...getConversationState().providerChatMessages,
       { role: 'user', content: buildPapelizAssistantUserMessageContent(trimmedUserMessageText, sentAttachments) },
     ]
     // The mode stays as it was when the message was sent, for the whole answer.
     // On a file opened on its own the Assistant asks only (papeliz-assistant-single-file.ts).
-    const runAssistantMode: PapelizAssistantMode =
-      planStepRunTag === null ? readPapelizAssistantModeShown(usePapelizAssistantRunOptionsStore.getState().assistantMode, isPapelizAssistantOnSingleFile()) : 'write'
+    const runAssistantMode: PapelizAssistantMode = readPapelizAssistantModeShown(
+      planStepRunTag === null ? usePapelizAssistantRunOptionsStore.getState().assistantMode : 'write',
+      isPapelizAssistantOnSingleFile(),
+    )
     const isPlanStepRun = planStepRunTag !== null
     const runChatTools = listAssistantChatTools(runAssistantMode, isPlanStepRun)
     // Steering messages go in after the last step's results, before the next request.
@@ -1619,9 +1732,12 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
           runProviderModelName,
           runProviderDisplayName,
           abortSignal: assistantAbortController.signal,
+          runVaultResetGeneration,
         })
+        if (conversationVaultResetGeneration !== runVaultResetGeneration) return
       }
       for (let toolRound = 0; runApiKeyProviderConnection !== null && toolRound < papelizAssistantMaximumToolRounds; toolRound += 1) {
+        if (conversationVaultResetGeneration !== runVaultResetGeneration) return
         takePendingSteeringMessages()
         const assistantEntryId = createChatEntryId()
         appendRunChatEntry({
@@ -1653,10 +1769,12 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
           abortSignal: assistantAbortController.signal,
           ...(isReasoningEffortSent ? { reasoningEffort: assistantReasoningEffort } : {}),
           onAssistantTextDelta: (assistantTextDelta) => {
+            if (conversationVaultResetGeneration !== runVaultResetGeneration) return
             inFlightStreamedAssistantText += assistantTextDelta
             updateAssistantMessageEntry(assistantEntryId, (chatEntryText) => ({ chatEntryText: chatEntryText + assistantTextDelta, isChatEntryStreaming: true }))
           },
         })
+        if (conversationVaultResetGeneration !== runVaultResetGeneration) return
         inFlightChatMessages = null
         if (chatCompletionResult.isReasoningEffortRefused) usePapelizAssistantRunOptionsStore.getState().rememberProviderModelRefusingReasoningEffort(runProviderModelName)
         addChatCompletionTokenUsage(runChatSessionId, runProviderModelName, chatCompletionResult.completionTokenUsage, chatCompletionResult.completionProviderReportedCostUsd)
@@ -1688,6 +1806,7 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
 
         let isQuestionAsked = false
         for (const assistantToolCall of chatCompletionResult.assistantToolCalls) {
+          if (conversationVaultResetGeneration !== runVaultResetGeneration) return
           if (assistantToolCall.function.name === papelizAssistantQuestionToolName) {
             const askedQuestions = isPlanStepRun ? null : readPapelizAssistantQuestionToolCall(assistantToolCall)
             const questionToolProblem = isPlanStepRun
@@ -1718,7 +1837,9 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
             continue
           }
           const toolOutcome = await runAssistantVaultToolInMode(assistantToolCall, runAssistantMode, executePapelizAssistantVaultTool)
+          if (conversationVaultResetGeneration !== runVaultResetGeneration) return
           const { toolResultText } = await recordAssistantToolOutcome(assistantToolCall, toolOutcome, planStepRunTag, appendRunChatEntry, planStepRunFailedChangeToolLabels)
+          if (conversationVaultResetGeneration !== runVaultResetGeneration) return
           providerChatMessages.push({ role: 'tool', tool_call_id: assistantToolCall.id, content: toolResultText })
         }
         setConversationState({ providerChatMessages: [...providerChatMessages] })
@@ -1734,6 +1855,7 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
       didRunEndNormally = true
       planStepRunOutcome = { planStepRunOutcome: 'replied', planStepRunFailedChangeToolLabels, planStepRunLastReplyText }
     } catch (assistantRunError) {
+      if (conversationVaultResetGeneration !== runVaultResetGeneration) return
       const wasStopped = assistantRunError instanceof DOMException && assistantRunError.name === 'AbortError'
       // Stopped after the answer had begun: the provider sends no counts then, so they are estimated.
       if (wasStopped && inFlightChatMessages !== null && inFlightStreamedAssistantText.length > 0) {
@@ -1778,35 +1900,41 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     } finally {
       if (activeAssistantAbortController === assistantAbortController) activeAssistantAbortController = null
       if (activeAssistantPlanStepRun === planStepRunTag) activeAssistantPlanStepRun = null
-      // Steering messages the assistant never got to stay in the history for the next message.
-      for (const steeringMessageText of pendingSteeringMessageTexts) providerChatMessages.push({ role: 'user', content: steeringMessageText })
-      pendingSteeringMessageTexts = []
-      setConversationState((latestState) => ({
-        isAssistantRunning: false,
-        providerChatMessages,
-        chatEntries: latestState.chatEntries.map((chatEntry) =>
-          chatEntry.chatEntryKind === 'assistant-message' && chatEntry.isChatEntryStreaming ? { ...chatEntry, isChatEntryStreaming: false } : chatEntry,
-        ),
-      }))
-      // A step's run settles its step first, so the saved chat has the step's state.
-      const doesPlanBuildGoOn = planStepRunTag !== null && planStepRunOutcome !== null && finishAssistantPlanStepRun(planStepRunTag, planStepRunOutcome)
-      saveChatSessionToVault()
-      if (isNewAssistantChatWaitingForRun) {
-        isNewAssistantChatWaitingForRun = false
-        startFreshAssistantChat()
-      }
-      // Then the plan's next step, or one that waited for this answer; failing those, the next queued
-      // message, once the answer ends (after Stop the queue waits).
-      const planChatEntryIdToContinue = doesPlanBuildGoOn ? planStepRunTag.planChatEntryId : assistantPlanWaitingForRunEndChatEntryId
-      assistantPlanWaitingForRunEndChatEntryId = null
-      const nextQueuedMessage = planChatEntryIdToContinue === null && didRunEndNormally ? getConversationState().queuedAssistantMessages[0] : undefined
-      if (planChatEntryIdToContinue !== null) {
-        void Promise.resolve().then(() => advanceAssistantPlanBuild(planChatEntryIdToContinue))
-      } else if (nextQueuedMessage !== undefined) {
+      if (conversationVaultResetGeneration === runVaultResetGeneration) {
+        // Steering messages the assistant never got to stay in the history for the next message.
+        for (const steeringMessageText of pendingSteeringMessageTexts) providerChatMessages.push({ role: 'user', content: steeringMessageText })
+        pendingSteeringMessageTexts = []
         setConversationState((latestState) => ({
-          queuedAssistantMessages: latestState.queuedAssistantMessages.filter((queuedMessage) => queuedMessage.queuedMessageId !== nextQueuedMessage.queuedMessageId),
+          isAssistantRunning: false,
+          providerChatMessages,
+          chatEntries: latestState.chatEntries.map((chatEntry) =>
+            chatEntry.chatEntryKind === 'assistant-message' && chatEntry.isChatEntryStreaming ? { ...chatEntry, isChatEntryStreaming: false } : chatEntry,
+          ),
         }))
-        void Promise.resolve().then(() => getConversationState().sendAssistantMessage(nextQueuedMessage.queuedMessageText))
+        // A step's run settles its step first, so the saved chat has the step's state.
+        const doesPlanBuildGoOn = planStepRunTag !== null && planStepRunOutcome !== null && finishAssistantPlanStepRun(planStepRunTag, planStepRunOutcome)
+        saveChatSessionToVault()
+        if (isNewAssistantChatWaitingForRun) {
+          isNewAssistantChatWaitingForRun = false
+          startFreshAssistantChat()
+        }
+        // Then the plan's next step, or one that waited for this answer; failing those, the next queued
+        // message, once the answer ends (after Stop the queue waits).
+        const planChatEntryIdToContinue = doesPlanBuildGoOn ? planStepRunTag.planChatEntryId : assistantPlanWaitingForRunEndChatEntryId
+        assistantPlanWaitingForRunEndChatEntryId = null
+        const nextQueuedMessage = planChatEntryIdToContinue === null && didRunEndNormally ? getConversationState().queuedAssistantMessages[0] : undefined
+        if (planChatEntryIdToContinue !== null) {
+          void Promise.resolve().then(() => {
+            if (conversationVaultResetGeneration === runVaultResetGeneration) advanceAssistantPlanBuild(planChatEntryIdToContinue)
+          })
+        } else if (nextQueuedMessage !== undefined) {
+          setConversationState((latestState) => ({
+            queuedAssistantMessages: latestState.queuedAssistantMessages.filter((queuedMessage) => queuedMessage.queuedMessageId !== nextQueuedMessage.queuedMessageId),
+          }))
+          void Promise.resolve().then(() => {
+            if (conversationVaultResetGeneration === runVaultResetGeneration) void getConversationState().sendAssistantMessage(nextQueuedMessage.queuedMessageText)
+          })
+        }
       }
     }
   }
@@ -1890,12 +2018,15 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     },
 
     addAssistantAttachmentFiles: async (attachmentFiles) => {
+      const attachVaultResetGeneration = conversationVaultResetGeneration
       for (const attachmentFile of attachmentFiles) {
+        if (conversationVaultResetGeneration !== attachVaultResetGeneration) return
         if (getConversationState().pendingAssistantAttachments.length >= papelizAssistantAttachmentLimit) {
           usePapelizWorkspaceStore.getState().showWorkspaceNotice('error', `Couldn’t add “${attachmentFile.name}”. A message can carry up to ${papelizAssistantAttachmentLimit} files.`)
           return
         }
         const attachmentReadResult = await readPapelizAssistantAttachmentFile(attachmentFile)
+        if (conversationVaultResetGeneration !== attachVaultResetGeneration) return
         if (attachmentReadResult.attachmentReadOutcome === 'refused') {
           usePapelizWorkspaceStore.getState().showWorkspaceNotice('error', describePapelizFailureCodeMessage(`Couldn’t add “${attachmentFile.name}”`, attachmentReadResult.attachmentRefusedBecause))
           continue
@@ -1975,6 +2106,8 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     },
 
     buildAssistantPlan: async (planChatEntryId) => {
+      if (isPapelizAssistantOnSingleFile()) return
+      const buildPlanVaultResetGeneration = conversationVaultResetGeneration
       const planEntry = findAssistantPlanEntry(planChatEntryId)
       if (planEntry === null) return
       const { planBuildPhase, planSteps } = planEntry.assistantPlanDocument
@@ -1983,6 +2116,7 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
       if ((planEntry.savedPlanVaultNoteRelativePath ?? null) === null) {
         updateAssistantPlanDocument(planChatEntryId, (planDocument) => ({ ...planDocument, planBuildPhase: 'building' }))
         const planVaultNoteRelativePath = await createAssistantPlanNote(planChatEntryId, papelizAssistantPlansFolderName)
+        if (conversationVaultResetGeneration !== buildPlanVaultResetGeneration) return
         if (planVaultNoteRelativePath === null) {
           updateAssistantPlanDocument(planChatEntryId, (planDocument) => ({ ...planDocument, planBuildPhase }))
           return
@@ -2002,7 +2136,7 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
       const reviewedPlanStep = findAssistantPlanEntry(planChatEntryId)?.assistantPlanDocument.planSteps.find((planStep) => planStep.planStepStatus === 'needs-review')
       if (reviewedPlanStep !== undefined) {
         const stepProposals = listAssistantPlanStepProposals(reviewedPlanStep.planStepProposalIds)
-        if (stepProposals.some((stepProposal) => stepProposal.proposalStatus === 'pending')) return
+        if (stepProposals.some((stepProposal) => isAssistantProposalUndecided(stepProposal.proposalStatus))) return
         if (!settleAssistantPlanStepFromProposals(planChatEntryId, reviewedPlanStep.planStepId, stepProposals)) return
       }
       continueAssistantPlanBuildWhenFree(planChatEntryId)
@@ -2022,6 +2156,7 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     },
 
     retryAssistantPlanStep: (planChatEntryId, planStepId) => {
+      if (isPapelizAssistantOnSingleFile()) return
       const planStep = findAssistantPlanEntry(planChatEntryId)?.assistantPlanDocument.planSteps.find((candidateStep) => candidateStep.planStepId === planStepId)
       if (planStep === undefined || (planStep.planStepStatus !== 'failed' && planStep.planStepStatus !== 'stopped')) return
       moveAssistantModeToWriteForPlanBuild()
@@ -2033,6 +2168,7 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     },
 
     skipAssistantPlanStep: (planChatEntryId, planStepId) => {
+      if (isPapelizAssistantOnSingleFile()) return
       const planStep = findAssistantPlanEntry(planChatEntryId)?.assistantPlanDocument.planSteps.find((candidateStep) => candidateStep.planStepId === planStepId)
       if (planStep === undefined || (planStep.planStepStatus !== 'failed' && planStep.planStepStatus !== 'stopped')) return
       moveAssistantModeToWriteForPlanBuild()
@@ -2052,10 +2188,13 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     },
 
     continueAssistantPlanFromNote: async (planVaultNoteRelativePath) => {
+      if (isPapelizAssistantOnSingleFile()) return
+      const continueVaultResetGeneration = conversationVaultResetGeneration
       const workspaceState = usePapelizWorkspaceStore.getState()
       const openVault = workspaceState.openVault
       if (openVault === null || getConversationState().isAssistantRunning) return
       const planNote = parsePapelizAssistantPlanNote(await readLatestPapelizVaultNoteText(openVault, planVaultNoteRelativePath).catch(() => ''))
+      if (conversationVaultResetGeneration !== continueVaultResetGeneration || usePapelizWorkspaceStore.getState().openVault !== openVault) return
       if (planNote === null) {
         workspaceState.showWorkspaceNotice('error', 'Couldn’t open the plan. The note isn’t a plan, or it’s damaged.')
         return
@@ -2117,9 +2256,11 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     },
 
     openSavedChatSession: async (chatSessionVaultNoteRelativePath) => {
+      const openSessionVaultResetGeneration = conversationVaultResetGeneration
       const openVault = usePapelizWorkspaceStore.getState().openVault
       if (openVault === null || getConversationState().isAssistantRunning) return
       const savedChatSession = parsePapelizChatSessionFile(await readLatestPapelizVaultNoteText(openVault, chatSessionVaultNoteRelativePath).catch(() => ''))
+      if (conversationVaultResetGeneration !== openSessionVaultResetGeneration || usePapelizWorkspaceStore.getState().openVault !== openVault) return
       if (savedChatSession === null) {
         usePapelizWorkspaceStore.getState().showWorkspaceNotice('error', 'Couldn’t open the chat. The file isn’t a saved chat, or it’s damaged.')
         return
@@ -2173,15 +2314,17 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
 
     acceptAssistantProposal: async (assistantProposalId) => {
       const assistantProposal = getConversationState().assistantProposalsById[assistantProposalId]
-      if (assistantProposal === undefined) return
+      if (assistantProposal === undefined || assistantProposal.proposalStatus !== 'pending') return
+      const acceptVaultResetGeneration = conversationVaultResetGeneration
       const isProposalApplied = await applyAssistantProposalToVault(assistantProposalId)
+      if (conversationVaultResetGeneration !== acceptVaultResetGeneration) return
       // One that couldn't be applied is decided too: its step learns it failed.
       if (isProposalApplied) {
         setConversationState((conversationState) => ({
           providerChatMessages: [...conversationState.providerChatMessages, { role: 'user', content: `(I accepted ${describeAssistantProposalForProvider(assistantProposal)}.)` }],
         }))
       }
-      if (assistantProposal.proposalStatus === 'pending') settleAssistantPlanStepAfterProposalDecision(assistantProposalId)
+      settleAssistantPlanStepAfterProposalDecision(assistantProposalId)
       if (isProposalApplied) saveChatSessionToVault()
     },
 
@@ -2208,8 +2351,20 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     },
 
     acceptAllPendingAssistantProposals: async () => {
-      for (const assistantProposal of Object.values(getConversationState().assistantProposalsById)) {
-        if (assistantProposal.proposalStatus === 'pending') await getConversationState().acceptAssistantProposal(assistantProposal.assistantProposalId)
+      if (isAcceptingAllAssistantProposals) return
+      isAcceptingAllAssistantProposals = true
+      const acceptAllVaultResetGeneration = conversationVaultResetGeneration
+      try {
+        const pendingAssistantProposalIds = Object.values(getConversationState().assistantProposalsById)
+          .filter((assistantProposal) => assistantProposal.proposalStatus === 'pending')
+          .map((assistantProposal) => assistantProposal.assistantProposalId)
+        for (const assistantProposalId of pendingAssistantProposalIds) {
+          if (conversationVaultResetGeneration !== acceptAllVaultResetGeneration) return
+          if (getConversationState().assistantProposalsById[assistantProposalId]?.proposalStatus !== 'pending') continue
+          await getConversationState().acceptAssistantProposal(assistantProposalId)
+        }
+      } finally {
+        if (conversationVaultResetGeneration === acceptAllVaultResetGeneration) isAcceptingAllAssistantProposals = false
       }
     },
 
@@ -2229,4 +2384,8 @@ export const usePapelizAssistantConversationStore = create<PapelizAssistantConve
     appendImaginePicturesChatEntry: (chatImagineRunId, imaginePromptText) =>
       appendChatEntry({ chatEntryId: createChatEntryId(), chatEntryKind: 'imagine-pictures', chatImagineRunId, imaginePromptText }),
   }
+})
+
+registerPapelizWorkspaceVaultCloseResetListener(() => {
+  resetConversationStoreForVaultCloseCallback?.()
 })

@@ -14,6 +14,7 @@ import type {
   PapelizSyncVaultHistoryDeletionReading,
   PapelizSyncWhatSyncsChoices,
 } from './papeliz-sync-engine-contract'
+import { readPapelizSyncActionPreviewFirstLook, usePapelizSyncEnginePreviewStore } from './papeliz-sync-engine-preview-store'
 import { PapelizSyncEngineGate } from './papeliz-sync-engine-gate'
 import { PapelizSyncAccountBannedPage } from './papeliz-sync-account-banned-step'
 import { PapelizSyncChangeEncryptionWaitsDialog } from './papeliz-sync-change-encryption-waits-dialog'
@@ -131,7 +132,7 @@ function PapelizSyncManageSubscriptionButton({
   // Before its words, as Update Payment's card.
   ManageButtonIcon?: LucideIcon
 }) {
-  const [manageFailureWords, setManageFailureWords] = useState<string | null>(null)
+  const [manageFailureWords, setManageFailureWords] = useState<string | null>(() => readPapelizSyncActionPreviewFirstLook('manage-subscription').firstSyncActionFailureWords)
   return (
     <div className="flex flex-col gap-1.5">
       <PapelizPillButton
@@ -287,11 +288,41 @@ function readSyncEndedNotice(syncAccount: PapelizSyncAccountReading, currentTime
 
 // Each follows its vault's kind. AI provider keys never sync; they're pasted on each device.
 // Notes always sync; Attachments are every other file in the vault.
-const papelizSyncWhatSyncsSwitchRows: ReadonlyArray<{ whatSyncsChoiceName: keyof PapelizSyncWhatSyncsChoices; whatSyncsTitle: string; whatSyncsDetail?: string }> = [
+export const papelizSyncWhatSyncsSwitchRows: ReadonlyArray<{ whatSyncsChoiceName: keyof PapelizSyncWhatSyncsChoices; whatSyncsTitle: string; whatSyncsDetail?: string }> = [
   { whatSyncsChoiceName: 'isAttachmentSyncOn', whatSyncsTitle: 'Attachments', whatSyncsDetail: 'Images, PDFs, Audio and Videos' },
-  { whatSyncsChoiceName: 'isAppSettingSyncOn', whatSyncsTitle: 'Settings', whatSyncsDetail: 'Theme, text, key bindings' },
   { whatSyncsChoiceName: 'isAssistantChatSyncOn', whatSyncsTitle: 'Assistant Chats' },
 ]
+
+export function PapelizSyncWhatSyncsSection({
+  syncWhatSyncsChoices,
+  onSyncWhatSyncsChoiceToggle,
+}: {
+  syncWhatSyncsChoices: PapelizSyncWhatSyncsChoices
+  onSyncWhatSyncsChoiceToggle: (whatSyncsChoiceName: keyof PapelizSyncWhatSyncsChoices) => void
+}) {
+  return (
+    <>
+      <PapelizSyncPageLabel>What Syncs</PapelizSyncPageLabel>
+      <PapelizSyncPageBox>
+        <PapelizSyncPageRow syncPageRowTitle="Notes" syncPageRowDetail="Always" syncPageRowEnd={<Check className="size-4 flex-none text-papeliz-ok" aria-label="Always on" />} />
+        {papelizSyncWhatSyncsSwitchRows.map((whatSyncsSwitchRow) => (
+          <PapelizSyncPageRow
+            key={whatSyncsSwitchRow.whatSyncsChoiceName}
+            syncPageRowTitle={whatSyncsSwitchRow.whatSyncsTitle}
+            syncPageRowDetail={whatSyncsSwitchRow.whatSyncsDetail}
+            syncPageRowEnd={
+              <PapelizSyncSwitch
+                syncSwitchLabel={whatSyncsSwitchRow.whatSyncsTitle}
+                isSyncSwitchOn={syncWhatSyncsChoices[whatSyncsSwitchRow.whatSyncsChoiceName]}
+                onSyncSwitchToggle={() => onSyncWhatSyncsChoiceToggle(whatSyncsSwitchRow.whatSyncsChoiceName)}
+              />
+            }
+          />
+        ))}
+      </PapelizSyncPageBox>
+    </>
+  )
+}
 
 // Sync on: this account is subscribed (or its subscription ended with vaults syncing here).
 function PapelizSyncOnState({
@@ -306,12 +337,20 @@ function PapelizSyncOnState({
   onSyncPlansTabShow: () => void
 }) {
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
-  const [syncPageActionFailureWords, setSyncPageActionFailureWords] = useState<string | null>(null)
+  // A held preview (development builds only) can start with Sync Now's failure under the open vault's box, a synced
+  // vault's Remove from Sync? confirm, or Free Up Space deleting.
+  const [syncPageActionFailureWords, setSyncPageActionFailureWords] = useState<string | null>(() => readPapelizSyncActionPreviewFirstLook('sync-now').firstSyncActionFailureWords)
   const [accountVaultsOutcome, setAccountVaultsOutcome] = useState<PapelizSyncActionOutcome<PapelizSyncAccountVaultReading[]> | null>(null)
-  const [accountVaultDialogRequest, setAccountVaultDialogRequest] = useState<PapelizSyncAccountVaultDialogRequest | null>(null)
+  const [accountVaultDialogRequest, setAccountVaultDialogRequest] = useState<PapelizSyncAccountVaultDialogRequest | null>(() => {
+    const previewSyncAccountVault = readPapelizSyncActionPreviewFirstLook('account-vault-removal-confirm').previewSyncActionLook?.previewSyncAccountVault
+    return previewSyncAccountVault === undefined ? null : { accountVaultDialogKind: 'delete', papelizSyncVaultId: previewSyncAccountVault.papelizSyncVaultId }
+  })
   // Free Up Space starts on the open vault's, or on the vault whose Version History opened it. Opened from Version
   // History, it goes back there when it closes, and its result shows there; otherwise under Storage.
-  const [freeUpSpaceDialogRequest, setFreeUpSpaceDialogRequest] = useState<{ initialPapelizSyncVaultId: string | null; isOpenedFromVaultHistory: boolean } | null>(null)
+  const [freeUpSpaceDialogRequest, setFreeUpSpaceDialogRequest] = useState<{ initialPapelizSyncVaultId: string | null; isOpenedFromVaultHistory: boolean } | null>(() => {
+    const previewSyncAccountVault = readPapelizSyncActionPreviewFirstLook('free-up-space').previewSyncActionLook?.previewSyncAccountVault
+    return previewSyncAccountVault === undefined ? null : { initialPapelizSyncVaultId: previewSyncAccountVault.papelizSyncVaultId, isOpenedFromVaultHistory: false }
+  })
   const [freeUpSpaceOutcome, setFreeUpSpaceOutcome] = useState<PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading> | null>(null)
   const [vaultHistoryFreeUpSpaceOutcome, setVaultHistoryFreeUpSpaceOutcome] = useState<PapelizSyncActionOutcome<PapelizSyncVaultHistoryDeletionReading> | null>(null)
   const [vaultHistoryPapelizSyncVaultId, setVaultHistoryPapelizSyncVaultId] = useState<string | null>(null)
@@ -598,7 +637,7 @@ function PapelizSyncOnState({
         ) : isOpenVaultSyncable && openVault !== null ? (
           <PapelizSyncPageRow
             SyncPageRowIcon={FolderOpen}
-            syncPageRowTitle="Sync this vault"
+            syncPageRowTitle="Sync This Vault"
             syncPageRowDetail={
               openVaultEncryptedOnDiskLine !== null ? (
                 <>
@@ -722,31 +761,17 @@ function PapelizSyncOnState({
         />
       )}
 
-      <PapelizSyncPageLabel>What Syncs</PapelizSyncPageLabel>
-      <PapelizSyncPageBox>
-        <PapelizSyncPageRow syncPageRowTitle="Notes" syncPageRowDetail="Always" syncPageRowEnd={<Check className="size-4 flex-none text-papeliz-ok" aria-label="Always on" />} />
-        {papelizSyncWhatSyncsSwitchRows.map((whatSyncsSwitchRow) => (
-          <PapelizSyncPageRow
-            key={whatSyncsSwitchRow.whatSyncsChoiceName}
-            syncPageRowTitle={whatSyncsSwitchRow.whatSyncsTitle}
-            syncPageRowDetail={whatSyncsSwitchRow.whatSyncsDetail}
-            syncPageRowEnd={
-              <PapelizSyncSwitch
-                syncSwitchLabel={whatSyncsSwitchRow.whatSyncsTitle}
-                isSyncSwitchOn={syncEngineSnapshot.syncWhatSyncsChoices[whatSyncsSwitchRow.whatSyncsChoiceName]}
-                onSyncSwitchToggle={() =>
-                  void papelizSyncEngine
-                    .setSyncWhatSyncsChoices({
-                      ...syncEngineSnapshot.syncWhatSyncsChoices,
-                      [whatSyncsSwitchRow.whatSyncsChoiceName]: !syncEngineSnapshot.syncWhatSyncsChoices[whatSyncsSwitchRow.whatSyncsChoiceName],
-                    })
-                    .then(reportSyncPageActionOutcome)
-                }
-              />
-            }
-          />
-        ))}
-      </PapelizSyncPageBox>
+      <PapelizSyncWhatSyncsSection
+        syncWhatSyncsChoices={syncEngineSnapshot.syncWhatSyncsChoices}
+        onSyncWhatSyncsChoiceToggle={(whatSyncsChoiceName) =>
+          void papelizSyncEngine
+            .setSyncWhatSyncsChoices({
+              ...syncEngineSnapshot.syncWhatSyncsChoices,
+              [whatSyncsChoiceName]: !syncEngineSnapshot.syncWhatSyncsChoices[whatSyncsChoiceName],
+            })
+            .then(reportSyncPageActionOutcome)
+        }
+      />
 
       {syncVisiblePlanLimits !== null && (
         <>
@@ -890,9 +915,12 @@ function PapelizSyncPageForSnapshot({ papelizSyncEngine, syncEngineSnapshot }: {
   const isPlanPickedFromAddress = usePapelizSyncSettingsGearRequestStore((requestState) => (requestState.syncPlanPickedFromAddress?.pickedSyncPlanName ?? null) !== null)
   const syncDeviceLimit = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.syncDeviceLimit)
   const syncDeviceSwapRemovedDeviceName = usePapelizSyncFlowStore((syncFlowState) => syncFlowState.syncDeviceSwapRemovedDeviceName)
-  const [chosenSyncPageTab, setChosenSyncPageTab] = useState<PapelizSyncPageTab>(() =>
-    (syncSignInKind === 'signed-in' || syncSignInKind === 'device-removed' || syncDeviceLimit !== null) && !isPlanPickedFromAddress ? 'settings' : 'plans',
-  )
+  const [chosenSyncPageTab, setChosenSyncPageTab] = useState<PapelizSyncPageTab>(() => {
+    // A held preview (development builds only) of a plan change or Manage Subscription starts on Plans.
+    const previewSyncActionPreviewKind = usePapelizSyncEnginePreviewStore.getState().heldSyncEnginePreview?.previewSyncActionLook?.syncActionPreviewKind
+    if (previewSyncActionPreviewKind?.startsWith('plan-change-') === true || previewSyncActionPreviewKind === 'manage-subscription') return 'plans'
+    return (syncSignInKind === 'signed-in' || syncSignInKind === 'device-removed' || syncDeviceLimit !== null) && !isPlanPickedFromAddress ? 'settings' : 'plans'
+  })
   // Signing in from Free's card or Settings goes on to Settings, where the account now shows.
   const [lastSeenSyncSignInKind, setLastSeenSyncSignInKind] = useState(syncSignInKind)
   if (syncSignInKind !== lastSeenSyncSignInKind) {

@@ -3,6 +3,7 @@ import type {
   PapelizDesktopFileSystemEntry,
   PapelizDesktopFolderPickAnswer,
   PapelizDesktopNewerLeftoverSavingFile,
+  PapelizDesktopOperatingSystem,
   PapelizDesktopOtherLeftoverSavingFile,
   PapelizDesktopPlatformLoadResult,
   PapelizDesktopSingleFilePickAnswer,
@@ -56,13 +57,56 @@ interface PapelizBrowserTestDesktopFolders {
   desktopSingleFilePickAnswers?: PapelizDesktopSingleFilePickAnswer[]
   // The file Windows opened this window for (Open with), taken once by the page.
   desktopWindowOpenedSingleFilePath?: string | null
+  // The system the stand-in says it runs on (Windows when left out), which names Show in Explorer.
+  desktopOperatingSystem?: PapelizDesktopOperatingSystem
+  // Written by the stand-in: each path Show in Explorer asked the file manager to show.
+  desktopEntryPathsRevealed?: string[]
+}
+
+// What a test sets before the page loads for the new-version check, in the desktop and the phone test builds: the version
+// the copy runs, and the release version file its native side reads (null: the read fails). Left unset, every read of
+// a release version file fails, so no test reaches GitHub. The stand-in writes back each address read and each link
+// the copy opened in the system browser.
+export interface PapelizBrowserTestReleaseVersionFile {
+  runningAppSemverVersion?: string
+  releaseVersionFileText?: string | null
+  releaseVersionFileAddressesRead?: string[]
+  systemBrowserLinksOpened?: string[]
 }
 
 declare global {
   interface Window {
     papelizBrowserTestDesktopSubscriptions?: PapelizBrowserTestDesktopSubscriptions
     papelizBrowserTestDesktopFolders?: PapelizBrowserTestDesktopFolders
+    papelizBrowserTestReleaseVersionFile?: PapelizBrowserTestReleaseVersionFile
   }
+}
+
+const papelizReleaseVersionFileAddressStart = 'https://github.com/Papeliz/Papeliz-App/releases/'
+
+// The native side's fetch in a test build: a release version file comes from the test's stand-in, and anything else
+// from the browser, as the providers' tests expect.
+export const fetchFromBrowserTestNativeSide: typeof fetch = async (fetchedResource, fetchInit) => {
+  const fetchedAddress = fetchedResource instanceof Request ? fetchedResource.url : String(fetchedResource)
+  if (!fetchedAddress.startsWith(papelizReleaseVersionFileAddressStart)) return fetch(fetchedResource, fetchInit)
+  const browserTestReleaseVersionFile = window.papelizBrowserTestReleaseVersionFile
+  if (browserTestReleaseVersionFile === undefined) throw new TypeError('No release version file in this test.')
+  browserTestReleaseVersionFile.releaseVersionFileAddressesRead ??= []
+  browserTestReleaseVersionFile.releaseVersionFileAddressesRead.push(fetchedAddress)
+  const releaseVersionFileText = browserTestReleaseVersionFile.releaseVersionFileText
+  if (releaseVersionFileText === undefined || releaseVersionFileText === null) throw new TypeError('The release version file could not be read.')
+  return new Response(releaseVersionFileText, { status: 200, headers: { 'content-type': 'application/json' } })
+}
+
+export function readBrowserTestRunningAppSemverVersion(): string {
+  return window.papelizBrowserTestReleaseVersionFile?.runningAppSemverVersion ?? '0.0.0-browser-test'
+}
+
+export async function openLinkInBrowserTestSystemBrowser(externalLinkUrl: string): Promise<void> {
+  const browserTestReleaseVersionFile = window.papelizBrowserTestReleaseVersionFile
+  if (browserTestReleaseVersionFile === undefined) return
+  browserTestReleaseVersionFile.systemBrowserLinksOpened ??= []
+  browserTestReleaseVersionFile.systemBrowserLinksOpened.push(externalLinkUrl)
 }
 
 function readBrowserTestDesktopSubscriptions(): PapelizBrowserTestDesktopSubscriptions {
@@ -285,7 +329,9 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
     papelizDesktopPlatformAvailability: 'in-the-desktop-app',
     papelizDesktopPlatform: {
       desktopAppVersion: '0.0.0-browser-test',
+      desktopAppSemverVersion: readBrowserTestRunningAppSemverVersion(),
       desktopAppDistribution: 'microsoft-store',
+      desktopOperatingSystem: browserTestDesktopFolders?.desktopOperatingSystem ?? 'windows',
       desktopFileSystem: createdBrowserTestDesktopFileSystem ?? browserTestDesktopFileSystem,
       pickDesktopFolder: async (desktopFolderPickerTitle, desktopFolderPickerStartingFolderPath) => {
         if (browserTestDesktopFolders === undefined) return { desktopFolderPickAnswer: 'cancelled' }
@@ -310,7 +356,12 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
       readRememberedDesktopVaultEncryptionKey: async () => null,
       forgetRememberedDesktopVaultEncryptionKey: async () => undefined,
       pickDesktopSaveFilePath: async () => null,
-      openLinkInSystemBrowser: async () => undefined,
+      openLinkInSystemBrowser: openLinkInBrowserTestSystemBrowser,
+      revealDesktopEntryInFileManager: async (desktopEntryPath) => {
+        if (browserTestDesktopFolders === undefined) return
+        browserTestDesktopFolders.desktopEntryPathsRevealed ??= []
+        browserTestDesktopFolders.desktopEntryPathsRevealed.push(desktopEntryPath)
+      },
       desktopWindow: {
         minimizeDesktopWindow: async () => undefined,
         toggleDesktopWindowMaximized: async () => undefined,
@@ -326,8 +377,12 @@ export async function loadPapelizDesktopPlatform(): Promise<PapelizDesktopPlatfo
         releaseDesktopWindowVault: async () => undefined,
         bringForwardDesktopWindowWithVault: async () => false,
       },
-      fetchFromDesktopNativeSide: fetch,
-      checkForDesktopAppUpdate: async () => null,
+      fetchFromDesktopNativeSide: fetchFromBrowserTestNativeSide,
+      // A Sync sign-in's return to the app: a listener that starts on a made-up port and hears nothing, so a sign-in waits
+      // as it would for the system browser.
+      startDesktopSyncSignInReturnListener: async () => 49152,
+      stopDesktopSyncSignInReturnListener: async () => undefined,
+      subscribeToDesktopSyncSignInReturn: () => () => undefined,
       // A seeded test's device log and saving files a stop left (see PapelizBrowserTestDesktopFolders).
       ...(browserTestDesktopFolders === undefined
         ? {}

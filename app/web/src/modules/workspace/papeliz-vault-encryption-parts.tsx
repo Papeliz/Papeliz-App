@@ -1,6 +1,7 @@
 import { Lock, ShieldAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
 import { usePapelizLoadingStartedAtMilliseconds } from '../ui/papeliz-loading-clock'
 import type { PapelizLoadingStep } from '../ui/papeliz-loading-progress-count'
@@ -17,11 +18,12 @@ import {
   papelizEndToEndVaultBadgeWords,
   papelizRememberEndToEndVaultInBrowserLine,
   papelizRememberEndToEndVaultInWindowsLine,
+  papelizRememberEndToEndVaultOnPhoneLine,
 } from './papeliz-vault-encryption-screen-words'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
 
 // The pieces the screens for an End-to-end vault share: its letter with the lock, its purple badge,
-// what Remember on This Device means here, a change of kind's progress, and the AI Assistant's line.
+// what Keep the Key on This Device means here, a change of kind's progress, and the AI Assistant's line.
 
 // A vault's first letter in its soft blue tile, as Recent Vaults shows it; an End-to-end vault's has a
 // small purple lock on its corner.
@@ -57,9 +59,10 @@ export function describePapelizVaultEncryptionFailureMessage(failureHeadline: st
   return `${failureHeadline}. ${describePapelizVaultEncryptionFailureCode(vaultEncryptionFailureCode) ?? describePapelizFailureCode(vaultEncryptionFailureCode)}`
 }
 
-// What Remember on This Device means where this app keeps the key.
+// What Keep the Key on This Device means where this app keeps the key.
 export function readPapelizRememberEndToEndVaultLine(): string {
-  return isPapelizDesktopApp ? papelizRememberEndToEndVaultInWindowsLine : papelizRememberEndToEndVaultInBrowserLine
+  if (isPapelizDesktopApp) return papelizRememberEndToEndVaultInWindowsLine
+  return isPapelizMobileApp ? papelizRememberEndToEndVaultOnPhoneLine : papelizRememberEndToEndVaultInBrowserLine
 }
 
 // "Encrypting My Notes" and the readout, while a change of kind rewrites the vault's files: counting the

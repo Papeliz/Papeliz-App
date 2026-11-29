@@ -50,13 +50,15 @@ import {
   type PapelizExportTreeNode,
 } from './papeliz-settings-gear-export-note-tree'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
+import { showPapelizEyePreviewerPreviewOnlyNotice } from './papeliz-eye-previewer-notice'
+import { isPapelizEyePreviewerVaultId } from './papeliz-eye-previewer-vault-id'
 
 // The Export panel's page (papeliz-topbar-export-button.tsx, on the top bar): tick notes in the vault's
 // folder tree, pick a format row (its gear opens its settings in a dialog), press Export. One note
 // downloads as one file; several as one .zip, folders kept (a template is always a .zip). Each format's engine loads with `import()` only when
 // someone exports with it.
 
-type PapelizSettingsGearExportFormat = 'word' | 'pdf' | 'html' | 'template'
+export type PapelizSettingsGearExportFormat = 'word' | 'pdf' | 'html' | 'template'
 
 // How the export reaches the person, in the summary's words: the browser downloads it, the desktop app
 // saves it where they pick.
@@ -93,7 +95,7 @@ const papelizSettingsGearExportFormatOneNoteFileExtensions: Record<PapelizSettin
 }
 
 // Where an export stands, for the lines under the Export button.
-type PapelizSettingsGearExportRunState =
+export type PapelizSettingsGearExportRunState =
   | { exportRunKind: 'idle' }
   | { exportRunKind: 'running'; exportedNoteCount: number; exportNoteCount: number }
   | {
@@ -165,7 +167,7 @@ const papelizSettingsGearExportPaperOptions: ReadonlyArray<{ exportPaperChoice: 
 ]
 
 // A custom paper as typed: each side as written, and their unit.
-interface PapelizSettingsGearExportCustomPaper {
+export interface PapelizSettingsGearExportCustomPaper {
   customPaperWidthText: string
   customPaperHeightText: string
   customPaperUnit: PapelizSettingsGearExportCustomPaperUnit
@@ -493,7 +495,22 @@ function PapelizSettingsGearExportFormatList({ chosenExportFormat, onExportForma
   )
 }
 
-export function PapelizSettingsGearExportPage() {
+// The eye previewer's first look at the page (development builds only, papeliz-workspace-eye-previewer.ts): which notes
+// are ticked, the search, the format and its open settings, the paper, and where an export stands. Export, its × and the
+// fonts question's buttons then only say it's a preview: nothing is built, saved or downloaded.
+export interface PapelizSettingsGearExportPagePreview {
+  firstTickedExportNotes: 'open-note' | 'none' | 'every' | 'three'
+  firstExportNoteSearchText: string
+  firstChosenExportFormat: PapelizSettingsGearExportFormat
+  firstOpenedExportFormatSettings: PapelizSettingsGearExportFormat | null
+  firstExportCustomPaper: PapelizSettingsGearExportCustomPaper | null
+  firstExportRunState: PapelizSettingsGearExportRunState
+  // The note a PDF export asks about this computer's fonts for, while it runs; null asks nothing.
+  firstComputerFontsQuestionNoteName: string | null
+  onExportPagePressedInPreview: () => void
+}
+
+export function PapelizSettingsGearExportPage({ exportPagePreview }: { exportPagePreview?: PapelizSettingsGearExportPagePreview }) {
   const openVault = usePapelizWorkspaceStore((workspaceState) => workspaceState.openVault)
   const vaultTreeEntries = usePapelizWorkspaceStore((workspaceState) => workspaceState.vaultTreeEntries)
   const vaultEntryOrder = usePapelizWorkspaceStore((workspaceState) => workspaceState.vaultEntryOrder)
@@ -502,26 +519,38 @@ export function PapelizSettingsGearExportPage() {
   const noteFontFamily = usePapelizNoteTypographyStore((typographyState) => typographyState.noteFontFamily)
   const noteFontSize = usePapelizNoteTypographyStore((typographyState) => typographyState.noteFontSize)
   const noteColumnWidth = usePapelizNoteTypographyStore((typographyState) => typographyState.noteColumnWidth)
-  const [exportRunState, setExportRunState] = useState<PapelizSettingsGearExportRunState>({ exportRunKind: 'idle' })
+  const [exportRunState, setExportRunState] = useState<PapelizSettingsGearExportRunState>(exportPagePreview?.firstExportRunState ?? { exportRunKind: 'idle' })
   const exportAbortControllerRef = useRef<AbortController | null>(null)
   const exportNoteTree = useMemo(() => buildPapelizExportNoteTree(vaultTreeEntries, vaultEntryOrder), [vaultTreeEntries, vaultEntryOrder])
   const everyExportNoteRelativePath = useMemo(() => listExportNoteRelativePaths(exportNoteTree), [exportNoteTree])
   // The open note comes ticked, with its folders open so it shows.
-  const [tickedVaultNoteRelativePaths, setTickedVaultNoteRelativePaths] = useState<ReadonlySet<string>>(() =>
-    activeVaultNoteRelativePath !== null && everyExportNoteRelativePath.includes(activeVaultNoteRelativePath) ? new Set([activeVaultNoteRelativePath]) : new Set(),
-  )
+  const [tickedVaultNoteRelativePaths, setTickedVaultNoteRelativePaths] = useState<ReadonlySet<string>>(() => {
+    const firstTickedExportNotes = exportPagePreview?.firstTickedExportNotes ?? 'open-note'
+    if (firstTickedExportNotes === 'none') return new Set()
+    if (firstTickedExportNotes === 'every') return new Set(everyExportNoteRelativePath)
+    if (firstTickedExportNotes === 'three') return new Set(everyExportNoteRelativePath.slice(0, 3))
+    return activeVaultNoteRelativePath !== null && everyExportNoteRelativePath.includes(activeVaultNoteRelativePath) ? new Set([activeVaultNoteRelativePath]) : new Set()
+  })
   const [openExportFolderRelativePaths, setOpenExportFolderRelativePaths] = useState<ReadonlySet<string>>(
     () => new Set(activeVaultNoteRelativePath === null ? [] : listVaultFolderRelativePathsAbove(activeVaultNoteRelativePath)),
   )
-  const [exportNoteSearchText, setExportNoteSearchText] = useState('')
-  const [chosenExportFormat, setChosenExportFormat] = useState<PapelizSettingsGearExportFormat>('word')
-  const [computerFontsQuestion, setComputerFontsQuestion] = useState<PapelizSettingsGearComputerFontsQuestion | null>(null)
+  const [exportNoteSearchText, setExportNoteSearchText] = useState(exportPagePreview?.firstExportNoteSearchText ?? '')
+  const [chosenExportFormat, setChosenExportFormat] = useState<PapelizSettingsGearExportFormat>(exportPagePreview?.firstChosenExportFormat ?? 'word')
+  const [computerFontsQuestion, setComputerFontsQuestion] = useState<PapelizSettingsGearComputerFontsQuestion | null>(() => {
+    const firstComputerFontsQuestionNoteName = exportPagePreview?.firstComputerFontsQuestionNoteName ?? null
+    return firstComputerFontsQuestionNoteName === null
+      ? null
+      : { pdfExportNoteName: firstComputerFontsQuestionNoteName, answerComputerFontsQuestion: () => exportPagePreview?.onExportPagePressedInPreview() }
+  })
   // The region's paper until the person picks one, which is then remembered.
-  const [exportPaperChoice, setExportPaperChoice] = useState<PapelizSettingsGearExportPaperChoice>(() => choosePapelizExportDefaultPageSize(navigator.languages))
-  const [exportCustomPaper, setExportCustomPaper] = useState<PapelizSettingsGearExportCustomPaper>(() =>
-    startExportCustomPaperFrom(choosePapelizExportDefaultPageSize(navigator.languages)),
+  const firstExportCustomPaper = exportPagePreview?.firstExportCustomPaper ?? null
+  const [exportPaperChoice, setExportPaperChoice] = useState<PapelizSettingsGearExportPaperChoice>(() =>
+    firstExportCustomPaper === null ? choosePapelizExportDefaultPageSize(navigator.languages) : 'custom',
   )
-  const hasChosenExportPaperRef = useRef(false)
+  const [exportCustomPaper, setExportCustomPaper] = useState<PapelizSettingsGearExportCustomPaper>(
+    () => firstExportCustomPaper ?? startExportCustomPaperFrom(choosePapelizExportDefaultPageSize(navigator.languages)),
+  )
+  const hasChosenExportPaperRef = useRef(firstExportCustomPaper !== null)
   const exportPaperLabelId = useId()
   const exportPaperRadioGroupName = useId()
   useEffect(() => {
@@ -610,7 +639,7 @@ export function PapelizSettingsGearExportPage() {
     void writePapelizUserSetting(papelizHtmlExportSettingsSettingName, changedHtmlExportSettings)
   }
   // The format whose settings dialog is open, if any.
-  const [openedExportFormatSettings, setOpenedExportFormatSettings] = useState<PapelizSettingsGearExportFormat | null>(null)
+  const [openedExportFormatSettings, setOpenedExportFormatSettings] = useState<PapelizSettingsGearExportFormat | null>(exportPagePreview?.firstOpenedExportFormatSettings ?? null)
   const hasChangedTemplateExportSettingsRef = useRef(false)
   useEffect(() => {
     if (openVaultId === null) return
@@ -805,6 +834,15 @@ export function PapelizSettingsGearExportPage() {
   }
 
   const exportTickedNotes = async () => {
+    if (exportPagePreview !== undefined) {
+      exportPagePreview.onExportPagePressedInPreview()
+      return
+    }
+    // The eye previewer's made-up vault (development builds only): nothing of it is saved or downloaded.
+    if (openVault !== null && isPapelizEyePreviewerVaultId(openVault.papelizVaultId)) {
+      showPapelizEyePreviewerPreviewOnlyNotice('Nothing exported: this is only a preview.')
+      return
+    }
     const exportVaultNoteRelativePaths = everyExportNoteRelativePath.filter((exportNoteRelativePath) => tickedVaultNoteRelativePaths.has(exportNoteRelativePath))
     const preparedExport = await prepareChosenExport(exportVaultNoteRelativePaths)
     if (preparedExport === null) return
@@ -845,6 +883,10 @@ export function PapelizSettingsGearExportPage() {
   // The browser asks for its own permission only right after a click, so the fonts are listed here.
   const answerWithComputerFonts = async () => {
     if (computerFontsQuestion === null) return
+    if (exportPagePreview !== undefined) {
+      exportPagePreview.onExportPagePressedInPreview()
+      return
+    }
     const pageWithLocalFonts = window as Window & { queryLocalFonts?: () => Promise<readonly PapelizPdfExportLocalFontData[]> }
     try {
       computerFontsQuestion.answerComputerFontsQuestion((await pageWithLocalFonts.queryLocalFonts?.()) ?? null)
@@ -1080,7 +1122,7 @@ export function PapelizSettingsGearExportPage() {
             type="button"
             aria-label="Cancel Export"
             title="Cancel Export"
-            onClick={() => exportAbortControllerRef.current?.abort()}
+            onClick={() => (exportPagePreview === undefined ? exportAbortControllerRef.current?.abort() : exportPagePreview.onExportPagePressedInPreview())}
             className="absolute top-1/2 right-1 grid size-[22px] -translate-y-1/2 place-items-center rounded-full bg-white/20 text-white transition-colors duration-150 hover:bg-papeliz-red-gradient-start focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-papeliz-blue pointer-coarse:size-8"
           >
             <X className="size-3" strokeWidth={2.5} aria-hidden="true" />

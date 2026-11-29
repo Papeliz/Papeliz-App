@@ -1,7 +1,8 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 // New Vault on the web, in a real browser: Location shows this browser's own places (two tiles where
 // folders work, one plain line where they don't), the folder it goes in with Browse…, and Compare;
+// in Papeliz for Windows, Folder Storage beside Browser Storage, which is off and says why;
 // Encryption asks Standard or End-to-end in every build, Standard first. On the development fake
 // engine, "Sync This Vault" is on once signed in, syncs a Standard vault once made, stays off for
 // End-to-end (Sync doesn't carry it yet), and Settings › Sync changes a synced vault's encryption by
@@ -15,11 +16,31 @@ test.beforeEach(async ({ page }) => {
 
 const testVaultPassphrase = 'maple river cloud lantern'
 
+// Papeliz for Windows' build, from its own dev server.
+const papelizDesktopBuildOrigin = 'http://127.0.0.1:14253'
+
 async function openNewVaultForm(page: Page) {
   await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^New Vault/ }).click()
   const newVaultForm = page.getByRole('region', { name: 'New Vault' })
   await expect(newVaultForm.getByLabel('Vault Name')).toBeFocused()
   return newVaultForm
+}
+
+// A storage tile's line reads whole on one row beside its icon, and its badge sits on a row of its own at the tile's
+// lower left, under the icon, below the radio.
+async function expectStorageTileBadgeAtLowerLeft(locationPart: Locator, storageTileName: string, storageTileLine: string, storageTileBadgeText: string) {
+  const storageTileRadioName = new RegExp(`^${storageTileName}`)
+  const storageTileRadio = locationPart.getByRole('radio', { name: storageTileRadioName })
+  const storageTile = locationPart.locator('label').filter({ has: locationPart.page().getByRole('radio', { name: storageTileRadioName }) })
+  const storageTileIconBox = await storageTile.locator('span[aria-hidden="true"]').first().boundingBox()
+  const storageTileLineBox = await storageTile.getByText(storageTileLine, { exact: true }).boundingBox()
+  const storageTileBadgeBox = await storageTile.getByText(storageTileBadgeText, { exact: true }).boundingBox()
+  const storageTileRadioBox = await storageTileRadio.boundingBox()
+  if (storageTileIconBox === null || storageTileLineBox === null || storageTileBadgeBox === null || storageTileRadioBox === null) throw new Error(`${storageTileName}'s tile isn't drawn.`)
+  expect(storageTileLineBox.height).toBeLessThan(24)
+  expect(storageTileBadgeBox.y).toBeGreaterThanOrEqual(storageTileIconBox.y + storageTileIconBox.height)
+  expect(Math.abs(storageTileBadgeBox.x - storageTileIconBox.x)).toBeLessThan(1.5)
+  expect(storageTileBadgeBox.y).toBeGreaterThan(storageTileRadioBox.y + storageTileRadioBox.height)
 }
 
 // Browser Storage, as a tile where both places work, or already the one place where folders don't.
@@ -37,7 +58,12 @@ test('New Vault shows this browser’s places, the folder it goes in, and Standa
     // Folders work here: both places as tiles, Folder Storage first, then where its folder goes.
     await expect(folderStorageTile).toBeChecked()
     await expect(locationPart.getByRole('radio', { name: /^Browser Storage/ })).not.toBeChecked()
+    await expectStorageTileBadgeAtLowerLeft(locationPart, 'Folder Storage', 'A folder on your machine.', 'Recommended')
+    await expectStorageTileBadgeAtLowerLeft(locationPart, 'Browser Storage', 'Inside this browser.', 'Risky')
+    // The web keeps Browser Storage as a place it can choose, with no note.
+    await expect(locationPart.locator('[data-papeliz-new-vault-browser-storage-off-tile]')).toHaveCount(0)
     await expect(locationPart).toContainText('No folder picked yet')
+    await expect(locationPart).toContainText('Choose where to keep the vault, now or at Create Vault.')
     await expect(locationPart.getByRole('button', { name: 'Browse for the Folder It Goes In' })).toBeVisible()
     await locationPart.getByRole('radio', { name: /^Browser Storage/ }).check()
     await expect(locationPart.getByRole('button', { name: 'Browse for the Folder It Goes In' })).toHaveCount(0)
@@ -66,6 +92,53 @@ test('New Vault shows this browser’s places, the folder it goes in, and Standa
   await expect(page.locator('footer')).toContainText('Garden Notes')
 })
 
+test('in Papeliz for Windows, Browser Storage shows beside Folder Storage but is off, in red, and says why on hover and on its info icon', async ({ page }) => {
+  const browserStorageOffNoteWords = 'For your Protection, Browser Storage is disabled in the Desktop App because clearing Browser Data could erase your Stored Vaults.'
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto(`${papelizDesktopBuildOrigin}/`)
+  const newVaultForm = await openNewVaultForm(page)
+  const locationPart = newVaultForm.getByRole('region', { name: 'Location' })
+  const folderStorageRadio = locationPart.getByRole('radio', { name: /^Folder Storage/ })
+  const browserStorageRadio = locationPart.getByRole('radio', { name: /^Browser Storage/ })
+  await expect(folderStorageRadio).toBeChecked()
+  await expect(browserStorageRadio).toBeDisabled()
+  await expect(browserStorageRadio).not.toBeChecked()
+  await expect(browserStorageRadio).toHaveAccessibleName('Browser Storage Only in the web app. Risky')
+  await expect(browserStorageRadio).toHaveAccessibleDescription(browserStorageOffNoteWords)
+  await expect(locationPart.getByRole('button', { name: 'Compare' })).toHaveCount(0)
+  await expectStorageTileBadgeAtLowerLeft(locationPart, 'Folder Storage', 'A folder on your machine.', 'Recommended')
+  await expectStorageTileBadgeAtLowerLeft(locationPart, 'Browser Storage', 'Only in the web app.', 'Risky')
+
+  // At rest the tile is a soft red and no note shows; the pointer anywhere on it, even its lower left corner, deepens its
+  // border a little and shows the note.
+  const browserStorageTile = locationPart.locator('[data-papeliz-new-vault-browser-storage-off-tile]')
+  const browserStorageOffNote = page.locator('[data-papeliz-new-vault-browser-storage-off-note]')
+  await expect(browserStorageOffNote).toHaveCount(0)
+  const restBorderColor = await browserStorageTile.evaluate((browserStorageTileElement) => getComputedStyle(browserStorageTileElement).borderTopColor)
+  const browserStorageTileBox = await browserStorageTile.boundingBox()
+  if (browserStorageTileBox === null) throw new Error('Browser Storage’s tile isn’t drawn.')
+  await page.mouse.move(browserStorageTileBox.x + 14, browserStorageTileBox.y + browserStorageTileBox.height - 6)
+  await expect(browserStorageOffNote).toHaveText(browserStorageOffNoteWords)
+  await expect(browserStorageTile).not.toHaveCSS('border-top-color', restBorderColor)
+  const browserStorageOffNoteBox = await browserStorageOffNote.boundingBox()
+  expect(browserStorageOffNoteBox?.y).toBeGreaterThan(browserStorageTileBox.y + browserStorageTileBox.height)
+  // A press on the tile chooses nothing.
+  await page.mouse.click(browserStorageTileBox.x + browserStorageTileBox.width / 2, browserStorageTileBox.y + 12)
+  await expect(folderStorageRadio).toBeChecked()
+  await page.mouse.move(0, 0)
+  await expect(browserStorageOffNote).toHaveCount(0)
+  await expect(browserStorageTile).toHaveCSS('border-top-color', restBorderColor)
+
+  // From the keyboard: the info icon after its name takes the focus and shows the note; Esc closes only the note.
+  await folderStorageRadio.focus()
+  await page.keyboard.press('Tab')
+  await expect(locationPart.getByRole('button', { name: 'About Browser Storage in the Desktop App' })).toBeFocused()
+  await expect(browserStorageOffNote).toHaveText(browserStorageOffNoteWords)
+  await page.keyboard.press('Escape')
+  await expect(browserStorageOffNote).toHaveCount(0)
+  await expect(newVaultForm).toBeVisible()
+})
+
 test('signed out of Sync, "Sync This Vault" is off, with Sign In beside it', async ({ page }) => {
   await page.goto('/?papeliz-sync-fake-engine=signed-out')
   const newVaultForm = await openNewVaultForm(page)
@@ -91,7 +164,7 @@ test('a new Standard vault syncs once made, End-to-end keeps Sync off, and Setti
   await expect(newVaultForm).toContainText('Uploads encrypted with a key Papeliz keeps')
 
   // End-to-end: Sync doesn't carry it yet, so the switch goes off and says so; Standard brings it back.
-  await newVaultForm.getByRole('radio', { name: /^End-to-end/ }).check()
+  await newVaultForm.getByRole('radio', { name: /^End-to-End/ }).check()
   await expect(syncThisVaultSwitch).toHaveAttribute('aria-checked', 'false')
   await expect(syncThisVaultSwitch).toBeDisabled()
   await expect(newVaultForm).toContainText('Sync doesn’t carry vaults encrypted on this device yet. Pick Standard to sync this one.')
@@ -145,7 +218,7 @@ test('choosing End-to-end opens its passphrase with motion, and reduced motion c
   expect(await passphrasePart.evaluate((partElement) => getComputedStyle(partElement).transitionDuration)).toContain('0.22s')
 
   // A held press only deepens the tile's tint, over 100 ms: it doesn't shrink or move.
-  const endToEndTile = encryptionPart.locator('label').filter({ hasText: /^End-to-end/ })
+  const endToEndTile = encryptionPart.locator('label').filter({ hasText: /^End-to-End/ })
   const endToEndTileBox = (await endToEndTile.boundingBox())!
   await page.mouse.move(endToEndTileBox.x + endToEndTileBox.width / 2, endToEndTileBox.y + endToEndTileBox.height / 2)
   await page.mouse.down()
@@ -159,11 +232,11 @@ test('choosing End-to-end opens its passphrase with motion, and reduced motion c
 
   // Choosing End-to-end (the press above chose it): the part grows from nothing, the focus goes to its
   // first field, and the radio's dot grows to full size.
-  await expect(encryptionPart.getByRole('radio', { name: /^End-to-end/ })).toBeChecked()
+  await expect(encryptionPart.getByRole('radio', { name: /^End-to-End/ })).toBeChecked()
   await expect(encryptionPart.getByLabel('Vault passphrase')).toBeFocused()
   await expect.poll(readPassphrasePartHeight).toBeGreaterThan(100)
   await expect
-    .poll(() => encryptionPart.getByRole('radio', { name: /^End-to-end/ }).evaluate((radioElement) => getComputedStyle(radioElement).backgroundSize))
+    .poll(() => encryptionPart.getByRole('radio', { name: /^End-to-End/ }).evaluate((radioElement) => getComputedStyle(radioElement).backgroundSize))
     .toBe('100% 100%')
 
   // Standard again: the part shuts and its fields leave the tab order.
@@ -174,6 +247,6 @@ test('choosing End-to-end opens its passphrase with motion, and reduced motion c
   // Reduced motion: nothing moves.
   await page.emulateMedia({ reducedMotion: 'reduce' })
   expect(await passphrasePart.evaluate((partElement) => getComputedStyle(partElement).transitionDuration)).toBe('0s')
-  await encryptionPart.getByRole('radio', { name: /^End-to-end/ }).check()
+  await encryptionPart.getByRole('radio', { name: /^End-to-End/ }).check()
   expect(await readPassphrasePartHeight()).toBeGreaterThan(100)
 })

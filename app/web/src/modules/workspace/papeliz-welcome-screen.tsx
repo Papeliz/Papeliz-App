@@ -1,6 +1,7 @@
-import { AppWindow, Ban, BookOpen, CloudCheck, CloudDownload, Code, Download, Ellipsis, Eye, EyeOff, FileText, FolderLock, FolderOpen, FolderPlus, HardDrive, History, KeyRound, LayoutTemplate, Lock, Pencil, RefreshCw, RotateCcw, Search, Trash2, type LucideIcon } from 'lucide-react'
+import { AppWindow, ArrowLeft, Ban, BookOpen, CloudCheck, CloudDownload, CloudOff, Code, Download, Ellipsis, Eye, EyeOff, FileSearch, FileText, FolderLock, FolderOpen, FolderX, FolderPlus, FolderSearch, HardDrive, History, KeyRound, LayoutTemplate, Lock, Pencil, RefreshCw, RotateCcw, Search, Trash2, X, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { isPapelizDesktopApp } from 'virtual:papeliz-desktop-platform-availability'
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import { PapelizDesktopWindowControls, usePapelizDesktopWindowBarDragHandlers } from '../desktop/papeliz-desktop-window-controls'
 import { isPapelizSyncEngineInThisBuild } from 'virtual:papeliz-sync-engine-availability'
 import { isPapelizSyncUsedOnThisDevice, readPapelizSyncDevFakeEngineScenarioText, usePapelizSyncEngineSnapshot, usePapelizSyncEngineStore } from '../sync/papeliz-sync-engine-store'
@@ -16,11 +17,10 @@ import {
   retryPapelizSyncStartScreenDownload,
   usePapelizSyncStartScreenDownloadStore,
 } from '../sync/papeliz-sync-start-screen-download-store'
-import { PapelizIconButton, PapelizPillButton, papelizOutlineButtonColorClassName } from '../ui/papeliz-buttons'
+import { PapelizIconButton, PapelizPillButton, papelizMainActionButtonColorClassName, papelizOutlineButtonColorClassName } from '../ui/papeliz-buttons'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
-import { PapelizConfirmDialog } from '../ui/papeliz-confirm-dialog'
 import { PapelizHoverTooltip, PapelizTooltipBubble, PapelizTooltipLine } from '../ui/papeliz-hover-tooltip'
-import { PapelizLoadingCoverCard } from '../ui/papeliz-loading-cover-card'
+import { PapelizLoadingBar } from '../ui/papeliz-loading-bar'
 import { PapelizMark } from '../ui/papeliz-mark'
 import { PapelizPopoverMenu, type PapelizPopoverMenuPosition } from '../ui/papeliz-popover-menu'
 import {
@@ -29,6 +29,7 @@ import {
   type PapelizFolderAccessOffReason,
 } from '../vault/papeliz-folder-access-support'
 import { subscribeToPapelizBrowserVaultListChanges } from '../vault/papeliz-browser-vault-list-channel'
+import { papelizBrowserVaultStorageDisplayName } from '../vault/papeliz-browser-vault-storage-display-name'
 import {
   describePapelizBrowserVaultOffReason,
   detectPapelizBrowserVaultSupport,
@@ -43,6 +44,7 @@ import {
   type PapelizBrowserVaultRecord,
 } from '../vault/papeliz-browser-vaults'
 import type { PapelizDesktopVaultFolderState } from '../desktop/papeliz-desktop-platform-contract'
+import { showPapelizDesktopPathInFileManager, usePapelizShowInFileManagerLabel } from '../desktop/papeliz-desktop-show-in-file-manager'
 import {
   chooseRecentDesktopVaultFolderAgain,
   makeAndOpenNewPapelizFolderVault,
@@ -64,7 +66,6 @@ import {
   readPapelizRecentDesktopVaultFolderStates,
   reopenPapelizRecentVault,
   setPapelizRecentVaultHidden,
-  type PapelizRecentVault,
   type PapelizStartScreenRecentVault,
 } from '../vault/papeliz-recent-vaults'
 import { isVaultFolderDeleteSupported } from '../vault/papeliz-remembered-vault-folders'
@@ -94,7 +95,11 @@ import {
   PapelizVaultLetterTile,
 } from './papeliz-vault-encryption-parts'
 import { papelizEndToEndVaultBadgeWords, papelizRememberedEndToEndVaultChipTooltipText, papelizRememberedEndToEndVaultChipWords } from './papeliz-vault-encryption-screen-words'
+import { isPapelizNightlyCopy, PapelizNightlyBadge } from './papeliz-new-version-notice-parts'
 import { PapelizSettingsGearButton } from './papeliz-settings-gear-button'
+import { PapelizStartCardPanelMessage } from './papeliz-start-card-panel-message'
+import { PapelizStartCardSettingsPanelHost } from './papeliz-start-card-settings-panel-host'
+import { PapelizTopbarNotificationsBellButton } from './papeliz-topbar-notifications-bell'
 import { PapelizTopBarPreviewerSlot } from './papeliz-top-bar-previewer-slot'
 import { clearPapelizStartScreenArrivalRequest, readPapelizStartScreenArrivalRequest } from './papeliz-start-screen-arrival-request'
 import { usePapelizStartScreenEyePreviewStore, type PapelizStartScreenEyePreview } from './papeliz-start-screen-eye-preview-store'
@@ -104,8 +109,6 @@ import {
   addPapelizWorkspaceNoticeFailureToIssueLog,
   describePapelizBackupFailedNotice,
   describePapelizBackupSavedNotice,
-  describePapelizBrowserStorageOffNotice,
-  describePapelizFolderOpenFailedNotice,
   describePapelizNoFolderOpenedNotice,
   describePapelizPreviewOnlyNotice,
   describePapelizUncataloguedWorkspaceNotice,
@@ -117,8 +120,15 @@ import {
   describePapelizVaultsDeletedNotice,
   describePapelizVaultsDeleteFailedNotice,
   readPapelizWorkspaceNoticeFailureReason,
+  type PapelizDeletedVault,
 } from './papeliz-workspace-notice-catalogue'
 import { usePapelizWorkspaceStore } from './papeliz-workspace-store'
+import {
+  describePapelizStartCardErrorPlatform,
+  PapelizStartCardPanelError,
+  type PapelizStartCardErrorAction,
+  type PapelizStartCardPanelErrorRequest,
+} from './papeliz-start-card-panel-error'
 
 // The Synced Vaults page loads with the rest of Sync's screens, only once it's pressed.
 const PapelizSyncSyncedVaultsPage = lazy(() =>
@@ -130,7 +140,7 @@ const PapelizTemplateGalleryPage = lazy(() =>
 )
 
 // Papeliz's code, on GitHub: the foot of the blue panel links to it.
-const papelizPublicGitHubRepositoryUrl = 'https://github.com/AdamNatad/Papeliz'
+const papelizPublicGitHubRepositoryUrl = 'https://github.com/Papeliz/Papeliz-App'
 
 const papelizRelativeTimeFormat = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
 // The reload's ring stays at least this long, so a quick reload is still seen to happen.
@@ -157,20 +167,41 @@ const papelizVaultRowEndButtonsClassName =
   'flex items-center transition-opacity duration-150 md:pointer-fine:col-start-1 md:pointer-fine:row-start-1 md:pointer-fine:opacity-0 md:pointer-fine:group-focus-within:opacity-100 md:pointer-fine:group-hover:opacity-100'
 
 // The words under a vault's name: where it's kept, whether it syncs (where Sync is in the build: Sync,
-// Sync closed for a closed account's vault, or Local), and
+// Sync Closed for a closed account's vault, or Local), and
 // for an End-to-end vault its badge and whether this device remembers its key. Each has a tooltip; a
 // vault row's button says them all to screen readers and shows them on keyboard focus. A Standard
 // vault has no encryption badge: its files aren't encrypted.
-type PapelizVaultRowWordKind = 'browser-storage' | 'folder-storage' | 'choose-again' | PapelizRecentVaultSyncBadgeKind | 'end-to-end-encryption' | 'remembered'
+// Papeliz for Windows' word on a recent folder vault: Needs Access when it no longer remembers the folder, Missing when
+// the folder is gone. None for one that opens with one click, and none in a browser, which can't tell.
+type PapelizRecentVaultFolderMark = 'needs-access' | 'missing'
+
+function readRecentVaultFolderMark(recentDesktopVaultFolderState: PapelizDesktopVaultFolderState | undefined): PapelizRecentVaultFolderMark | null {
+  if (recentDesktopVaultFolderState === 'not-remembered') return 'needs-access'
+  return recentDesktopVaultFolderState === 'missing' ? 'missing' : null
+}
+
+type PapelizVaultRowWordKind = 'browser-storage' | 'folder-storage' | PapelizRecentVaultFolderMark | PapelizRecentVaultSyncBadgeKind | 'end-to-end-encryption' | 'remembered'
+
+// Where a deleted browser vault is deleted from, as its question and button say it: App Storage on the phone.
+const papelizBrowserVaultDeletePlaceWords = isPapelizMobileApp ? 'App Storage' : 'this browser'
 
 const papelizVaultRowWordTooltips: Record<PapelizVaultRowWordKind, { vaultRowWordTitle: string; vaultRowWordTooltipText: string }> = {
-  'browser-storage': { vaultRowWordTitle: 'Browser Storage', vaultRowWordTooltipText: 'Kept inside this browser. Download backups, since a browser can clear it.' },
+  'browser-storage': {
+    vaultRowWordTitle: papelizBrowserVaultStorageDisplayName,
+    vaultRowWordTooltipText: isPapelizMobileApp
+      ? 'Kept inside the app on this phone. Download backups, since uninstalling Papeliz deletes it.'
+      : 'Kept inside this browser. Download backups, since a browser can clear it.',
+  },
   'folder-storage': { vaultRowWordTitle: 'Folder Storage', vaultRowWordTooltipText: 'Kept in a folder on this device.' },
-  'choose-again': { vaultRowWordTitle: 'Choose Again', vaultRowWordTooltipText: 'Pick this folder once more to open it. After that it opens with one click.' },
+  'needs-access': {
+    vaultRowWordTitle: 'Needs Access',
+    vaultRowWordTooltipText: 'Papeliz for Windows needs you to pick this folder once more. After that it opens with one click.',
+  },
+  missing: { vaultRowWordTitle: 'Missing', vaultRowWordTooltipText: 'This folder isn’t on the disk any more. It may have been moved, renamed or deleted.' },
   sync: { vaultRowWordTitle: 'Sync', vaultRowWordTooltipText: 'Kept in sync with your other devices through Papeliz Sync.' },
   'sync-closed': {
     vaultRowWordTitle: papelizSyncAccountBannedWords.statusBarWord,
-    vaultRowWordTooltipText: `${papelizSyncAccountBannedWords.bannedTitle}. ${papelizSyncAccountBannedWords.bannedNotesStaySentence}`,
+    vaultRowWordTooltipText: 'The Papeliz Sync account this vault synced with is closed. Its notes stay on this device, and it no longer syncs.',
   },
   'end-to-end-encryption': {
     vaultRowWordTitle: papelizEndToEndVaultBadgeWords,
@@ -180,16 +211,16 @@ const papelizVaultRowWordTooltips: Record<PapelizVaultRowWordKind, { vaultRowWor
   local: { vaultRowWordTitle: 'Local', vaultRowWordTooltipText: 'Only on this device. It doesn’t sync.' },
 }
 
-// A vault row's words, in order: where it's kept, Choose Again for a folder Papeliz for Windows no longer
-// remembers, then (where Sync is in the build) Sync, Sync closed or Local, then an End-to-end vault's badge
-// and Remembered. `recentVaultSyncBadgeKind` is undefined where there are no sync badges.
+// A vault row's words, in order: where it's kept, Needs Access for a folder Papeliz for Windows no longer remembers or
+// Missing for one that's gone, then (where Sync is in the build) Sync, Sync Closed or Local, then an End-to-end vault's badge
+// and Key on This Device. `recentVaultSyncBadgeKind` is undefined where there are no sync badges.
 function listVaultRowWordKinds(
   recentVault: PapelizStartScreenRecentVault,
   recentVaultSyncBadgeKind: PapelizRecentVaultSyncBadgeKind | undefined,
-  isRecentVaultChosenAgain: boolean,
+  recentVaultFolderMark: PapelizRecentVaultFolderMark | null,
 ): PapelizVaultRowWordKind[] {
   const vaultRowWordKinds: PapelizVaultRowWordKind[] = [recentVault.papelizRecentVaultKind === 'browser-vault-in-opfs' ? 'browser-storage' : 'folder-storage']
-  if (isRecentVaultChosenAgain) vaultRowWordKinds.push('choose-again')
+  if (recentVaultFolderMark !== null) vaultRowWordKinds.push(recentVaultFolderMark)
   if (recentVaultSyncBadgeKind !== undefined) vaultRowWordKinds.push(recentVaultSyncBadgeKind)
   if (isPapelizRecentVaultEndToEnd(recentVault)) {
     vaultRowWordKinds.push('end-to-end-encryption')
@@ -208,7 +239,7 @@ function describeEndToEndVaultPlace(recentVault: PapelizStartScreenRecentVault |
   if (recentVault !== undefined && isPapelizRecentDesktopFolderVault(recentVault)) return recentVault.desktopVaultFolderPath
   const isBrowserVault =
     recentVault === undefined ? papelizLockedEndToEndVault.lockedStoredVaultAdapter.papelizVaultKind === 'browser-vault-in-opfs' : recentVault.papelizRecentVaultKind === 'browser-vault-in-opfs'
-  return isBrowserVault ? 'Browser Storage' : 'Folder Storage'
+  return isBrowserVault ? papelizBrowserVaultStorageDisplayName : 'Folder Storage'
 }
 
 // The row's words as one description, for screen readers.
@@ -262,9 +293,6 @@ interface PapelizWelcomeActionProps {
   welcomeActionTitle: string
   welcomeActionDescription: string
   isWelcomeActionDisabled: boolean
-  // Why the action is off in this browser. It then shows an "Off in this browser" badge, says why
-  // on hover, and pressing it shows the reason as a toast instead of running.
-  welcomeActionOffReasonText?: string | null
   // Lit while its panel shows in the start card (Recent Vaults, New Vault, Synced Vaults): a brighter
   // fill with a white left edge.
   isWelcomeActionCurrent?: boolean
@@ -272,79 +300,69 @@ interface PapelizWelcomeActionProps {
   onWelcomeActionSelect: () => void
 }
 
-// One of the start screen's actions, on the blue panel.
+// One of the start screen's actions, on the blue panel. An action that can't run in this browser looks and presses like
+// any other: the press shows the start card's panel error, which says why and how to fix it.
 function PapelizWelcomeAction({
   WelcomeActionIcon,
   welcomeActionTitle,
   welcomeActionDescription,
   isWelcomeActionDisabled,
-  welcomeActionOffReasonText = null,
   isWelcomeActionCurrent = false,
   welcomeActionButtonRef,
   onWelcomeActionSelect,
 }: PapelizWelcomeActionProps) {
-  const isWelcomeActionOff = welcomeActionOffReasonText !== null
   return (
-    <div className="group/welcome-action relative">
+    <div className="relative">
       <button
         ref={welcomeActionButtonRef}
         type="button"
         disabled={isWelcomeActionDisabled}
-        aria-disabled={isWelcomeActionOff || undefined}
         aria-current={isWelcomeActionCurrent || undefined}
         onClick={onWelcomeActionSelect}
         className={joinPapelizClassNames(
           'flex min-h-[42px] w-full min-w-0 items-center gap-2 rounded-[10px] border px-2 py-[5px] text-left text-white transition-[background-color,border-color,transform,box-shadow] duration-150 ease-out focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50',
           isWelcomeActionCurrent
             ? 'border-white/45 bg-white/[0.28] shadow-[inset_3px_0_0_#fff]'
-            : joinPapelizClassNames(
-                'border-white/15 bg-white/[0.07]',
-                isWelcomeActionOff
-                  ? 'cursor-not-allowed'
-                  : 'enabled:hover:-translate-y-px enabled:hover:border-white/30 enabled:hover:bg-white/[0.14] enabled:active:scale-[0.99]',
-              ),
+            : 'border-white/15 bg-white/[0.07] enabled:hover:-translate-y-px enabled:hover:border-white/30 enabled:hover:bg-white/[0.14] enabled:active:scale-[0.99]',
         )}
       >
-        <span className={joinPapelizClassNames('grid size-6 flex-none place-items-center rounded-md bg-white/[0.14]', isWelcomeActionOff && 'opacity-55')}>
+        <span className="grid size-6 flex-none place-items-center rounded-md bg-white/[0.14]">
           <WelcomeActionIcon className="size-3.5" aria-hidden="true" />
         </span>
         <span className="flex min-w-0 flex-col items-start leading-tight">
-          <span className={joinPapelizClassNames('max-w-full truncate text-[12px] font-semibold', isWelcomeActionOff && 'opacity-55')}>{welcomeActionTitle}</span>
-          {isWelcomeActionOff ? (
-            <span className="mt-0.5 rounded-full border border-papeliz-diff-removed-ink/30 bg-papeliz-diff-removed px-1.5 py-px text-[9.5px] leading-snug font-semibold text-papeliz-diff-removed-ink">
-              Off in this browser
-            </span>
-          ) : (
-            <span className="mt-px text-[10px] leading-snug text-white/75">{welcomeActionDescription}</span>
-          )}
+          <span className="max-w-full truncate text-[12px] font-semibold">{welcomeActionTitle}</span>
+          <span className="mt-px text-[10px] leading-snug text-white/75">{welcomeActionDescription}</span>
         </span>
       </button>
-      {isWelcomeActionOff && (
-        <span
-          role="tooltip"
-          className="pointer-events-none absolute inset-x-0 top-full z-20 mt-1 rounded-lg bg-papeliz-ink px-2 py-1.5 text-[10.5px] leading-snug text-papeliz-surface opacity-0 shadow-papeliz-pop transition-opacity duration-150 group-focus-within/welcome-action:opacity-100 group-hover/welcome-action:opacity-100"
-        >
-          {welcomeActionOffReasonText}
-        </span>
-      )}
     </div>
   )
 }
 
-// Choose Again, in amber beside Folder Storage: Papeliz for Windows no longer remembers this vault's
-// folder, so its click opens the folder window there, once.
-function PapelizRecentVaultChooseAgainBadge() {
+// Missing, in red beside Folder Storage: no folder is at the vault's path any more, so its click says Folder Not Found.
+// Papeliz for Windows tells; in a browser it shows only once the folder is opened.
+function PapelizRecentVaultMissingBadge() {
   return (
-    <PapelizVaultRowWord vaultRowWordKind="choose-again" className={joinPapelizClassNames(papelizVaultRowBadgeClassName, 'bg-papeliz-callout-yellow-ground text-papeliz-callout-yellow-ink')}>
-      <FolderLock className="size-3" aria-hidden="true" />
-      {papelizVaultRowWordTooltips['choose-again'].vaultRowWordTitle}
+    <PapelizVaultRowWord vaultRowWordKind="missing" className={joinPapelizClassNames(papelizVaultRowBadgeClassName, 'bg-papeliz-callout-red-ground text-papeliz-callout-red-ink')}>
+      <FolderX className="size-3" aria-hidden="true" />
+      {papelizVaultRowWordTooltips.missing.vaultRowWordTitle}
     </PapelizVaultRowWord>
   )
 }
 
-// A recent vault's sync badge after where it's kept: "Sync" (green), "Sync closed" (red, with the
-// closed sign) for a vault that synced with an account that was closed, or "Local" (orange) for a vault
-// that doesn't sync (a copy that won't sync among them).
+// Needs Access, in amber beside Folder Storage: Papeliz for Windows no longer remembers this vault's
+// folder, so its click opens the folder window there, once. The folder itself is still there.
+function PapelizRecentVaultNeedsAccessBadge() {
+  return (
+    <PapelizVaultRowWord vaultRowWordKind="needs-access" className={joinPapelizClassNames(papelizVaultRowBadgeClassName, 'bg-papeliz-callout-yellow-ground text-papeliz-callout-yellow-ink')}>
+      <FolderLock className="size-3" aria-hidden="true" />
+      {papelizVaultRowWordTooltips['needs-access'].vaultRowWordTitle}
+    </PapelizVaultRowWord>
+  )
+}
+
+// A recent vault's sync badge after where it's kept: "Sync" (green, a cloud with a tick), "Sync Closed" (red, with
+// the closed sign) for a vault that synced with an account that was closed, or "Local" (orange, a crossed-out cloud)
+// for a vault that doesn't sync (a copy that won't sync among them).
 function PapelizRecentVaultSyncBadge({ recentVaultSyncBadgeKind }: { recentVaultSyncBadgeKind: PapelizRecentVaultSyncBadgeKind }) {
   if (recentVaultSyncBadgeKind === 'sync-closed') {
     return (
@@ -357,6 +375,7 @@ function PapelizRecentVaultSyncBadge({ recentVaultSyncBadgeKind }: { recentVault
   if (recentVaultSyncBadgeKind === 'local') {
     return (
       <PapelizVaultRowWord vaultRowWordKind="local" className={joinPapelizClassNames(papelizVaultRowBadgeClassName, 'bg-papeliz-callout-orange-ground text-papeliz-callout-orange-ink')}>
+        <CloudOff className="size-3" aria-hidden="true" />
         Local
       </PapelizVaultRowWord>
     )
@@ -370,7 +389,7 @@ function PapelizRecentVaultSyncBadge({ recentVaultSyncBadgeKind }: { recentVault
 }
 
 // An End-to-end vault's badges, in every build: End-to-End Encryption (purple, with a lock), and a grey
-// "Remembered" when this device opens it without the passphrase.
+// "Key on This Device" when this device keeps its key, so it opens without the passphrase.
 function PapelizRecentVaultEncryptionBadges({ recentVault }: { recentVault: PapelizStartScreenRecentVault }) {
   if (!isPapelizRecentVaultEndToEnd(recentVault)) return null
   return (
@@ -389,12 +408,102 @@ function PapelizRecentVaultEncryptionBadges({ recentVault }: { recentVault: Pape
   )
 }
 
+interface PapelizRecentVaultSearchFoundNothingProps {
+  recentVaultSearchText: string
+  isHiddenVaultListShown: boolean
+  hiddenRecentVaultsMatchingSearch: PapelizStartScreenRecentVault[]
+  isHiddenVaultRestoreDisabled: boolean
+  onRecentVaultSearchClear: () => void
+  onHiddenVaultRestore: (restoredRecentVault: PapelizStartScreenRecentVault) => void
+}
+
+// A search that finds nothing on the list shown. On Recent Vaults, the hidden vaults it finds are listed instead, under
+// In Hidden Vaults, each with Restore: a result, not a dead end. Otherwise it's the start card's other empty states'
+// look: what was searched, a hint, and Clear Search.
+function PapelizRecentVaultSearchFoundNothing({
+  recentVaultSearchText,
+  isHiddenVaultListShown,
+  hiddenRecentVaultsMatchingSearch,
+  isHiddenVaultRestoreDisabled,
+  onRecentVaultSearchClear,
+  onHiddenVaultRestore,
+}: PapelizRecentVaultSearchFoundNothingProps) {
+  if (!isHiddenVaultListShown && hiddenRecentVaultsMatchingSearch.length > 0) {
+    return (
+      <div className="papeliz-recent-vaults-scroller mt-1.5 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 pb-1">
+        <p className="px-1 pt-0.5 text-[12.5px] break-words text-papeliz-ink-muted">No vault on Recent Vaults matches “{recentVaultSearchText}”.</p>
+        <h3 id="papeliz-recent-vault-search-hidden-matches-heading" className="flex items-center gap-1.5 px-1 pt-2.5 text-[12.5px] font-semibold text-papeliz-ink-muted">
+          <EyeOff className="size-3.5 flex-none" aria-hidden="true" />
+          In Hidden Vaults
+        </h3>
+        <ul aria-labelledby="papeliz-recent-vault-search-hidden-matches-heading" className="flex flex-col gap-1.5">
+          {hiddenRecentVaultsMatchingSearch.map((hiddenRecentVault) => (
+            <li
+              key={hiddenRecentVault.papelizVaultId}
+              aria-label={hiddenRecentVault.papelizVaultDisplayName}
+              className="flex items-center gap-3 rounded-xl border border-papeliz-line bg-papeliz-surface px-2.5 py-2"
+            >
+              <span aria-hidden="true" className="grid size-9 flex-none place-items-center rounded-lg bg-papeliz-hover text-[15px] font-semibold text-papeliz-ink-muted">
+                {hiddenRecentVault.papelizVaultDisplayName.trim().charAt(0).toUpperCase() || '·'}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate text-[13.5px] font-semibold">{hiddenRecentVault.papelizVaultDisplayName}</span>
+                <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-papeliz-ink-subtle">
+                  <PapelizRecentVaultPlace recentVault={hiddenRecentVault} />
+                </span>
+              </span>
+              <span className="flex-none text-[11.5px] whitespace-nowrap text-papeliz-ink-subtle max-sm:hidden">{describeHiddenVaultTime(hiddenRecentVault)}</span>
+              <button
+                type="button"
+                disabled={isHiddenVaultRestoreDisabled}
+                onClick={() => onHiddenVaultRestore(hiddenRecentVault)}
+                className={joinPapelizClassNames(
+                  papelizHiddenVaultActionButtonClassName,
+                  papelizHiddenVaultRestoreButtonClassName,
+                  'h-8 px-2.5 text-[12px] pointer-coarse:h-10',
+                )}
+              >
+                <RotateCcw className="size-3.5" aria-hidden="true" />
+                Restore
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  }
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center px-4 py-8 text-center">
+      <span className="grid size-11 place-items-center rounded-xl bg-papeliz-blue-soft text-papeliz-blue">
+        <Search className="size-5" aria-hidden="true" />
+      </span>
+      <p className="mt-3 max-w-full text-[14px] font-semibold break-words">
+        {isHiddenVaultListShown ? 'No Hidden Vault Matches' : 'No Vault Matches'} “{recentVaultSearchText}”
+      </p>
+      <p className="mt-1 max-w-[300px] text-[12.5px] break-words text-papeliz-ink-muted">Check the spelling, or try fewer letters.</p>
+      <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+        <PapelizPillButton
+          pillButtonVariant="outline"
+          pillButtonSize="small"
+          onClick={onRecentVaultSearchClear}
+          className="h-8 gap-1.5 px-3 text-[12.5px] pointer-coarse:h-10"
+        >
+          <X className="size-3.5 flex-none" aria-hidden="true" />
+          Clear Search
+        </PapelizPillButton>
+      </div>
+    </div>
+  )
+}
+
 // What the start screen is opening: a vault (Open Vault, New Vault, Recent Vaults), or a single file
-// (Open File, Recent Files), and the words its cover shows for each.
+// (Open File, Recent Files), and what the panel shows in place of its content meanwhile: a vault New Vault is making,
+// a vault opening, or a file opening.
 type PapelizStartScreenOpeningEntryKind = 'vault' | 'single-file'
-const papelizStartScreenOpeningCoverWords: Record<PapelizStartScreenOpeningEntryKind, string> = {
-  vault: 'Opening the vault',
-  'single-file': 'Opening the file',
+const papelizStartScreenOpeningPanelWords: Record<'new-vault' | PapelizStartScreenOpeningEntryKind, { openingPanelTitle: string; openingPanelLine: string }> = {
+  'new-vault': { openingPanelTitle: 'Making the Vault', openingPanelLine: 'Making its folder and its first note.' },
+  vault: { openingPanelTitle: 'Opening the Vault', openingPanelLine: 'Reading its folder.' },
+  'single-file': { openingPanelTitle: 'Opening the File', openingPanelLine: 'Reading the file.' },
 }
 
 // What the delete dialog is about to delete: one hidden vault, or every hidden vault (Delete All).
@@ -407,18 +516,143 @@ function describeRecentVaultDeleteRequest(recentVaultDeleteRequest: PapelizRecen
   if (recentVaultDeleteRequest.recentVaultDeleteScope === 'one-vault') {
     const { recentVault } = recentVaultDeleteRequest
     return recentVault.papelizRecentVaultKind === 'browser-vault-in-opfs'
-      ? `This deletes the vault “${recentVault.papelizVaultDisplayName}” and every note and file in it from this browser. It can’t be undone.`
+      ? `This deletes the vault “${recentVault.papelizVaultDisplayName}” and every note and file in it from ${papelizBrowserVaultDeletePlaceWords}. It can’t be undone.`
       : `This deletes the folder “${recentVault.papelizVaultDisplayName}” and every note and file in it from your disk. It doesn’t go to the Recycle Bin, and it can’t be undone.`
   }
   const isBrowserVaultDeleted = recentVaultDeleteRequest.recentVaults.some((recentVault) => recentVault.papelizRecentVaultKind === 'browser-vault-in-opfs')
+  if (isBrowserVaultDeleted && isPapelizMobileApp) return 'This deletes every vault in the Hidden list, with every note and file in it, from App Storage. It can’t be undone.'
   return isBrowserVaultDeleted
     ? 'This deletes every vault in the Hidden list, with every note and file in it: folders from your disk, browser vaults from this browser. It can’t be undone.'
     : 'This deletes every vault in the Hidden list: each folder and every note and file in it, from your disk. It doesn’t go to the Recycle Bin, and it can’t be undone.'
 }
 
+// The delete question's title: the vault's name, or how many Delete All takes.
+function describeRecentVaultDeleteTitle(recentVaultDeleteRequest: PapelizRecentVaultDeleteRequest): string {
+  if (recentVaultDeleteRequest.recentVaultDeleteScope === 'one-vault') return `Delete “${recentVaultDeleteRequest.recentVault.papelizVaultDisplayName}”?`
+  return recentVaultDeleteRequest.recentVaults.length === 1 ? 'Delete 1 Hidden Vault?' : `Delete All ${recentVaultDeleteRequest.recentVaults.length} Hidden Vaults?`
+}
+
+interface PapelizHiddenVaultDeleteQuestionProps {
+  recentVaultDeleteRequest: PapelizRecentVaultDeleteRequest
+  hiddenVaultCount: number
+  typedVaultDeleteConfirmation: string
+  // The vault's name, or for Delete All the count, typed to unlock the delete.
+  expectedVaultDeleteConfirmation: string
+  isVaultDeleteConfirmationTyped: boolean
+  onTypedVaultDeleteConfirmationChange: (typedVaultDeleteConfirmation: string) => void
+  onBrowserVaultBackupDownload: (browserVaultRecord: PapelizBrowserVaultRecord) => void
+  // Runs from the button's own click (or Enter), so the browser can ask for permission to change a folder.
+  onVaultDeleteConfirm: () => void
+  onVaultDeleteCancel: () => void
+}
+
+// Delete and Delete All's question, in the Hidden list's place, in the look of the start card's panel errors: the red
+// tile, the question, what goes and from where, the box to type the vault's name (or the count) in, then Cancel and the
+// delete side by side. The heading stays the Hidden list's. Cancel, or Esc, brings the list back; there is no window
+// over the start card.
+function PapelizHiddenVaultDeleteQuestion({
+  recentVaultDeleteRequest,
+  hiddenVaultCount,
+  typedVaultDeleteConfirmation,
+  expectedVaultDeleteConfirmation,
+  isVaultDeleteConfirmationTyped,
+  onTypedVaultDeleteConfirmationChange,
+  onBrowserVaultBackupDownload,
+  onVaultDeleteConfirm,
+  onVaultDeleteCancel,
+}: PapelizHiddenVaultDeleteQuestionProps) {
+  const vaultDeleteConfirmationInputRef = useRef<HTMLInputElement>(null)
+  // What focus goes back to when the question goes (the Delete button that asked it): read once, as it appears.
+  const [focusedBeforeVaultDeleteQuestion] = useState(() =>
+    document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null,
+  )
+  // Focus moves to the box to type in as the question appears, and goes back where it was once it's gone.
+  useEffect(() => {
+    vaultDeleteConfirmationInputRef.current?.focus({ preventScroll: true })
+    return () => {
+      if (focusedBeforeVaultDeleteQuestion?.isConnected && (document.activeElement === null || document.activeElement === document.body)) {
+        focusedBeforeVaultDeleteQuestion.focus({ preventScroll: true })
+      }
+    }
+  }, [focusedBeforeVaultDeleteQuestion])
+  const deletedRecentVault = recentVaultDeleteRequest.recentVaultDeleteScope === 'one-vault' ? recentVaultDeleteRequest.recentVault : null
+  const isOneVaultDeleted = recentVaultDeleteRequest.recentVaultDeleteScope === 'one-vault' || recentVaultDeleteRequest.recentVaults.length === 1
+
+  return (
+    <div
+      className="papeliz-welcome-enter flex min-h-0 flex-1 flex-col"
+      onKeyDown={(keyboardEvent) => {
+        if (keyboardEvent.key !== 'Escape') return
+        keyboardEvent.preventDefault()
+        onVaultDeleteCancel()
+      }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 pt-[11px] pb-1.5 sm:flex-nowrap">
+        <div className="flex flex-none items-center gap-2">
+          <h2 id="papeliz-hidden-vault-delete-heading" className="text-[18px] font-semibold tracking-[-0.01em]">
+            Hidden Vaults
+          </h2>
+          <span className={joinPapelizClassNames(papelizHiddenVaultCountBadgeClassName, 'h-5 min-w-5 px-1.5 text-[11px]')}>{hiddenVaultCount}</span>
+        </div>
+      </div>
+      <form
+        aria-labelledby="papeliz-hidden-vault-delete-question"
+        onSubmit={(submitEvent) => {
+          submitEvent.preventDefault()
+          if (isVaultDeleteConfirmationTyped) onVaultDeleteConfirm()
+        }}
+        className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-8 text-center"
+      >
+        <span className="grid size-11 flex-none place-items-center rounded-xl bg-papeliz-error-notice-ground text-papeliz-error-notice-ink">
+          <Trash2 className="size-5" aria-hidden="true" />
+        </span>
+        <h3 id="papeliz-hidden-vault-delete-question" className="mt-3 max-w-full text-[14px] font-semibold break-words">
+          {describeRecentVaultDeleteTitle(recentVaultDeleteRequest)}
+        </h3>
+        <p className="mt-1 max-w-[400px] text-[12.5px] break-words text-papeliz-ink-muted">
+          {describeRecentVaultDeleteRequest(recentVaultDeleteRequest)}
+          {deletedRecentVault !== null && deletedRecentVault.papelizRecentVaultKind === 'browser-vault-in-opfs' && (
+            <>
+              {' '}
+              <button
+                type="button"
+                onClick={() => onBrowserVaultBackupDownload(deletedRecentVault)}
+                className="font-semibold text-papeliz-blue underline-offset-2 hover:underline"
+              >
+                Download a backup
+              </button>{' '}
+              first if you might want it back.
+            </>
+          )}
+        </p>
+        <label className="mt-4 block w-full max-w-[340px] text-left text-[12.5px] font-medium text-papeliz-ink">
+          Type <span className="papeliz-selectable-text font-semibold">{expectedVaultDeleteConfirmation}</span> to delete {isOneVaultDeleted ? 'it' : 'them'}
+          <input
+            ref={vaultDeleteConfirmationInputRef}
+            value={typedVaultDeleteConfirmation}
+            onChange={(changeEvent) => onTypedVaultDeleteConfirmationChange(changeEvent.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            className="mt-1.5 block h-9 w-full rounded-xl border border-papeliz-line bg-papeliz-surface px-3 text-[14px] font-normal text-papeliz-ink focus:border-papeliz-blue-line focus:shadow-[0_0_0_3px_var(--color-papeliz-blue-soft)] focus:outline-none pointer-coarse:h-10"
+          />
+        </label>
+        {/* Cancel at the left and the delete at the right, side by side, as the panel's errors have them. */}
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <PapelizPillButton pillButtonVariant="outline" className="min-w-28 pointer-coarse:h-10" onClick={onVaultDeleteCancel}>
+            Cancel
+          </PapelizPillButton>
+          <PapelizPillButton type="submit" pillButtonVariant="red-primary" className="min-w-28 pointer-coarse:h-10" disabled={!isVaultDeleteConfirmationTyped}>
+            {recentVaultDeleteRequest.recentVaultDeleteScope === 'one-vault' ? 'Delete Vault' : 'Delete All Vaults'}
+          </PapelizPillButton>
+        </div>
+      </form>
+    </div>
+  )
+}
+
 // The start screen, shown when no vault is open: on the blue panel, Papeliz, the ways in (Recent
-// Vaults; a new vault, an import into this browser, a folder already in use; Templates and, where the
-// build has Sync, Synced Vaults at the foot) and who made it; beside it, the vaults opened
+// Vaults; a new vault, an import into this browser, a folder already in use; at the foot, under a line,
+// Synced Vaults where the build has Sync, then Templates) and who made it; beside it, the vaults opened
 // before, to come back to in one click, each saying whether it syncs, and the Hidden list. Recent
 // Vaults' button and the logo in the top bar bring that list back from any other panel. A new vault
 // is a folder on the disk or a browser vault: Chrome and Edge ask which, other browsers keep it in
@@ -439,7 +673,7 @@ export function PapelizWelcomeScreen() {
   )
 }
 
-function findPreviewHiddenRecentVaults(startScreenEyePreview: PapelizStartScreenEyePreview): PapelizRecentVault[] {
+function findPreviewHiddenRecentVaults(startScreenEyePreview: PapelizStartScreenEyePreview): PapelizStartScreenRecentVault[] {
   return startScreenEyePreview.previewRememberedVaultFolders.filter(isPapelizRecentVaultHidden)
 }
 
@@ -453,10 +687,12 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     () => startScreenEyePreview?.previewRememberedVaultFolders ?? [],
   )
   const [recentVaultSearchText, setRecentVaultSearchText] = useState(startScreenEyePreview?.previewRecentVaultSearchText ?? '')
-  // Papeliz for Windows: whether each recent folder still opens with one click, by vault ID (Choose Again).
-  const [recentDesktopVaultFolderStates, setRecentDesktopVaultFolderStates] = useState<ReadonlyMap<string, PapelizDesktopVaultFolderState>>(() => new Map())
+  // Papeliz for Windows: whether each recent folder still opens with one click, by vault ID (Needs Access).
+  const [recentDesktopVaultFolderStates, setRecentDesktopVaultFolderStates] = useState<ReadonlyMap<string, PapelizDesktopVaultFolderState>>(
+    () => startScreenEyePreview?.previewRecentDesktopVaultFolderStates ?? new Map(),
+  )
   // Its questions while a folder is picked: a folder inside Papeliz's own folders, or a different folder.
-  const { desktopVaultFolderQuestions, desktopVaultFolderQuestionDialog } = usePapelizDesktopVaultFolderQuestions()
+  const { desktopVaultFolderQuestions, desktopVaultFolderQuestionPanelMessage } = usePapelizDesktopVaultFolderQuestions()
   const [isHiddenVaultListShown, setHiddenVaultListShown] = useState(startScreenEyePreview?.isPreviewHiddenVaultListShown ?? false)
   const [isRecentVaultListReloading, setRecentVaultListReloading] = useState(startScreenEyePreview?.isPreviewRecentVaultListReloading ?? false)
   const [recentVaultDeleteRequest, setRecentVaultDeleteRequest] = useState<PapelizRecentVaultDeleteRequest | null>(() => {
@@ -475,11 +711,13 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   // New Vault's form, shown in the start card in place of Recent Vaults. The name it suggests is picked
   // as it shows, from the vaults this screen has read, so a form opened before they are read (from the
   // vault switcher's New Vault…) still ends up suggesting a free one.
-  const [newVaultFormRequest, setNewVaultFormRequest] = useState<{ initialNewVaultPlace?: PapelizNewVaultPlace } | null>(() =>
-    startScreenArrivalRequest?.startScreenArrivalKind === 'new-vault-form' ? {} : null,
-  )
+  const [newVaultFormRequest, setNewVaultFormRequest] = useState<{ initialNewVaultPlace?: PapelizNewVaultPlace } | null>(() => {
+    const previewNewVaultFormPlace = startScreenEyePreview?.previewNewVaultFormPlace ?? null
+    if (previewNewVaultFormPlace !== null) return previewNewVaultFormPlace === 'default' ? {} : { initialNewVaultPlace: previewNewVaultFormPlace }
+    return startScreenArrivalRequest?.startScreenArrivalKind === 'new-vault-form' ? {} : null
+  })
   // Why New Vault's last Create Vault (or Browse…) didn't work, shown in the form under Location.
-  const [newVaultCreateFailureMessage, setNewVaultCreateFailureMessage] = useState<string | null>(null)
+  const [newVaultCreateFailureMessage, setNewVaultCreateFailureMessage] = useState<string | null>(startScreenEyePreview?.previewNewVaultCreateFailureMessage ?? null)
   // Unlock, shown there instead for an End-to-end vault opened from a row or Open Vault, or locked.
   const [endToEndVaultUnlockRequest, setEndToEndVaultUnlockRequest] = useState<{
     papelizLockedEndToEndVault: PapelizLockedEndToEndVault
@@ -487,7 +725,17 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     endToEndVaultUnlockReason: PapelizEndToEndVaultUnlockReason
     endToEndVaultUnlockNoticeLine: string | null
     rememberedKeyUnlockedOpenVault: PapelizUnlockedEndToEndOpenVault | null
-  } | null>(null)
+  } | null>(() => {
+    const previewEndToEndVaultUnlock = startScreenEyePreview?.previewEndToEndVaultUnlock ?? null
+    if (previewEndToEndVaultUnlock === null) return null
+    return {
+      papelizLockedEndToEndVault: previewEndToEndVaultUnlock.previewLockedEndToEndVault,
+      endToEndVaultPlaceLine: previewEndToEndVaultUnlock.previewEndToEndVaultPlaceLine,
+      endToEndVaultUnlockReason: previewEndToEndVaultUnlock.previewEndToEndVaultUnlockReason,
+      endToEndVaultUnlockNoticeLine: previewEndToEndVaultUnlock.previewEndToEndVaultUnlockNoticeLine,
+      rememberedKeyUnlockedOpenVault: null,
+    }
+  })
   // The Synced Vaults page, shown there instead, and why the sign-in its button started didn't happen.
   const [isSyncedVaultsPageShown, setSyncedVaultsPageShown] = useState(false)
   // A pick in the page's previewer (development builds only) shows the page in that state.
@@ -499,25 +747,36 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   const [isTemplateGalleryPageShown, setTemplateGalleryPageShown] = useState(templateGalleryIdFromAddress !== null)
   const heldTemplateGalleryPagePreview = usePapelizTemplateGalleryPagePreviewStore((templateGalleryPagePreviewState) => templateGalleryPagePreviewState.heldTemplateGalleryPagePreview)
   const isTemplateGalleryPageOnScreen = !isSyncedVaultsPageOnScreen && (isTemplateGalleryPageShown || heldTemplateGalleryPagePreview !== null)
+  // Open File's page, shown there instead once files have been opened on their own: Recent Files, and Choose File… for
+  // the file window. Unlock, New Vault, Synced Vaults and Templates take its place while they show.
+  const [isOpenFilePageShown, setOpenFilePageShown] = useState(startScreenEyePreview?.isPreviewOpenFilePageShown ?? false)
+  const isOpenFilePageOnScreen =
+    isOpenFilePageShown && !isSyncedVaultsPageOnScreen && !isTemplateGalleryPageOnScreen && newVaultFormRequest === null && endToEndVaultUnlockRequest === null
   const syncStartScreenDownloadsByVaultId = usePapelizSyncStartScreenDownloadStore((syncStartScreenDownloadState) => syncStartScreenDownloadState.syncStartScreenDownloadsByVaultId)
   // New Vault's button, where focus goes back when its form is cancelled.
   const newVaultActionButtonRef = useRef<HTMLButtonElement>(null)
   // Rename's dialog, for a browser vault, while it is open.
   const [browserVaultNameDialogRequest, setBrowserVaultNameDialogRequest] = useState<{ renamedBrowserVaultRecord: PapelizBrowserVaultRecord } | null>(null)
   // What has been typed in the delete dialog: the vault's name, or for Delete All the count.
-  const [typedVaultDeleteConfirmation, setTypedVaultDeleteConfirmation] = useState('')
-  const [deletingPapelizVaultIds, setDeletingPapelizVaultIds] = useState<ReadonlySet<string> | null>(() =>
-    startScreenEyePreview?.isPreviewVaultFolderDeleting === true
-      ? new Set(findPreviewHiddenRecentVaults(startScreenEyePreview).map((recentVault) => recentVault.papelizVaultId))
-      : null,
+  const [typedVaultDeleteConfirmation, setTypedVaultDeleteConfirmation] = useState(startScreenEyePreview?.previewTypedVaultDeleteConfirmation ?? '')
+  // The vaults a running Delete takes, and the one it's on now (Delete All goes through them in turn). A preview shows
+  // the first hidden vault being deleted.
+  const [deletingPapelizVaultIds, setDeletingPapelizVaultIds] = useState<ReadonlySet<string> | null>(() => {
+    const firstPreviewHiddenRecentVault = startScreenEyePreview?.isPreviewVaultFolderDeleting === true ? findPreviewHiddenRecentVaults(startScreenEyePreview)[0] : undefined
+    return firstPreviewHiddenRecentVault === undefined ? null : new Set([firstPreviewHiddenRecentVault.papelizVaultId])
+  })
+  const [currentlyDeletingPapelizVaultId, setCurrentlyDeletingPapelizVaultId] = useState<string | null>(() =>
+    startScreenEyePreview?.isPreviewVaultFolderDeleting === true ? (findPreviewHiddenRecentVaults(startScreenEyePreview)[0]?.papelizVaultId ?? null) : null,
   )
   // What the start screen is opening, which its cover names: a vault, or a single file (Open File, Recent
   // Files). Null while nothing is opening.
-  const [openingStartScreenEntryKind, setOpeningStartScreenEntryKind] = useState<PapelizStartScreenOpeningEntryKind | null>(null)
+  const [openingStartScreenEntryKind, setOpeningStartScreenEntryKind] = useState<PapelizStartScreenOpeningEntryKind | null>(
+    startScreenEyePreview?.previewOpeningStartScreenEntryKind ?? null,
+  )
   const isStartScreenEntryOpening = openingStartScreenEntryKind !== null
   // The system's folder window is open (Open Vault, or New Vault's Pick Folder): the list says so, in
   // case the window opened behind this one or on another screen.
-  const [isVaultFolderWindowOpen, setVaultFolderWindowOpen] = useState(false)
+  const [isVaultFolderWindowOpen, setVaultFolderWindowOpen] = useState(startScreenEyePreview?.isPreviewVaultFolderWindowOpen ?? false)
   // Open File's window is open. The cover waits until it closes, as it does for the folder window.
   const [isSingleFileWindowOpen, setSingleFileWindowOpen] = useState(false)
   // The recent vault row a keyboard user is on: its words' tooltips show under them.
@@ -535,9 +794,37 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     recentVault: PapelizStartScreenRecentVault
     recentVaultMenuPosition: PapelizPopoverMenuPosition
   } | null>(null)
+  // A Recent Files row's menu, in the desktop app, where a file kept by its path can be shown in its folder.
+  const [recentSingleFileMenu, setRecentSingleFileMenu] = useState<{
+    recentSingleFile: PapelizRecentSingleFile
+    recentSingleFileMenuPosition: PapelizPopoverMenuPosition
+  } | null>(null)
+  // Show in Explorer (Finder, or Folder on Linux) for a recent vault's folder and a recent file: the desktop app only.
+  const showInFileManagerLabel = usePapelizShowInFileManagerLabel()
   // The folder window failed to open from a click of the user's own: opening a folder is off for
   // this page until Try again.
   const [isFolderChooserUnavailable, setFolderChooserUnavailable] = useState(startScreenEyePreview?.previewFolderAccessOffReason === 'chooser-unavailable')
+  // The error a press that can't run here shows in the right-hand panel, in place of the panel's content, or null. A
+  // preview can start with one shown. Any press that changes the panel, and Cancel, take it away.
+  const [startCardPanelErrorRequest, setStartCardPanelErrorRequest] = useState<PapelizStartCardPanelErrorRequest | null>(
+    startScreenEyePreview?.previewStartCardPanelErrorRequest ?? null,
+  )
+  // On a phone the panel sits under the sidebar's buttons, so it scrolls up to show the error.
+  const showStartCardPanelError = (shownStartCardPanelErrorRequest: PapelizStartCardPanelErrorRequest) => {
+    setStartCardPanelErrorRequest(shownStartCardPanelErrorRequest)
+    scrollStartPagePanelIntoViewOnPhone()
+  }
+  const clearStartCardPanelError = () => setStartCardPanelErrorRequest(null)
+  // Where Papeliz runs, for the options and download link the panel error offers.
+  const startCardErrorPlatform = useMemo(
+    () =>
+      describePapelizStartCardErrorPlatform({
+        isRunningInPapelizDesktopApp: isPapelizDesktopApp,
+        isRunningInPapelizMobileApp: isPapelizMobileApp,
+        startCardErrorBrowserReading: typeof navigator === 'undefined' ? undefined : navigator,
+      }),
+    [],
+  )
 
   // Papeliz for Windows opens folders through its native side, whatever its web view supports.
   const detectedFolderAccessSupport = useMemo(
@@ -557,10 +844,12 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   const folderAccessOffReasonText = folderAccessOffReason === null ? null : describePapelizFolderAccessOffReason(folderAccessOffReason)
 
   // Browser vaults: what the browser has, then whether it lets this page use its storage.
-  const [browserVaultOffReason, setBrowserVaultOffReason] = useState<PapelizBrowserVaultOffReason | null>(
-    () => detectPapelizBrowserVaultSupport().browserVaultOffReason,
+  const [browserVaultOffReason, setBrowserVaultOffReason] = useState<PapelizBrowserVaultOffReason | null>(() =>
+    startScreenEyePreview?.previewBrowserVaultOffReason ?? detectPapelizBrowserVaultSupport().browserVaultOffReason,
   )
   useEffect(() => {
+    // A preview that says the browser keeps no vault keeps saying so.
+    if ((startScreenEyePreview?.previewBrowserVaultOffReason ?? null) !== null) return
     let isProbeAnswerWanted = true
     void probePapelizBrowserVaultStorage().then((probedBrowserVaultSupport) => {
       if (isProbeAnswerWanted) setBrowserVaultOffReason(probedBrowserVaultSupport.browserVaultOffReason)
@@ -568,15 +857,36 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     return () => {
       isProbeAnswerWanted = false
     }
-  }, [])
+  }, [startScreenEyePreview])
   // Papeliz for Windows lists and makes no browser vault: every vault there is a real folder.
   const isBrowserVaultOn = !isPapelizDesktopApp && browserVaultOffReason === null
   const browserVaultOffReasonText = browserVaultOffReason === null ? null : describePapelizBrowserVaultOffReason(browserVaultOffReason)
-  // New Vault: a folder, a browser vault, or (Chrome and Edge) a choice of the two.
+  // New Vault: a folder, a browser vault, or a choice of the two. On the web its form keeps both places while folders
+  // work; Browser Storage, where this browser keeps no vault, shows the panel error when it's chosen.
   const isFolderVaultOn = folderAccessOffReason === null
-  const isNewVaultPlaceChoiceShown = isFolderVaultOn && isBrowserVaultOn
-  // Where folders can't be opened at all but browser vaults work, Open Vault would never work.
-  const isOpenFolderVaultActionShown = !(folderAccessOffReason === 'unsupported' && isBrowserVaultOn)
+  const newVaultActionDescription = isPapelizDesktopApp
+    ? 'Start in a new folder.'
+    : isPapelizMobileApp
+      ? 'Kept in App Storage.'
+      : isFolderVaultOn || !isBrowserVaultOn
+        ? 'On disk or in this browser.'
+        : 'Kept in this browser.'
+  // Open Vault shows on the web wherever folders can't open too, and a press says why. The Android and iOS app, where
+  // folders never open, leaves it out while browser vaults work.
+  const isOpenFolderVaultActionShown = !(isPapelizMobileApp && folderAccessOffReason === 'unsupported' && isBrowserVaultOn)
+  // The panel error for a press that needs a folder when folders can't open here. Where browser vaults don't work
+  // either, nothing can keep a vault, unless the folder window only failed to open, which trying again can fix.
+  const describeFolderAccessOffPanelError = (
+    offReason: PapelizFolderAccessOffReason,
+    folderWindowRetry: 'reopen-folder-window' | 'turn-folder-window-back-on',
+  ): PapelizStartCardPanelErrorRequest => {
+    if (offReason === 'chooser-unavailable') {
+      // Inside another site's page the folder window never opens, so trying again can't help.
+      return { startCardErrorKind: 'folder-window-wont-open', startCardFolderWindowRetry: detectedFolderAccessOffReason === null ? folderWindowRetry : null }
+    }
+    if (!isBrowserVaultOn) return { startCardErrorKind: 'nowhere-to-keep-a-vault' }
+    return { startCardErrorKind: offReason === 'unsupported' ? 'no-folder-access' : 'folder-saving-blocked' }
+  }
   const browserVaultRecords = useMemo(
     () =>
       recentVaults.filter(
@@ -595,8 +905,10 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   }, [startScreenEyePreview, isBrowserVaultOn])
 
   useEffect(reloadRecentVaults, [reloadRecentVaults])
-  // Each time the list is read: which folders Papeliz for Windows no longer remembers.
+  // Each time the list is read: which folders Papeliz for Windows no longer remembers. A preview's made-up folders are
+  // never asked about.
   useEffect(() => {
+    if (startScreenEyePreview !== null) return
     let isFolderStateReadingWanted = true
     void readPapelizRecentDesktopVaultFolderStates(recentVaults).then((readRecentDesktopVaultFolderStates) => {
       if (isFolderStateReadingWanted) setRecentDesktopVaultFolderStates(readRecentDesktopVaultFolderStates)
@@ -604,25 +916,68 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     return () => {
       isFolderStateReadingWanted = false
     }
-  }, [recentVaults])
+  }, [recentVaults, startScreenEyePreview])
   // Another tab made, renamed, hid or deleted a browser vault.
   useEffect(() => subscribeToPapelizBrowserVaultListChanges(reloadRecentVaults), [reloadRecentVaults])
 
-  // A preview's toast shows once it opens.
+  // A preview opens a row's menu at first, as a press on the row's "…" does.
+  useEffect(() => {
+    const previewOpenRowMenuEntryName = startScreenEyePreview?.previewOpenRowMenuEntryName ?? null
+    if (previewOpenRowMenuEntryName === null) return
+    const rowMoreButtonLabel = `More for ${previewOpenRowMenuEntryName}`
+    const rowMoreButton = [...document.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find((menuButton) => menuButton.getAttribute('aria-label') === rowMoreButtonLabel)
+    rowMoreButton?.click()
+  }, [startScreenEyePreview])
+
+  // A preview's question about a picked folder (Papeliz for Windows) is asked once it opens; its answer only closes it.
+  useEffect(() => {
+    const previewDesktopVaultFolderQuestion = startScreenEyePreview?.previewDesktopVaultFolderQuestion
+    if (previewDesktopVaultFolderQuestion === 'refused-app-folder') {
+      void desktopVaultFolderQuestions.askAboutRefusedAppFolder('C:\\Users\\Preview\\AppData\\Local\\Papeliz\\Vaults')
+    }
+    if (previewDesktopVaultFolderQuestion === 'different-folder') {
+      void desktopVaultFolderQuestions.askAboutDifferentDesktopFolder({
+        recentVaultDisplayName: 'Garden journal',
+        recentDesktopVaultFolderPath: 'C:\\Users\\Preview\\Documents\\Papeliz\\Garden journal',
+        pickedDesktopFolderName: 'Garden journal (old)',
+        pickedDesktopFolderPath: 'D:\\Backups\\Garden journal (old)',
+      })
+    }
+    // Only when a preview opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startScreenEyePreview])
+
+  // A preview's toast shows once it opens, once per preview: React's development checks run this effect twice on the
+  // same card, and the ref, which they keep, stops the second toast.
+  const shownPreviewNoticeNumberRef = useRef<number | null>(null)
   useEffect(() => {
     const previewStartScreenNotice = startScreenEyePreview?.previewStartScreenNotice
     if (previewStartScreenNotice === null || previewStartScreenNotice === undefined) return
-    if (startScreenEyePreview?.previewFolderAccessOffReason === 'chooser-unavailable') {
-      showWorkspaceNotice(previewStartScreenNotice.previewNoticeKind, previewStartScreenNotice.previewNoticeMessage, {
-        workspaceNoticeActionLabel: 'Try Again',
-        onWorkspaceNoticeAction: () => setFolderChooserUnavailable(false),
-      })
-      return
-    }
+    if (shownPreviewNoticeNumberRef.current === startScreenEyePreview?.startScreenEyePreviewNumber) return
+    shownPreviewNoticeNumberRef.current = startScreenEyePreview?.startScreenEyePreviewNumber ?? null
     showWorkspaceNotice(previewStartScreenNotice.previewNoticeKind, previewStartScreenNotice.previewNoticeMessage)
   }, [startScreenEyePreview, showWorkspaceNotice])
 
   // In a preview, anything that would touch a folder or the remembered list says so instead.
+  // Show in Explorer from a Recent Vaults or Recent Files row. One that's gone says so as Open would.
+  const showRecentEntryInFileManager = async (desktopEntryPath: string, shownEntryName: string, shownEntryKind: 'folder' | 'file') => {
+    if (startScreenEyePreview !== null) {
+      showStartScreenPreviewOnlyNotice()
+      return
+    }
+    const desktopPathShowResult = await showPapelizDesktopPathInFileManager(desktopEntryPath, shownEntryName, shownEntryKind)
+    if (desktopPathShowResult.desktopPathShowOutcome === 'shown') return
+    const showInFileManagerIssueLog = startPapelizWorkspaceIssueLog('vaults')
+    showInFileManagerIssueLog.addIssueStep(`Showing “${shownEntryName}” in its folder`)
+    showInFileManagerIssueLog.addIssueStep('It isn’t there', 'error')
+    showWorkspaceIssueNotice(
+      shownEntryKind === 'folder'
+        ? describePapelizVaultOpenFailedNotice(desktopPathShowResult.desktopPathShowFailureMessage)
+        : describePapelizSingleFileOpenFailedNotice(desktopPathShowResult.desktopPathShowFailureMessage),
+      showInFileManagerIssueLog,
+    )
+  }
+
   const showStartScreenPreviewOnlyNotice = () => {
     const previewOnlyIssueLog = startPapelizWorkspaceIssueLog('templates')
     previewOnlyIssueLog.addIssueStep('Asked for a change in a preview')
@@ -647,7 +1002,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   const isHiddenVaultToggleShown = recentVaults.length > 0 || isHiddenVaultListShown
 
   // Recent Files: the .md and .txt files opened on their own, newest first, read when the screen shows.
-  const [recentSingleFiles, setRecentSingleFiles] = useState<PapelizRecentSingleFile[]>([])
+  const [recentSingleFiles, setRecentSingleFiles] = useState<PapelizRecentSingleFile[]>(() => startScreenEyePreview?.previewRecentSingleFiles ?? [])
   useEffect(() => {
     if (startScreenEyePreview !== null) return
     let isRecentSingleFileReadingWanted = true
@@ -658,38 +1013,61 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
       isRecentSingleFileReadingWanted = false
     }
   }, [startScreenEyePreview])
-  const shownRecentSingleFiles = useMemo(() => {
-    const lowerCaseSearchText = recentVaultSearchText.trim().toLowerCase()
-    return recentSingleFiles.filter((recentSingleFile) => recentSingleFile.singleFileName.toLowerCase().includes(lowerCaseSearchText))
-  }, [recentVaultSearchText, recentSingleFiles])
-
   const shownRecentVaults = useMemo(() => {
     const lowerCaseSearchText = recentVaultSearchText.trim().toLowerCase()
     if (lowerCaseSearchText.length === 0) return listedRecentVaults
     return listedRecentVaults.filter((recentVault) => recentVault.papelizVaultDisplayName.toLowerCase().includes(lowerCaseSearchText))
   }, [recentVaultSearchText, listedRecentVaults])
+  // On Recent Vaults, the hidden vaults the search finds, so a search that finds nothing there can name them.
+  const hiddenRecentVaultsMatchingSearch = useMemo(() => {
+    const lowerCaseSearchText = recentVaultSearchText.trim().toLowerCase()
+    if (lowerCaseSearchText.length === 0 || isHiddenVaultListShown) return []
+    return hiddenRecentVaults.filter((recentVault) => recentVault.papelizVaultDisplayName.toLowerCase().includes(lowerCaseSearchText))
+  }, [recentVaultSearchText, isHiddenVaultListShown, hiddenRecentVaults])
+  // A search that finds no vault on the list shown.
+  const isRecentVaultSearchFindingNothing = recentVaultSearchText.trim().length > 0 && shownRecentVaults.length === 0
+  const recentVaultSearchInputRef = useRef<HTMLInputElement>(null)
+  // Clear Search: the whole list comes back, and the search box takes the focus, except on a touch screen, where that
+  // would open the keyboard.
+  const clearRecentVaultSearch = () => {
+    setRecentVaultSearchText('')
+    if (window.matchMedia('(pointer: fine)').matches) recentVaultSearchInputRef.current?.focus()
+  }
 
-  // The toast for a folder action that is off: why, with Try Again when this page turned it off.
-  // Try Again turns it back on and, for Open Vault, opens the folder window again at once, from its own
-  // click (in a preview it only turns it back on). New Vault's form is back, for Pick Folder again.
-  const showFolderAccessOffNotice = (offReason: PapelizFolderAccessOffReason, isNewVault: boolean) => {
-    const isOffReasonRetryable = offReason === 'chooser-unavailable' && detectedFolderAccessOffReason === null
-    const folderAccessOffIssueLog = startPapelizWorkspaceIssueLog('vaults')
-    folderAccessOffIssueLog.addIssueStep(isNewVault ? 'Asked to pick a folder for a new vault' : 'Asked to open a folder')
-    folderAccessOffIssueLog.addIssueStep(offReason === 'chooser-unavailable' ? 'The folder window couldn’t open' : 'This browser can’t open folders', 'error')
-    showWorkspaceIssueNotice(
-      describePapelizFolderOpenFailedNotice(describePapelizFolderAccessOffReason(offReason)),
-      folderAccessOffIssueLog,
-      isOffReasonRetryable
-        ? {
-            workspaceNoticeActionLabel: 'Try Again',
-            onWorkspaceNoticeAction: () => {
-              setFolderChooserUnavailable(false)
-              if (startScreenEyePreview === null && !isNewVault) void pickAndOpenFolderVault(false)
-            },
-          }
-        : undefined,
-    )
+  // A folder action that can't run here shows its panel error: why, and how to fix it. After a folder window that
+  // wouldn't open, Try Again turns opening folders back on and, for Open Vault, opens the folder window again at once.
+  // New Vault's form and a template's are back, for Browse… again.
+  const showFolderAccessOffPanelError = (offReason: PapelizFolderAccessOffReason, isNewVault: boolean) =>
+    showStartCardPanelError(describeFolderAccessOffPanelError(offReason, isNewVault ? 'turn-folder-window-back-on' : 'reopen-folder-window'))
+
+  // The panel error's action, from its own click, so a folder window it opens has the click it needs. The panel's own
+  // content comes back first. In a preview a folder is never picked: Try Again only turns opening folders back on, and
+  // Open Vault says it's a preview.
+  const runStartCardErrorAction = (startCardErrorAction: PapelizStartCardErrorAction, shownStartCardPanelErrorRequest: PapelizStartCardPanelErrorRequest) => {
+    clearStartCardPanelError()
+    switch (startCardErrorAction) {
+      case 'new-vault':
+        startNewVault()
+        return
+      case 'try-again':
+        if (shownStartCardPanelErrorRequest.startCardErrorKind === 'folder-window-wont-open') {
+          setFolderChooserUnavailable(false)
+          if (startScreenEyePreview === null && shownStartCardPanelErrorRequest.startCardFolderWindowRetry === 'reopen-folder-window') void pickAndOpenFolderVault(false)
+          return
+        }
+        // Permission Refused: the folder window again, to pick the folder and allow editing this time.
+        void openFolderVault(false)
+        return
+      case 'open-vault':
+        void openFolderVault(false)
+        return
+      // New Vault's form comes back on Folder Storage, which Browser Storage never took.
+      case 'use-folder-storage':
+        return
+      case 'try-sample':
+        void openSampleVault()
+        return
+    }
   }
 
   // Opens a vault: a picked or remembered folder, or a browser vault. A new vault with no notes yet
@@ -699,6 +1077,8 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     openVaultResult: PapelizExistingVaultOpenResult,
     isNewVault: boolean,
     endToEndVaultUnlockReason: PapelizEndToEndVaultUnlockReason = 'opened-from-recent-vaults',
+    // The Recent Vaults row's name, for a folder that's gone; null when a folder was just picked.
+    openedRecentVaultDisplayName: string | null = null,
   ) => {
     // Closing the folder window and a browser refusing to let Papeliz edit the picked folder (the user
     // turned its question down, or it doesn't ask at all) look the same.
@@ -711,10 +1091,19 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     }
     if (openVaultResult.openVaultOutcome === 'chooser-unavailable') {
       setFolderChooserUnavailable(true)
-      showFolderAccessOffNotice('chooser-unavailable', isNewVault)
+      showFolderAccessOffPanelError('chooser-unavailable', isNewVault)
       return
     }
     if (openVaultResult.openVaultOutcome === 'failed') {
+      // A folder the browser wasn't allowed to change, or one gone from its place: the panel error says how to fix it.
+      if (openVaultResult.openVaultFailureCode === 'Permission Not Given') {
+        showStartCardPanelError({ startCardErrorKind: 'permission-refused' })
+        return
+      }
+      if (openVaultResult.openVaultFailureCode === 'Folder Not Found') {
+        showStartCardPanelError({ startCardErrorKind: 'folder-not-found', missingVaultFolderName: openedRecentVaultDisplayName })
+        return
+      }
       const vaultOpenIssueLog = startPapelizWorkspaceIssueLog('vaults')
       vaultOpenIssueLog.addIssueStep('Opening the vault')
       vaultOpenIssueLog.addIssueStep('It didn’t open', 'error')
@@ -772,6 +1161,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
         reloadRecentVaults()
       }
     }
+    clearStartCardPanelError()
     closeSyncedVaultsPage()
     closeTemplateGalleryPage()
     setNewVaultFormRequest(null)
@@ -793,6 +1183,10 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   }
 
   const cancelEndToEndVaultUnlock = () => setEndToEndVaultUnlockRequest(null)
+  // In a preview, Unlock starts in its held look and only says it's a preview.
+  const previewEndToEndVaultUnlockPanel = startScreenEyePreview?.previewEndToEndVaultUnlock?.previewEndToEndVaultUnlockPanel
+  // And New Vault's form starts in its own, Sign In saying it's a preview.
+  const previewNewVaultForm = startScreenEyePreview?.previewNewVaultForm ?? null
 
   // Lock Now just locked a vault: its Unlock shows, saying so. The vault is found again from its row.
   useEffect(() => {
@@ -814,7 +1208,9 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   // Synced Vaults, at the panel's foot, only in a build with Sync's engine switched on (and in
   // development builds on the fake engine). It needs somewhere to put a vault.
   const isSyncedVaultsActionShown = useMemo(() => isPapelizSyncEngineInThisBuild || readPapelizSyncDevFakeEngineScenarioText() !== null, [])
-  const syncedVaultsActionOffReasonText = isFolderVaultOn || isBrowserVaultOn ? null : (browserVaultOffReasonText ?? folderAccessOffReasonText)
+  // Its row shows too while the previewer holds the Synced Vaults page in one of its states, lit beside the page it
+  // opens. The previewer is in development builds only, so a released build's row still follows Sync's build switch.
+  const isSyncedVaultsRowShown = isSyncedVaultsActionShown || (import.meta.env.DEV && heldSyncedVaultsPagePreview !== null)
 
   // A device signed in to Sync before (or the dev fake engine) loads the engine now, for the recent
   // vaults' "Sync" badge and the downloads left unfinished below.
@@ -832,23 +1228,20 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   const loadedSyncEngine = syncEngineReading?.papelizSyncEngine ?? null
   const syncEngineSnapshot = syncEngineReading?.syncEngineSnapshot ?? null
   const recentVaultSyncBadges = useMemo(
-    () => (isSyncedVaultsActionShown ? readPapelizRecentVaultSyncBadges({ isPapelizSyncExpectedOnThisDevice, syncEngineSnapshot }) : null),
-    [isSyncedVaultsActionShown, isPapelizSyncExpectedOnThisDevice, syncEngineSnapshot],
+    () =>
+      startScreenEyePreview?.previewRecentVaultSyncBadges ??
+      (isSyncedVaultsActionShown ? readPapelizRecentVaultSyncBadges({ isPapelizSyncExpectedOnThisDevice, syncEngineSnapshot }) : null),
+    [startScreenEyePreview, isSyncedVaultsActionShown, isPapelizSyncExpectedOnThisDevice, syncEngineSnapshot],
   )
   const unfinishedSyncDownloadVaultIdsText =
     syncEngineSnapshot?.syncLinkedLocalVaults
       .filter((syncLinkedLocalVault) => syncLinkedLocalVault.isFirstDownloadUnfinished)
       .map((syncLinkedLocalVault) => syncLinkedLocalVault.papelizVaultId)
       .join('\n') ?? ''
-  // Sync's downloads go into a folder opened in the browser or a browser vault, never a folder by path.
-  const syncDownloadRecentVaults = useMemo(
-    () => recentVaults.filter((recentVault): recentVault is PapelizRecentVault => !isPapelizRecentDesktopFolderVault(recentVault)),
-    [recentVaults],
-  )
   useEffect(() => {
     if (loadedSyncEngine === null || startScreenEyePreview !== null || unfinishedSyncDownloadVaultIdsText === '') return
-    void resumePapelizSyncStartScreenDownloads(loadedSyncEngine, syncDownloadRecentVaults)
-  }, [loadedSyncEngine, startScreenEyePreview, unfinishedSyncDownloadVaultIdsText, syncDownloadRecentVaults])
+    void resumePapelizSyncStartScreenDownloads(loadedSyncEngine, recentVaults)
+  }, [loadedSyncEngine, startScreenEyePreview, unfinishedSyncDownloadVaultIdsText, recentVaults])
   // Every vault this device holds, hidden ones too: the Synced Vaults page calls a synced vault copied into
   // one of them on this device.
   const recentVaultIds = useMemo(() => new Set(recentVaults.map((recentVault) => recentVault.papelizVaultId)), [recentVaults])
@@ -861,8 +1254,14 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   }
 
   // Synced Vaults: only its page in the start card. Nothing of Sync loads or signs in until its
-  // Fetch button is pressed.
+  // Fetch button is pressed. It needs somewhere to put a vault: where nothing can keep one here, the panel error says
+  // why.
   const openSyncedVaultsPage = () => {
+    if (!isFolderVaultOn && !isBrowserVaultOn && folderAccessOffReason !== null) {
+      showFolderAccessOffPanelError(folderAccessOffReason, true)
+      return
+    }
+    clearStartCardPanelError()
     if (startScreenEyePreview !== null) {
       showStartScreenPreviewOnlyNotice()
       return
@@ -870,6 +1269,8 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     setNewVaultFormRequest(null)
     setEndToEndVaultUnlockRequest(null)
     closeTemplateGalleryPage()
+    setOpenFilePageShown(false)
+    setRecentVaultDeleteRequest(null)
     setSyncedVaultsPageShown(true)
     scrollStartPagePanelIntoViewOnPhone()
   }
@@ -881,6 +1282,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
 
   // Templates: its pages in the start card. The gallery's list is read only once it's pressed.
   const openTemplateGalleryPage = () => {
+    clearStartCardPanelError()
     if (startScreenEyePreview !== null) {
       showStartScreenPreviewOnlyNotice()
       return
@@ -888,6 +1290,8 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     closeSyncedVaultsPage()
     setNewVaultFormRequest(null)
     setEndToEndVaultUnlockRequest(null)
+    setOpenFilePageShown(false)
+    setRecentVaultDeleteRequest(null)
     setTemplateGalleryPageShown(true)
     scrollStartPagePanelIntoViewOnPhone()
   }
@@ -910,12 +1314,16 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   // Recent Vaults in the start card, from its button or the logo: Synced Vaults, Templates, New Vault's
   // form and the Hidden list give way to it. Its button stays lit in the Hidden list too, which its eye
   // opens.
-  const isRecentVaultsPanelOnScreen = !isSyncedVaultsPageOnScreen && !isTemplateGalleryPageOnScreen && newVaultFormRequest === null && endToEndVaultUnlockRequest === null
+  const isRecentVaultsPanelOnScreen =
+    !isSyncedVaultsPageOnScreen && !isTemplateGalleryPageOnScreen && newVaultFormRequest === null && endToEndVaultUnlockRequest === null && !isOpenFilePageOnScreen
   const showRecentVaults = () => {
+    clearStartCardPanelError()
     closeSyncedVaultsPage()
     closeTemplateGalleryPage()
     setNewVaultFormRequest(null)
     setEndToEndVaultUnlockRequest(null)
+    setOpenFilePageShown(false)
+    setRecentVaultDeleteRequest(null)
     if (isHiddenVaultListShown) {
       setHiddenVaultListShown(false)
       setRecentVaultSearchText('')
@@ -933,20 +1341,34 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     if (recentVaultToOpen !== undefined && !isStartScreenEntryOpening) void reopenRecentVault(recentVaultToOpen)
   }
 
-  // New Vault: its form in the start card (the vault's name, and where to keep it).
-  const startNewVault = () => {
-    closeSyncedVaultsPage()
-    closeTemplateGalleryPage()
-    if (!isBrowserVaultOn && folderAccessOffReason === 'unsupported') {
-      // Neither kind works here: the browser vault's reason says what to do.
-      if (browserVaultOffReasonText !== null) {
-        const browserStorageOffIssueLog = startPapelizWorkspaceIssueLog('vaults')
-        browserStorageOffIssueLog.addIssueStep('Asked to make a new vault')
-        browserStorageOffIssueLog.addIssueStep('Browser storage isn’t available here', 'error')
-        showWorkspaceIssueNotice(describePapelizBrowserStorageOffNotice(browserVaultOffReasonText), browserStorageOffIssueLog)
-      }
+  // New Vault: its form in the start card (the vault's name, and where to keep it). Where nothing can keep a vault,
+  // the panel error says why in the panel showing, which stays.
+  // Open File from the sidebar: with files opened before, its page; with none yet, the file window at once, from the
+  // click, as before.
+  const showOpenFilePage = () => {
+    if (recentSingleFiles.length === 0) {
+      void openSingleFile()
       return
     }
+    clearStartCardPanelError()
+    closeSyncedVaultsPage()
+    closeTemplateGalleryPage()
+    setNewVaultFormRequest(null)
+    setEndToEndVaultUnlockRequest(null)
+    setRecentVaultDeleteRequest(null)
+    setOpenFilePageShown(true)
+    scrollStartPagePanelIntoViewOnPhone()
+  }
+  const startNewVault = () => {
+    if (!isBrowserVaultOn && folderAccessOffReason !== null) {
+      showFolderAccessOffPanelError(folderAccessOffReason, true)
+      return
+    }
+    clearStartCardPanelError()
+    closeSyncedVaultsPage()
+    closeTemplateGalleryPage()
+    setOpenFilePageShown(false)
+    setRecentVaultDeleteRequest(null)
     scrollStartPagePanelIntoViewOnPhone()
     setEndToEndVaultUnlockRequest(null)
     if (newVaultFormRequest !== null) return
@@ -997,7 +1419,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     if (newVaultParentFolderPickResult.openVaultOutcome === 'failed') setNewVaultCreateFailureMessage(newVaultParentFolderPickResult.openVaultFailureMessage)
     if (newVaultParentFolderPickResult.openVaultOutcome === 'chooser-unavailable') {
       setFolderChooserUnavailable(true)
-      showFolderAccessOffNotice('chooser-unavailable', true)
+      showFolderAccessOffPanelError('chooser-unavailable', true)
     }
     return null
   }
@@ -1112,9 +1534,10 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
 
   const openFolderVault = async (isNewVault: boolean) => {
     if (folderAccessOffReason !== null) {
-      showFolderAccessOffNotice(folderAccessOffReason, isNewVault)
+      showFolderAccessOffPanelError(folderAccessOffReason, isNewVault)
       return
     }
+    clearStartCardPanelError()
     if (startScreenEyePreview !== null) {
       showStartScreenPreviewOnlyNotice()
       return
@@ -1197,6 +1620,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
 
   // Open File: one .md, .markdown or .txt file. Must run from a click.
   const openSingleFile = async () => {
+    clearStartCardPanelError()
     if (startScreenEyePreview !== null) {
       showStartScreenPreviewOnlyNotice()
       return
@@ -1241,7 +1665,8 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     }
     setOpeningStartScreenEntryKind('vault')
     try {
-      // A folder it no longer remembers: Choose Again, its folder window opened there. Closing it says nothing.
+      // A folder it no longer remembers (Needs Access): its folder window opens there, to pick it again. Closing it says
+      // nothing.
       if (recentDesktopVaultFolderState === 'not-remembered' && isPapelizRecentDesktopFolderVault(recentVault)) {
         setVaultFolderWindowOpen(true)
         let chooseAgainResult: Awaited<ReturnType<typeof chooseRecentDesktopVaultFolderAgain>>
@@ -1250,18 +1675,18 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
         } finally {
           setVaultFolderWindowOpen(false)
         }
-        if (chooseAgainResult !== null) await finishOpeningVault(chooseAgainResult, false)
+        if (chooseAgainResult !== null) await finishOpeningVault(chooseAgainResult, false, 'opened-from-recent-vaults', recentVault.papelizVaultDisplayName)
         reloadRecentVaults()
         return
       }
-      await finishOpeningVault(await reopenPapelizRecentVault(recentVault), false)
+      await finishOpeningVault(await reopenPapelizRecentVault(recentVault), false, 'opened-from-recent-vaults', recentVault.papelizVaultDisplayName)
     } finally {
       setOpeningStartScreenEntryKind(null)
     }
   }
 
-  // Reload: the list is read again while the button's icon turns and a ring turns over the list.
-  // Pressing it again during a reload does nothing.
+  // Reload: the list is read again while the button shows blue with its icon turning and a thin bar slides along the
+  // top of the list. The rows stay as they are, readable and pressable. Pressing it again during a reload does nothing.
   const reloadRecentVaultList = () => {
     if (isRecentVaultListReloading) return
     setRecentVaultListReloading(true)
@@ -1302,35 +1727,42 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     setDeletingPapelizVaultIds(new Set(recentVaultsToDelete.map((recentVault) => recentVault.papelizVaultId)))
     try {
       const recentVaultDeleteFailureMessages: string[] = []
-      const deletedVaultNames: string[] = []
+      const keptVaultNames: string[] = []
+      const deletedVaults: PapelizDeletedVault[] = []
       const vaultDeleteIssueLog = startPapelizWorkspaceIssueLog('vaults')
       vaultDeleteIssueLog.addIssueStep(recentVaultsToDelete.length === 1 ? `Asked to delete “${recentVaultsToDelete[0]?.papelizVaultDisplayName ?? ''}”` : `Asked to delete ${recentVaultsToDelete.length} vaults`)
       for (const recentVault of recentVaultsToDelete) {
+        setCurrentlyDeletingPapelizVaultId(recentVault.papelizVaultId)
         const recentVaultDeleteResult = await deletePapelizRecentVault(recentVault)
         if (recentVaultDeleteResult.recentVaultDeleteOutcome === 'failed') {
           recentVaultDeleteFailureMessages.push(recentVaultDeleteResult.recentVaultDeleteFailureMessage)
+          keptVaultNames.push(recentVault.papelizVaultDisplayName)
           vaultDeleteIssueLog.addIssueStep(`Deleting “${recentVault.papelizVaultDisplayName}” failed`, 'error')
           vaultDeleteIssueLog.addIssueFailure('other', recentVaultDeleteResult.recentVaultDeleteFailureMessage)
         } else {
           forgetPapelizSyncLinksOfDeletedVault(recentVault.papelizVaultId)
-          deletedVaultNames.push(recentVault.papelizVaultDisplayName)
+          deletedVaults.push({
+            deletedVaultName: recentVault.papelizVaultDisplayName,
+            deletedVaultPlace: recentVault.papelizRecentVaultKind === 'browser-vault-in-opfs' ? 'browser' : 'disk',
+          })
           vaultDeleteIssueLog.addIssueStep(`Deleted “${recentVault.papelizVaultDisplayName}”`)
         }
       }
-      const keptVaultCount = recentVaultDeleteFailureMessages.length
-      if (keptVaultCount === 0) {
+      const [onlyDeletedVault] = deletedVaults
+      if (keptVaultNames.length === 0) {
         showWorkspaceIssueNotice(
-          deletedVaultNames.length === 1 ? describePapelizVaultDeletedNotice(deletedVaultNames[0] ?? '') : describePapelizVaultsDeletedNotice(deletedVaultNames),
+          deletedVaults.length === 1 && onlyDeletedVault !== undefined ? describePapelizVaultDeletedNotice(onlyDeletedVault) : describePapelizVaultsDeletedNotice(deletedVaults),
           vaultDeleteIssueLog,
         )
       } else if (recentVaultsToDelete.length === 1) {
         showWorkspaceIssueNotice(describePapelizUncataloguedWorkspaceNotice('error', recentVaultDeleteFailureMessages[0] ?? ''), vaultDeleteIssueLog)
       } else {
         // A vault that couldn't be deleted stays in the Hidden list.
-        showWorkspaceIssueNotice(describePapelizVaultsDeleteFailedNotice(keptVaultCount, recentVaultsToDelete.length, recentVaultDeleteFailureMessages[0] ?? ''), vaultDeleteIssueLog)
+        showWorkspaceIssueNotice(describePapelizVaultsDeleteFailedNotice(deletedVaults.length, keptVaultNames, recentVaultDeleteFailureMessages[0] ?? ''), vaultDeleteIssueLog)
       }
     } finally {
       setDeletingPapelizVaultIds(null)
+      setCurrentlyDeletingPapelizVaultId(null)
       reloadRecentVaults()
     }
   }
@@ -1346,7 +1778,9 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
   // Windows' native side erases it by its path); a folder opened in the browser only where the browser
   // can erase folders.
   const canDeleteRecentVault = (recentVault: PapelizStartScreenRecentVault) =>
-    recentVault.papelizRecentVaultKind !== 'folder-on-disk' || isPapelizDesktopApp || isVaultFolderDeleteSupported()
+    recentVault.papelizRecentVaultKind !== 'folder-on-disk' ||
+    isPapelizDesktopApp ||
+    (isVaultFolderDeleteSupported() && startScreenEyePreview?.isPreviewVaultFolderDeleteUnsupported !== true)
   const canDeleteEveryHiddenRecentVault = hiddenRecentVaults.every(canDeleteRecentVault)
   const isFolderVaultListed = listedRecentVaults.some((recentVault) => recentVault.papelizRecentVaultKind !== 'browser-vault-in-opfs')
   const isBrowserVaultListed = listedRecentVaults.some((recentVault) => recentVault.papelizRecentVaultKind === 'browser-vault-in-opfs')
@@ -1371,12 +1805,114 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
     }
   }
 
+  // A Recent Files row, on Open File's page: it opens on its own, read only, or in a vault that holds it. In the desktop
+  // app a file kept by its path has a menu: Open, and Show in Explorer.
+  const renderRecentSingleFileRow = (recentSingleFile: PapelizRecentSingleFile) => {
+    const isRecentSingleFileMenuOffered = showInFileManagerLabel !== null && recentSingleFile.recentSingleFileKind === 'desktop-file-path'
+    const recentSingleFileTimeText = describeTimeSince(recentSingleFile.singleFileLastOpenedAt)
+    return (
+      <li
+        key={recentSingleFile.papelizSingleFileId}
+        onContextMenu={
+          isRecentSingleFileMenuOffered
+            ? (contextMenuEvent) => {
+                contextMenuEvent.preventDefault()
+                setRecentSingleFileMenu({
+                  recentSingleFile,
+                  recentSingleFileMenuPosition: { menuAnchorLeft: contextMenuEvent.clientX, menuAnchorTop: contextMenuEvent.clientY },
+                })
+              }
+            : undefined
+        }
+        className="group flex items-center rounded-xl border border-papeliz-line bg-papeliz-surface transition-[border-color,background-color,box-shadow] duration-150 hover:border-papeliz-blue-line hover:bg-papeliz-blue-soft/40 hover:shadow-papeliz-card"
+      >
+        <button
+          type="button"
+          disabled={isStartScreenEntryOpening}
+          onClick={() => void reopenRecentSingleFile(recentSingleFile)}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2.5 py-2 text-left disabled:cursor-default"
+        >
+          <span aria-hidden="true" className="grid size-9 flex-none place-items-center rounded-lg bg-papeliz-blue-soft text-papeliz-blue">
+            <FileText className="size-4" />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="truncate text-[13.5px] font-semibold">{recentSingleFile.singleFileName}</span>
+            <span className="flex items-center gap-1 text-[11.5px] text-papeliz-ink-subtle">
+              <AppWindow className="size-3 flex-none" aria-hidden="true" />
+              File · Read Only
+            </span>
+          </span>
+          {!isRecentSingleFileMenuOffered && (
+            <span className="flex-none pr-1 text-[11.5px] whitespace-nowrap text-papeliz-ink-subtle max-sm:hidden">{recentSingleFileTimeText}</span>
+          )}
+        </button>
+        {/* The time, then the row's menu, as a vault's row has them. */}
+        {isRecentSingleFileMenuOffered && (
+          <span className={joinPapelizClassNames(papelizVaultRowEndClassName, 'mr-2.5 pointer-coarse:mr-1')}>
+            <span className={papelizVaultRowEndTimeClassName}>{recentSingleFileTimeText}</span>
+            <span className={papelizVaultRowEndButtonsClassName}>
+              <PapelizIconButton
+                iconButtonLabel={`More for ${recentSingleFile.singleFileName}`}
+                iconButtonSize="small"
+                aria-haspopup="menu"
+                className="pointer-coarse:size-10"
+                onClick={(clickEvent) => {
+                  const moreButtonRect = clickEvent.currentTarget.getBoundingClientRect()
+                  setRecentSingleFileMenu({
+                    recentSingleFile,
+                    recentSingleFileMenuPosition: { menuAnchorLeft: moreButtonRect.left, menuAnchorTop: moreButtonRect.bottom + 4 },
+                  })
+                }}
+              >
+                <Ellipsis className="size-[15px]" aria-hidden="true" />
+              </PapelizIconButton>
+            </span>
+          </span>
+        )}
+      </li>
+    )
+  }
+
   const openSampleVault = () =>
     openVaultInWorkspace(openPapelizSampleVault(), {
       firstVaultNoteRelativePathToOpen: papelizSampleVaultFirstNoteRelativePath,
       firstNoteViewMode: 'md-view',
       expandAllTopLevelFolders: true,
     })
+
+  // The right-hand panel's name, over an error, a question or a wait shown in place of its content.
+  const startPagePanelTitle = isSyncedVaultsPageOnScreen
+    ? 'Synced Vaults'
+    : isTemplateGalleryPageOnScreen
+      ? 'Templates'
+      : endToEndVaultUnlockRequest !== null
+        ? `Unlock ${endToEndVaultUnlockRequest.papelizLockedEndToEndVault.papelizVaultDisplayName}`
+        : newVaultFormRequest !== null
+          ? 'New Vault'
+          : isOpenFilePageOnScreen
+            ? 'Open File'
+            : isHiddenVaultListShown
+              ? 'Hidden Vaults'
+              : 'Recent Vaults'
+  // In place of the panel's content, under its name, after an error: Papeliz for Windows' question about a folder picked,
+  // or what is opening (not while the folder or file window is still open). The content stays as it was underneath.
+  const startScreenOpeningPanelWords =
+    openingStartScreenEntryKind === null || isVaultFolderWindowOpen || isSingleFileWindowOpen
+      ? null
+      : papelizStartScreenOpeningPanelWords[openingStartScreenEntryKind === 'vault' && newVaultFormRequest !== null ? 'new-vault' : openingStartScreenEntryKind]
+  const startCardPanelInPlaceMessage: ReactNode =
+    desktopVaultFolderQuestionPanelMessage ??
+    (startScreenOpeningPanelWords === null ? null : (
+      <div data-papeliz-start-card-opening-wait="" className="contents">
+        <PapelizStartCardPanelMessage
+          startCardPanelMessageTone="waiting"
+          startCardPanelMessageTitle={startScreenOpeningPanelWords.openingPanelTitle}
+          startCardPanelMessageLine={startScreenOpeningPanelWords.openingPanelLine}
+          onStartCardPanelMessageCancel={null}
+        />
+      </div>
+    ))
+  const isStartCardPanelInPlaceMessageShown = startCardPanelErrorRequest === null && startCardPanelInPlaceMessage !== null
 
   return (
     // The blue bar stays put and only the card's place scrolls on a short window (under 600 px, where
@@ -1403,7 +1939,10 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
           <PapelizMark papelizMarkSize={26} papelizMarkTone="on-blue" />
           <span className="text-[15px] font-semibold tracking-[-0.01em]">Papeliz</span>
         </button>
+        <PapelizNightlyBadge nightlyBadgePlace="top-bar" />
         <div className="ml-auto flex items-center gap-1.5">
+          {/* The bell, which carries a newer version of the app as well as the day's notices. */}
+          <PapelizTopbarNotificationsBellButton />
           {/* The previewer (development builds only), with its line, just before Settings. */}
           <PapelizTopBarPreviewerSlot topBarPreviewerPlace="start-screen" />
           <PapelizSettingsGearButton settingsGearPlace="start-page" />
@@ -1417,14 +1956,22 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
           scrolls as a whole instead. */}
       <main className="flex min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
         <div className="papeliz-welcome-enter relative m-auto flex w-[750px] max-w-[calc(100vw-24px)] overflow-hidden rounded-[14px] border border-papeliz-line bg-papeliz-surface shadow-papeliz-card max-md:flex-col md:min-h-[520px] sm:max-w-[calc(100vw-48px)]">
-          {/* The blue panel fits the 520 px card whole, five actions included (Synced Vaults where the build
-              has Sync); were its words ever taller, the card grows with it rather than cut them off. */}
+          {/* The blue panel fits the 520 px card whole without Sync. Where it's taller (Synced Vaults' row, or
+              longer words), the card grows with it rather than cut them off. */}
           <section aria-label="Start" className="flex flex-none flex-col bg-papeliz-topbar p-3 text-white md:w-[190px]">
             <div className="flex items-center gap-2.5">
-              <PapelizMark papelizMarkSize={34} papelizMarkTone="on-blue" />
+              <PapelizMark papelizMarkSize={34} papelizMarkTone="on-blue" className="flex-none" />
               <div className="flex flex-col">
                 <h1 className="text-[24px] leading-none font-semibold tracking-[-0.02em]">Papeliz</h1>
-                <span className="mt-1 self-end text-[10.5px] leading-none text-white/70">by Adam Natad</span>
+                {/* A Nightly copy's badge leads the "by" line, since the column is too narrow beside the name. */}
+                {isPapelizNightlyCopy ? (
+                  <span className="mt-1 flex items-center justify-between gap-1.5">
+                    <PapelizNightlyBadge nightlyBadgePlace="start-card" />
+                    <span className="text-[10.5px] leading-none whitespace-nowrap text-white/70">by Adam Natad</span>
+                  </span>
+                ) : (
+                  <span className="mt-1 self-end text-[10.5px] leading-none text-white/70">by Adam Natad</span>
+                )}
               </div>
             </div>
             {/* Papeliz's long description. */}
@@ -1448,11 +1995,8 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
               <PapelizWelcomeAction
                 WelcomeActionIcon={FolderPlus}
                 welcomeActionTitle="New Vault"
-                welcomeActionDescription={
-                  isNewVaultPlaceChoiceShown ? 'On disk or in this browser.' : isBrowserVaultOn ? 'Kept in this browser.' : 'Start in a new folder.'
-                }
+                welcomeActionDescription={newVaultActionDescription}
                 isWelcomeActionDisabled={isStartScreenEntryOpening}
-                welcomeActionOffReasonText={isBrowserVaultOn ? null : folderAccessOffReason === 'unsupported' ? browserVaultOffReasonText : folderAccessOffReasonText}
                 isWelcomeActionCurrent={newVaultFormRequest !== null}
                 welcomeActionButtonRef={newVaultActionButtonRef}
                 onWelcomeActionSelect={startNewVault}
@@ -1463,7 +2007,6 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                   welcomeActionTitle="Open Vault"
                   welcomeActionDescription="Use notes you have."
                   isWelcomeActionDisabled={isStartScreenEntryOpening}
-                  welcomeActionOffReasonText={folderAccessOffReasonText}
                   onWelcomeActionSelect={() => void openFolderVault(false)}
                 />
               )}
@@ -1472,14 +2015,26 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                 welcomeActionTitle="Open File"
                 welcomeActionDescription="One .md or .txt file."
                 isWelcomeActionDisabled={isStartScreenEntryOpening}
-                onWelcomeActionSelect={() => void openSingleFile()}
+                isWelcomeActionCurrent={isOpenFilePageOnScreen}
+                onWelcomeActionSelect={showOpenFilePage}
               />
             </div>
 
-            {/* The panel's foot, pinned to its bottom on wide screens: Templates and Synced Vaults above
-                the line, then the licence. Free space falls between Open Vault and it. */}
+            {/* The panel's foot, pinned to its bottom on wide screens: a little space and a line under Open File,
+                then Synced Vaults (where the build has Sync) and Templates, then the licence under its own line. Free
+                space falls above the first line. */}
             <div className="md:mt-auto">
-              <div className="mt-2.5">
+              <div className="mt-3.5 flex flex-col gap-1.5 border-t border-white/15 pt-2.5">
+                {isSyncedVaultsRowShown && (
+                  <PapelizWelcomeAction
+                    WelcomeActionIcon={CloudDownload}
+                    welcomeActionTitle="Synced Vaults"
+                    welcomeActionDescription="Across devices."
+                    isWelcomeActionDisabled={isStartScreenEntryOpening}
+                    isWelcomeActionCurrent={isSyncedVaultsPageOnScreen}
+                    onWelcomeActionSelect={openSyncedVaultsPage}
+                  />
+                )}
                 <PapelizWelcomeAction
                   WelcomeActionIcon={LayoutTemplate}
                   welcomeActionTitle="Templates"
@@ -1489,19 +2044,6 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                   onWelcomeActionSelect={openTemplateGalleryPage}
                 />
               </div>
-              {isSyncedVaultsActionShown && (
-                <div className="mt-1.5">
-                  <PapelizWelcomeAction
-                    WelcomeActionIcon={CloudDownload}
-                    welcomeActionTitle="Synced Vaults"
-                    welcomeActionDescription="Across devices."
-                    isWelcomeActionDisabled={isStartScreenEntryOpening}
-                    welcomeActionOffReasonText={syncedVaultsActionOffReasonText}
-                    isWelcomeActionCurrent={isSyncedVaultsPageOnScreen}
-                    onWelcomeActionSelect={openSyncedVaultsPage}
-                  />
-                </div>
-              )}
               {/* A flex row, so the line is as tall as the link and no taller. The link's underline grows
                   from the center on hover and focus (papeliz-webapp.css). */}
               <p className="mt-[9px] flex border-t border-white/15 pt-[9px]">
@@ -1522,20 +2064,52 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
           <section
             ref={startPagePanelRef}
             aria-labelledby={
-              isSyncedVaultsPageOnScreen
-                ? 'papeliz-synced-vaults-page-heading'
-                : isTemplateGalleryPageOnScreen
-                  ? 'papeliz-template-gallery-page-heading'
-                  : endToEndVaultUnlockRequest !== null
-                    ? 'papeliz-end-to-end-vault-unlock-heading'
-                    : newVaultFormRequest === null
-                      ? 'papeliz-welcome-recent-heading'
-                      : 'papeliz-new-vault-form-heading'
+              startCardPanelErrorRequest !== null
+                ? 'papeliz-start-card-panel-error-heading'
+                : isStartCardPanelInPlaceMessageShown
+                  ? 'papeliz-start-card-panel-message-heading'
+                : isSyncedVaultsPageOnScreen
+                  ? 'papeliz-synced-vaults-page-heading'
+                  : isTemplateGalleryPageOnScreen
+                    ? 'papeliz-template-gallery-page-heading'
+                    : endToEndVaultUnlockRequest !== null
+                      ? 'papeliz-end-to-end-vault-unlock-heading'
+                      : newVaultFormRequest !== null
+                        ? 'papeliz-new-vault-form-heading'
+                        : isOpenFilePageOnScreen
+                          ? 'papeliz-open-file-page-heading'
+                          : recentVaultDeleteRequest !== null && isHiddenVaultListShown
+                            ? 'papeliz-hidden-vault-delete-heading'
+                            : 'papeliz-welcome-recent-heading'
             }
             // Side by side, its own content never sets the card's height (the blue panel and the 520 px
             // floor do): it stretches to the card, and its lists scroll inside it.
-            className="flex min-h-[280px] min-w-0 flex-1 flex-col p-2.5 md:[contain:size]"
+            className="relative flex min-h-[280px] min-w-0 flex-1 flex-col p-2.5 md:[contain:size]"
           >
+            {/* A press that can't run here shows its error in place of the panel's content, under the panel's name.
+                The content stays as it was underneath, hidden, so Cancel brings it back as it was left (what was
+                typed in New Vault's form, say). */}
+            {startCardPanelErrorRequest !== null && (
+              <PapelizStartCardPanelError
+                startPagePanelTitle={startPagePanelTitle}
+                startPagePanelHeadingId="papeliz-start-card-panel-error-heading"
+                startCardPanelErrorRequest={startCardPanelErrorRequest}
+                startCardErrorPlatform={startCardErrorPlatform}
+                onStartCardErrorAction={(startCardErrorAction) => runStartCardErrorAction(startCardErrorAction, startCardPanelErrorRequest)}
+                onStartCardPanelErrorCancel={clearStartCardPanelError}
+              />
+            )}
+            {isStartCardPanelInPlaceMessageShown && (
+              <div className="papeliz-welcome-enter flex min-h-0 flex-1 flex-col">
+                <div className="px-3 pt-[11px] pb-1.5">
+                  <h2 id="papeliz-start-card-panel-message-heading" className="text-[18px] font-semibold tracking-[-0.01em]">
+                    {startPagePanelTitle}
+                  </h2>
+                </div>
+                {startCardPanelInPlaceMessage}
+              </div>
+            )}
+            <div className={startCardPanelErrorRequest === null && !isStartCardPanelInPlaceMessageShown ? 'contents' : 'hidden'}>
             {/* New Vault, Unlock, Synced Vaults or Templates takes Recent Vaults' place while its page shows. */}
             {isSyncedVaultsPageOnScreen ? (
               <Suspense fallback={null}>
@@ -1567,7 +2141,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                   onTemplateVaultOpen={openTemplateVault}
                   onVaultFolderChooserUnavailable={() => {
                     setFolderChooserUnavailable(true)
-                    showFolderAccessOffNotice('chooser-unavailable', true)
+                    showFolderAccessOffPanelError('chooser-unavailable', true)
                   }}
                 />
               </Suspense>
@@ -1582,6 +2156,11 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                 rememberedKeyUnlockedOpenVault={endToEndVaultUnlockRequest.rememberedKeyUnlockedOpenVault}
                 onEndToEndVaultUnlocked={(unlockedOpenVault) => void openUnlockedEndToEndVault(unlockedOpenVault)}
                 onEndToEndVaultUnlockCancel={cancelEndToEndVaultUnlock}
+                endToEndVaultUnlockPreview={
+                  previewEndToEndVaultUnlockPanel === undefined
+                    ? undefined
+                    : { ...previewEndToEndVaultUnlockPanel, onEndToEndVaultUnlockPressedInPreview: showStartScreenPreviewOnlyNotice }
+                }
               />
             ) : newVaultFormRequest !== null ? (
               <PapelizNewVaultForm
@@ -1597,13 +2176,73 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                 onNewVaultExistingFolderVaultOpen={(newVaultParentFolder, existingVaultFolderName) => void openExistingFolderVaultFromNewVault(newVaultParentFolder, existingVaultFolderName)}
                 areNewVaultEncryptionAndSyncPartsShown
                 newVaultCreateFailureMessage={newVaultCreateFailureMessage}
+                isNewVaultDefaultParentFolderRead={startScreenEyePreview === null}
+                onNewVaultBrowserStorageOffChoose={() => showStartCardPanelError({ startCardErrorKind: 'browser-storage-off' })}
+                newVaultFormPreview={
+                  previewNewVaultForm === null ? undefined : { ...previewNewVaultForm, onNewVaultSyncSignInPressedInPreview: showStartScreenPreviewOnlyNotice }
+                }
                 onNewVaultConfirm={(typedNewVaultName, chosenNewVaultPlace, newVaultConfirmDetails) =>
                   void finishNewVault(typedNewVaultName, chosenNewVaultPlace, newVaultConfirmDetails)
                 }
                 onNewVaultCancel={cancelNewVault}
               />
+            ) : isOpenFilePageOnScreen ? (
+              // Open File's page: the files opened on their own before, newest first, and Choose File… for the file window.
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 pt-[11px] pb-1.5 sm:flex-nowrap">
+                  <h2 id="papeliz-open-file-page-heading" className="text-[18px] font-semibold tracking-[-0.01em]">
+                    Open File
+                  </h2>
+                  <PapelizPillButton
+                    pillButtonVariant="primary"
+                    pillButtonSize="small"
+                    disabled={isStartScreenEntryOpening}
+                    onClick={() => void openSingleFile()}
+                    className="h-8 gap-1.5 px-3 text-[12.5px] pointer-coarse:h-10"
+                  >
+                    <FileSearch className="size-3.5 flex-none" aria-hidden="true" />
+                    Choose File…
+                  </PapelizPillButton>
+                </div>
+                <div className="relative flex min-h-0 flex-1 flex-col">
+                  {recentSingleFiles.length === 0 ? (
+                    <div className="flex flex-1 flex-col items-center justify-center px-4 py-8 text-center">
+                      <span className="grid size-11 place-items-center rounded-xl bg-papeliz-blue-soft text-papeliz-blue">
+                        <FileText className="size-5" aria-hidden="true" />
+                      </span>
+                      <p className="mt-3 text-[14px] font-semibold">No Recent Files</p>
+                      <p className="mt-1 max-w-[300px] text-[12.5px] text-papeliz-ink-muted">Files you open on their own show here.</p>
+                    </div>
+                  ) : (
+                    <div className="papeliz-recent-vaults-scroller mt-1.5 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 pb-1">
+                      <h3 id="papeliz-open-file-recent-files-heading" className="px-1 text-[12.5px] font-semibold text-papeliz-ink-muted">
+                        Recent Files
+                      </h3>
+                      <ul aria-labelledby="papeliz-open-file-recent-files-heading" className="flex flex-col gap-1.5">
+                        {recentSingleFiles.map(renderRecentSingleFileRow)}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+                <p className="mt-2 px-3 text-[11px] text-papeliz-ink-subtle">Each file opens on its own, read only.</p>
+              </>
             ) : (
               <>
+                {recentVaultDeleteRequest !== null && isHiddenVaultListShown && (
+                  <PapelizHiddenVaultDeleteQuestion
+                    recentVaultDeleteRequest={recentVaultDeleteRequest}
+                    hiddenVaultCount={hiddenRecentVaults.length}
+                    typedVaultDeleteConfirmation={typedVaultDeleteConfirmation}
+                    expectedVaultDeleteConfirmation={expectedVaultDeleteConfirmation}
+                    isVaultDeleteConfirmationTyped={isVaultDeleteConfirmationTyped}
+                    onTypedVaultDeleteConfirmationChange={setTypedVaultDeleteConfirmation}
+                    onBrowserVaultBackupDownload={(browserVaultRecord) => void downloadRecentBrowserVaultBackup(browserVaultRecord)}
+                    onVaultDeleteConfirm={() => void deleteHiddenRecentVaults(recentVaultDeleteRequest)}
+                    onVaultDeleteCancel={() => setRecentVaultDeleteRequest(null)}
+                  />
+                )}
+                {/* The lists stay underneath while the question shows, hidden, so Cancel brings them back as they were. */}
+                <div className={recentVaultDeleteRequest !== null && isHiddenVaultListShown ? 'hidden' : 'contents'}>
                 {/* Heading, on one line in both lists so it stays put when they switch: the title (and in the
                     Hidden list its count) on the left; on the right, Try Sample (Recent Vaults only), the eye
                     previewer (development builds only), the Hidden list's eye, Reload, the search box and, in the
@@ -1664,7 +2303,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                           title="Reload the List"
                           aria-busy={isRecentVaultListReloading || undefined}
                           onClick={reloadRecentVaultList}
-                          className="papeliz-recent-vaults-reload-button grid size-8 flex-none place-items-center rounded-full border border-papeliz-line text-papeliz-ink-muted hover:bg-papeliz-hover hover:text-papeliz-ink"
+                          className="papeliz-recent-vaults-reload-button grid size-8 flex-none place-items-center rounded-full border border-papeliz-line text-papeliz-ink-muted hover:bg-papeliz-hover hover:text-papeliz-ink aria-busy:border-papeliz-blue-line aria-busy:bg-papeliz-blue-soft aria-busy:text-papeliz-blue"
                         >
                           <RefreshCw
                             className={joinPapelizClassNames('size-4', isRecentVaultListReloading && 'papeliz-recent-vaults-reload-icon-turning')}
@@ -1675,6 +2314,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                           <Search className="size-3.5 flex-none" aria-hidden="true" />
                           <span className="sr-only">{isHiddenVaultListShown ? 'Find a hidden vault' : 'Find a recent vault'}</span>
                           <input
+                            ref={recentVaultSearchInputRef}
                             type="search"
                             value={recentVaultSearchText}
                             onChange={(changeEvent) => setRecentVaultSearchText(changeEvent.target.value)}
@@ -1702,9 +2342,13 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                   </div>
                 </div>
 
-                {/* The list and, while it reloads, the covering card over it. */}
+                {/* The list and, while it reloads, the thin bar along its top. */}
                 <div className="relative flex min-h-0 flex-1 flex-col">
-                  {isRecentVaultListReloading && <PapelizLoadingCoverCard loadingWords="Reloading…" loadingCoverPlacement="over-pane" />}
+                  {isRecentVaultListReloading && (
+                    <div className="pointer-events-none absolute inset-x-3 top-px z-10">
+                      <PapelizLoadingBar loadingBarPercent={null} loadingBarLabel="Reloading the list" />
+                    </div>
+                  )}
                   {isVaultFolderWindowOpen && (
                     <div role="status" className="papeliz-recent-vaults-reload-overlay px-6 text-center">
                       <span className="grid size-11 place-items-center rounded-xl bg-papeliz-blue-soft text-papeliz-blue">
@@ -1714,14 +2358,28 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                       <p className="-mt-1.5 max-w-[300px] text-[12.5px] text-papeliz-ink-muted">If you can’t see it, it may be behind this window.</p>
                     </div>
                   )}
-                  {listedRecentVaults.length === 0 && (isHiddenVaultListShown || recentSingleFiles.length === 0) ? (
+                  {listedRecentVaults.length === 0 ? (
                     isHiddenVaultListShown ? (
+                      // The Hidden list with nothing in it: what it's for, and the way back besides the eye.
                       <div className="flex flex-1 flex-col items-center justify-center px-4 py-8 text-center">
                         <span className="grid size-11 place-items-center rounded-xl bg-papeliz-blue-soft text-papeliz-blue">
                           <EyeOff className="size-5" aria-hidden="true" />
                         </span>
-                        <p className="mt-3 text-[14px] font-semibold">Nothing is hidden</p>
-                        <p className="mt-1 max-w-[300px] text-[12.5px] text-papeliz-ink-muted">Use the hide button on a vault’s row, or its … menu.</p>
+                        <p className="mt-3 text-[14px] font-semibold">No Hidden Vaults</p>
+                        <p className="mt-1 max-w-[300px] text-[12.5px] text-papeliz-ink-muted">Vaults you hide from Recent Vaults show here, to restore or delete.</p>
+                        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                          <PapelizPillButton
+                            pillButtonVariant="outline"
+                            onClick={() => {
+                              setHiddenVaultListShown(false)
+                              setRecentVaultSearchText('')
+                            }}
+                            className="pointer-coarse:h-10"
+                          >
+                            <ArrowLeft className="size-3.5 flex-none" aria-hidden="true" />
+                            Back to Recent Vaults
+                          </PapelizPillButton>
+                        </div>
                       </div>
                     ) : (
                       // No vault on the list yet: the two ways to start, the sample first. Where this browser can
@@ -1730,7 +2388,7 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                         <span className="grid size-11 place-items-center rounded-xl bg-papeliz-blue-soft text-papeliz-blue">
                           <FolderOpen className="size-5" aria-hidden="true" />
                         </span>
-                        <p className="mt-3 text-[14px] font-semibold">{hiddenRecentVaults.length > 0 ? 'All your vaults are hidden' : 'No vaults yet'}</p>
+                        <p className="mt-3 text-[14px] font-semibold">{hiddenRecentVaults.length > 0 ? 'All Your Vaults Are Hidden' : 'No Vaults Yet'}</p>
                         <p className="mt-1 max-w-[300px] text-[12.5px] text-papeliz-ink-muted">
                           {!isBrowserVaultOn && !isFolderVaultOn
                             ? (browserVaultOffReasonText ?? folderAccessOffReasonText)
@@ -1750,23 +2408,34 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                         </div>
                       </div>
                     )
+                  ) : isRecentVaultSearchFindingNothing ? (
+                    <PapelizRecentVaultSearchFoundNothing
+                      recentVaultSearchText={recentVaultSearchText.trim()}
+                      isHiddenVaultListShown={isHiddenVaultListShown}
+                      hiddenRecentVaultsMatchingSearch={hiddenRecentVaultsMatchingSearch}
+                      isHiddenVaultRestoreDisabled={isStartScreenEntryOpening}
+                      onRecentVaultSearchClear={clearRecentVaultSearch}
+                      onHiddenVaultRestore={(restoredRecentVault) => setRecentVaultHidden(restoredRecentVault, false)}
+                    />
                   ) : (
-                    <ul className="mt-1.5 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 pb-1">
-                      {shownRecentVaults.length === 0 && (listedRecentVaults.length > 0 || shownRecentSingleFiles.length === 0) && (
-                        <li className="px-1 py-6 text-center text-[12.5px] text-papeliz-ink-muted">
-                          {isHiddenVaultListShown ? 'No hidden vault matches' : 'No recent vault matches'} “{recentVaultSearchText.trim()}”.
-                        </li>
-                      )}
+                    <ul className="papeliz-recent-vaults-scroller mt-1.5 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 pb-1">
                       {isHiddenVaultListShown
                         ? shownRecentVaults.map((recentVault) => {
-                            const isThisVaultDeleting = deletingPapelizVaultIds?.has(recentVault.papelizVaultId) === true
+                            // While Delete runs: the vault being deleted says so, with a red bar sliding under its place
+                            // (nothing counts the files), and has no buttons. With Delete All, the vaults still to come wait.
+                            const isThisVaultDeleting = currentlyDeletingPapelizVaultId === recentVault.papelizVaultId
+                            const isThisVaultWaitingToDelete = !isThisVaultDeleting && deletingPapelizVaultIds?.has(recentVault.papelizVaultId) === true
+                            const isThisVaultInDelete = isThisVaultDeleting || isThisVaultWaitingToDelete
                             return (
                               // A hidden vault's row: the same card, not clickable, with where it's kept, when it was
-                              // hidden, and Restore and Delete (Delete asks first).
+                              // hidden, and Restore and Delete (Delete asks first, in the panel).
                               <li
                                 key={recentVault.papelizVaultId}
                                 aria-label={recentVault.papelizVaultDisplayName}
-                                className="group flex items-center gap-3 rounded-xl border border-papeliz-line bg-papeliz-surface px-2.5 py-2 max-sm:flex-wrap max-sm:gap-y-2"
+                                className={joinPapelizClassNames(
+                                  'group flex items-center gap-3 rounded-xl border bg-papeliz-surface px-2.5 py-2 max-sm:flex-wrap max-sm:gap-y-2',
+                                  isThisVaultDeleting ? 'border-papeliz-diff-removed-ink/35' : 'border-papeliz-line',
+                                )}
                               >
                                 <span
                                   aria-hidden="true"
@@ -1776,56 +2445,74 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                                 </span>
                                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                                   <span className="truncate text-[13.5px] font-semibold">{recentVault.papelizVaultDisplayName}</span>
-                                  <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-papeliz-ink-subtle">
-                                    <PapelizRecentVaultPlace recentVault={recentVault} />
-                                    {/* On a phone the time sits on its own line here. */}
-                                    <span className="basis-full sm:hidden">{describeHiddenVaultTime(recentVault)}</span>
-                                  </span>
+                                  {isThisVaultDeleting ? (
+                                    <>
+                                      <span role="status" className="flex items-center gap-1 text-[11.5px] text-papeliz-diff-removed-ink">
+                                        <Trash2 className="size-3 flex-none" aria-hidden="true" />
+                                        Deleting…
+                                      </span>
+                                      <PapelizLoadingBar
+                                        className="papeliz-loading-bar-deleting mt-1"
+                                        loadingBarPercent={null}
+                                        loadingBarLabel={`Deleting ${recentVault.papelizVaultDisplayName}`}
+                                      />
+                                    </>
+                                  ) : isThisVaultWaitingToDelete ? (
+                                    <span className="text-[11.5px] text-papeliz-ink-subtle">Waiting to Delete</span>
+                                  ) : (
+                                    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-papeliz-ink-subtle">
+                                      <PapelizRecentVaultPlace recentVault={recentVault} />
+                                      {/* On a phone the time sits on its own line here. */}
+                                      <span className="basis-full sm:hidden">{describeHiddenVaultTime(recentVault)}</span>
+                                    </span>
+                                  )}
                                 </span>
                                 {/* The time, then Restore and Delete, as tall as the toolbar's buttons (40px on a touch screen),
                                     inside the Recent Vaults row height. On a phone the buttons take a line of their own under
-                                    the name. */}
-                                <span className={joinPapelizClassNames(papelizVaultRowEndClassName, 'max-sm:w-full max-sm:justify-end')}>
-                                  <span className={papelizVaultRowEndTimeClassName}>{describeHiddenVaultTime(recentVault)}</span>
-                                  <span className={joinPapelizClassNames(papelizVaultRowEndButtonsClassName, 'gap-1.5')}>
-                                  <button
-                                    type="button"
-                                    disabled={deletingPapelizVaultIds !== null}
-                                    onClick={() => setRecentVaultHidden(recentVault, false)}
-                                    className={joinPapelizClassNames(
-                                      papelizHiddenVaultActionButtonClassName,
-                                      papelizHiddenVaultRestoreButtonClassName,
-                                      'h-8 px-2.5 text-[12px] pointer-coarse:h-10',
-                                    )}
-                                  >
-                                    <RotateCcw className="size-3.5" aria-hidden="true" />
-                                    Restore
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={deletingPapelizVaultIds !== null || !canDeleteRecentVault(recentVault)}
-                                    title={
-                                      !canDeleteRecentVault(recentVault)
-                                        ? 'This browser can’t delete folders'
-                                        : recentVault.papelizRecentVaultKind === 'browser-vault-in-opfs'
-                                          ? `Delete “${recentVault.papelizVaultDisplayName}” and its notes from this browser`
-                                          : `Delete “${recentVault.papelizVaultDisplayName}” and its notes from your disk`
-                                    }
-                                    onClick={() => {
-                                      setTypedVaultDeleteConfirmation('')
-                                      setRecentVaultDeleteRequest({ recentVaultDeleteScope: 'one-vault', recentVault })
-                                    }}
-                                    className={joinPapelizClassNames(
-                                      papelizHiddenVaultActionButtonClassName,
-                                      papelizHiddenVaultDeleteButtonClassName,
-                                      'h-8 px-2.5 text-[12px] pointer-coarse:h-10',
-                                    )}
-                                  >
-                                    <Trash2 className="size-3.5" aria-hidden="true" />
-                                    {isThisVaultDeleting ? 'Deleting…' : 'Delete'}
-                                  </button>
+                                    the name. A vault in a Delete that's running has neither. */}
+                                {!isThisVaultInDelete && (
+                                  <span className={joinPapelizClassNames(papelizVaultRowEndClassName, 'max-sm:w-full max-sm:justify-end')}>
+                                    <span className={papelizVaultRowEndTimeClassName}>{describeHiddenVaultTime(recentVault)}</span>
+                                    <span className={joinPapelizClassNames(papelizVaultRowEndButtonsClassName, 'gap-1.5')}>
+                                      <button
+                                        type="button"
+                                        disabled={deletingPapelizVaultIds !== null}
+                                        onClick={() => setRecentVaultHidden(recentVault, false)}
+                                        className={joinPapelizClassNames(
+                                          papelizHiddenVaultActionButtonClassName,
+                                          papelizHiddenVaultRestoreButtonClassName,
+                                          'h-8 px-2.5 text-[12px] pointer-coarse:h-10',
+                                        )}
+                                      >
+                                        <RotateCcw className="size-3.5" aria-hidden="true" />
+                                        Restore
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={deletingPapelizVaultIds !== null || !canDeleteRecentVault(recentVault)}
+                                        title={
+                                          !canDeleteRecentVault(recentVault)
+                                            ? 'This browser can’t delete folders'
+                                            : recentVault.papelizRecentVaultKind === 'browser-vault-in-opfs'
+                                              ? `Delete “${recentVault.papelizVaultDisplayName}” and its notes from ${papelizBrowserVaultDeletePlaceWords}`
+                                              : `Delete “${recentVault.papelizVaultDisplayName}” and its notes from your disk`
+                                        }
+                                        onClick={() => {
+                                          setTypedVaultDeleteConfirmation('')
+                                          setRecentVaultDeleteRequest({ recentVaultDeleteScope: 'one-vault', recentVault })
+                                        }}
+                                        className={joinPapelizClassNames(
+                                          papelizHiddenVaultActionButtonClassName,
+                                          papelizHiddenVaultDeleteButtonClassName,
+                                          'h-8 px-2.5 text-[12px] pointer-coarse:h-10',
+                                        )}
+                                      >
+                                        <Trash2 className="size-3.5" aria-hidden="true" />
+                                        Delete
+                                      </button>
+                                    </span>
                                   </span>
-                                </span>
+                                )}
                               </li>
                             )
                           })
@@ -1835,8 +2522,8 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                             const isSyncDownloadStopped = syncStartScreenDownload?.syncStartScreenDownloadStage === 'stopped'
                             const syncDownloadPercent = syncStartScreenDownload === undefined ? null : readPapelizSyncStartScreenDownloadPercent(syncStartScreenDownload)
                             const recentVaultSyncBadgeKind = recentVaultSyncBadges === null ? undefined : readPapelizRecentVaultSyncBadgeKind(recentVaultSyncBadges, recentVault.papelizVaultId)
-                            const isRecentVaultChosenAgain = recentDesktopVaultFolderStates.get(recentVault.papelizVaultId) === 'not-remembered'
-                            const vaultRowWordKinds = listVaultRowWordKinds(recentVault, recentVaultSyncBadgeKind, isRecentVaultChosenAgain)
+                            const recentVaultFolderMark = readRecentVaultFolderMark(recentDesktopVaultFolderStates.get(recentVault.papelizVaultId))
+                            const vaultRowWordKinds = listVaultRowWordKinds(recentVault, recentVaultSyncBadgeKind, recentVaultFolderMark)
                             const vaultRowWordsDescriptionId = `papeliz-recent-vault-row-words-${recentVault.papelizVaultId}`
                             return (
                               <li
@@ -1882,7 +2569,8 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                                     {syncStartScreenDownload === undefined ? (
                                       <span data-papeliz-vault-row-words className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-papeliz-ink-subtle">
                                         <PapelizRecentVaultPlace recentVault={recentVault} />
-                                        {isRecentVaultChosenAgain && <PapelizRecentVaultChooseAgainBadge />}
+                                        {recentVaultFolderMark === 'needs-access' && <PapelizRecentVaultNeedsAccessBadge />}
+                                        {recentVaultFolderMark === 'missing' && <PapelizRecentVaultMissingBadge />}
                                         {recentVaultSyncBadgeKind !== undefined && <PapelizRecentVaultSyncBadge recentVaultSyncBadgeKind={recentVaultSyncBadgeKind} />}
                                         <PapelizRecentVaultEncryptionBadges recentVault={recentVault} />
                                         {/* On a phone the time sits on its own line here, so the name keeps the width. */}
@@ -1899,8 +2587,13 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                                 {isSyncDownloadStopped ? (
                                   <button
                                     type="button"
-                                    onClick={() => void retryPapelizSyncStartScreenDownload(recentVault.papelizVaultId)}
-                                    className="mr-2.5 inline-flex h-7 flex-none items-center gap-1.5 rounded-full border border-papeliz-line-strong px-3 text-[12.5px] font-semibold text-papeliz-ink hover:bg-papeliz-hover"
+                                    onClick={() =>
+                                      startScreenEyePreview === null ? void retryPapelizSyncStartScreenDownload(recentVault.papelizVaultId) : showStartScreenPreviewOnlyNotice()
+                                    }
+                                    className={joinPapelizClassNames(
+                                      papelizMainActionButtonColorClassName,
+                                      'mr-2.5 inline-flex h-7 flex-none items-center gap-1.5 rounded-full px-3 text-[12.5px] font-semibold transition-[filter] duration-150',
+                                    )}
                                   >
                                     <RotateCcw className="size-3.5" aria-hidden="true" />
                                     Try Again
@@ -1934,53 +2627,16 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                               </li>
                             )
                           })}
-                      {/* Recent Files, under the vaults: each opens on its own, read only, or in a vault that holds it. */}
-                      {!isHiddenVaultListShown && shownRecentSingleFiles.length > 0 && (
-                        <>
-                          <li role="presentation" className="px-1 pt-2.5 text-[12.5px] font-semibold text-papeliz-ink-muted">
-                            Recent Files
-                          </li>
-                          {shownRecentSingleFiles.map((recentSingleFile) => (
-                            <li
-                              key={recentSingleFile.papelizSingleFileId}
-                              className="group flex items-center rounded-xl border border-papeliz-line bg-papeliz-surface transition-[border-color,background-color,box-shadow] duration-150 hover:border-papeliz-blue-line hover:bg-papeliz-blue-soft/40 hover:shadow-papeliz-card"
-                            >
-                              <button
-                                type="button"
-                                disabled={isStartScreenEntryOpening}
-                                onClick={() => void reopenRecentSingleFile(recentSingleFile)}
-                                className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2.5 py-2 text-left disabled:cursor-default"
-                              >
-                                <span aria-hidden="true" className="grid size-9 flex-none place-items-center rounded-lg bg-papeliz-blue-soft text-papeliz-blue">
-                                  <FileText className="size-4" />
-                                </span>
-                                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                  <span className="truncate text-[13.5px] font-semibold">{recentSingleFile.singleFileName}</span>
-                                  <span className="flex items-center gap-1 text-[11.5px] text-papeliz-ink-subtle">
-                                    <AppWindow className="size-3 flex-none" aria-hidden="true" />
-                                    File · Read Only
-                                  </span>
-                                </span>
-                                <span className="flex-none pr-1 text-[11.5px] whitespace-nowrap text-papeliz-ink-subtle max-sm:hidden">
-                                  {describeTimeSince(recentSingleFile.singleFileLastOpenedAt)}
-                                </span>
-                              </button>
-                            </li>
-                          ))}
-                        </>
-                      )}
                     </ul>
                   )}
                 </div>
 
-                {listedRecentVaults.length > 0 && (
+                {/* Recent Vaults' foot line. The Hidden list has none: its delete question says what goes, and that it can't be
+                    undone. */}
+                {!isHiddenVaultListShown && listedRecentVaults.length > 0 && (
                   <p className="mt-2 px-3 text-[11px] text-papeliz-ink-subtle">
-                    {isHiddenVaultListShown
-                      ? isBrowserVaultListed
-                        ? isFolderVaultListed
-                          ? 'Delete erases a folder from your disk, or a browser vault from this browser, with every note in it. It can’t be undone.'
-                          : 'Delete erases the vault and every note in it from this browser. It can’t be undone.'
-                        : 'Delete erases the folder and every note in it from your disk. It doesn’t go to the Recycle Bin.'
+                    {isBrowserVaultListed && isPapelizMobileApp
+                      ? 'Vaults stay in App Storage. Hide only takes one off this list.'
                       : isBrowserVaultListed
                         ? isFolderVaultListed
                           ? 'Folders stay on your disk and browser vaults in this browser. Hide only takes one off this list.'
@@ -1988,8 +2644,10 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                         : 'The folders stay on your disk. Hide only takes one off this list.'}
                   </p>
                 )}
+                </div>
               </>
             )}
+            </div>
 
             {keyboardFocusedVaultRowWords !== null && (
               <PapelizTooltipBubble
@@ -2018,6 +2676,22 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
                     MenuItemIcon: FolderOpen,
                     onMenuItemSelect: () => void reopenRecentVault(recentVaultMenu.recentVault),
                   },
+                  // A folder on disk, End-to-end ones too; a browser vault has no folder to show.
+                  ...(showInFileManagerLabel !== null && isPapelizRecentDesktopFolderVault(recentVaultMenu.recentVault)
+                    ? [
+                        {
+                          menuItemKey: 'show-recent-vault-folder-in-file-manager',
+                          menuItemLabel: showInFileManagerLabel,
+                          MenuItemIcon: FolderSearch,
+                          onMenuItemSelect: () => {
+                            const shownRecentVault = recentVaultMenu.recentVault
+                            if (isPapelizRecentDesktopFolderVault(shownRecentVault)) {
+                              void showRecentEntryInFileManager(shownRecentVault.desktopVaultFolderPath, shownRecentVault.papelizVaultDisplayName, 'folder')
+                            }
+                          },
+                        },
+                      ]
+                    : []),
                   ...(recentVaultMenu.recentVault.papelizRecentVaultKind === 'browser-vault-in-opfs'
                     ? [
                         {
@@ -2053,6 +2727,33 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
               />
             )}
 
+            {recentSingleFileMenu !== null && showInFileManagerLabel !== null && (
+              <PapelizPopoverMenu
+                menuLabel={recentSingleFileMenu.recentSingleFile.singleFileName}
+                menuPosition={recentSingleFileMenu.recentSingleFileMenuPosition}
+                onMenuClose={() => setRecentSingleFileMenu(null)}
+                menuItems={[
+                  {
+                    menuItemKey: 'open-recent-single-file',
+                    menuItemLabel: 'Open',
+                    MenuItemIcon: FileText,
+                    onMenuItemSelect: () => void reopenRecentSingleFile(recentSingleFileMenu.recentSingleFile),
+                  },
+                  {
+                    menuItemKey: 'show-recent-single-file-in-file-manager',
+                    menuItemLabel: showInFileManagerLabel,
+                    MenuItemIcon: FolderSearch,
+                    onMenuItemSelect: () => {
+                      const shownRecentSingleFile = recentSingleFileMenu.recentSingleFile
+                      if (shownRecentSingleFile.recentSingleFileKind === 'desktop-file-path') {
+                        void showRecentEntryInFileManager(shownRecentSingleFile.desktopSingleFilePath, shownRecentSingleFile.singleFileName, 'file')
+                      }
+                    },
+                  },
+                ]}
+              />
+            )}
+
             {browserVaultNameDialogRequest !== null && (
               <PapelizBrowserVaultNameDialog
                 renamedBrowserVaultRecord={browserVaultNameDialogRequest.renamedBrowserVaultRecord}
@@ -2064,72 +2765,9 @@ function PapelizWelcomeScreenContent({ startScreenEyePreview }: { startScreenEye
               />
             )}
 
-            {/* One confirmation for Delete and for Delete All: the same dialog, asking for the vault's name or,
-                for Delete All, the number of vaults. */}
-            {desktopVaultFolderQuestionDialog}
-            {recentVaultDeleteRequest !== null && (
-              <PapelizConfirmDialog
-                confirmDialogTitle={
-                  recentVaultDeleteRequest.recentVaultDeleteScope === 'one-vault'
-                    ? `Delete “${recentVaultDeleteRequest.recentVault.papelizVaultDisplayName}”?`
-                    : recentVaultDeleteRequest.recentVaults.length === 1
-                      ? 'Delete 1 Hidden Vault?'
-                      : `Delete All ${recentVaultDeleteRequest.recentVaults.length} Hidden Vaults?`
-                }
-                confirmDialogBody={
-                  <>
-                    <p>
-                      {describeRecentVaultDeleteRequest(recentVaultDeleteRequest)}
-                      {recentVaultDeleteRequest.recentVaultDeleteScope === 'one-vault' &&
-                        recentVaultDeleteRequest.recentVault.papelizRecentVaultKind === 'browser-vault-in-opfs' && (
-                          <>
-                            {' '}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const deletedRecentVault = recentVaultDeleteRequest.recentVault
-                                if (deletedRecentVault.papelizRecentVaultKind === 'browser-vault-in-opfs') void downloadRecentBrowserVaultBackup(deletedRecentVault)
-                              }}
-                              className="font-semibold text-papeliz-blue underline-offset-2 hover:underline"
-                            >
-                              Download a backup
-                            </button>{' '}
-                            first if you might want it back.
-                          </>
-                        )}
-                    </p>
-                    <label className="mt-4 block text-[13px] font-medium text-papeliz-ink">
-                      Type <span className="papeliz-selectable-text font-semibold">{expectedVaultDeleteConfirmation}</span> to delete{' '}
-                      {recentVaultDeleteRequest.recentVaultDeleteScope === 'one-vault' || recentVaultDeleteRequest.recentVaults.length === 1
-                        ? 'it'
-                        : 'them'}
-                      <input
-                        value={typedVaultDeleteConfirmation}
-                        onChange={(changeEvent) => setTypedVaultDeleteConfirmation(changeEvent.target.value)}
-                        onKeyDown={(keyDownEvent) => {
-                          if (keyDownEvent.key !== 'Enter' || !isVaultDeleteConfirmationTyped) return
-                          keyDownEvent.preventDefault()
-                          void deleteHiddenRecentVaults(recentVaultDeleteRequest)
-                        }}
-                        autoComplete="off"
-                        spellCheck={false}
-                        className="mt-1.5 block h-9 w-full rounded-xl border border-papeliz-line bg-papeliz-surface px-3 text-[14px] font-normal text-papeliz-ink focus:border-papeliz-blue-line focus:shadow-[0_0_0_3px_var(--color-papeliz-blue-soft)] focus:outline-none"
-                      />
-                    </label>
-                  </>
-                }
-                confirmButtonLabel={recentVaultDeleteRequest.recentVaultDeleteScope === 'one-vault' ? 'Delete Vault' : 'Delete All Vaults'}
-                isConfirmActionDangerous
-                isConfirmButtonDisabled={!isVaultDeleteConfirmationTyped}
-                onConfirm={() => void deleteHiddenRecentVaults(recentVaultDeleteRequest)}
-                onCancel={() => setRecentVaultDeleteRequest(null)}
-              />
-            )}
+            {/* The start page's Settings shows here, over what the panel shows. */}
+            <PapelizStartCardSettingsPanelHost />
           </section>
-          {/* Opening a vault or a file covers the card with what is happening, except while the folder or file window is open. */}
-          {openingStartScreenEntryKind !== null && !isVaultFolderWindowOpen && !isSingleFileWindowOpen && (
-            <PapelizLoadingCoverCard loadingWords={papelizStartScreenOpeningCoverWords[openingStartScreenEntryKind]} loadingCoverPlacement="over-pane" />
-          )}
         </div>
       </main>
 

@@ -6,7 +6,9 @@ import {
   type PapelizBrowserVaultBackupReminderIntervalMinutes,
   type PapelizBrowserVaultRecord,
 } from '../vault/papeliz-browser-vaults'
+import type { PapelizBrowserStorageEstimate, PapelizBrowserStorageKeptState } from '../vault/papeliz-browser-vault-storage'
 import { describePapelizFailureMessage } from '../vault/papeliz-failure-code-words'
+import { isPapelizEyePreviewerVaultId } from './papeliz-eye-previewer-vault-id'
 import { buildThenSavePapelizExportFile } from './papeliz-export-file-save'
 
 // A browser vault's backups: Download backup, and the reminder (Settings › Reminder). The reminder is
@@ -63,6 +65,29 @@ export async function downloadPapelizBrowserVaultBackupFromClick(browserVaultRec
   }
 }
 
+// The eye previewer's stand-in for its made-up browser vault (development builds only,
+// papeliz-eye-previewer-browser-vault.ts). While one is held, the made-up vault's row, the other browser vaults beside it
+// and the browser's storage are read from it, and the reminder's changes, a rename and Download Backup go to it. The
+// made-up vault never reads or writes this browser's storage, held or not.
+export interface PapelizBrowserVaultPreviewStandIn {
+  readStandInBrowserVaultRecord: (papelizVaultId: string) => PapelizBrowserVaultRecord
+  updateStandInBrowserVaultRecord: (papelizVaultId: string, browserVaultRecordChanges: Partial<PapelizBrowserVaultRecord>) => PapelizBrowserVaultRecord
+  listStandInBrowserVaultRecords: (papelizVaultId: string) => PapelizBrowserVaultRecord[]
+  renameStandInBrowserVault: (papelizVaultId: string, typedBrowserVaultName: string) => Promise<PapelizBrowserVaultRecord>
+  downloadStandInBrowserVaultBackup: () => Promise<PapelizBrowserVaultBackupDownloadResult>
+  readStandInBrowserStorageState: () => { browserStorageKeptState: PapelizBrowserStorageKeptState; browserStorageEstimate: PapelizBrowserStorageEstimate | null }
+}
+
+let heldBrowserVaultPreviewStandIn: PapelizBrowserVaultPreviewStandIn | null = null
+
+export function holdPapelizBrowserVaultPreviewStandIn(browserVaultPreviewStandIn: PapelizBrowserVaultPreviewStandIn | null): void {
+  heldBrowserVaultPreviewStandIn = browserVaultPreviewStandIn
+}
+
+export function readPapelizBrowserVaultPreviewStandIn(): PapelizBrowserVaultPreviewStandIn | null {
+  return heldBrowserVaultPreviewStandIn
+}
+
 interface PapelizBrowserVaultBackupReminderState {
   // The open browser vault's row, as last read; null when no browser vault is open.
   openBrowserVaultRecord: PapelizBrowserVaultRecord | null
@@ -85,6 +110,10 @@ export const usePapelizBrowserVaultBackupReminderStore = create<PapelizBrowserVa
       setReminderState({ openBrowserVaultRecord: null })
       return
     }
+    if (isPapelizEyePreviewerVaultId(papelizVaultId)) {
+      setReminderState({ openBrowserVaultRecord: heldBrowserVaultPreviewStandIn?.readStandInBrowserVaultRecord(papelizVaultId) ?? null })
+      return
+    }
     const openBrowserVaultRecord = await readPapelizBrowserVaultRecord(papelizVaultId).catch(() => null)
     setReminderState({ openBrowserVaultRecord })
   },
@@ -93,22 +122,28 @@ export const usePapelizBrowserVaultBackupReminderStore = create<PapelizBrowserVa
     const openBrowserVaultRecord = getReminderState().openBrowserVaultRecord
     if (openBrowserVaultRecord === null) return
     setReminderState({ openBrowserVaultRecord: { ...openBrowserVaultRecord, ...backupReminderChanges } })
-    const updatedBrowserVaultRecord = await updatePapelizBrowserVaultRecord(openBrowserVaultRecord.papelizVaultId, backupReminderChanges).catch(() => null)
+    const updatedBrowserVaultRecord = isPapelizEyePreviewerVaultId(openBrowserVaultRecord.papelizVaultId)
+      ? (heldBrowserVaultPreviewStandIn?.updateStandInBrowserVaultRecord(openBrowserVaultRecord.papelizVaultId, backupReminderChanges) ?? null)
+      : await updatePapelizBrowserVaultRecord(openBrowserVaultRecord.papelizVaultId, backupReminderChanges).catch(() => null)
     if (updatedBrowserVaultRecord !== null) setReminderState({ openBrowserVaultRecord: updatedBrowserVaultRecord })
   },
 
   noteBrowserVaultBackupReminderShown: async (backupReminderShownAt) => {
     const openBrowserVaultRecord = getReminderState().openBrowserVaultRecord
     if (openBrowserVaultRecord === null) return
-    const updatedBrowserVaultRecord = await updatePapelizBrowserVaultRecord(openBrowserVaultRecord.papelizVaultId, {
-      papelizBrowserVaultBackupReminderShownAt: backupReminderShownAt,
-    }).catch(() => null)
+    const updatedBrowserVaultRecord = isPapelizEyePreviewerVaultId(openBrowserVaultRecord.papelizVaultId)
+      ? (heldBrowserVaultPreviewStandIn?.updateStandInBrowserVaultRecord(openBrowserVaultRecord.papelizVaultId, { papelizBrowserVaultBackupReminderShownAt: backupReminderShownAt }) ??
+        null)
+      : await updatePapelizBrowserVaultRecord(openBrowserVaultRecord.papelizVaultId, {
+          papelizBrowserVaultBackupReminderShownAt: backupReminderShownAt,
+        }).catch(() => null)
     if (updatedBrowserVaultRecord !== null) setReminderState({ openBrowserVaultRecord: updatedBrowserVaultRecord })
   },
 
   downloadOpenBrowserVaultBackup: async () => {
     const { openBrowserVaultRecord, isBrowserVaultBackupDownloading } = getReminderState()
     if (openBrowserVaultRecord === null || isBrowserVaultBackupDownloading) return null
+    if (isPapelizEyePreviewerVaultId(openBrowserVaultRecord.papelizVaultId)) return (await heldBrowserVaultPreviewStandIn?.downloadStandInBrowserVaultBackup()) ?? null
     setReminderState({ isBrowserVaultBackupDownloading: true })
     try {
       const browserVaultBackupDownloadResult = await downloadPapelizBrowserVaultBackupFromClick(openBrowserVaultRecord)

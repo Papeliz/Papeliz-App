@@ -8,19 +8,83 @@ import { usePapelizDesktopPlatformStore } from './papeliz-desktop-platform-store
 const papelizDesktopWindowBarInteractiveElementSelector =
   'button, a, input, select, textarea, label, summary, [role="button"], [role="group"], [role="switch"], [role="tab"], [contenteditable="true"]'
 
-// A press on the blue bar: on its empty space, a left press moves the window and the second press of
-// a double-click maximizes or restores it (Windows took the first to move the window, so the bar sees
-// this one, as Windows' own title bar does). A press on anything that keeps its own presses is left
-// alone.
-export function pressPapelizDesktopWindowBar(
-  barPress: Pick<MouseEvent, 'button' | 'detail' | 'target' | 'preventDefault'>,
-  desktopWindow: Pick<PapelizDesktopWindow, 'startDesktopWindowDragging' | 'toggleDesktopWindowMaximized'>,
+// How far, in CSS pixels along either axis, a held press on the bar's empty space travels before the
+// window moves: just past Windows' own drag box (4 px across, centred on the press). Moving the window
+// hands the pointer to Windows' move loop until the button comes up, and the cursor changes hands on
+// the way in and out; a plain click that did so made the cursor flicker.
+const papelizDesktopWindowBarDragStartDistance = 3
+
+type PapelizDesktopWindowBarPress = Pick<MouseEvent, 'button' | 'detail' | 'target' | 'clientX' | 'clientY' | 'preventDefault'>
+type PapelizDesktopWindowBarActions = Pick<PapelizDesktopWindow, 'startDesktopWindowDragging' | 'toggleDesktopWindowMaximized'>
+// Where the rest of a held press arrives: the page's window, which keeps hearing the pointer while the
+// button is down, even off the bar.
+type PapelizDesktopWindowBarHeldPressEventTarget = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
+
+// The held press on the bar still waiting to travel far enough, if any.
+let stopWatchingHeldPapelizDesktopWindowBarPress: (() => void) | null = null
+
+function watchHeldPapelizDesktopWindowBarPress(
+  barPress: Pick<PapelizDesktopWindowBarPress, 'clientX' | 'clientY'>,
+  desktopWindow: Pick<PapelizDesktopWindowBarActions, 'startDesktopWindowDragging'>,
+  heldBarPressEventTarget: PapelizDesktopWindowBarHeldPressEventTarget,
 ): void {
-  if (barPress.button !== 0 || !(barPress.target instanceof Element)) return
+  const barPressClientX = barPress.clientX
+  const barPressClientY = barPress.clientY
+
+  function stopWatchingHeldBarPress() {
+    heldBarPressEventTarget.removeEventListener('mousemove', moveHeldBarPress)
+    heldBarPressEventTarget.removeEventListener('mouseup', releaseHeldBarPress)
+    heldBarPressEventTarget.removeEventListener('blur', stopWatchingHeldBarPress)
+    if (stopWatchingHeldPapelizDesktopWindowBarPress === stopWatchingHeldBarPress) stopWatchingHeldPapelizDesktopWindowBarPress = null
+  }
+
+  function moveHeldBarPress(heldBarPressMoveEvent: Event) {
+    const heldBarPressPointer = heldBarPressMoveEvent as globalThis.MouseEvent
+    // The left button came up where the page didn't hear it: the press is over.
+    if ((heldBarPressPointer.buttons & 1) === 0) {
+      stopWatchingHeldBarPress()
+      return
+    }
+    const heldBarPressTravelledDistance = Math.max(
+      Math.abs(heldBarPressPointer.clientX - barPressClientX),
+      Math.abs(heldBarPressPointer.clientY - barPressClientY),
+    )
+    if (heldBarPressTravelledDistance < papelizDesktopWindowBarDragStartDistance) return
+    stopWatchingHeldBarPress()
+    void desktopWindow.startDesktopWindowDragging()
+  }
+
+  function releaseHeldBarPress(heldBarPressReleaseEvent: Event) {
+    if ((heldBarPressReleaseEvent as globalThis.MouseEvent).button === 0) stopWatchingHeldBarPress()
+  }
+
+  heldBarPressEventTarget.addEventListener('mousemove', moveHeldBarPress)
+  heldBarPressEventTarget.addEventListener('mouseup', releaseHeldBarPress)
+  heldBarPressEventTarget.addEventListener('blur', stopWatchingHeldBarPress)
+  stopWatchingHeldPapelizDesktopWindowBarPress = stopWatchingHeldBarPress
+}
+
+// A press on the blue bar. On its empty space, a left press held and moved a few pixels moves the
+// window from there, and Windows takes it on from that point, snapping and shaking as with its own
+// title bar. A left press that comes back up without moving leaves the window, the pointer and the
+// cursor as they are. The second press of a double-click maximizes or restores the window at once. A
+// press on anything that keeps its own presses is left alone.
+export function pressPapelizDesktopWindowBar(
+  barPress: PapelizDesktopWindowBarPress,
+  desktopWindow: PapelizDesktopWindowBarActions,
+  heldBarPressEventTarget: PapelizDesktopWindowBarHeldPressEventTarget,
+): void {
+  if (barPress.button !== 0) return
+  // A new left press means the last one has come up, whether or not the page heard it.
+  stopWatchingHeldPapelizDesktopWindowBarPress?.()
+  if (!(barPress.target instanceof Element)) return
   if (barPress.target.closest(papelizDesktopWindowBarInteractiveElementSelector) !== null) return
   barPress.preventDefault()
-  if (barPress.detail === 2) void desktopWindow.toggleDesktopWindowMaximized()
-  else void desktopWindow.startDesktopWindowDragging()
+  if (barPress.detail === 2) {
+    void desktopWindow.toggleDesktopWindowMaximized()
+    return
+  }
+  watchHeldPapelizDesktopWindowBarPress(barPress, desktopWindow, heldBarPressEventTarget)
 }
 
 // Papeliz for Windows: the blue bar stands in for Windows' title bar. Spread on the bar; in the web
@@ -28,7 +92,7 @@ export function pressPapelizDesktopWindowBar(
 export function usePapelizDesktopWindowBarDragHandlers(): { onMouseDown?: (barMouseDownEvent: MouseEvent<HTMLElement>) => void } {
   const papelizDesktopPlatform = usePapelizDesktopPlatformStore((desktopPlatformState) => desktopPlatformState.papelizDesktopPlatform)
   if (!isPapelizDesktopApp || papelizDesktopPlatform === null) return {}
-  return { onMouseDown: (barMouseDownEvent) => pressPapelizDesktopWindowBar(barMouseDownEvent, papelizDesktopPlatform.desktopWindow) }
+  return { onMouseDown: (barMouseDownEvent) => pressPapelizDesktopWindowBar(barMouseDownEvent, papelizDesktopPlatform.desktopWindow, window) }
 }
 
 const papelizDesktopWindowButtonClassName =

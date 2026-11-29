@@ -151,6 +151,100 @@ describe('template checks', () => {
     expect(findCheckResult(dataLinkReport, 'notes-safe').templateCheckSentence).toContain('has a data: link')
   })
 
+  it('refuses slash-separated, leading-equals and quote-delimited event attributes while keeping benign HTML links', async () => {
+    const slashAndQuoteEventNotes = [
+      '<img/onerror=alert(1)>\n',
+      '<svg/onload=alert(1)>\n',
+      '<img src="beds.png"/onerror=alert(1)>\n',
+      '<img src=beds.png/onerror=alert(1)>\n',
+      '<img src="beds.png"onerror=alert(1)>\n',
+      '<img src=x = onerror=alert(1)>\n',
+      '<img src=x /= onerror=alert(1)>\n',
+      '<img src=x =/onerror=alert(1)>\n',
+      '<img src="beds.png" alt="`" onerror="alert(1)" title="`">\n',
+      'text <img src="beds.png" alt="`" onerror="alert(1)" title="`">\n',
+      '<a title="unclosed <img alt="`" onerror="alert(1)" title="`">\n',
+      '<a title=">" onclick=alert(1)>hi</a>\n',
+      '<a title="unclosed\n\n<img onerror=alert(1)>\n\nworld">\n',
+      '<a title="><img onerror=alert(1)>"\n',
+      '<div\nonmouseover=alert(1)\n>x</div>\n',
+    ]
+    for (const dangerousNoteText of slashAndQuoteEventNotes) {
+      const dangerousReport = await checkTemplateFixture({ ...createGardenJournalTemplateFiles(), 'Crops/Beans.md': dangerousNoteText })
+      expect(listFailedCheckIds(dangerousReport), dangerousNoteText).toEqual(['notes-safe'])
+      expect(findCheckResult(dangerousReport, 'notes-safe').templateCheckSentence, dangerousNoteText).toContain('has an on… attribute')
+    }
+    const benignHtmlReport = await checkTemplateFixture({
+      ...createGardenJournalTemplateFiles(),
+      'Crops/Beans.md': '<a href="https://example.com/one=1">link</a>\n<img alt="turn on=off" src="beds.png">\n<span>use `<script>` here</span>\n',
+    })
+    expect(listFailedCheckIds(benignHtmlReport)).toEqual([])
+  })
+
+  it('prevents lone backticks from hiding dangerous markup across paragraphs, block openers or mismatched backtick runs', async () => {
+    const crossParagraphBypassNotes: Array<{ noteText: string; expectedFragment: string }> = [
+      { noteText: '`\n\n<script>alert(1)</script>\n\n`\n', expectedFragment: 'has a <script> tag' },
+      { noteText: '`intro\n   \n<iframe src="https://example.com"></iframe>\n   \noutro`\n', expectedFragment: 'has a <iframe> tag' },
+      { noteText: '`\n\n<img src="beds.png" onerror="alert(1)">\n\n`\n', expectedFragment: 'has an on… attribute' },
+      { noteText: '`\n\n[click](javascript:alert(1))\n\n`\n', expectedFragment: 'has a javascript: link' },
+      { noteText: '`\n<script>alert(1)</script>\n`\n', expectedFragment: 'has a <script> tag' },
+      { noteText: '`\n<div onmouseover=alert(1)>x</div>\n`\n', expectedFragment: 'has an on… attribute' },
+      { noteText: '<div>`\ntext <img onerror=alert(1)>\n`</div>\n', expectedFragment: 'has an on… attribute' },
+      { noteText: '<div>\n```html\n<script>alert(1)</script>\n```\n</div>\n', expectedFragment: 'has a <script> tag' },
+      { noteText: '`\n---\n<script>alert(1)</script>\n`\n', expectedFragment: 'has a <script> tag' },
+      { noteText: '`\n===\n<script>alert(1)</script>\n`\n', expectedFragment: 'has a <script> tag' },
+      { noteText: '`\n> <script>alert(1)</script>\n`\n', expectedFragment: 'has a <script> tag' },
+      { noteText: '> `\n> <script>alert(1)</script>\n> `\n', expectedFragment: 'has a <script> tag' },
+      { noteText: '`\n- <script>alert(1)</script>\n`\n', expectedFragment: 'has a <script> tag' },
+      { noteText: '`\n1. <script>alert(1)</script>\n`\n', expectedFragment: 'has a <script> tag' },
+      { noteText: '- `\n  <script>alert(1)</script>\n  `\n', expectedFragment: 'has a <script> tag' },
+      { noteText: '`open\n```md\nsafe\n```\n<script>alert(1)</script>\nclose`\n', expectedFragment: 'has a <script> tag' },
+      { noteText: '`open\n# Heading\n<script>alert(1)</script>\nclose`\n', expectedFragment: 'has a <script> tag' },
+      { noteText: '```<script>alert(1)</script>`\n', expectedFragment: 'has a <script> tag' },
+      { noteText: '```lang`not-a-fence\n<script>alert(1)</script>\n', expectedFragment: 'has a <script> tag' },
+    ]
+    for (const { noteText, expectedFragment } of crossParagraphBypassNotes) {
+      const bypassReport = await checkTemplateFixture({ ...createGardenJournalTemplateFiles(), 'Crops/Beans.md': noteText })
+      expect(listFailedCheckIds(bypassReport), noteText).toEqual(['notes-safe'])
+      expect(findCheckResult(bypassReport, 'notes-safe').templateCheckSentence, noteText).toContain(expectedFragment)
+    }
+    const validCodeNoteReport = await checkTemplateFixture({
+      ...createGardenJournalTemplateFiles(),
+      'Crops/Beans.md':
+        'Inline `<script>alert(1)</script>` and `` `<img/onerror=alert(1)>` `` stay safe.\n\n> `<script>alert(1)</script>`\n\n- `<script>alert(1)</script>`\n\n<!-- note comment -->\n```html\n<script>alert(1)</script>\n```\n',
+    })
+    expect(listFailedCheckIds(validCodeNoteReport)).toEqual([])
+  })
+
+  it('checks 200 KiB adversarial HTML and Markdown note inputs in under 50 ms', async () => {
+    const adversarialNotes = [
+      '<img '.repeat(40_960),
+      `${'<img '.repeat(40_960)}> \``,
+      '<a '.repeat(68_267),
+      `${'<a title="'.repeat(20_480)}> \``,
+      '![ '.repeat(68_267),
+      `](${' '.repeat(204_800)}x`,
+      `href=${' '.repeat(204_800)}x`,
+      `${'> '.repeat(102_400)}\``,
+    ]
+    const baseTemplateFiles = createGardenJournalTemplateFiles()
+    for (const adversarialNoteText of adversarialNotes) {
+      const { templateFileList, templateFileBytesByRelativePath } = await listTemplateFixture({
+        ...baseTemplateFiles,
+        'Crops/Beans.md': adversarialNoteText,
+      })
+      const checkStartedAt = performance.now()
+      const templateCheckReport = await runPapelizTemplateChecks({
+        templateFileList,
+        templateFileBytesByRelativePath,
+        expectedTemplateIncludedFileListDigest: null,
+      })
+      const checkElapsedMilliseconds = performance.now() - checkStartedAt
+      expect(listFailedCheckIds(templateCheckReport)).toEqual([])
+      expect(checkElapsedMilliseconds).toBeLessThan(50)
+    }
+  })
+
   it('takes a picture with metadata (it is stripped as the vault is made), but not a file whose bytes aren’t its name’s', async () => {
     expect((await checkTemplateFixture(createGardenJournalTemplateFiles())).isEveryTemplateCheckPassed).toBe(true)
     const fakePictureReport = await checkTemplateFixture({ ...createGardenJournalTemplateFiles(), 'photo.png': '# I am text' })

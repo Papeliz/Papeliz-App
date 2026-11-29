@@ -99,4 +99,19 @@ describe('Papeliz’s own note saves in the workspace', () => {
     reportPapelizSyncVaultEntryRenamed('garden-vault', 'Draft.md', 'Done.md')
     expect(ownNoteSaveCalls.renameSteps).toEqual([])
   })
+
+  it('records newly created notes including empty notes created from links and assistant proposals', async () => {
+    ownNoteSaveCalls.notedSaves.length = 0
+    const vaultAdapter = new PapelizInMemoryVaultAdapter([{ vaultNoteRelativePath: 'Home.md', vaultNoteText: '# Home' }])
+    await openTestVault('create-note-vault', vaultAdapter)
+
+    await usePapelizWorkspaceStore.getState().openOrCreateVaultNoteForWikilinkTarget(null, 'Blank Link Target')
+    await usePapelizWorkspaceStore.getState().createVaultNoteFromAssistant('Notes/Empty.md', '')
+    await usePapelizWorkspaceStore.getState().createVaultNoteFromAssistant('Notes/Filled.md', '# Filled')
+
+    expect(ownNoteSaveCalls.notedSaves).toContainEqual(['create-note-vault', 'Blank Link Target.md', ''])
+    expect(ownNoteSaveCalls.notedSaves).toContainEqual(['create-note-vault', 'Notes/Empty.md', ''])
+    expect(ownNoteSaveCalls.notedSaves).toContainEqual(['create-note-vault', 'Notes/Filled.md', '# Filled'])
+    await usePapelizWorkspaceStore.getState().closeVaultInWorkspace()
+  })
 })

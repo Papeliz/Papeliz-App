@@ -1,3 +1,4 @@
+import { isPapelizMobileApp } from 'virtual:papeliz-mobile-platform-availability'
 import type { PapelizVaultEncryptionKind } from '../vault/papeliz-vault-encryption'
 
 // The words the screens for a vault's encryption share: New Vault's Encryption part, Unlock, the
@@ -6,7 +7,7 @@ import type { PapelizVaultEncryptionKind } from '../vault/papeliz-vault-encrypti
 
 export const papelizVaultEncryptionKindDisplayNames: Record<PapelizVaultEncryptionKind, string> = {
   standard: 'Standard',
-  'end-to-end': 'End-to-end',
+  'end-to-end': 'End-to-End',
 }
 
 // One line under each kind, at New Vault and on the Encryption card.
@@ -15,7 +16,7 @@ export const papelizVaultEncryptionKindLines: Record<PapelizVaultEncryptionKind,
   'end-to-end': 'Encrypted with a passphrase only you know.',
 }
 
-export const papelizNewEndToEndVaultPassphraseFieldLabel = 'Vault passphrase'
+export const papelizNewEndToEndVaultPassphraseFieldLabel = 'Vault Passphrase'
 
 // Under a new passphrase: there's no way back without it.
 export const papelizEndToEndVaultPassphraseNotRecoverableLine =
@@ -26,18 +27,22 @@ export const papelizEndToEndVaultPassphraseNotRecoverableLine =
 export const papelizNewStandardVaultSyncThisVaultLine = 'Uploads encrypted with a key Papeliz keeps, so it could read them too.'
 export const papelizNewEndToEndVaultNotSyncedYetLine = 'Sync doesn’t carry vaults encrypted on this device yet. Pick Standard to sync this one.'
 // Its ⓘ: what Sync can still do for this vault later.
-export const papelizNewEndToEndVaultNotSyncedYetInfoButtonLabel = 'About End-to-end and Sync'
+export const papelizNewEndToEndVaultNotSyncedYetInfoButtonLabel = 'About End-to-End and Sync'
 export const papelizNewEndToEndVaultNotSyncedYetInfoLine = 'Sync can still lock it End-to-end later, in Settings › Sync.'
 
 // The badge on an End-to-end vault's row, and on Unlock.
 export const papelizEndToEndVaultBadgeWords = 'End-to-End Encryption'
-export const papelizRememberedEndToEndVaultChipWords = 'Remembered'
-export const papelizRememberedEndToEndVaultChipTooltipText = 'This device opens it without the passphrase.'
 
-// Remember on This Device, and what it means where the key is kept.
-export const papelizRememberEndToEndVaultSwitchLabel = 'Remember on This Device'
+// Keep the Key on This Device, and what it means where the key is kept.
+export const papelizRememberEndToEndVaultSwitchLabel = 'Keep the Key on This Device'
+
+// The chip on an End-to-end vault's row once this device keeps its key, named after what it keeps, and its tooltip.
+export const papelizRememberedEndToEndVaultChipWords = 'Key on This Device'
+export const papelizRememberedEndToEndVaultChipTooltipText = `You ticked ${papelizRememberEndToEndVaultSwitchLabel}, so it opens here without the passphrase. Other devices still ask for it. Turn it off in Settings › Vault.`
 export const papelizRememberEndToEndVaultInBrowserLine =
   'This browser then opens it without the passphrase, for anyone who uses it. The files stay encrypted to other apps.'
+export const papelizRememberEndToEndVaultOnPhoneLine =
+  'Papeliz on this phone then opens it without the passphrase, for anyone who uses the phone. The files stay encrypted to other apps.'
 export const papelizRememberEndToEndVaultInWindowsLine =
   'Kept in Windows Credential Manager: it opens without the passphrase while you’re signed in to Windows.'
 
@@ -77,8 +82,10 @@ export const papelizEarlierPlainCopiesStayReadableLine =
 // Changing to Standard.
 export const papelizStandardVaultReadableByOtherAppsLine =
   'Anything that can read this folder (other apps, a cloud drive, Git) will see the notes. The key remembered on this device is dropped.'
-export const papelizBrowserStandardVaultReadableLine =
-  'Anything that can read this browser’s storage will see the notes. The key remembered on this device is dropped.'
+// In the phone app a browser vault is kept in App Storage.
+export const papelizBrowserStandardVaultReadableLine = isPapelizMobileApp
+  ? 'Anything that can read Papeliz’s App Storage will see the notes. The key remembered on this device is dropped.'
+  : 'Anything that can read this browser’s storage will see the notes. The key remembered on this device is dropped.'
 export const papelizVaultEncryptionChangeKeepOpenLine =
   'Keep Papeliz open. The vault stays closed until this is done. If Papeliz closes, it carries on from here the next time the vault opens.'
 export const papelizVaultEncryptionChangeEachFileLine = 'Each file: encrypted copy written, checked by reading it back, then the plain file removed.'

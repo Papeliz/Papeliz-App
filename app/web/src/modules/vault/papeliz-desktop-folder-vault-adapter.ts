@@ -1,4 +1,5 @@
 import { papelizDesktopSavingFileSuffix, type PapelizDesktopFileSystem, type PapelizDesktopFileSystemEntry } from '../desktop/papeliz-desktop-platform-contract'
+import { getPapelizBrowserLockManager } from './papeliz-browser-vault-locks'
 import type { PapelizVaultSyncableFileStat } from './papeliz-directory-handle-vault-adapter'
 import { PapelizVaultOperationError, type PapelizVaultAdapter, type PapelizVaultTreeEntry, type PapelizVaultTreeListingOptions } from './papeliz-vault-adapter'
 import {
@@ -56,6 +57,43 @@ interface PapelizDesktopFolderVaultWholeFileAccess {
 // rest, so "Plan." would reach "Plan".
 function isDesktopVaultPathSegmentReachable(vaultPathSegment: string): boolean {
   return vaultPathSegment.length > 0 && !/[\\:]/.test(vaultPathSegment) && !/[. ]$/.test(vaultPathSegment)
+}
+
+// Per-folder exclusive write queues in this process, keyed by normalized path so workspace saves and
+// Sync writes on the same folder never overlap even across separate adapters or path spellings.
+const papelizDesktopVaultWriteQueuesByNormalizedPath = new Map<string, Promise<void>>()
+
+function normalizePapelizDesktopVaultQueueFolderPath(desktopVaultFolderPath: string): string {
+  return desktopVaultFolderPath.replace(/[\\/]+/g, '\\').replace(/\\+$/, '').toLowerCase()
+}
+
+function buildPapelizDesktopVaultWritesLockName(normalizedDesktopVaultFolderPath: string): string {
+  return `papeliz-desktop-vault-writes:${normalizedDesktopVaultFolderPath}`
+}
+
+function runPapelizDesktopVaultChangeExclusively<VaultChangeResult>(
+  desktopVaultFolderPath: string,
+  vaultChange: () => Promise<VaultChangeResult>,
+): Promise<VaultChangeResult> {
+  const normalizedDesktopVaultFolderPath = normalizePapelizDesktopVaultQueueFolderPath(desktopVaultFolderPath)
+  const previousDesktopVaultWriteTail = papelizDesktopVaultWriteQueuesByNormalizedPath.get(normalizedDesktopVaultFolderPath) ?? Promise.resolve()
+  const runDesktopVaultChangeWithLock = (): Promise<VaultChangeResult> => {
+    const browserVaultLockManager = getPapelizBrowserLockManager()
+    if (browserVaultLockManager === null) return vaultChange()
+    return browserVaultLockManager.request(buildPapelizDesktopVaultWritesLockName(normalizedDesktopVaultFolderPath), { mode: 'exclusive' }, vaultChange)
+  }
+  const desktopVaultChangePromise = previousDesktopVaultWriteTail.then(runDesktopVaultChangeWithLock, runDesktopVaultChangeWithLock)
+  const nextDesktopVaultWriteTail = desktopVaultChangePromise.then(
+    () => undefined,
+    () => undefined,
+  )
+  papelizDesktopVaultWriteQueuesByNormalizedPath.set(normalizedDesktopVaultFolderPath, nextDesktopVaultWriteTail)
+  void nextDesktopVaultWriteTail.finally(() => {
+    if (papelizDesktopVaultWriteQueuesByNormalizedPath.get(normalizedDesktopVaultFolderPath) === nextDesktopVaultWriteTail) {
+      papelizDesktopVaultWriteQueuesByNormalizedPath.delete(normalizedDesktopVaultFolderPath)
+    }
+  })
+  return desktopVaultChangePromise
 }
 
 // A vault that is a real folder on disk in Papeliz for Windows, reached by absolute path through the
@@ -173,21 +211,6 @@ export function createPapelizDesktopFolderVaultAdapter(desktopVaultFolderPath: s
     },
   }
 
-  // An empty file's own last change on the disk, in whole milliseconds as the native stat gives it. Sync, and
-  // the records of Papeliz's own saves, count an empty note as cleared in Papeliz only when nothing wrote it
-  // after Papeliz's empty save, so a listing's time, always later, would never let it count. Only empty files
-  // take this extra call. Null when the stat fails or the file is no longer empty, so the listing's time
-  // stands and Sync holds the note, the safe side.
-  const readEmptyDesktopVaultFileModifiedAt = async (vaultFileRelativePath: string): Promise<number | null> => {
-    try {
-      const desktopFileEntry = await desktopFileSystem.readDesktopEntry(resolveDesktopVaultPath(vaultFileRelativePath))
-      if (desktopFileEntry === null || desktopFileEntry.isDesktopEntryFolder || desktopFileEntry.desktopFileByteCount !== 0) return null
-      return desktopFileEntry.desktopEntryModifiedAt
-    } catch {
-      return null
-    }
-  }
-
   // Every file, with its size and last change, in the folders and of the paths the two rules let in.
   const collectDesktopVaultFileStats = async (
     isVaultFolderSearched: (vaultParentFolderRelativePath: string, vaultFolderName: string) => boolean,
@@ -201,18 +224,24 @@ export function createPapelizDesktopFolderVaultAdapter(desktopVaultFolderPath: s
         if (desktopFolderEntry.isDesktopEntryFolder) {
           if (isVaultFolderSearched(vaultFolderRelativePath, vaultEntryName)) await collectVaultFolderFileStats(vaultEntryRelativePath)
         } else if (isVaultFileListed(vaultEntryRelativePath)) {
-          // A size the listing doesn't give is measured by reading the file. A time it doesn't give
-          // is the time of this listing, so Sync reads the file and compares what is in it rather
-          // than taking it as unchanged.
-          const vaultFileByteLength = desktopFolderEntry.desktopFileByteCount ?? (await desktopFileSystem.readDesktopFileBytes(resolveDesktopVaultPath(vaultEntryRelativePath))).length
-          const listedVaultFileModifiedAt = desktopFolderEntry.desktopEntryModifiedAt ?? Date.now()
+          let desktopFileByteCount = desktopFolderEntry.desktopFileByteCount
+          let desktopEntryModifiedAt = desktopFolderEntry.desktopEntryModifiedAt
+          // When a folder listing omits size or modified time, stat the file entry first so Sync
+          // scans avoid reading whole files from disk whenever stat metadata is available.
+          if (desktopFileByteCount === null || desktopEntryModifiedAt === null) {
+            const statDesktopFileEntry = await desktopFileSystem.readDesktopEntry(resolveDesktopVaultPath(vaultEntryRelativePath)).catch(() => null)
+            if (statDesktopFileEntry !== null && !statDesktopFileEntry.isDesktopEntryFolder) {
+              desktopFileByteCount = statDesktopFileEntry.desktopFileByteCount ?? desktopFileByteCount
+              desktopEntryModifiedAt = statDesktopFileEntry.desktopEntryModifiedAt ?? desktopEntryModifiedAt
+            }
+          }
+          // Fall back to measuring bytes directly only when neither listing nor stat reports size.
+          const vaultFileByteLength = desktopFileByteCount ?? (await desktopFileSystem.readDesktopFileBytes(resolveDesktopVaultPath(vaultEntryRelativePath))).length
+          const listedVaultFileModifiedAt = desktopEntryModifiedAt ?? Date.now()
           collectedVaultFileStats.push({
             vaultFileRelativePath: vaultEntryRelativePath,
             vaultFileByteLength,
-            vaultFileModifiedAt:
-              vaultFileByteLength === 0 && desktopFolderEntry.desktopEntryModifiedAt === null
-                ? ((await readEmptyDesktopVaultFileModifiedAt(vaultEntryRelativePath)) ?? listedVaultFileModifiedAt)
-                : listedVaultFileModifiedAt,
+            vaultFileModifiedAt: listedVaultFileModifiedAt,
           })
         }
       }
@@ -314,6 +343,11 @@ export function createPapelizDesktopFolderVaultAdapter(desktopVaultFolderPath: s
       return new Blob([(await desktopFileSystem.readDesktopFileBytes(desktopFilePath)) as Uint8Array<ArrayBuffer>])
     },
 
+    async readVaultAttachmentFileByteLength(vaultAttachmentFileRelativePath: string): Promise<number | null> {
+      const { desktopFileEntry } = await readExistingDesktopVaultFileEntry(vaultAttachmentFileRelativePath)
+      return desktopFileEntry.desktopFileByteCount
+    },
+
     async renameVaultEntry(fromVaultEntryRelativePath: string, toVaultEntryRelativePath: string): Promise<void> {
       const fromVaultEntry = locateDesktopVaultEntry(fromVaultEntryRelativePath)
       const toVaultEntry = locateDesktopVaultEntry(toVaultEntryRelativePath)
@@ -406,6 +440,10 @@ export function createPapelizDesktopFolderVaultAdapter(desktopVaultFolderPath: s
         resolveDesktopVaultPath(joinVaultRelativePath(papelizVaultSettingsFolderName, papelizVaultSettingsFileName)),
         papelizVaultSettingsFileText,
       )
+    },
+
+    runVaultChangeExclusively<VaultChangeResult>(vaultChange: () => Promise<VaultChangeResult>): Promise<VaultChangeResult> {
+      return runPapelizDesktopVaultChangeExclusively(desktopVaultFolderPath, vaultChange)
     },
 
     // Papeliz Sync's own access (papeliz-sync-local-vault-files.ts): every file it carries, whole, with

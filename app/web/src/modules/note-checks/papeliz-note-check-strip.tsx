@@ -1,5 +1,7 @@
 import { useState, type CSSProperties } from 'react'
 import { joinPapelizClassNames } from '../ui/papeliz-class-names'
+import { showPapelizEyePreviewerPreviewOnlyNotice } from '../workspace/papeliz-eye-previewer-notice'
+import { isPapelizEyePreviewerVaultId } from '../workspace/papeliz-eye-previewer-vault-id'
 import { PapelizWorkspaceNoticeFilledIcon } from '../workspace/papeliz-workspace-notice'
 import { dismissPapelizBroughtBackNote, findPapelizNoteCheck, makePapelizNoteCheckKey, usePapelizNoteChecksStore } from './papeliz-note-checks-store'
 import { getPapelizHeldNoteBack, keepPapelizHeldNoteAsItIs } from './papeliz-note-checks-sync-held-files'
@@ -16,8 +18,13 @@ interface PapelizNoteCheckStripProps {
   vaultNoteRelativePath: string
 }
 
-// What each button does. Not Now is the card's own (it puts the card away), so it isn't here.
+// What each button does. Not Now is the card's own (it puts the card away), so it isn't here. On the eye previewer's
+// made-up vault (development builds only) a choice reaches neither Sync nor the disk: it only says it's a preview.
 function runPapelizNoteCheckChoice(noteCheckChoiceName: PapelizNoteCheckChoiceName, papelizVaultId: string, vaultNoteRelativePath: string): void {
+  if (isPapelizEyePreviewerVaultId(papelizVaultId)) {
+    showPapelizEyePreviewerPreviewOnlyNotice('Nothing changed: this is only a preview.')
+    return
+  }
   if (noteCheckChoiceName === 'got-it') dismissPapelizBroughtBackNote(papelizVaultId, vaultNoteRelativePath)
   if (noteCheckChoiceName === 'get-it-back') void getPapelizHeldNoteBack(papelizVaultId, vaultNoteRelativePath)
   if (noteCheckChoiceName === 'keep-as-it-is') void keepPapelizHeldNoteAsItIs(papelizVaultId, vaultNoteRelativePath)

@@ -31,7 +31,7 @@ describe('New Vault’s Encryption part', () => {
     expect(standardPartMarkup).toContain('>Encryption</h3>')
     expect(standardPartMarkup).toContain('>Standard<')
     expect(standardPartMarkup).toContain('Plain Markdown files any app can open.')
-    expect(standardPartMarkup).toContain('>End-to-end<')
+    expect(standardPartMarkup).toContain('>End-to-End<')
     expect(standardPartMarkup).toContain('Encrypted with a passphrase only you know.')
     expect(standardPartMarkup).toMatch(/checked="" value="standard"/)
     expect(standardPartMarkup).not.toMatch(/checked="" value="end-to-end"/)
@@ -45,8 +45,8 @@ describe('New Vault’s Encryption part', () => {
     expect(endToEndPartMarkup).toMatch(/checked="" value="end-to-end"/)
     expect(endToEndPartMarkup).toMatch(/data-papeliz-new-vault-passphrase-part-open="true"[^>]*grid-rows-\[1fr\] opacity-100/)
     expect(endToEndPartMarkup).not.toContain('inert=""')
-    expect(endToEndPartMarkup).toContain('>Vault passphrase</label>')
-    expect(endToEndPartMarkup).toContain('>Type it again</label>')
+    expect(endToEndPartMarkup).toContain('>Vault Passphrase</label>')
+    expect(endToEndPartMarkup).toContain('>Type It Again</label>')
     expect(endToEndPartMarkup).toContain('>A few unrelated words make a strong passphrase.</p>')
     // Typed but under the minimum, the minimum shows in red.
     const tooShortPartMarkup = renderNewVaultEncryptionPart({ chosenNewVaultEncryptionKind: 'end-to-end', typedNewVaultPassphrase: 'too short', repeatedNewVaultPassphrase: '' })
@@ -81,14 +81,14 @@ function renderUnlockPanel(endToEndVaultUnlockReason: PapelizEndToEndVaultUnlock
 }
 
 describe('Unlock', () => {
-  it('names the vault, where it is and its badge, asks the passphrase, and offers Remember on This Device off at first', () => {
+  it('names the vault, where it is and its badge, asks the passphrase, and offers Keep the Key on This Device off at first', () => {
     const unlockPanelMarkup = renderUnlockPanel('opened-from-recent-vaults')
     expect(unlockPanelMarkup).toContain('Unlock My Notes</h2>')
     expect(unlockPanelMarkup).toContain('Folder Storage')
     expect(unlockPanelMarkup).toContain('End-to-End Encryption')
     expect(unlockPanelMarkup).toContain('>Passphrase</label>')
     expect(unlockPanelMarkup).toContain('autoComplete="current-password"')
-    expect(unlockPanelMarkup).toContain('Remember on This Device')
+    expect(unlockPanelMarkup).toContain('Keep the Key on This Device')
     expect(unlockPanelMarkup).not.toMatch(/type="checkbox"[^>]*checked=""/)
     expect(unlockPanelMarkup).toContain('This browser then opens it without the passphrase, for anyone who uses it.')
     // Changing the passphrase needs the current one, so a device that remembers the vault can only open it.
@@ -96,8 +96,8 @@ describe('Unlock', () => {
     expect(unlockPanelMarkup).not.toContain('set a new one')
     expect(unlockPanelMarkup).toContain('href="https://papeliz.com/help/end-to-end-vaults/"')
     expect(unlockPanelMarkup).toContain('aria-label="Help: End-to-end vaults"')
-    // Unlock waits for a passphrase.
-    expect(unlockPanelMarkup).toMatch(/<button type="submit" disabled=""[^>]*>.*Unlock<\/button>/)
+    // Unlock stays blue with nothing typed: a press says why under the field.
+    expect(unlockPanelMarkup).toMatch(/<button type="submit" class="[^"]*"><svg[^>]*lucide-lock[^>]*>.*?<\/svg>Unlock<\/button>/)
   })
 
   it('says how it came to show: nothing more from a row, the folder found from Open Vault, the vault locked after Lock Now', () => {
@@ -133,8 +133,8 @@ describe('Settings › Vault › Encryption’s dialogs', () => {
     const toEndToEndDialogMarkup = renderEncryptionChangeDialog('to-end-to-end')
     expect(toEndToEndDialogMarkup).toContain('Change My Notes to End-to-end</h2>')
     expect(toEndToEndDialogMarkup).toContain('Papeliz encrypts all 3,210 files in this vault on this device')
-    expect(toEndToEndDialogMarkup).toContain('>Vault passphrase</label>')
-    expect(toEndToEndDialogMarkup).toContain('>Type it again</label>')
+    expect(toEndToEndDialogMarkup).toContain('>Vault Passphrase</label>')
+    expect(toEndToEndDialogMarkup).toContain('>Type It Again</label>')
     expect(toEndToEndDialogMarkup).toContain('neither Papeliz nor any third party can reset or recover it.')
     expect(toEndToEndDialogMarkup).toContain('Copies made before stay readable')
     expect(toEndToEndDialogMarkup).toMatch(/disabled=""[^>]*>Encrypt 3,210 Files<\/button>/)
@@ -156,7 +156,7 @@ describe('Settings › Vault › Encryption’s dialogs', () => {
     expect(passphraseDialogMarkup).toContain('so no file is rewritten')
     expect(passphraseDialogMarkup).toContain('>Current passphrase</label>')
     expect(passphraseDialogMarkup).toContain('>New passphrase</label>')
-    expect(passphraseDialogMarkup).toContain('>Type it again</label>')
+    expect(passphraseDialogMarkup).toContain('>Type It Again</label>')
   })
 
   it('counts files as the screens say them', () => {

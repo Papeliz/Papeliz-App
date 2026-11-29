@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test'
 //   vault." with Add to a Vault…. The status bar says Read only.
 // - Typing into it says it's read only, with Add to a Vault… in the notice.
 // - Add to a Vault… › Copy It into a New Vault opens a new vault on a copy, ready to edit.
-// - Recent Files on the start screen opens it again.
+// - Open File's page on the start screen lists it under Recent Files, and opens it again.
 // The browser's own file window can't be driven in a test, so it is stood in for by one that gives back a file
 // written into this page's private storage.
 
@@ -88,12 +88,15 @@ test('Add to a Vault… › Copy It into a New Vault opens a new vault on a copy
   await page.keyboard.type('Shipped.')
   await expect(page.locator('.cm-content')).toContainText('Shipped.')
 
-  // Back on the start screen, Recent Files has the file, and it opens read only again.
+  // Back on the start screen, Recent Vaults lists vaults only; Open File shows its page, where Recent Files has the file,
+  // and it opens read only again.
   await vaultSwitcherButton.click()
   await page.getByRole('menu', { name: 'Vaults' }).getByRole('menuitem', { name: 'All Vaults' }).click()
-  const recentVaultsPanel = page.getByRole('region', { name: 'Recent Vaults' })
-  await expect(recentVaultsPanel.getByText('Recent Files', { exact: true })).toBeVisible()
-  await recentVaultsPanel.getByRole('button', { name: /^meeting-notes\.md File · Read Only/ }).click()
+  await expect(page.getByRole('region', { name: 'Recent Vaults' }).getByText('Recent Files', { exact: true })).toHaveCount(0)
+  await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: /^Open File/ }).click()
+  const openFilePanel = page.getByRole('region', { name: 'Open File' })
+  await expect(openFilePanel.getByRole('heading', { name: 'Recent Files' })).toBeVisible()
+  await openFilePanel.getByRole('button', { name: /^meeting-notes\.md File · Read Only/ }).click()
   await expect(page.getByRole('region', { name: 'Read Only' })).toBeVisible()
 })
 
