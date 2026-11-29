@@ -1,5 +1,5 @@
-// The subscription runner: the assistant through the person's own AI program (Codex, Muse Code), signed
-// in there by the person. It owns the program's process, its working folder, the stdio lines, the
+// The subscription runner: the assistant through the person's own AI program (Codex, Muse Code,
+// Grok Build, OpenCode), signed in there by the person. It owns the program's process, its working
 // timing and the stopping; a driver (papeliz_desktop_subscription_driver_<program>.rs) knows only its
 // program's protocol.
 // - The page may ask only for a known program's status, a turn for a known program, a stop, and the
@@ -322,6 +322,8 @@ fn subscription_program_name(
     match subscription_program_id {
         PapelizSubscriptionProgramId::Codex => "Codex",
         PapelizSubscriptionProgramId::Muse => "Muse Code",
+        PapelizSubscriptionProgramId::Grok => "Grok Build",
+        PapelizSubscriptionProgramId::Opencode => "OpenCode",
     }
 }
 

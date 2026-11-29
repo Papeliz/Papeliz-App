@@ -12,11 +12,15 @@ mod papeliz_desktop_running_mark;
 mod papeliz_desktop_save_files;
 mod papeliz_desktop_single_files;
 mod papeliz_desktop_snap_layouts;
-// The assistant through the person's own AI program (Codex, Muse Code): the shared contract, the runner
-// and its process side, one driver per program, and Papeliz's note tool server over MCP.
+// The assistant through the person's own AI program (Codex, Muse Code, Grok Build, OpenCode): the
+// shared contract, shared ACP helpers, the runner and its process side, one driver per program,
+// and Papeliz's note tool server over MCP.
+mod papeliz_desktop_subscription_acp;
 mod papeliz_desktop_subscription_driver_codex;
 mod papeliz_desktop_subscription_driver_contract;
+mod papeliz_desktop_subscription_driver_grok;
 mod papeliz_desktop_subscription_driver_muse;
+mod papeliz_desktop_subscription_driver_opencode;
 // Public: main.rs starts the note tool server's own mode before the app.
 pub mod papeliz_desktop_subscription_note_tool_server;
 mod papeliz_desktop_subscription_note_tool_server_link;
@@ -34,7 +38,9 @@ use std::sync::Arc;
 
 use papeliz_desktop_subscription_driver_codex::PapelizSubscriptionDriverCodex;
 use papeliz_desktop_subscription_driver_contract::PapelizSubscriptionDriver;
+use papeliz_desktop_subscription_driver_grok::PapelizSubscriptionDriverGrok;
 use papeliz_desktop_subscription_driver_muse::PapelizSubscriptionDriverMuse;
+use papeliz_desktop_subscription_driver_opencode::PapelizSubscriptionDriverOpencode;
 use papeliz_desktop_subscription_runner::PapelizSubscriptionRunner;
 use tauri::webview::NewWindowResponse;
 use tauri::{
@@ -171,8 +177,12 @@ pub fn run_papeliz_desktop_app() {
             // The app's own folders are closed to the page first, then the remembered vault folders open.
             papeliz_desktop_vault_folders::set_up_papeliz_desktop_page_file_scope(app.handle());
             // The known programs, one driver each. A program with no driver here is "not supported yet".
-            let subscription_drivers: Vec<Arc<dyn PapelizSubscriptionDriver>> =
-                vec![Arc::new(PapelizSubscriptionDriverCodex), Arc::new(PapelizSubscriptionDriverMuse)];
+            let subscription_drivers: Vec<Arc<dyn PapelizSubscriptionDriver>> = vec![
+                Arc::new(PapelizSubscriptionDriverCodex),
+                Arc::new(PapelizSubscriptionDriverMuse),
+                Arc::new(PapelizSubscriptionDriverGrok),
+                Arc::new(PapelizSubscriptionDriverOpencode),
+            ];
             app.manage(PapelizSubscriptionRunner::new(
                 app.handle(),
                 subscription_drivers,

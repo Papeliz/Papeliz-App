@@ -1,7 +1,8 @@
 // The shape every subscription driver shares, and what crosses between the page and the runner.
 //
-// A subscription is the person's own AI program (Codex, Muse Code), installed and signed in there by the
-// person. Papeliz starts that program on this computer and talks to it over stdin and stdout.
+// A subscription is the person's own AI program (Codex, Muse Code, Grok Build, OpenCode), installed
+// and signed in there by the person. Papeliz starts that program on this computer and talks to it
+// over stdin and stdout.
 // - The runner (papeliz_desktop_subscription_runner.rs) owns the process: finding the program, its
 //   working folder, the stdio lines, the timing and the stopping.
 // - A driver (papeliz_desktop_subscription_driver_<program>.rs) knows only its program's protocol: the
@@ -25,14 +26,19 @@ use serde::{Deserialize, Serialize};
 pub enum PapelizSubscriptionProgramId {
     Codex,
     Muse,
+    Grok,
+    Opencode,
 }
 
 impl PapelizSubscriptionProgramId {
-    // The name in the page's words, in log lines and in folder names: "codex", "muse".
+    // The name in the page's words, in log lines and in folder names: "codex", "muse", "grok",
+    // "opencode".
     pub fn subscription_program_id_text(self) -> &'static str {
         match self {
             PapelizSubscriptionProgramId::Codex => "codex",
             PapelizSubscriptionProgramId::Muse => "muse",
+            PapelizSubscriptionProgramId::Grok => "grok",
+            PapelizSubscriptionProgramId::Opencode => "opencode",
         }
     }
 }
@@ -107,8 +113,9 @@ pub struct PapelizSubscriptionProgramSettings {
     // A location picked with Choose Location. The runner accepts only a path that its own file dialog
     // gave back for this program, so the page can't name a program by itself.
     pub chosen_program_file_path: Option<String>,
-    // The program's own settings folder for a second account, never a token. Passed to the program the
-    // way the program reads it (Codex: CODEX_HOME). Papeliz never switches it by itself.
+    // Optional custom settings folder (for example, a separate work profile), never a token. Passed
+    // to the program the way the program reads it (Codex: CODEX_HOME, Grok Build: GROK_HOME).
+    // Papeliz never switches it by itself.
     pub program_profile_folder_path: Option<String>,
     // The longest the runner waits for any message from the program during a turn.
     pub answer_time_limit_seconds: Option<u64>,
