@@ -5,7 +5,9 @@
 // - the release channel, `--release-channel stable|nightly` (or VITE_PAPELIZ_RELEASE_CHANNEL already set), which
 //   `build` needs: Stable for the Microsoft Store's MSIX, Nightly for the downloaded `.exe`
 //   (build_tools/shared/release-channel/papeliz-release-channel-option.mjs). A build writes the channel beside the
-//   exe (target/release/papeliz-desktop-release-channel.json), and the MSIX packs only a Stable build.
+//   exe (target/release/papeliz-desktop-release-channel.json), and the MSIX packs only a Stable build. A Nightly build
+//   is "Papeliz Nightly", with its own app ID and Nightly's version, so it installs beside Stable with its own settings
+//   (build_tools/shared/release-channel/papeliz-nightly-release-version.mjs).
 //
 // `build` first builds the webapp into app/desktop/papeliz-desktop-webapp-build/app/, apart from the
 // webapp's own dist/, so a desktop build never touches what the web deploy uses. Both `dev` and `build`
@@ -20,7 +22,7 @@
 //
 // Usage: node build_tools/desktop/papeliz-desktop-tauri-command.mjs <dev|build|build-recording-devtools> [--release-channel stable|nightly] [Tauri CLI options]
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { papelizDesktopPlatformEntryVariableName } from '../webapp/papeliz-desktop-platform-vite-plugin.mjs'
@@ -31,6 +33,7 @@ import {
   takePapelizReleaseChannelOption,
 } from '../shared/release-channel/papeliz-release-channel-option.mjs'
 import { stopReleaseBuildUnlessEyePreviewerLeftOut } from '../shared/eye-previewer/papeliz-check-release-build-has-no-eye-previewer.mjs'
+import { describePapelizDesktopReleaseChannelTauriSettings } from '../shared/release-channel/papeliz-nightly-release-version.mjs'
 
 const repositoryRootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const desktopAppDirectory = path.join(repositoryRootDirectory, 'app', 'desktop')
@@ -93,7 +96,25 @@ const recordingDevtoolsInstallerDirectory = path.join(recordingDevtoolsTargetDir
 const recordingDevtoolsTauriOptions = ['--features', 'papeliz-recording-devtools', '--bundles', 'nsis']
 if (isRecordingDevtoolsBuild) process.env.CARGO_TARGET_DIR = recordingDevtoolsTargetDirectory
 
-const desktopGeneratedTauriConfig = { app: { security: { csp: buildPapelizDesktopContentSecurityPolicy() } } }
+// A Nightly build installs beside Stable as its own app: its own name, app ID and version over tauri.conf.json's. A
+// Stable build, which the MSIX packs, adds nothing (build_tools/shared/release-channel/papeliz-nightly-release-version.mjs).
+const desktopReleaseChannelTauriSettings =
+  tauriCommandName === 'build'
+    ? describePapelizDesktopReleaseChannelTauriSettings(
+        desktopReleaseChannel,
+        JSON.parse(readFileSync(path.join(desktopAppDirectory, 'tauri.conf.json'), 'utf8')),
+        new Date(),
+      )
+    : {}
+if (desktopReleaseChannelTauriSettings.productName !== undefined) {
+  console.log(
+    `Nightly: ${desktopReleaseChannelTauriSettings.productName} ${desktopReleaseChannelTauriSettings.version}, app ID ${desktopReleaseChannelTauriSettings.identifier}`,
+  )
+}
+const desktopGeneratedTauriConfig = {
+  ...desktopReleaseChannelTauriSettings,
+  app: { security: { csp: buildPapelizDesktopContentSecurityPolicy() } },
+}
 writeFileSync(desktopGeneratedTauriConfigFile, `${JSON.stringify(desktopGeneratedTauriConfig, null, 2)}\n`)
 
 if (tauriCommandName === 'build') {
