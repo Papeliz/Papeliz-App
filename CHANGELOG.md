@@ -7,8 +7,8 @@ from the plan to the launch. The website's Changelog page shows the same list.
 
 _Version 1. Papeliz Sync is built, and opens in a later update._
 
-- Papeliz for Windows now comes from the Microsoft Store and Papeliz for Android from Google Play, and each store
-  keeps its copy up to date. The web app lives at app.papeliz.com.
+- Papeliz for Windows now comes from the Microsoft Store, which keeps it up to date, and Papeliz for Android is coming
+  to Google Play. The web app lives at app.papeliz.com.
 - The Store’s Papeliz for Windows is a new app beside Preview 1’s installer: open your vaults in it once (they stay in
   their folders) and add your AI providers there. Preview 1 can then be uninstalled.
 - Each app says when a newer version is out for it, and Download opens its own page on papeliz.com. The web app
