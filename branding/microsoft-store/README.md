@@ -56,7 +56,7 @@ No file carries metadata.
 
 ## The trailer
 
-A narrated trailer of 52.7 seconds: the opening title card, then the screenshots above with a slow push toward what
+A narrated trailer of 52.9 seconds: the opening title card, then the screenshots above with a slow push toward what
 each line talks about, then a closing card with papeliz.com. The captions are burned into the picture and also given as
 the WebVTT file. The video itself is kept outside the repository because of its size; it is an MP4 at 1920 × 1080 and
 30 frames a second, H.264 High profile with AAC stereo sound, made to the store's trailer rules and carrying no
