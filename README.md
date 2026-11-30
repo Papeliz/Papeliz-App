@@ -56,7 +56,9 @@
 - **On the web:** open [app.papeliz.com](https://app.papeliz.com/) in any modern browser. Nothing to install, no
   sign-up.
 - **On Windows and Android:** get Papeliz from [papeliz.com/download](https://papeliz.com/download/). Papeliz for
-  Windows comes from the Microsoft Store and Papeliz for Android from Google Play, and each store keeps it up to date.
+  Windows comes from the [Microsoft Store](https://apps.microsoft.com/detail/9NMJKBRZM46T), in the Store app or with
+  Microsoft's [Papeliz Installer](https://get.microsoft.com/installer/download/9NMJKBRZM46T), and Papeliz for Android
+  from Google Play. Each store keeps its copy up to date.
 - **Help:** guides for every part of the app at [papeliz.com/help](https://papeliz.com/help/).
 
 | Browser | Support |
