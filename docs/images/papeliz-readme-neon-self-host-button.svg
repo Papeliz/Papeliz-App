@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="437" height="40" viewBox="0 0 437 40" role="img" aria-label="1-Click Self Host on Neon: Coming Soon">
+<title>1-Click Self Host on Neon: Coming Soon</title>
+<clipPath id="neon-button-shape"><rect x="1" y="1" width="435" height="38" rx="7"/></clipPath>
+<g clip-path="url(#neon-button-shape)">
+<rect width="437" height="40" fill="#0D1117"/>
+<rect x="292" width="145" height="40" fill="#00E599"/>
+<rect x="291" width="2" height="40" fill="#00E599"/>
+</g>
+<rect x="1" y="1" width="435" height="38" rx="7" fill="none" stroke="#00E599" stroke-width="2"/>
+<path d="M24 0V24l-9.365-8.045V24H0V0ZM2.942 21.087h8.751V9.563l9.365 8.204V2.919L2.942 2.914Z" fill="#00E599" transform="translate(14 11) scale(0.75)"/>
+<text x="42" y="25" fill="#FFFFFF" font-family="Verdana, 'DejaVu Sans', sans-serif" font-size="13" font-weight="bold" letter-spacing="0.8">1-CLICK SELF HOST ON NEON</text>
+<text x="306" y="25" fill="#0D1117" font-family="Verdana, 'DejaVu Sans', sans-serif" font-size="13" font-weight="bold" letter-spacing="0.8">COMING SOON</text>
+</svg>
